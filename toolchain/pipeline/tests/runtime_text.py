@@ -207,6 +207,11 @@ def chunks(body):
 # a named one is the file's own, kept as it is when this script writes the file again. Name only what a
 # change since the freeze edits, with the change that edits it.
 OWN = [
+    # fan-in-and-start-up FS0 (runtime ABI 53): the scheduler's trace, counted in the pool and the
+    # channel, its four functions in the inventory.
+    "rt_core_POOL_RUNTIME",
+    "rt_core_CHANNEL_RUNTIME",
+    "rt_inventory_debug",
 ]
 
 fresh = [(re.match(r"pub fn ([A-Za-z0-9_]+)\(", f).group(1), f) for f in fns]

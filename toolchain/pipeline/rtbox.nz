@@ -13,7 +13,11 @@ use "@std/text"
 /// `nz.box_new`, kept by `nz.box_retain` and `nz.box_release`, freed through `nz.vec_free` with a
 /// negative stride (minus the block's size) whose `nz.vec_drain` path releases the value and gives
 /// the block to `nz.obj_free`; `nz.obj_alloc` and `nz.obj_free` are the `box` unit's.
-pub fn rb_abi_revision() -> Int ! {} { 52 }
+///
+/// 53 is the scheduler's trace (fan-in-and-start-up FS0, 2026-11-29): under `NAZM_SCHED_TRACE` the pool
+/// and the channel count per thread and print one `nazm-sched-trace:` line at exit; the entry calls
+/// `nz.trace_init`, and `nz.trace_block`, `nz.trace_count` and `nz.trace_report` join the inventory.
+pub fn rb_abi_revision() -> Int ! {} { 53 }
 
 /// The box entries LIR may import, as `runtime.nz`'s table spells a row: symbol, then signature.
 pub fn rb_runtime_table() -> Str ! {} {

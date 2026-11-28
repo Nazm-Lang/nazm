@@ -400,6 +400,8 @@ fn runtime_of(c: Cir, tt: TypeTable, p: MirProgram, target: Str, stack: Int, hea
         if t == "SpawnCap" || t == "NetCap" || t == "ForeignCap" { single = false }
     }
     if single { hashmap_set(names, "single", true); }
+    // Compared with the seed (`--seed-boxes`): the seed's runtime texts.
+    if p.seed_boxes { hashmap_set(names, "seed", true); }
     let mut calls_c = false
     for f in p.fns {
         if f.foreign == "" {
@@ -773,7 +775,7 @@ fn runtime_artifact(io: IoCap, v: VouchCap, target: Str, dir: Str) -> Int ! { io
     let all = Needs(
         tasks: true, channels: true, sequences: true, io: true, join: true, strings: true,
         shims: true, stack: true, closures: true, foreign: true, numbers: true, files: true,
-        net: true, wide: true, tls: engine != "", single: false, boxes: true,
+        net: true, wide: true, tls: engine != "", single: false, boxes: true, seed: false,
     )
     let mut text = emit_runtime(all)
     // Windows' C library: MinGW's own `snprintf` and `strtod` (`c_library_for`).
