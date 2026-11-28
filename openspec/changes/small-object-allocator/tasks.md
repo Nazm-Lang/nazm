@@ -33,7 +33,12 @@
 
 ## 5. Decisions for the copyright holder
 
-- [ ] 5.1 The seed comparisons that now differ by design (proposal, *Impact*): accept them, and
+- [x] 5.1 The seed comparisons that now differ by design (proposal, *Impact*): accept them, and
       re-point `toolchain/pipeline/tests/run.sh`'s *ops*, *doc*, *rt* and *obj* lines for box
       programs and the runtime identity, `capabilities` and `reload --check` lines, to the
-      toolchain's own expectations
+      toolchain's own expectations — decided 2026-11-28 (decisions-log): accepted; the re-pointing is 5.2
+- [ ] 5.2 The re-pointing: `run.sh` compares box programs and the runtime identity with the
+      toolchain's own expected files, not the seed's; `nazm inspect`/`capabilities` and
+      `reload --check` print the toolchain's runtime ABI (52), their seed-agreement lines moved to the
+      toolchain's own test as `linux-build.sh` did; `stability.md`'s two ABI rows merged once the seed's
+      docs test no longer holds the main row (before the 0.12.0 gate; `run.sh` was not run on this branch)
