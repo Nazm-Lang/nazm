@@ -7,6 +7,7 @@
 
 use "rtext.nz"
 use "rtgen.nz"
+use "rtbox.nz"
 use "@std/blake3"
 use "@std/json"
 use "@std/text"
@@ -69,7 +70,7 @@ pub fn object_key(input: Str, tool: Str, config: Str) -> Str ! {} {
 /// The argument every configuration ends with (`runtime_abi`): the runtime's contract, so an
 /// object built against another runtime is another object.
 pub fn runtime_abi() -> Str ! {} {
-    "nazm-runtime-abi=" + int_to_str(rt_abi_revision()) + "+" + runtime_digest()
+    "nazm-runtime-abi=" + int_to_str(rb_abi_revision()) + "+" + runtime_digest()
 }
 
 // --- the runtime's identity ---------------------------------------------------------------------
@@ -78,7 +79,7 @@ fn everything() -> Needs {
     Needs(
         tasks: true, channels: true, sequences: true, io: true, join: true, strings: true,
         shims: true, stack: true, closures: true, foreign: true, numbers: true, files: true,
-        net: true, wide: true, tls: true, single: false,
+        net: true, wide: true, tls: true, single: false, boxes: true,
     )
 }
 
@@ -88,13 +89,15 @@ fn everything() -> Needs {
 /// `Debug` writes it.
 pub fn runtime_digest() -> Str ! {} {
     let parts = strs_new()
-    let r = rt_abi_revision()
+    let r = rb_abi_revision()
     strs_push(parts, str_from_byte(r % 256) + str_from_byte((r / 256) % 256) + str_from_byte((r / 65536) % 256) + str_from_byte(r / 16777216))
     let all = everything()
     strs_push(parts, emit_runtime(all))
     strs_push(parts, emit_entry("@nz_main", 1, all, "", -1))
     strs_push(parts, emit_heap(1073741824))
     strs_push(parts, emit_small(false))
+    strs_push(parts, rb_box_unit(false, false))
+    strs_push(parts, rb_box_unit(true, false))
     for t in text_split("aarch64-darwin aarch64-linux x86_64-darwin x86_64-linux x86_64-windows aarch64-android", " ") {
         strs_push(parts, emit_switch(t))
         strs_push(parts, emit_errno(t))

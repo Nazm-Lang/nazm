@@ -93,10 +93,13 @@ is `rb_abi_revision()` in `rtbox.nz`, **52**, with the history line there:
 > negative stride (the block's size) and `nz.obj_free`; `nz.obj_alloc`/`nz.obj_free` in a new `box`
 > unit.
 
-Every Nazm-side user of the revision reads it there: the object cache's configuration and the
-runtime digest (`objcache.nz`, whose digest also covers the `box` unit), `pipeline runtime-abi`,
-`nazm capabilities` and `nazm reload --check`. A runtime artifact built at 51 is another runtime: its
-key differs and the build makes its own.
+The object cache's configuration and the runtime digest (`objcache.nz`, whose digest also covers
+the `box` unit) and `pipeline runtime-abi` read it there. A runtime artifact built at 51 is another
+runtime: its key differs and the build makes its own. `nazm inspect` and `nazm reload --check` print
+the revision from text copied from the seed (`capdata.nz`, generated from the reference binary, and
+`reload.nz`), still 51; they move with task 5.1, with the comparisons that hold them to the seed.
+`docs/user/stability.md`'s `Runtime ABI` row is held to the seed's constant by the seed's own test
+(`crates/nazm-cli/tests/docs.rs`), so the toolchain's 52 is a row of its own beneath it.
 
 ## M — moves in MIR
 

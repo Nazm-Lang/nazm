@@ -31,8 +31,8 @@ exists, and an allocation past the limit SHALL stop the program with `N0406` and
 - **THEN** it stops with `error[N0406]` naming the limit, status 2
 
 ### Requirement: The runtime revision says so
-The toolchain's runtime ABI revision SHALL be 52 wherever the toolchain states it (object keys, the
-runtime digest, `capabilities`, `reload --check`), and `docs/user/stability.md` SHALL say what 52 is.
+The toolchain's runtime ABI revision SHALL be 52 in its object keys and runtime digest, and
+`docs/user/stability.md` SHALL say what 52 is.
 
 #### Scenario: A runtime artifact of revision 51
 - **WHEN** an object or runtime built under revision 51 is in the cache

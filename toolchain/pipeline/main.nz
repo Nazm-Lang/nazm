@@ -74,6 +74,7 @@ use "lir.nz"
 use "ops.nz"
 use "rtgen.nz"
 use "objcache.nz"
+use "rtbox.nz"
 use "rtext.nz"
 use "mir.nz"
 use "cost.nz"
@@ -155,7 +156,7 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
     let args = strs_new()
     for i in from..strs_len(given) { strs_push(args, strs_get(given, i)) }
     if strs_len(args) == 1 && strs_get(args, 0) == "runtime-abi" {
-        print(int_to_str(rt_abi_revision()) + " " + runtime_digest() + nl())
+        print(int_to_str(rb_abi_revision()) + " " + runtime_digest() + nl())
         return 0
     }
     if strs_len(args) == 2 && strs_get(args, 0) == "runtime-artifact" {
@@ -546,7 +547,7 @@ fn build(io: IoCap, v: VouchCap, c: Cir, tt: TypeTable, p: MirProgram, target: S
     // state per thread (`single_thread &= runtime.is_none()`).
     if fl.prebuilt { single = false }
     let all: HashMap[Str, Bool] = hashmap_new()
-    for n in text_split("tasks channels sequences io join strings shims stack closures foreign numbers files net wide", " ") {
+    for n in text_split("tasks channels sequences io join strings shims stack closures foreign numbers files net wide boxes", " ") {
         hashmap_set(all, n, true)
     }
     let tls = hashmap_has(names, "tls")
@@ -747,7 +748,7 @@ fn runtime_artifact(io: IoCap, v: VouchCap, target: Str, dir: Str) -> Int ! { io
     let all = Needs(
         tasks: true, channels: true, sequences: true, io: true, join: true, strings: true,
         shims: true, stack: true, closures: true, foreign: true, numbers: true, files: true,
-        net: true, wide: true, tls: engine != "", single: false,
+        net: true, wide: true, tls: engine != "", single: false, boxes: true,
     )
     let mut text = emit_runtime(all)
     // Windows' C library: MinGW's own `snprintf` and `strtod` (`c_library_for`).
@@ -773,6 +774,9 @@ fn runtime_artifact(io: IoCap, v: VouchCap, target: Str, dir: Str) -> Int ! { io
         strs_push(names, "init")
         strs_push(units, init)
     }
+    // The one-block box's entries and the object allocator (C's: a prebuilt runtime has no small heap).
+    strs_push(names, "box")
+    strs_push(units, rb_box_unit(false, false))
     if write_file(str_vouch(dir + "/runtime.ll"), text) < 0 {
         eprint("pipeline: cannot write " + dir + "/runtime.ll" + nl())
         return 1

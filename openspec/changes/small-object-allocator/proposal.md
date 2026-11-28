@@ -64,7 +64,8 @@ programs, built with and without a heap limit), `docs/internal/architecture.md` 
 **Comparisons with the frozen seed that now differ by design** (decision for the copyright holder,
 task 5.1): the pipeline's LIR text, LIR document and runtime units for a program that uses `Box`
 (`toolchain/pipeline/tests/run.sh`, *ops*, *doc*, *rt*); the object-cache keys and
-`runtime-abi` (the revision and digest are in every configuration); `nazm capabilities` and
-`nazm reload --check`'s `runtime_abi`. Programs without a box keep byte-identical LIR and runtime
+`runtime-abi` (the revision and digest are in every configuration); and, still at the seed's 51 until
+this is decided, `nazm inspect` and `nazm reload --check`'s `runtime_abi` and `stability.md`'s
+`Runtime ABI` row (held to 51 by the seed's own docs test; the toolchain's 52 is a row beneath it). Programs without a box keep byte-identical LIR and runtime
 units. The behavioural oracles stay: the self-build's corpus must run as the seed's builds do,
 output, failures, exit status and memory report alike.
