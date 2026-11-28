@@ -308,9 +308,11 @@ fn the_stability_contract_classifies_every_command_and_schema_file(io: IoCap, p:
 fn the_stability_contract_states_the_current_identities(io: IoCap, p: ProcessCap, sp: SpawnCap, v: VouchCap, t: TimeCap) -> Result[Int, Str] ! { io, spawn } {
     let h = caps(io, p, sp, v, t);
     // M1: `docs/user/stability.md` restates the identities a build carries, held to the binary's own.
+    // The runtime ABI is the toolchain's own row; the `Runtime ABI` row is the frozen seed's, which its
+    // own test holds (small-object-allocator, task 5.2).
     let text = read(h, "docs/user/stability.md")?;
     let inv = inspected(h)?;
-    let rows = "Semantic epoch|Runtime ABI|Interface schema|Toolchain version";
+    let rows = "Semantic epoch|Runtime ABI of the toolchain written in Nazm|Interface schema|Toolchain version";
     let wants = strs_new();
     strs_push(wants, f"**{jint(inv, "toolchain/semantic_epoch")}**");
     strs_push(wants, f"**{jint(inv, "toolchain/runtime_abi")}**");

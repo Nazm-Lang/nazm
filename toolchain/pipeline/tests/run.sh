@@ -5,6 +5,15 @@
 # hold the validator to its mutants. Prints each difference's file and first differing line (or the
 # pipeline's refusal), then the summary lines, over the base set and over the full set.
 #
+# The seed is frozen, and the shipped runtime has moved on from it (runtime ABI 52, the one-block box:
+# `openspec/changes/small-object-allocator/`, task 5.2). Every comparison with the seed is taken with
+# the pipeline's `--seed-boxes` (a box lowered as the seed's sequence of one) and its object keys and
+# runtime digest with `--seed-runtime` (the seed's revision and runtime), so the seed still holds every
+# other byte of every input. What is the toolchain's own — its runtime identity and the box programs'
+# text and runtime units — is held to `tests/expected.txt` (`EXPECT=write` writes it again; a change
+# to it is reviewed as a change to the runtime). `rtext.nz` is held to the crate's texts but for the
+# functions `runtime_text.py`'s `OWN` names, which are the toolchain's since the freeze.
+#
 #     NAZM=PATH/TO/main/nazm [TARGET=TRIPLE] toolchain/pipeline/tests/run.sh [-v] [-j N] [FILE.nz ...]
 #
 # TARGET (rewrite-in-nazm 4.2, narrowed to macOS and Windows) is `x86_64-apple-darwin`,
@@ -52,12 +61,29 @@ if ! python3 toolchain/pipeline/tests/runtime_table.py --check; then
     echo "pipeline: runtime.nz is not the runtime's registry; run tests/runtime_table.py"; exit 2
 fi
 if ! python3 toolchain/pipeline/tests/runtime_text.py --check; then
-    echo "pipeline: rtext.nz is not the runtime crate's texts; run tests/runtime_text.py"; exit 2
+    echo "pipeline: rtext.nz is not the runtime crate's texts but for the functions runtime_text.py's OWN names; run tests/runtime_text.py"; exit 2
 fi
+# The pipeline's flags for every comparison with the seed (the header).
+SEED="--seed-boxes"
+# `sr DEADLINE PROGRAM ARGS...`: "$STAGE_RUN", but a host-run refused because another stage or a contained
+# workload has the host is waited out and run again, not counted as the program's answer.
+sr() {
+    while :; do
+        e=$(mktemp "${TMPDIR:-/tmp}/pipeline-sr.XXXXXX")
+        "$STAGE_RUN" "$@" 2> "$e"
+        rc=$?
+        if [ "$STAGE_MODE" = host ] && grep -q '^host-run: refused \[\(another-stage-running\|contained-workload-running\)\]' "$e"; then
+            rm -f "$e"; sleep 10; continue
+        fi
+        cat "$e" >&2; rm -f "$e"
+        return $rc
+    done
+}
+export -f sr
 mkdir -p "$OUT/cache"
 # The object cache (task 4.1): the backend identity and configuration this pipeline derives from
 # the probe `nazm build` makes (`probe.sh`), which every object key below is computed with.
-TC=$(bash toolchain/pipeline/tests/probe.sh "$OUT/pipeline" "$OUT")
+TC=$(bash toolchain/pipeline/tests/probe.sh "$OUT/pipeline" "$OUT" --seed-runtime)
 if [ $# -gt 0 ]; then
     printf '%s\n' "$@" > "$OUT/inputs"
 else
@@ -75,13 +101,13 @@ one() {
     if ! "$NAZM" core-ir --json --with-sources "$f" > "$o.cir" 2>/dev/null; then echo "skip" >> "$r"; return; fi
     if ! "$NAZM" mir "$f" > "$o.want" 2>/dev/null; then echo "skip" >> "$r"; return; fi
     # The validator against its mutants: every one must be caught.
-    "$STAGE_RUN" 300 "$OUT/pipeline" $TFLAG mutants "$o.cir" > "$o.mut" 2>&1
+    sr 300 "$OUT/pipeline" $TFLAG mutants "$o.cir" > "$o.mut" 2>&1
     grep "^missed" "$o.mut" | sed "s|^|validator: $f: |" | head -5 | sed 's/^/note /' >> "$r"
     if s=$(grep -E "^[0-9]+ mutants, [0-9]+ caught$" "$o.mut"); then
         m=${s%% mutants*}; k=${s##*, }; k=${k%% caught}
         echo "mut $m $k" >> "$r"
     fi
-    if "$STAGE_RUN" 300 "$OUT/pipeline" $TFLAG mir "$o.cir" > "$o.got" 2> "$o.err" && cmp -s "$o.got" "$o.want"; then
+    if sr 300 "$OUT/pipeline" $TFLAG $SEED mir "$o.cir" > "$o.got" 2> "$o.err" && cmp -s "$o.got" "$o.want"; then
         echo "mir agree" >> "$r"
     elif [ -s "$o.err" ]; then
         echo "mir differ $(head -1 "$o.err")" >> "$r"
@@ -94,9 +120,9 @@ one() {
     if ! "$NAZM" lir $TFLAG "$f" > "$o.lwant0" 2>/dev/null; then echo "noir" >> "$r"; return; fi
     python3 toolchain/pipeline/tests/tables.py < "$o.lwant0" > "$o.lwant"
     "$NAZM" lir $TFLAG --ops "$f" > "$o.owant" 2>/dev/null
-    if "$STAGE_RUN" 300 "$OUT/pipeline" $TFLAG ops "$o.cir" > "$o.ogot" 2> "$o.oerr" && cmp -s "$o.ogot" "$o.owant"; then
+    if sr 300 "$OUT/pipeline" $TFLAG $SEED ops "$o.cir" > "$o.ogot" 2> "$o.oerr" && cmp -s "$o.ogot" "$o.owant"; then
         echo "ops agree" >> "$r"
-        if "$STAGE_RUN" 300 "$OUT/pipeline" $TFLAG lir "$o.cir" > "$o.fgot" 2>/dev/null && cmp -s "$o.fgot" "$o.lwant0"; then
+        if sr 300 "$OUT/pipeline" $TFLAG $SEED lir "$o.cir" > "$o.fgot" 2>/dev/null && cmp -s "$o.fgot" "$o.lwant0"; then
             echo "doc agree" >> "$r"
         else
             echo "doc differ" >> "$r"
@@ -104,7 +130,7 @@ one() {
         # Debug information (task 4.1): the text with its positions, the variables a debugger
         # shows and the files the positions name, against `nazm lir --ops --debug`.
         "$NAZM" lir $TFLAG --ops --debug "$f" > "$o.dwant" 2>/dev/null
-        if "$STAGE_RUN" 300 "$OUT/pipeline" $TFLAG ops-debug "$o.cir" > "$o.dgot" 2> "$o.derr" && cmp -s "$o.dgot" "$o.dwant"; then
+        if sr 300 "$OUT/pipeline" $TFLAG $SEED ops-debug "$o.cir" > "$o.dgot" 2> "$o.derr" && cmp -s "$o.dgot" "$o.dwant"; then
             echo "dbg agree" >> "$r"
         else
             echo "dbg differ $(head -1 "$o.derr") $(cmp "$o.dwant" "$o.dgot" 2>&1 | head -1 | sed "s/.* differ: //")" >> "$r"
@@ -125,13 +151,13 @@ one() {
         # Every unit the build compiled, keyed here from its bytes, must be in the store under
         # that key, and the entry written again must be the one found, byte for byte.
         rm -rf "$o.scratch"
-        if "$STAGE_RUN" 300 "$OUT/pipeline" objects "$OUT/cache" "$o.scratch" $TC "$o".bin.*.ll > "$o.objs" 2>&1; then
+        if sr 300 "$OUT/pipeline" objects "$OUT/cache" "$o.scratch" $TC "$o".bin.*.ll > "$o.objs" 2>&1; then
             echo "obj agree $(wc -l < "$o.objs" | tr -d ' ')" >> "$r"
         else
             echo "obj differ $(grep -v ' hit [0-9a-f]*$' "$o.objs" | head -1 | sed "s|$OUT/cmp/||")" >> "$r"
         fi
         rm -rf "$o.scratch"
-        if "$STAGE_RUN" 300 "$OUT/pipeline" $TFLAG runtime "$o.cir" > "$o.rgot" 2> "$o.rerr"; then
+        if sr 300 "$OUT/pipeline" $TFLAG $SEED runtime "$o.cir" > "$o.rgot" 2> "$o.rerr"; then
             v=$(python3 toolchain/pipeline/tests/units.py "$o.rgot" "$o.bin")
         else
             v="differ $(head -1 "$o.rerr")"
@@ -139,7 +165,7 @@ one() {
         if [ "$v" = agree ]; then
             rm -rf "$o".bin*
             if NAZM_CACHE_DIR="$OUT/cache" "$NAZM" build $TFLAG $xflag --emit-ir --stack-size 1048576 --heap-limit 268435456 "$f" -o "$o.bin" > /dev/null 2>&1 \
-                && "$STAGE_RUN" 300 "$OUT/pipeline" $TFLAG runtime "$o.cir" 1048576 268435456 > "$o.rgot" 2> "$o.rerr"; then
+                && sr 300 "$OUT/pipeline" $TFLAG $SEED runtime "$o.cir" 1048576 268435456 > "$o.rgot" 2> "$o.rerr"; then
                 v=$(python3 toolchain/pipeline/tests/units.py "$o.rgot" "$o.bin")
                 [ "$v" = agree ] || v="$v (with a stack size and a heap limit)"
             fi
@@ -149,7 +175,7 @@ one() {
     else
         echo "rt nobuild" >> "$r"
     fi
-    if "$STAGE_RUN" 300 "$OUT/pipeline" $TFLAG tables "$o.cir" > "$o.lgot" 2> "$o.lerr" && cmp -s "$o.lgot" "$o.lwant"; then
+    if sr 300 "$OUT/pipeline" $TFLAG $SEED tables "$o.cir" > "$o.lgot" 2> "$o.lerr" && cmp -s "$o.lgot" "$o.lwant"; then
         echo "tables agree" >> "$r"
     elif [ -s "$o.lerr" ]; then
         echo "tables differ $(head -1 "$o.lerr")" >> "$r"
@@ -158,7 +184,7 @@ one() {
     fi
 }
 export -f one
-export NAZM OUT TC TARGET TFLAG STAGE_RUN STAGE_MODE STAGE_XTASK STAGE_PEAKS
+export NAZM OUT TC TARGET TFLAG SEED STAGE_RUN STAGE_MODE STAGE_XTASK STAGE_PEAKS
 tr '\n' '\0' < "$OUT/inputs" | xargs -0 -n 1 -P "$JOBS" bash -c 'one "$0"'
 
 # The summary over a set of inputs (`base` leaves out the front end's test programs).
@@ -217,10 +243,10 @@ python3 bench/complexity/growth.py "pipeline lir" lines 1000 10 core "$NAZM" "$O
 printf 'fn main(out: OutCap) -> Int {\n    print("x");\n    0\n}\n' > "$OUT/digest.nz"
 NAZM_CACHE_DIR="$OUT/cache" "$NAZM" build "$OUT/digest.nz" -o "$OUT/digest" --provenance "$OUT/digest.json" > /dev/null 2>&1
 want=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["runtime"]["digest"])' "$OUT/digest.json")
-got="blake3:$("$STAGE_RUN" 300 "$OUT/pipeline" runtime-digest)"
-if [ "$want" = "$got" ]; then echo "runtime digest: agree"; else echo "runtime digest: differ ($got, nazm build records $want)"; fi
+got="blake3:$(sr 300 "$OUT/pipeline" --seed-runtime runtime-digest)"
+if [ "$want" = "$got" ]; then echo "runtime digest (the seed's runtime): agree"; else echo "runtime digest (the seed's runtime): differ ($got, nazm build records $want)"; fi
 entry=$(find "$OUT/cache/native" -name '*.nzo' | head -1)
-"$STAGE_RUN" 300 "$OUT/pipeline" entry-check "$OUT/cache" "$(basename "$entry" .nzo)" > "$OUT/entry-check"
+sr 300 "$OUT/pipeline" entry-check "$OUT/cache" "$(basename "$entry" .nzo)" > "$OUT/entry-check"
 if cmp -s "$OUT/entry-check" - <<'EOF'
 whole: accepted
 no header line: not a `nazm.object/1` entry: it has no header line
@@ -233,3 +259,40 @@ an object byte changed: the object is not the one its digest describes
 asked for another key: it is an entry for something else
 EOF
 then echo "store reader: 9 of 9 cases read as expected (each break refused, by the check Rust makes first)"; else echo "store reader: differs from the expected"; cat "$OUT/entry-check"; fi
+
+# What is the toolchain's own (the header): its runtime identity, and each box program's LIR text and
+# runtime units, by default and with a stack size and a heap limit, as SHA-256 digests of the
+# pipeline's output (`tests/expected.txt`, for the host's default target only).
+EXPECTED=toolchain/pipeline/tests/expected.txt
+: > "$OUT/expected.got"
+echo "runtime-abi $(sr 300 "$OUT/pipeline" runtime-abi)" >> "$OUT/expected.got"
+for f in toolchain/codegen/tests/programs/boxes.nz toolchain/codegen/tests/programs/boxes_tasks.nz bench/compare/nazm/bintrees.nz; do
+    o="$OUT/cmp/own_$(basename "$f" .nz)"
+    "$NAZM" core-ir --json --with-sources "$f" > "$o.cir" 2> /dev/null
+    for kind in ops runtime runtime-limited; do
+        case $kind in
+            ops) sr 300 "$OUT/pipeline" ops "$o.cir" > "$o.$kind" 2>&1 ;;
+            runtime) sr 300 "$OUT/pipeline" runtime "$o.cir" > "$o.$kind" 2>&1 ;;
+            runtime-limited) sr 300 "$OUT/pipeline" runtime "$o.cir" 1048576 268435456 > "$o.$kind" 2>&1 ;;
+        esac
+        st=$?
+        if [ "$st" -ne 0 ]; then v="status $st: $(head -c 200 "$o.$kind" | tr '\n' ' ')"
+        else v=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$o.$kind"); fi
+        echo "$f $kind $v" >> "$OUT/expected.got"
+    done
+done
+if [ -n "$TARGET" ]; then
+    echo "the toolchain's own (tests/expected.txt): unexecuted for TARGET=$TARGET (held for the host's default target)"
+elif [ "${EXPECT:-}" = write ]; then
+    cp "$OUT/expected.got" "$EXPECTED"
+    echo "the toolchain's own (tests/expected.txt): written, $(wc -l < "$EXPECTED" | tr -d ' ') lines"
+else
+    n=$(wc -l < "$OUT/expected.got" | tr -d ' ')
+    d=$(diff "$EXPECTED" "$OUT/expected.got" | grep -c '^>')
+    if cmp -s "$EXPECTED" "$OUT/expected.got"; then
+        echo "the toolchain's own (tests/expected.txt): $n of $n agree (the runtime identity, and each box program's text and runtime units)"
+    else
+        echo "the toolchain's own (tests/expected.txt): $d of $n differ"
+        diff "$EXPECTED" "$OUT/expected.got" | grep '^>' | sed 's/^> /  now: /'
+    fi
+fi

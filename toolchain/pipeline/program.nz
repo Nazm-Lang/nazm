@@ -440,5 +440,5 @@ pub fn lower_program(c: Cir) -> Result[MirProgram, Str] ! {} {
     }
     if strs_len(errors) > 0 { return Err(str_join(errors, "\n")) }
     let entry = match hashmap_get(fm.plain, c.entry) { Some(x) => x, None => 0 - 1 }
-    Ok(MirProgram(fns: fns, entry: entry))
+    Ok(MirProgram(fns: fns, entry: entry, seed_boxes: false))
 }

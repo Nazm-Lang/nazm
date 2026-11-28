@@ -69,17 +69,20 @@ pub fn object_key(input: Str, tool: Str, config: Str) -> Str ! {} {
 
 /// The argument every configuration ends with (`runtime_abi`): the runtime's contract, so an
 /// object built against another runtime is another object.
-pub fn runtime_abi() -> Str ! {} {
-    "nazm-runtime-abi=" + int_to_str(rb_abi_revision()) + "+" + runtime_digest()
+pub fn runtime_abi() -> Str ! {} { runtime_abi_of(false) }
+
+/// `runtime_abi`, or with `seed` the frozen seed's (`--seed-runtime`, for the comparison with it).
+pub fn runtime_abi_of(seed: Bool) -> Str ! {} {
+    "nazm-runtime-abi=" + int_to_str(if seed { rt_abi_revision() } else { rb_abi_revision() }) + "+" + runtime_digest_of(seed)
 }
 
 // --- the runtime's identity ---------------------------------------------------------------------
 
-fn everything() -> Needs {
+fn everything(boxes: Bool) -> Needs {
     Needs(
         tasks: true, channels: true, sequences: true, io: true, join: true, strings: true,
         shims: true, stack: true, closures: true, foreign: true, numbers: true, files: true,
-        net: true, wide: true, tls: true, single: false, boxes: true,
+        net: true, wide: true, tls: true, single: false, boxes: boxes,
     )
 }
 
@@ -87,17 +90,23 @@ fn everything() -> Needs {
 /// whole runtime, the platform entry, the counted heap, the small-block heap, every target's
 /// switch, `errno`, `os`, stack, start-up and TLS engine units, and each inventory entry as Rust's
 /// `Debug` writes it.
-pub fn runtime_digest() -> Str ! {} {
+pub fn runtime_digest() -> Str ! {} { runtime_digest_of(false) }
+
+/// `runtime_digest`, or with `seed` the frozen seed's: its revision (51), and neither the `box` unit
+/// nor the release queue's box path, which are the toolchain's (`rtbox.nz`).
+pub fn runtime_digest_of(seed: Bool) -> Str ! {} {
     let parts = strs_new()
-    let r = rb_abi_revision()
+    let r = if seed { rt_abi_revision() } else { rb_abi_revision() }
     strs_push(parts, str_from_byte(r % 256) + str_from_byte((r / 256) % 256) + str_from_byte((r / 65536) % 256) + str_from_byte(r / 16777216))
-    let all = everything()
+    let all = everything(!seed)
     strs_push(parts, emit_runtime(all))
     strs_push(parts, emit_entry("@nz_main", 1, all, "", -1))
     strs_push(parts, emit_heap(1073741824))
     strs_push(parts, emit_small(false))
-    strs_push(parts, rb_box_unit(false, false))
-    strs_push(parts, rb_box_unit(true, false))
+    if !seed {
+        strs_push(parts, rb_box_unit(false, false))
+        strs_push(parts, rb_box_unit(true, false))
+    }
     for t in text_split("aarch64-darwin aarch64-linux x86_64-darwin x86_64-linux x86_64-windows aarch64-android", " ") {
         strs_push(parts, emit_switch(t))
         strs_push(parts, emit_errno(t))
@@ -302,9 +311,12 @@ pub fn driver_resolved(report: Str, input: Str, output: Str) -> Strs ! {} {
 
 /// The backend identity and configuration a `-###` report of the probe describes (`probe`):
 /// the driver `clang` and its banner; what it resolved, and the runtime's ABI.
-pub fn backend_of(report: Str, input: Str, output: Str) -> Strs ! {} {
+pub fn backend_of(report: Str, input: Str, output: Str) -> Strs ! {} { backend_of_runtime(report, input, output, false) }
+
+/// `backend_of`, with the seed's runtime identity when `seed` (`--seed-runtime`).
+pub fn backend_of_runtime(report: Str, input: Str, output: Str, seed: Bool) -> Strs ! {} {
     let args = driver_resolved(report, input, output)
-    strs_push(args, runtime_abi())
+    strs_push(args, runtime_abi_of(seed))
     let out = strs_new()
     strs_push(out, backend_identity("clang", driver_banner(report)))
     strs_push(out, codegen_config(args))

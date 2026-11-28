@@ -16,6 +16,7 @@ use "../../compiler/facts.nz"
 use "cli.nz"
 use "front.nz"
 use "util.nz"
+use "../pipeline/rtbox.nz"
 
 fn nl() -> Str { str_from_byte(10) }
 
@@ -313,8 +314,9 @@ pub fn reload_command(io: IoCap, c: Cli) -> Int {
     for i in 0..strs_len(ch.name) {
         strs_push(items, "{\"name\":\"" + esc(strs_get(ch.name, i)) + "\",\"verdict\":\"" + strs_get(ch.verdict, i) + "\",\"why\":\"" + esc(strs_get(ch.why, i)) + "\"}")
     }
-    // `nazm_lir::runtime::RUNTIME_ABI_REVISION`, which `run.sh` holds this value to.
-    print("{\"schema\":\"nazm.reload-check/1\",\"runtime_abi\":51,\"outcome\":\"" + (if restart { "restart" } else { "reloadable" }) + "\",\"changes\":["
+    // The toolchain's own runtime ABI revision (`rb_abi_revision`; the frozen seed prints its 51), which
+    // `tests/runtime-abi.sh` holds (small-object-allocator, task 5.2).
+    print("{\"schema\":\"nazm.reload-check/1\",\"runtime_abi\":" + int_to_str(rb_abi_revision()) + ",\"outcome\":\"" + (if restart { "restart" } else { "reloadable" }) + "\",\"changes\":["
             + str_join(items, ",") + "]}" + nl())
     if restart {
         for i in 0..strs_len(ch.name) {

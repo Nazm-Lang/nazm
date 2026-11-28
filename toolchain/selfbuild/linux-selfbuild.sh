@@ -330,6 +330,13 @@ say "corpus: $agree programs built by stage $stages run as the seed's builds do,
 if bash "$root/toolchain/selfbuild/boxes.sh" "$root" "$seed" "$last" "$out/boxes" -- "${cfg[@]}" > "$out/boxes.log" 2>&1; then boxes=1; else boxes=0; fi
 while IFS= read -r l; do say "$l"; done < "$out/boxes.log"
 
+# --- the toolchain's own runtime ABI revision, which the seed's answers cannot hold (small-object-allocator 5.2) ---
+if bash "$root/toolchain/commands/tests/runtime-abi.sh" "$last" "$out/runtime-abi" > "$out/runtime-abi.txt" 2>&1; then
+    say "runtime ABI: $(tail -1 "$out/runtime-abi.txt") (toolchain/commands/tests/runtime-abi.sh)"
+else
+    bad=$((bad + 1)); say "runtime ABI: FAILED (toolchain/commands/tests/runtime-abi.sh):"; sed 's/^/  /' "$out/runtime-abi.txt"
+fi
+
 # --- (4): the interpreter and nazm-check -------------------------------------------------------------------
 iagree=0; idisagree=0
 for f in "$root"/compiler/conformance/*.nz "$root"/tests/compat/v1/run/*.nz "$root"/toolchain/codegen/tests/programs/*.nz; do

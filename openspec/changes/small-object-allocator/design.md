@@ -95,11 +95,34 @@ is `rb_abi_revision()` in `rtbox.nz`, **52**, with the history line there:
 
 The object cache's configuration and the runtime digest (`objcache.nz`, whose digest also covers
 the `box` unit) and `pipeline runtime-abi` read it there. A runtime artifact built at 51 is another
-runtime: its key differs and the build makes its own. `nazm inspect` and `nazm reload --check` print
-the revision from text copied from the seed (`capdata.nz`, generated from the reference binary, and
-`reload.nz`), still 51; they move with task 5.1, with the comparisons that hold them to the seed.
-`docs/user/stability.md`'s `Runtime ABI` row is held to the seed's constant by the seed's own test
-(`crates/nazm-cli/tests/docs.rs`), so the toolchain's 52 is a row of its own beneath it.
+runtime: its key differs and the build makes its own. `nazm inspect` (`capdata.nz`, generated from
+the reference binary but for this one member) and `nazm reload-check` (`reload.nz`) print
+`rb_abi_revision()` too (task 5.2). `docs/user/stability.md`'s `Runtime ABI` row is held to the
+seed's constant by the seed's own test (`crates/nazm-cli/tests/docs.rs`, frozen with the seed), so
+the toolchain's 52 is a row of its own beneath it, which the toolchain's harness
+(`toolchain/harness/cli/docs.nz`) holds to `nazm inspect`.
+
+## The comparisons with the seed after the freeze (task 5.2)
+
+The seed stays the oracle for every byte the toolchain has not changed on purpose:
+
+- `toolchain/pipeline/tests/run.sh` takes every comparison with the seed with the pipeline's
+  `--seed-boxes` (a box lowered as the seed's sequence of one: `seed_box_fresh`, `seed_box_fill`,
+  and `one_box` false) and its object keys and runtime digest with `--seed-runtime` (revision 51, the
+  digest without the `box` unit and the release queue's box path). So every input, box programs
+  included, is still compared byte for byte, MIR, LIR, debug text, runtime units and object keys.
+- What is the toolchain's own is held to `toolchain/pipeline/tests/expected.txt`: its runtime
+  identity (`pipeline runtime-abi`) and, for the three box programs of `boxes.sh`, SHA-256 digests of
+  the pipeline's LIR text and runtime units, by default and with a stack size and a heap limit
+  (`EXPECT=write` writes it again; a change to it is reviewed as a runtime change). Digests, not the
+  texts, keep the file small; the texts are one `pipeline ops` away.
+- `rtext.nz` is held to the crate's texts by `runtime_text.py --check` except the functions its `OWN`
+  list names, which a change since the freeze edits in `rtext.nz` directly (the fan-in design's D1);
+  the allocator edits none, so the list starts empty.
+- `nazm inspect`'s and `nazm reload-check`'s `runtime_abi` are held to `rb_abi_revision()` by
+  `toolchain/commands/tests/runtime-abi.sh`, which both self-builds run on their last stage (as
+  `linux-build.sh` holds the Linux answers); `inspect.sh` and `commands/tests/run.sh` re-point the
+  reference's member to that revision and compare every other byte.
 
 ## M — moves in MIR
 
