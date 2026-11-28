@@ -22,4 +22,7 @@ if [ -n "${TARGET:-}" ]; then extra=(-target "$TARGET"); fi
 case "$(uname -s)" in Linux) [ -z "${TARGET:-}" ] && extra=(-ffunction-sections -fdata-sections) ;; esac
 env -i ${pass[@]+"${pass[@]}"} clang -### -O0 -Wno-override-module -c ${extra[@]+"${extra[@]}"} -o "$DIR/probe.o" "$DIR/probe.ll" 2> "$DIR/probe.report"
 rm -f "$DIR/probe.ll"
-"${STAGE_RUN:?run this through the suite: toolchain/pipeline/tests/run.sh}" 300 "$P" "$@" backend "$DIR/probe.report" "$DIR/probe.ll" "$DIR/probe.o"
+: "${STAGE_RUN:?run this through the suite: toolchain/pipeline/tests/run.sh}"
+# run.sh's `sr` waits out a host-run refused while another stage or a contained workload has the host.
+if declare -F sr > /dev/null; then run=sr; else run=$STAGE_RUN; fi
+"$run" 300 "$P" "$@" backend "$DIR/probe.report" "$DIR/probe.ll" "$DIR/probe.o"
