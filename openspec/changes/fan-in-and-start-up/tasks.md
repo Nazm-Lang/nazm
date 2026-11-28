@@ -1,0 +1,44 @@
+Nothing below is started: this round is the design. Implementation follows the allocator change's merge
+(`design.md` §10). Every slice: its own pull request, the scheduler suite (0.2) green on the platforms of
+§7, the runtime ABI bumped with its `stability.md` row and its §7.84 amendment, `cargo xtask check` and the
+pipeline's `tests/run.sh` green.
+
+## 0 — Groundwork
+
+- [ ] 0.1 `tests/run.sh` 54: `rtext.nz` is the source after the freeze; the check against the crate narrowed to the texts not changed since (or the allocator change's form of it, if it landed first); confirm no build path of the Nazm toolchain reads `compiler/emit.nz`'s runtime texts (design §4, D1)
+- [ ] 0.2 `toolchain/commands/tests/sched.sh`: the programs of the 75 scheduler tests in `crates/nazm-cli/tests/` built by the Nazm `nazm` (`-O0`, `-O2`, `--backend llvm` and `nazm`), run under `threads` and `pool` at `NAZM_WORKERS` 1, 2, 4 and the default; output, status and memory report compared; passing on `main` before any runtime edit (design §7.1)
+- [ ] 0.3 The stress, close, select, start-up and memory programs of design §7.2–7.6 added to that suite, passing on `main` before any runtime edit
+
+## FS0 — measure first
+
+- [ ] 0.4 Trace counters per worker and per thread, `NAZM_SCHED_TRACE` and its `nazm-sched-trace:` line; ABI bump (design FS0)
+- [ ] 0.5 In the holder's quiet window (H1 decides where): `sample` profiles and counters of `spawn` and `fanin` (producers 1, 2, 4, 8, 16; `NAZM_WORKERS` 1, 2, 4, 10), recorded in `performance-log.md`; FS1–FS4's order confirmed or changed in this file, and any fix whose cause did not show dropped
+
+## FS1 + FS2 — the channel
+
+- [ ] 1.1 Header in four 128-byte lines, aligned, the given pointer kept for the free; memory report unchanged
+- [ ] 1.2 Slot mapping for power-of-two capacities of at least 64; mask for powers of two, `urem` otherwise
+- [ ] 1.3 Acquire/release on slots, `fence seq_cst` before the `waiting` reads, the argument written into §7.84's amendment
+- [ ] 1.4 `nz.os_relax` per target (`isb` arm64, `pause` x86-64) in the switch unit; back-off from the value a failed compare-and-swap returned
+- [ ] 1.5 Mutants: the fence removed; the slot map not a permutation — each killed by the suite
+
+## FS3 — parking and waking
+
+- [ ] 3.1 Bounded spin before parking: always for a thread, for a task only when its worker has nothing else queued
+- [ ] 3.2 The waiting task in the wait record's padding; `nz.chq_wake` wakes it directly through a pool hook; threads keep their condition variables
+- [ ] 3.3 Mutant: a task spins with others queued on its worker — killed by a fairness test
+
+## FS4 — start-up
+
+- [ ] 4.1 Per-worker inbox for spawns from outside a worker, the sleeping-flag handshake, round robin per spawning thread
+- [ ] 4.2 At most half the workers spin; `nz.os_relax` per round; the clock every 64 rounds
+- [ ] 4.3 `pool_live`, `pool_peak`, `sched_spawned` only under `NAZM_SCHED_REPORT`; `nz.pool_timers` without a clock read when no timer is set
+- [ ] 4.4 The joiner field: an ending task wakes only a joiner registered on it; `nz.pool_joiners` gone
+- [ ] 4.5 Mutants: the sleeping-flag look after the inbox push removed; the joiner field ignored — each killed
+- [ ] 4.6 Only if 0.5 (rerun after the allocator's merge) shows the record's allocation above a tenth of `spawn`: a per-thread cache of at most 256 task records
+
+## Close
+
+- [ ] 5.1 The macOS self-build's fixpoint and the Linux self-build's corpus and interpreter agreement rerun on the last slice's merge; Windows on `suad` through `win-run.ps1`
+- [ ] 5.2 Quiet window: the A/B and then `concurrency_all.sh` (design §8), recorded in `performance-log.md` with the load before each number; nothing claimed the window did not measure
+- [ ] 5.3 `docs/user/spec.md`'s *What this model does not promise* and §7.84 brought up to what ships (the spec still says "no work stealing and no preemption"); the scheduler section of `docs/user/limitations.md` if a number there changes
