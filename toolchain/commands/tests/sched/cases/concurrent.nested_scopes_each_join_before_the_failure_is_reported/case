@@ -1,3 +1,4 @@
 # concurrent::nested_scopes_each_join_before_the_failure_is_reported
 main prog.nz
-run matrix - exact expect.1
+# The two tasks print in the order the schedule lets them finish: compared as a multiset of characters.
+run matrix - sorted expect.1

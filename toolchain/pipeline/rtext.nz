@@ -2479,6 +2479,13 @@ wake:
   %asleep = icmp ne i64 %sl, 0
   br i1 %asleep, label %signal, label %out
 signal:
+  %t9.signal.on = load i64, ptr @nz.trace_on
+  %t9.signal.is = icmp ne i64 %t9.signal.on, 0
+  br i1 %t9.signal.is, label %t9.signal.trace, label %t9.signal.go
+t9.signal.trace:
+  call void @nz.trace_count(i64 9, i64 1)
+  br label %t9.signal.go
+t9.signal.go:
   %cv = getelementptr i8, ptr %w, i64 128
   %b = call i32 @pthread_cond_broadcast(ptr %cv)
   br label %out
@@ -2628,6 +2635,20 @@ join:
   store ptr %first, ptr %wtn
   br label %joined
 joined:
+  %t11.joined.on = load i64, ptr @nz.trace_on
+  %t11.joined.is = icmp ne i64 %t11.joined.on, 0
+  br i1 %t11.joined.is, label %t11.joined.trace, label %t11.joined.go
+t11.joined.trace:
+  call void @nz.trace_count(i64 11, i64 %k)
+  br label %t11.joined.go
+t11.joined.go:
+  %t10.joined.on = load i64, ptr @nz.trace_on
+  %t10.joined.is = icmp ne i64 %t10.joined.on, 0
+  br i1 %t10.joined.is, label %t10.joined.trace, label %t10.joined.go
+t10.joined.trace:
+  call void @nz.trace_count(i64 10, i64 1)
+  br label %t10.joined.go
+t10.joined.go:
   store ptr %t, ptr %wtp
   %wcp = getelementptr i8, ptr %w, i64 368
   %wc = load atomic i64, ptr %wcp monotonic, align 8
@@ -2684,9 +2705,23 @@ clock:
   %over = icmp sgt i64 %spent, 50000
   br i1 %over, label %give, label %round
 give:
+  %t13.give.on = load i64, ptr @nz.trace_on
+  %t13.give.is = icmp ne i64 %t13.give.on, 0
+  br i1 %t13.give.is, label %t13.give.trace, label %t13.give.go
+t13.give.trace:
+  call void @nz.trace_count(i64 13, i64 1)
+  br label %t13.give.go
+t13.give.go:
   %l1 = call i32 @pthread_mutex_lock(ptr %w)
   ret i1 false
 found:
+  %t12.found.on = load i64, ptr @nz.trace_on
+  %t12.found.is = icmp ne i64 %t12.found.on, 0
+  br i1 %t12.found.is, label %t12.found.trace, label %t12.found.go
+t12.found.trace:
+  call void @nz.trace_count(i64 12, i64 1)
+  br label %t12.found.go
+t12.found.go:
   %l2 = call i32 @pthread_mutex_lock(ptr %w)
   ret i1 true
 }
@@ -2812,6 +2847,14 @@ entry:
   %ts = alloca [2 x i64], align 8
   %nap = alloca [2 x i64], align 8
   %l0 = call i32 @pthread_mutex_lock(ptr %w)
+  %tron = load i64, ptr @nz.trace_on
+  %trace = icmp ne i64 %tron, 0
+  br i1 %trace, label %named, label %look
+named:
+  ; Under NAZM_SCHED_TRACE (FS0): this worker's counters, by its index.
+  %tip = getelementptr i8, ptr %w, i64 288
+  %ti = load i64, ptr %tip
+  %tb = call ptr @nz.trace_block(i64 %ti)
   br label %look
 look:
   %timed = call i1 @nz.pool_timers(ptr %w, ptr %ts)
@@ -2834,6 +2877,13 @@ back:
   call void @nz.pool_push(ptr %w, ptr %h2)
   br label %look
 sleep:
+  %t14.sleep.on = load i64, ptr @nz.trace_on
+  %t14.sleep.is = icmp ne i64 %t14.sleep.on, 0
+  br i1 %t14.sleep.is, label %t14.sleep.trace, label %t14.sleep.go
+t14.sleep.trace:
+  call void @nz.trace_count(i64 14, i64 1)
+  br label %t14.sleep.go
+t14.sleep.go:
   %slp = getelementptr i8, ptr %w, i64 376
   store i64 1, ptr %slp
   %cv = getelementptr i8, ptr %w, i64 128
@@ -3271,6 +3321,13 @@ entry:
 ; waker needs `%m` to change anything, and finds the task registered and parking.
 define hidden void @nz.pool_park(ptr %t, ptr %cv, ptr %m, i64 %deadline) noinline {
 entry:
+  %t8.entry.on = load i64, ptr @nz.trace_on
+  %t8.entry.is = icmp ne i64 %t8.entry.on, 0
+  br i1 %t8.entry.is, label %t8.entry.trace, label %t8.entry.go
+t8.entry.trace:
+  call void @nz.trace_count(i64 8, i64 1)
+  br label %t8.entry.go
+t8.entry.go:
   %wl = call ptr @nz.pool_lock_of(ptr %cv)
   %l = call i32 @pthread_mutex_lock(ptr %wl)
   %slot = call ptr @nz.pool_bucket(ptr %cv)
@@ -3400,6 +3457,13 @@ wait:
   %early = icmp ne i64 %d0, 0
   br i1 %early, label %freed, label %count
 count:
+  %t15.count.on = load i64, ptr @nz.trace_on
+  %t15.count.is = icmp ne i64 %t15.count.on, 0
+  br i1 %t15.count.is, label %t15.count.trace, label %t15.count.go
+t15.count.trace:
+  call void @nz.trace_count(i64 15, i64 1)
+  br label %t15.count.go
+t15.count.go:
   %in = atomicrmw add ptr @nz.pool_joiners, i64 1 seq_cst
   %js = load ptr, ptr @nz.pool_join
   %jcv = getelementptr i8, ptr %js, i64 128
@@ -3419,6 +3483,201 @@ free:
 freed:
   call void @free(ptr %tid)
   ret i32 0
+}
+; --- FS0: the scheduler's trace (fan-in-and-start-up, runtime ABI 53) --------------------------------
+; Under NAZM_SCHED_TRACE, counters per thread — a worker's named by its index, every other thread's
+; (`main`, a thread per task) as a thread — and one `nazm-sched-trace:` line on standard error at exit.
+; Internal, not a stable report. Unset, `@nz.trace_on` is 0 from before `main` runs and never written
+; again: each counted place loads it and branches past its count, and nothing is allocated or written.
+; Counted: 0 sends without the lock, 1 sends under it, 2 receives without the lock, 3 receives under
+; it, 4 failed compare-and-swaps claiming a position, 5 senders and 6 receivers parked on a channel,
+; 7 channel wait records woken, 8 pool tasks parked, 9 sleeping workers signalled, 10 steals,
+; 11 tasks stolen, 12 spins that found work, 13 spins that did not, 14 workers gone to sleep, 15 joins
+; that waited for a running task.
+@nz.trace_on = hidden global i64 0
+@nz.trace_list = hidden global ptr null
+@nz.trace_me = hidden thread_local global ptr null
+@.trace.env = private unnamed_addr constant [17 x i8] c"NAZM_SCHED_TRACE\00"
+@.trace.fmt = private unnamed_addr constant [264 x i8] c"nazm-sched-trace: send_free=%lld send_locked=%lld recv_free=%lld recv_locked=%lld cas_failed=%lld park_send=%lld park_recv=%lld chan_wake=%lld task_park=%lld signal=%lld steal=%lld stolen=%lld spin_found=%lld spin_empty=%lld sleep=%lld join_wait=%lld threads=%lld\00"
+@.trace.worker = private unnamed_addr constant [8 x i8] c" w%lld=\00"
+@.trace.thread = private unnamed_addr constant [4 x i8] c" t=\00"
+@.trace.first = private unnamed_addr constant [5 x i8] c"%lld\00"
+@.trace.next = private unnamed_addr constant [6 x i8] c",%lld\00"
+@.trace.end = private unnamed_addr constant [2 x i8] c"\0A\00"
+
+declare i32 @atexit(ptr)
+
+; Read NAZM_SCHED_TRACE once, from the entry, before any task or thread starts.
+define hidden void @nz.trace_init() noinline {
+entry:
+  %v = call ptr @getenv(ptr @.trace.env)
+  %set = icmp ne ptr %v, null
+  br i1 %set, label %on, label %off
+on:
+  store i64 1, ptr @nz.trace_on
+  %r = call i32 @atexit(ptr @nz.trace_report)
+  br label %off
+off:
+  ret void
+}
+
+; This thread's counters: `{ next, who, i64 x 16 }` on two 128-byte lines of their own, `who` a
+; worker's index or -1, on the list the report walks; null without memory.
+define hidden ptr @nz.trace_block(i64 %who) noinline {
+entry:
+  %raw = call ptr @malloc(i64 384)
+  %none = icmp eq ptr %raw, null
+  br i1 %none, label %fail, label %fill
+fail:
+  ret ptr null
+fill:
+  %a = ptrtoint ptr %raw to i64
+  %a1 = add i64 %a, 127
+  %a2 = and i64 %a1, -128
+  %b = inttoptr i64 %a2 to ptr
+  call void @llvm.memset.p0.i64(ptr %b, i8 0, i64 256, i1 false)
+  %wp = getelementptr i8, ptr %b, i64 8
+  store i64 %who, ptr %wp
+  store ptr %b, ptr @nz.trace_me
+  br label %push
+push:
+  %h = load atomic ptr, ptr @nz.trace_list monotonic, align 8
+  store ptr %h, ptr %b
+  %pair = cmpxchg ptr @nz.trace_list, ptr %h, ptr %b release monotonic
+  %ok = extractvalue {ptr, i1} %pair, 1
+  br i1 %ok, label %done, label %push
+done:
+  ret ptr %b
+}
+
+; Add `%n` to counter `%k` of this thread: its owner alone writes it, so a load and a store.
+define hidden void @nz.trace_count(i64 %k, i64 %n) noinline {
+entry:
+  %b0 = load ptr, ptr @nz.trace_me
+  %none = icmp eq ptr %b0, null
+  br i1 %none, label %make, label %have
+make:
+  %b1 = call ptr @nz.trace_block(i64 -1)
+  %lost = icmp eq ptr %b1, null
+  br i1 %lost, label %out, label %have
+have:
+  %b = phi ptr [ %b0, %entry ], [ %b1, %make ]
+  %o = shl i64 %k, 3
+  %o2 = add i64 %o, 16
+  %p = getelementptr i8, ptr %b, i64 %o2
+  %v = load atomic i64, ptr %p monotonic, align 8
+  %v1 = add i64 %v, %n
+  store atomic i64 %v1, ptr %p monotonic, align 8
+  br label %out
+out:
+  ret void
+}
+
+; At exit: the totals, then each thread's sixteen counts, on one line.
+define hidden void @nz.trace_report() noinline {
+entry:
+  %buf = alloca [512 x i8], align 8
+  %tot = alloca [16 x i64], align 8
+  call void @llvm.memset.p0.i64(ptr %tot, i8 0, i64 128, i1 false)
+  %first = load atomic ptr, ptr @nz.trace_list acquire, align 8
+  br label %sum
+sum:
+  %b = phi ptr [ %first, %entry ], [ %bn, %sumnext ]
+  %nb = phi i64 [ 0, %entry ], [ %nb1, %sumnext ]
+  %end = icmp eq ptr %b, null
+  br i1 %end, label %print, label %add
+add:
+  br label %addk
+addk:
+  %k = phi i64 [ 0, %add ], [ %k1, %addk ]
+  %o = shl i64 %k, 3
+  %o2 = add i64 %o, 16
+  %p = getelementptr i8, ptr %b, i64 %o2
+  %v = load atomic i64, ptr %p monotonic, align 8
+  %tp = getelementptr i64, ptr %tot, i64 %k
+  %t0 = load i64, ptr %tp
+  %t1 = add i64 %t0, %v
+  store i64 %t1, ptr %tp
+  %k1 = add i64 %k, 1
+  %kmore = icmp slt i64 %k1, 16
+  br i1 %kmore, label %addk, label %sumnext
+sumnext:
+  %bn = load ptr, ptr %b
+  %nb1 = add i64 %nb, 1
+  br label %sum
+print:
+  %c0 = load i64, ptr %tot
+  %q1 = getelementptr i64, ptr %tot, i64 1
+  %c1 = load i64, ptr %q1
+  %q2 = getelementptr i64, ptr %tot, i64 2
+  %c2 = load i64, ptr %q2
+  %q3 = getelementptr i64, ptr %tot, i64 3
+  %c3 = load i64, ptr %q3
+  %q4 = getelementptr i64, ptr %tot, i64 4
+  %c4 = load i64, ptr %q4
+  %q5 = getelementptr i64, ptr %tot, i64 5
+  %c5 = load i64, ptr %q5
+  %q6 = getelementptr i64, ptr %tot, i64 6
+  %c6 = load i64, ptr %q6
+  %q7 = getelementptr i64, ptr %tot, i64 7
+  %c7 = load i64, ptr %q7
+  %q8 = getelementptr i64, ptr %tot, i64 8
+  %c8 = load i64, ptr %q8
+  %q9 = getelementptr i64, ptr %tot, i64 9
+  %c9 = load i64, ptr %q9
+  %q10 = getelementptr i64, ptr %tot, i64 10
+  %c10 = load i64, ptr %q10
+  %q11 = getelementptr i64, ptr %tot, i64 11
+  %c11 = load i64, ptr %q11
+  %q12 = getelementptr i64, ptr %tot, i64 12
+  %c12 = load i64, ptr %q12
+  %q13 = getelementptr i64, ptr %tot, i64 13
+  %c13 = load i64, ptr %q13
+  %q14 = getelementptr i64, ptr %tot, i64 14
+  %c14 = load i64, ptr %q14
+  %q15 = getelementptr i64, ptr %tot, i64 15
+  %c15 = load i64, ptr %q15
+  %n = call i32 (ptr, i64, ptr, ...) @snprintf(ptr %buf, i64 512, ptr @.trace.fmt, i64 %c0, i64 %c1, i64 %c2, i64 %c3, i64 %c4, i64 %c5, i64 %c6, i64 %c7, i64 %c8, i64 %c9, i64 %c10, i64 %c11, i64 %c12, i64 %c13, i64 %c14, i64 %c15, i64 %nb)
+  %len = sext i32 %n to i64
+  %w0 = call i64 @write(i32 2, ptr %buf, i64 %len)
+  br label %each
+each:
+  %e = phi ptr [ %first, %print ], [ %en, %eachnext ]
+  %eend = icmp eq ptr %e, null
+  br i1 %eend, label %done, label %name
+name:
+  %whop = getelementptr i8, ptr %e, i64 8
+  %who = load i64, ptr %whop
+  %isw = icmp sge i64 %who, 0
+  br i1 %isw, label %wname, label %tname
+wname:
+  %nw = call i32 (ptr, i64, ptr, ...) @snprintf(ptr %buf, i64 512, ptr @.trace.worker, i64 %who)
+  %lw = sext i32 %nw to i64
+  %w1 = call i64 @write(i32 2, ptr %buf, i64 %lw)
+  br label %counts
+tname:
+  %w2 = call i64 @write(i32 2, ptr @.trace.thread, i64 3)
+  br label %counts
+counts:
+  %j = phi i64 [ 0, %wname ], [ 0, %tname ], [ %j1, %counts ]
+  %jo = shl i64 %j, 3
+  %jo2 = add i64 %jo, 16
+  %jp = getelementptr i8, ptr %e, i64 %jo2
+  %jv = load atomic i64, ptr %jp monotonic, align 8
+  %lead = icmp eq i64 %j, 0
+  %f = select i1 %lead, ptr @.trace.first, ptr @.trace.next
+  %nj = call i32 (ptr, i64, ptr, ...) @snprintf(ptr %buf, i64 512, ptr %f, i64 %jv)
+  %lj = sext i32 %nj to i64
+  %w3 = call i64 @write(i32 2, ptr %buf, i64 %lj)
+  %j1 = add i64 %j, 1
+  %jmore = icmp slt i64 %j1, 16
+  br i1 %jmore, label %counts, label %eachnext
+eachnext:
+  %en = load ptr, ptr %e
+  br label %each
+done:
+  %w4 = call i64 @write(i32 2, ptr @.trace.end, i64 1)
+  ret void
 }
 "#
 }
@@ -3738,7 +3997,16 @@ claim:
   %e1 = add i64 %e, 1
   %pair = cmpxchg ptr %eqp, i64 %e, i64 %e1 seq_cst seq_cst
   %won = extractvalue {i64, i1} %pair, 1
-  br i1 %won, label %fill, label %look
+  br i1 %won, label %fill, label %lost
+lost:
+  %t4.lost.on = load i64, ptr @nz.trace_on
+  %t4.lost.is = icmp ne i64 %t4.lost.on, 0
+  br i1 %t4.lost.is, label %t4.lost.trace, label %t4.lost.go
+t4.lost.trace:
+  call void @nz.trace_count(i64 4, i64 1)
+  br label %t4.lost.go
+t4.lost.go:
+  br label %look
 fill:
   %val = getelementptr i8, ptr %slot, i64 8
   call void @llvm.memcpy.p0.p0.i64(ptr %val, ptr %src, i64 %stride, i1 false)
@@ -3782,7 +4050,16 @@ claim:
   %d1 = add i64 %d, 1
   %pair = cmpxchg ptr %dqp, i64 %d, i64 %d1 seq_cst seq_cst
   %won = extractvalue {i64, i1} %pair, 1
-  br i1 %won, label %take, label %look
+  br i1 %won, label %take, label %lost
+lost:
+  %t4.lost.on = load i64, ptr @nz.trace_on
+  %t4.lost.is = icmp ne i64 %t4.lost.on, 0
+  br i1 %t4.lost.is, label %t4.lost.trace, label %t4.lost.go
+t4.lost.trace:
+  call void @nz.trace_count(i64 4, i64 1)
+  br label %t4.lost.go
+t4.lost.go:
+  br label %look
 take:
   %out = getelementptr i8, ptr %slot, i64 8
   call void @llvm.memcpy.p0.p0.i64(ptr %dst, ptr %out, i64 %stride, i1 false)
@@ -3899,6 +4176,13 @@ out:
 ; A record taken off its list given its state, and its waiter woken alone.
 define hidden void @nz.chq_wake(ptr %rec, i64 %st) noinline {
 entry:
+  %t7.entry.on = load i64, ptr @nz.trace_on
+  %t7.entry.is = icmp ne i64 %t7.entry.on, 0
+  br i1 %t7.entry.is, label %t7.entry.trace, label %t7.entry.go
+t7.entry.trace:
+  call void @nz.trace_count(i64 7, i64 1)
+  br label %t7.entry.go
+t7.entry.go:
   %rsp = getelementptr i8, ptr %rec, i64 16
   store i64 %st, ptr %rsp
   %rcv = getelementptr i8, ptr %rec, i64 32
@@ -4027,11 +4311,25 @@ fast:
   switch i64 %r0, label %slow [ i64 0, label %fsent
                                 i64 2, label %fshut ]
 fsent:
+  %t0.fsent.on = load i64, ptr @nz.trace_on
+  %t0.fsent.is = icmp ne i64 %t0.fsent.on, 0
+  br i1 %t0.fsent.is, label %t0.fsent.trace, label %t0.fsent.go
+t0.fsent.trace:
+  call void @nz.trace_count(i64 0, i64 1)
+  br label %t0.fsent.go
+t0.fsent.go:
   call void @nz.chq_after_put(ptr %c)
   ret i1 true
 fshut:
   ret i1 false
 slow:
+  %t1.slow.on = load i64, ptr @nz.trace_on
+  %t1.slow.is = icmp ne i64 %t1.slow.on, 0
+  br i1 %t1.slow.is, label %t1.slow.trace, label %t1.slow.go
+t1.slow.trace:
+  call void @nz.trace_count(i64 1, i64 1)
+  br label %t1.slow.go
+t1.slow.go:
   %mp = getelementptr i8, ptr %c, i64 40
   %m = load ptr, ptr %mp
   %vp = getelementptr i8, ptr %c, i64 48
@@ -4100,6 +4398,13 @@ lateshut:
   call void @nz.chq_spare(ptr %c, ptr %rec)
   br label %refuse
 sleep:
+  %t5.sleep.on = load i64, ptr @nz.trace_on
+  %t5.sleep.is = icmp ne i64 %t5.sleep.on, 0
+  br i1 %t5.sleep.is, label %t5.sleep.trace, label %t5.sleep.go
+t5.sleep.trace:
+  call void @nz.trace_count(i64 5, i64 1)
+  br label %t5.sleep.go
+t5.sleep.go:
   ; Back with its record off the list and counted out by whoever took it.
   %st = call i64 @nz.chq_park(ptr %c, ptr %m, ptr %rec, ptr %sqp, ptr %sqtp)
   %sent = icmp eq i64 %st, 1
@@ -4147,11 +4452,25 @@ fast:
   switch i64 %r0, label %slow [ i64 0, label %ftaken
                                 i64 2, label %fdrained ]
 ftaken:
+  %t2.ftaken.on = load i64, ptr @nz.trace_on
+  %t2.ftaken.is = icmp ne i64 %t2.ftaken.on, 0
+  br i1 %t2.ftaken.is, label %t2.ftaken.trace, label %t2.ftaken.go
+t2.ftaken.trace:
+  call void @nz.trace_count(i64 2, i64 1)
+  br label %t2.ftaken.go
+t2.ftaken.go:
   call void @nz.chq_after_take(ptr %c)
   ret i1 true
 fdrained:
   ret i1 false
 slow:
+  %t3.slow.on = load i64, ptr @nz.trace_on
+  %t3.slow.is = icmp ne i64 %t3.slow.on, 0
+  br i1 %t3.slow.is, label %t3.slow.trace, label %t3.slow.go
+t3.slow.trace:
+  call void @nz.trace_count(i64 3, i64 1)
+  br label %t3.slow.go
+t3.slow.go:
   %mp = getelementptr i8, ptr %c, i64 40
   %m = load ptr, ptr %mp
   %vp = getelementptr i8, ptr %c, i64 48
@@ -4209,6 +4528,13 @@ lateend:
   call void @nz.chq_spare(ptr %c, ptr %rec)
   br label %drained
 sleep:
+  %t6.sleep.on = load i64, ptr @nz.trace_on
+  %t6.sleep.is = icmp ne i64 %t6.sleep.on, 0
+  br i1 %t6.sleep.is, label %t6.sleep.trace, label %t6.sleep.go
+t6.sleep.trace:
+  call void @nz.trace_count(i64 6, i64 1)
+  br label %t6.sleep.go
+t6.sleep.go:
   ; Back with its record off the list and counted out by whoever took it.
   %st = call i64 @nz.chq_park(ptr %c, ptr %m, ptr %rec, ptr %rqp, ptr %rqtp)
   %handed = icmp eq i64 %st, 1
@@ -15965,6 +16291,10 @@ RuntimeSymbol { symbol: "nz.pool_park", ret: "void", params: ["ptr", "ptr", "ptr
 RuntimeSymbol { symbol: "nz.cwake", ret: "void", params: ["ptr"], attrs: "noinline", declared: false, part: Tasks, responsibility: "wake every thread and pool task waiting on a condition variable (N83)", ownership: "none", effect: "", failure: Never, safety: Any }
 RuntimeSymbol { symbol: "nz.task_yield", ret: "void", params: [], attrs: "noinline", declared: false, part: Tasks, responsibility: "let a pool task's worker run its other tasks first (N83)", ownership: "none", effect: "", failure: Never, safety: Owner }
 RuntimeSymbol { symbol: "nz.pool_report", ret: "void", params: [], attrs: "noinline", declared: false, part: Tasks, responsibility: "the pool's line of the schedule report, where it ran (N83)", ownership: "none", effect: "", failure: Never, safety: Entry }
+RuntimeSymbol { symbol: "nz.trace_init", ret: "void", params: [], attrs: "noinline", declared: false, part: Tasks, responsibility: "read NAZM_SCHED_TRACE once and register the trace report at exit (fan-in-and-start-up FS0)", ownership: "none", effect: "", failure: Never, safety: Entry }
+RuntimeSymbol { symbol: "nz.trace_block", ret: "ptr", params: ["i64"], attrs: "noinline", declared: false, part: Tasks, responsibility: "this thread's trace counters, made and listed (FS0)", ownership: "the process owns them; never freed", effect: "", failure: Status, safety: Owner }
+RuntimeSymbol { symbol: "nz.trace_count", ret: "void", params: ["i64", "i64"], attrs: "noinline", declared: false, part: Tasks, responsibility: "add to one of this thread's trace counters (FS0)", ownership: "none", effect: "", failure: Never, safety: Owner }
+RuntimeSymbol { symbol: "nz.trace_report", ret: "void", params: [], attrs: "noinline", declared: false, part: Tasks, responsibility: "the nazm-sched-trace line at exit (FS0)", ownership: "none", effect: "", failure: Never, safety: Entry }
 RuntimeSymbol { symbol: "nz.join_one", ret: "i32", params: ["ptr"], attrs: "noinline", declared: false, part: Tasks, responsibility: "wait for one task to end, its thread joined or its record freed (N83)", ownership: "frees the pool task's record", effect: "", failure: Status, safety: Any }
 RuntimeSymbol { symbol: "nz.format_int", ret: "i64", params: ["ptr", "i64"], attrs: "", declared: false, part: Base, responsibility: "an Int's decimal digits into a 21-byte buffer", ownership: "writes into the caller's buffer", effect: "", failure: Never, safety: Any }
 RuntimeSymbol { symbol: "nz.vec_release", ret: "void", params: ["ptr", "ptr", "i64", "ptr"], attrs: "", declared: false, part: Sequences, responsibility: "release a sequence, each element with its type's release at its stride, through a queue rather than recursion (R1a)", ownership: "takes a reference; null is a no-op; the queue is null outside a release", effect: "", failure: Never, safety: Owner }

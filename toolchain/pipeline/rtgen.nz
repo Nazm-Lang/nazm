@@ -392,7 +392,7 @@ pub fn emit_entry(entry: Str, roots: Int, needs: Needs, args: Str, stack: Int) -
     strs_push(out, constant(".schedfmt", str_len(rt_core_SCHED_FORMAT()) + 2, rt_core_SCHED_FORMAT(), "\\0A\\00"))
     strs_push(out, "\n")
     let pooled = n.tasks || n.channels
-    if pooled { strs_push(out, "declare void @nz.pool_report()\n") }
+    if pooled { strs_push(out, "declare void @nz.pool_report()\ndeclare void @nz.trace_init()\n") }
     let hooked = n.io && args != ""
     if hooked { strs_push(out, "declare void " + args + "(i32, ptr, ptr, ptr)\n") }
     if stack >= 0 {
@@ -403,6 +403,9 @@ pub fn emit_entry(entry: Str, roots: Int, needs: Needs, args: Str, stack: Int) -
         strs_push(out, "\n")
     }
     strs_push(out, "define i32 @main(i32 %argc, ptr %argv) {\nentry:\n")
+    // NAZM_SCHED_TRACE (fan-in-and-start-up FS0) is read before anything runs: the counted places
+    // read a flag nothing writes afterwards.
+    if pooled { strs_push(out, "  call void @nz.trace_init()\n") }
     if pooled && policy(n) == 1 { strs_push(out, "  store i64 1, ptr @nz.pool_policy\n") }
     if hooked {
         strs_push(out, "  call void " + args + "(i32 %argc, ptr %argv, ptr @nz.argc, ptr @nz.argv)\n")
