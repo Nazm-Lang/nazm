@@ -26,7 +26,14 @@
       design.md, *As built*)
 - [x] 3.2 Validator mutants for a drop after a move, and a move of a local used later (`mutants.nz`
       kinds 5 and 6; the validator's *moved* state)
-- [ ] 3.3 The self-build and the corpus with the pass on
+- [x] 3.3 The self-build and the corpus with the pass on — 2026-11-29: `cargo xtask contained --profile
+      p4t4 selfbuild` at 2aeb429c (nazm backend) passed in 920.9 s and `linux-selfbuild` at 55cf00e4
+      (llvm, `--release`) passed in 1218.7 s: stages 1 = 2 = 3 (9 of 9), Core IR 9/9, corpus 68 agree
+      0 disagree, boxes 6 agree, `runtime-abi.sh` 3 of 3, interpreter 70/70, `nazm-check` byte for
+      byte, the 256 MiB probe stopped with N0406 (Linux: L1 and `linux-build.sh` 10 of 10).
+      `run.sh -j 1` host-run at 55cf00e4: moved MIR valid for 1552 of 1552 inputs, 84620 of 84620
+      mutants caught (kinds 5 and 6 included), every seed comparison as at 5bfcbd22 (MIR 1552, LIR
+      1080, runtime units 1054, object cache 1054/6029 units, digest equal, `expected.txt` 10 of 10)
 
 ## 4. Measurement (a quiet window the copyright holder chooses; never by the building agent)
 
