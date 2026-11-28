@@ -12,7 +12,9 @@
 # other byte of every input. What is the toolchain's own — its runtime identity and the box programs'
 # text and runtime units — is held to `tests/expected.txt` (`EXPECT=write` writes it again; a change
 # to it is reviewed as a change to the runtime). `rtext.nz` is held to the crate's texts but for the
-# functions `runtime_text.py`'s `OWN` names, which are the toolchain's since the freeze.
+# functions `runtime_text.py`'s `OWN` names, which are the toolchain's since the freeze. The moves
+# pass (design *M*) is off in the printing modes the seed is compared with; each input's moved MIR is
+# held to the validator (`--moves verify`), and the mutants run on it.
 #
 #     NAZM=PATH/TO/main/nazm [TARGET=TRIPLE] toolchain/pipeline/tests/run.sh [-v] [-j N] [FILE.nz ...]
 #
@@ -103,6 +105,10 @@ one() {
     # The validator against its mutants: every one must be caught.
     sr 300 "$OUT/pipeline" $TFLAG mutants "$o.cir" > "$o.mut" 2>&1
     grep "^missed" "$o.mut" | sed "s|^|validator: $f: |" | head -5 | sed 's/^/note /' >> "$r"
+    # The moves pass (small-object-allocator, design *M*): the moved MIR, as `pipeline build` makes it,
+    # must pass the validator (the mutants above run on it too).
+    if sr 300 "$OUT/pipeline" $TFLAG --moves verify "$o.cir" > "$o.mv" 2>&1; then echo "moves valid" >> "$r"
+    else echo "moves invalid $(grep -v '^[0-9]* functions, valid$' "$o.mv" | head -1 | cut -c1-240)" >> "$r"; fi
     if s=$(grep -E "^[0-9]+ mutants, [0-9]+ caught$" "$o.mut"); then
         m=${s%% mutants*}; k=${s##*, }; k=${k%% caught}
         echo "mut $m $k" >> "$r"
@@ -201,6 +207,7 @@ summary() {
         k == "noir" { lskipped++ }
         k == "note" { if (details) print $2 }
         k == "mut" { made += w[2]; caught += w[3] }
+        k == "moves" { if (v == "valid") mvalid++; else { minvalid++; if (details) print "moved MIR invalid: " $1 ": " rest } }
         k == "mir" { if (v == "agree") magree++; else { mdiffer++; if (details) print "differ: " $1 ": " rest } }
         k == "tables" { if (v == "agree") lagree++; else { ldiffer++; if (details) print "lir differ: " $1 ": " rest } }
         k == "ops" {
@@ -218,6 +225,7 @@ summary() {
         }
         END {
             printf "[%s] validator: %d mutants, %d caught, %d missed\n", label, made, caught, made - caught
+            printf "[%s] moves: %d inputs whose moved MIR is valid, %d invalid\n", label, mvalid, minvalid
             printf "[%s] mir: %d agree, %d differ (%d inputs without Core IR or MIR)\n", label, magree, mdiffer, skipped
             printf "[%s] lir tables: %d agree, %d differ (%d inputs with MIR but no LIR)\n", label, lagree, ldiffer, lskipped
             printf "[%s] lir ops: %d agree, %d differ (%d stops naming an unported construct, %d different text; the whole document: %d agree, %d differ)\n", label, oagree, ostop + owrong, ostop, owrong, fagree, fdiffer

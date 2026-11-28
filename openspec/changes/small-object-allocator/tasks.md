@@ -21,8 +21,11 @@
 
 ## 3. M — moves in MIR
 
-- [ ] 3.1 The pass (design.md, *M*), with the seed comparison taken with it off
-- [ ] 3.2 Validator mutants for a drop after a move, and a move of a local used later
+- [x] 3.1 The pass (design.md, *M*), with the seed comparison taken with it off (`moves.nz`, 2aeb429c;
+      on in `pipeline build` and `mutants`, the printing modes only with `--moves`; refinements in
+      design.md, *As built*)
+- [x] 3.2 Validator mutants for a drop after a move, and a move of a local used later (`mutants.nz`
+      kinds 5 and 6; the validator's *moved* state)
 - [ ] 3.3 The self-build and the corpus with the pass on
 
 ## 4. Measurement (a quiet window the copyright holder chooses; never by the building agent)
@@ -42,3 +45,10 @@
       `reload --check` print the toolchain's runtime ABI (52), their seed-agreement lines moved to the
       toolchain's own test as `linux-build.sh` did; `stability.md`'s two ABI rows merged once the seed's
       docs test no longer holds the main row (before the 0.12.0 gate; `run.sh` was not run on this branch)
+      — done 2026-11-29 (5bfcbd22): `--seed-boxes`/`--seed-runtime` for the seed comparisons,
+      `tests/expected.txt` for the toolchain's own, `runtime_text.py`'s `OWN` list, `runtime-abi.sh`;
+      the two stability rows stay (the seed's frozen docs test holds the first). `run.sh -j 1`
+      host-run at 5bfcbd22 (102 min): full set MIR 1552/1552, LIR tables, ops (document) and `--debug`
+      1080/1080, runtime units 1054/1054 (26 refused by `nazm build`), object cache 1054/1054 (6029
+      units), 81644 of 81644 mutants caught, the runtime digest (seed's runtime) equal, store reader 9
+      of 9, `expected.txt` 10 of 10
