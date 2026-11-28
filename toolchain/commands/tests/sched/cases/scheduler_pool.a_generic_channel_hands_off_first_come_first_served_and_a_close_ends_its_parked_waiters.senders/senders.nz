@@ -1,0 +1,13 @@
+fn giver(io: IoCap, c: Chan[Str], v: Int) -> Int ! { io } { let s = chan_send_of(c, int_to_str(v)); 0 }
+fn taker(io: IoCap, c: Chan[Str], out: Chan, n: Int) -> Int ! { io } {
+let got = vec_new[Str](); let mut k = 0; let mut s = "";
+while k < n { if chan_recv_of(c, got) { s = str_concat(s, vec_pop(got)); } k = k + 1; }
+let r = chan_send(out, str_len(s) * 0 + 1); print(s); 0 }
+fn main(io: IoCap, t: SpawnCap) -> Int ! { io, spawn } {
+let c = chan_new_of[Str](1); let out = chan_new(1);
+scope {
+let mut i = 1;
+while i < 6 { spawn giver(io, c, i); i = i + 1; }
+spawn taker(io, c, out, 5);
+}
+let got = ints_new(); let r = chan_recv(out, got); 0 }

@@ -1,0 +1,6 @@
+# design §7.6: a spawn loop under --heap-limit 256M stops with N0406 (on the pool: a thread per task
+# meets the runner's pid ceiling long before the heap's)
+main spawn_limit.nz
+flags --heap-limit 256M
+timeout 300
+run pool 1,2,4,default exact expect.1

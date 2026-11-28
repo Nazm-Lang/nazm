@@ -22,6 +22,8 @@ Only through the verified contained runner, `cargo xtask contained <workload>`:
   `nzemit`, `nazmc` — and any program written in Nazm built without one;
 - the selfhost suite and `compiler/bootstrap.sh`;
 - the self-build, `toolchain/selfbuild/selfbuild.sh` (`cargo xtask contained selfbuild`);
+- the scheduler suite, `toolchain/commands/tests/sched.sh` (`cargo xtask contained sched`), whose
+  programs are built without a heap limit and run many at once;
 - fuzzing, the mutation catalogue, and heavy benchmarks.
 
 **An environment variable is a declaration, not a ceiling. Never set `NAZM_CONTAINED=1` on

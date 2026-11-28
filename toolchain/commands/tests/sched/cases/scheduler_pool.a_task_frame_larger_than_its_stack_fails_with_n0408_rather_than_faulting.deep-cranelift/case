@@ -1,0 +1,7 @@
+# scheduler_pool::a_task_frame_larger_than_its_stack_fails_with_n0408_rather_than_faulting
+# LLVM at -O2 makes this recursion a loop, so its stack is never exhausted: the test builds -O0.
+builds seed llvm0 nazm0 nazm2
+main deep-cranelift.nz
+run threads - exact expect.1 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1 ARGS=x*20
+run pool 1,2,4,default exact expect.2 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1 ARGS=x*20
+run - - exact expect.2 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1 ARGS=x*20

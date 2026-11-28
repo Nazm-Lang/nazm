@@ -1,0 +1,5 @@
+# design §7.2, Chan[T]: every scheduler once, then 50 rounds at NAZM_WORKERS 2 and 10
+main stress_of.nz
+timeout 900
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1 ARGS=1
+run pool 2,10 exact expect.2 NAZM_MEMORY_REPORT=1 ARGS=50

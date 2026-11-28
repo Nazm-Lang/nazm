@@ -1,0 +1,4 @@
+# design §7.3: parked senders refused by a close, parked receivers ended after the drain, 200 races
+main close.nz
+timeout 300
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1 ARGS=200

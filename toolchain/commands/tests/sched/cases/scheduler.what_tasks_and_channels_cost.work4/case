@@ -1,0 +1,5 @@
+# scheduler::what_tasks_and_channels_cost
+main work4.nz
+# Four hundred million steps a task: once on the threads and once on the default pool.
+run threads - exact expect.1
+run - - exact expect.1

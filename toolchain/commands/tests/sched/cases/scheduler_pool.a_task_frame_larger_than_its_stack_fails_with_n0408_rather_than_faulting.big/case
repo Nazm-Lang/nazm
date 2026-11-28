@@ -1,0 +1,7 @@
+# scheduler_pool::a_task_frame_larger_than_its_stack_fails_with_n0408_rather_than_faulting
+main big.nz
+# A thread has 8 MiB of stack, where the frame fits; a pool task has 256 KiB.
+run threads - exact expect.3 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1
+run pool 1,2,4,default exact expect.1 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1
+run - - exact expect.1 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1
+run matrix - exact expect.2 NAZM_TASK_STACK=1048576 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1

@@ -1,0 +1,3 @@
+# scheduler_pool::a_pool_task_waiting_on_a_deadline_parks_without_spinning
+main near.nz
+run matrix - exact expect.1

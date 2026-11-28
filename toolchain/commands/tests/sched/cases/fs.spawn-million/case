@@ -1,0 +1,6 @@
+# design §7.5: 1,000,000 tasks counted exactly on the pool, and the schedule report's counts; a thread
+# per task only for a hundred (every thread lives until its scope joins, under the runner's 512 pids)
+main spawn.nz
+timeout 600
+run pool 1,2,4,default exact expect.1 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1
+run matrix - exact expect.2 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1 ARGS=100

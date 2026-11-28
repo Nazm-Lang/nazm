@@ -1,0 +1,108 @@
+// Select over the channel's ring (fan-in-and-start-up, design §7.4): one selecting receiver over a
+// channel of capacity 64 (the size FS1 maps) fed by one sender, and one of capacity 1 whose sender is
+// parked most of the time, with a send case into a third channel a task drains. Every value arrives
+// once and in its sender's order; each round builds its select afresh, leaving out closed channels.
+// ARG 0 is the number of rounds.
+use "@std/text"
+
+fn number(s: Str, d: Int) -> Int ! {} {
+    match text_parse_int(s) {
+        Result.Ok(value: v) => v,
+        Result.Err(error: e) => d,
+    }
+}
+
+fn give(c: Chan[Int], n: Int) -> Int ! {} {
+    let mut j = 0
+    while j < n {
+        let s = chan_send_of(c, j)
+        j += 1
+    }
+    chan_close_of(c)
+    0
+}
+
+fn drain(d: Chan[Int], done: Chan[Int]) -> Int ! {} {
+    let got = vec_new[Int]()
+    let mut sum = 0
+    let mut n = 0
+    while chan_recv_of(d, got) {
+        sum += vec_pop(got)
+        n += 1
+    }
+    let s = chan_send_of(done, sum * 1000000 + n)
+    0
+}
+
+fn round(io: IoCap, t: SpawnCap) -> Int ! { io, spawn } {
+    let a = chan_new_of[Int](64)
+    let b = chan_new_of[Int](1)
+    let d = chan_new_of[Int](64)
+    let done = chan_new_of[Int](1)
+    let ga = vec_new[Int]()
+    let gb = vec_new[Int]()
+    let mut aopen = true
+    let mut bopen = true
+    let mut sent = 0
+    let mut lasta = 0 - 1
+    let mut lastb = 0 - 1
+    let mut suma = 0
+    let mut sumb = 0
+    let mut bad = 0
+    scope {
+        spawn give(a, 5000)
+        spawn give(b, 500)
+        spawn drain(d, done)
+        while aopen || bopen || sent < 1000 {
+            let s = sel_new()
+            let mut ia = 0 - 10
+            let mut ib = 0 - 10
+            let mut isd = 0 - 10
+            if aopen { ia = sel_recv(s, a, ga) }
+            if bopen { ib = sel_recv(s, b, gb) }
+            if sent < 1000 { isd = sel_send(s, d, sent) }
+            let i = sel_wait(s)
+            if i >= 0 && i == ia {
+                let v = vec_pop(ga)
+                if v != lasta + 1 { bad += 1 }
+                lasta = v
+                suma += v
+            } else if i >= 0 && i == ib {
+                let v = vec_pop(gb)
+                if v != lastb + 1 { bad += 1 }
+                lastb = v
+                sumb += v
+            } else if i >= 0 && i == isd {
+                sent += 1
+                if sent == 1000 { chan_close_of(d) }
+            } else if ia >= 0 && i == 0 - 3 - ia {
+                aopen = false
+            } else if ib >= 0 && i == 0 - 3 - ib {
+                bopen = false
+            } else {
+                bad += 1
+            }
+        }
+    }
+    let r = vec_new[Int]()
+    let x = chan_recv_of(done, r)
+    let want = 499500 * 1000000 + 1000
+    if suma != 12497500 || sumb != 124750 || vec_get(r, 0) != want || bad != 0 {
+        println("wrong: a " + int_to_str(suma) + ", b " + int_to_str(sumb) + ", d " + int_to_str(vec_get(r, 0)) + ", " + int_to_str(bad) + " out of order")
+        1
+    } else {
+        0
+    }
+}
+
+fn main(io: IoCap, t: SpawnCap) -> Int ! { io, spawn } {
+    let rounds = number(arg(0), 20)
+    let mut wrong = 0
+    let mut i = 0
+    while i < rounds {
+        wrong += round(io, t)
+        i += 1
+    }
+    println("select rounds: " + int_to_str(rounds) + ", " + int_to_str(wrong) + " wrong")
+    0
+}

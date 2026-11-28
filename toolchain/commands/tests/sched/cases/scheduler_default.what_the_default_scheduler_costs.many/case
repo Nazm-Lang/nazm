@@ -1,0 +1,8 @@
+# A thread per task only where few are alive at once: the runner allows 512 processes (threads among them).
+# scheduler_default::what_the_default_scheduler_costs
+main many.nz
+run matrix - exact expect.1 ARGS=x
+run pool 1,2,4,default exact expect.1 ARGS=x*1000
+run - - exact expect.1 ARGS=x*1000
+run pool 1,2,4,default exact expect.1 ARGS=x*10000
+run - - exact expect.1 ARGS=x*10000

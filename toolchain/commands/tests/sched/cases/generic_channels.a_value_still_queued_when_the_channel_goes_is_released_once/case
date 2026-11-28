@@ -1,0 +1,3 @@
+# generic_channels::a_value_still_queued_when_the_channel_goes_is_released_once
+main prog.nz
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1

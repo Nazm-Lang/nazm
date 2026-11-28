@@ -1,0 +1,8 @@
+# scheduler_pool::parked_senders_and_receivers_are_served_first_come_first_served
+main receivers.nz
+# The order is the schedule's on more than one worker or on threads: there only the status, the
+# memory report and the schedule report are compared.
+run pool 1 exact expect.1 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1
+run threads - nostdout expect.1 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1
+run pool 2,4,default nostdout expect.1 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1
+run - - nostdout expect.1 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1

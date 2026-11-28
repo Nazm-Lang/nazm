@@ -28249,6 +28249,8 @@ fn dd_doc7() -> Str {
     strs_push(l, "  `nzemit`, `nazmc` — and any program written in Nazm built without one;")
     strs_push(l, "- the selfhost suite and `compiler/bootstrap.sh`;")
     strs_push(l, "- the self-build, `toolchain/selfbuild/selfbuild.sh` (`cargo xtask contained selfbuild`);")
+    strs_push(l, "- the scheduler suite, `toolchain/commands/tests/sched.sh` (`cargo xtask contained sched`), whose")
+    strs_push(l, "  programs are built without a heap limit and run many at once;")
     strs_push(l, "- fuzzing, the mutation catalogue, and heavy benchmarks.")
     strs_push(l, "")
     strs_push(l, "**An environment variable is a declaration, not a ceiling. Never set `NAZM_CONTAINED=1` on")

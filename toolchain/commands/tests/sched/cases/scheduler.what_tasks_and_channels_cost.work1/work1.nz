@@ -1,0 +1,2 @@
+fn burn(c: Chan, n: Int) -> Int { let mut i = 0; let mut x = 0; while i < n { x = (x + i) % 1000003; i = i + 1; } chan_send(c, x); 0 }
+fn main(t: SpawnCap) -> Int { let c = chan_new(1); scope { let mut k = 0; while k < 1 { spawn burn(c, 400000000); k = k + 1; } } 0 }

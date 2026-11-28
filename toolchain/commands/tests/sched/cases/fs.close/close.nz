@@ -1,0 +1,154 @@
+// Close and cancellation (fan-in-and-start-up, design §7.3): senders parked on a full channel when it
+// closes are refused and their values never received; receivers parked on an empty one end after the
+// drain; and a close racing a sender and a receiver that never stop, over capacities 1, 2, 3 and 64:
+// every value the sender had accepted is received, once and in order. ARG 0 is the number of races.
+use "@std/text"
+
+fn number(s: Str, d: Int) -> Int ! {} {
+    match text_parse_int(s) {
+        Result.Ok(value: v) => v,
+        Result.Err(error: e) => d,
+    }
+}
+
+fn sender(c: Chan, v: Int, out: Chan) -> Int {
+    let ok = chan_send(c, v)
+    let r = if ok { 1 } else { 0 }
+    let a = chan_send(out, r)
+    0
+}
+
+fn drainer(c: Chan, out: Chan) -> Int {
+    let got = ints_new()
+    let mut n = 0
+    let mut sum = 0
+    while chan_recv(c, got) {
+        sum += ints_pop(got)
+        n += 1
+    }
+    let a = chan_send(out, n * 1000000 + sum)
+    0
+}
+
+fn racer_send(c: Chan, out: Chan) -> Int {
+    let mut j = 0
+    while chan_send(c, j) {
+        j += 1
+    }
+    let a = chan_send(out, j)
+    0
+}
+
+fn racer_recv(c: Chan, go: Chan, out: Chan, bads: Chan) -> Int {
+    let got = ints_new()
+    let mut n = 0
+    let mut bad = 0
+    while chan_recv(c, got) {
+        if ints_pop(got) != n {
+            bad += 1
+        }
+        n += 1
+        if n == 10 {
+            let g = chan_send(go, 1)
+        }
+    }
+    if n < 10 {
+        let g = chan_send(go, 1)
+    }
+    let a = chan_send(out, n)
+    let b = chan_send(bads, bad)
+    0
+}
+
+fn main(io: IoCap, t: SpawnCap, clock: TimeCap) -> Int ! { io, spawn } {
+    // Parked senders, refused by the close.
+    let c = chan_new(2)
+    let f1 = chan_send(c, 100)
+    let f2 = chan_send(c, 200)
+    let res = chan_new(6)
+    scope {
+        let mut i = 0
+        while i < 6 {
+            spawn sender(c, i + 1, res)
+            i += 1
+        }
+        time_sleep_ms(20)
+        chan_close(c);
+    }
+    let got = ints_new()
+    let mut drained = 0
+    let mut dsum = 0
+    while chan_recv(c, got) {
+        dsum += ints_pop(got)
+        drained += 1
+    }
+    let mut accepted = 0
+    let mut k = 0
+    while k < 6 {
+        if chan_recv(res, got) {
+            accepted += ints_pop(got)
+        }
+        k += 1
+    }
+    println("parked senders: " + int_to_str(drained) + " values drained, sum " + int_to_str(dsum) + "; " + int_to_str(accepted) + " of 6 parked sends accepted")
+
+    // Parked receivers, ended by the close after the drain.
+    let e = chan_new(4)
+    let outs = chan_new(5)
+    scope {
+        let mut i = 0
+        while i < 5 {
+            spawn drainer(e, outs)
+            i += 1
+        }
+        time_sleep_ms(20)
+        let s1 = chan_send(e, 1)
+        let s2 = chan_send(e, 2)
+        let s3 = chan_send(e, 3)
+        chan_close(e);
+    }
+    let mut total = 0
+    let mut m = 0
+    while m < 5 {
+        if chan_recv(outs, got) {
+            total += ints_pop(got)
+        }
+        m += 1
+    }
+    println("parked receivers: " + int_to_str(total / 1000000) + " values received, sum " + int_to_str(total % 1000000) + "; all 5 ended")
+
+    // A close racing a sender and a receiver.
+    let races = number(arg(0), 200)
+    let caps = ints_new()
+    ints_push(caps, 1)
+    ints_push(caps, 2)
+    ints_push(caps, 3)
+    ints_push(caps, 64)
+    let mut wrong = 0
+    let mut r = 0
+    while r < races {
+        let ch = chan_new(ints_get(caps, r % 4))
+        let go = chan_new(1)
+        let sent = chan_new(1)
+        let recvd = chan_new(1)
+        let bads = chan_new(1)
+        scope {
+            spawn racer_send(ch, sent)
+            spawn racer_recv(ch, go, recvd, bads)
+            let g = ints_new()
+            let w = chan_recv(go, g)
+            chan_close(ch);
+        }
+        let v = ints_new()
+        let a = chan_recv(sent, v)
+        let b = chan_recv(recvd, v)
+        let d = chan_recv(bads, v)
+        if ints_get(v, 0) != ints_get(v, 1) || ints_get(v, 2) != 0 {
+            println("race " + int_to_str(r) + ": " + int_to_str(ints_get(v, 0)) + " sent, " + int_to_str(ints_get(v, 1)) + " received, " + int_to_str(ints_get(v, 2)) + " out of order")
+            wrong += 1
+        }
+        r += 1
+    }
+    println("races: " + int_to_str(races) + ", " + int_to_str(wrong) + " wrong")
+    0
+}

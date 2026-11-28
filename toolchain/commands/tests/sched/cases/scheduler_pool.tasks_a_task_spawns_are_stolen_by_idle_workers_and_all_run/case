@@ -1,0 +1,5 @@
+# A thread per task only where few are alive at once: the runner allows 512 processes (threads among them).
+# scheduler_pool::tasks_a_task_spawns_are_stolen_by_idle_workers_and_all_run
+main steal.nz
+run pool 1,2,4,default exact expect.1 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1
+run - - exact expect.1 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1

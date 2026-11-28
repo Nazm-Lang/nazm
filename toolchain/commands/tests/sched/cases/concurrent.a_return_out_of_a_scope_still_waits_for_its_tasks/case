@@ -1,0 +1,3 @@
+# concurrent::a_return_out_of_a_scope_still_waits_for_its_tasks
+main prog.nz
+run matrix - exact expect.1

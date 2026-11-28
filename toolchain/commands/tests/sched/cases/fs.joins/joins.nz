@@ -1,0 +1,79 @@
+// Joins (fan-in-and-start-up, design §7.5): a joiner that registers after its tasks ended (tasks
+// that end at once) and before (tasks parked on a channel a later task fills), then a scope where
+// three tasks fail at different times — the one started last fails first, the one started first
+// fails last — and the failure reported is the first by start order: `first`'s, never `third`'s.
+fn quick(hits: Atomic) -> Int {
+    atomic_add(hits, 1)
+}
+
+fn parked(gate: Chan, hits: Atomic) -> Int {
+    let got = ints_new()
+    if chan_recv(gate, got) {
+        let a = atomic_add(hits, ints_pop(got))
+    }
+    0
+}
+
+fn fill(clock: TimeCap, gate: Chan, n: Int) -> Int ! {} {
+    time_sleep_ms(10)
+    let mut i = 1
+    while i <= n {
+        let s = chan_send(gate, i)
+        i += 1
+    }
+    0
+}
+
+fn idle(i: Int) -> Int {
+    i
+}
+
+fn first(clock: TimeCap, z: Int) -> Int ! {} {
+    time_sleep_ms(40)
+    100 / z
+}
+
+fn second(gate: Chan, z: Int) -> Int {
+    let got = ints_new()
+    let r = chan_recv(gate, got)
+    200 / z
+}
+
+fn third(z: Int) -> Int {
+    300 / z
+}
+
+fn main(io: IoCap, t: SpawnCap, clock: TimeCap) -> Int ! { io, spawn } {
+    let hits = atomic_new(0)
+    let gate = chan_new(1)
+    scope {
+        let mut i = 0
+        while i < 50 {
+            spawn quick(hits)
+            spawn parked(gate, hits)
+            i += 1
+        }
+        spawn fill(clock, gate, 50)
+    }
+    println("joined: " + int_to_str(atomic_load(hits)))
+    let go = chan_new(1)
+    scope {
+        let mut i = 0
+        while i < 20 {
+            if i == 4 {
+                spawn first(clock, 0)
+            } else if i == 10 {
+                spawn second(go, 0)
+            } else if i == 16 {
+                spawn third(0)
+            } else {
+                spawn idle(i)
+            }
+            i += 1
+        }
+        time_sleep_ms(10)
+        let s = chan_send(go, 1)
+    }
+    println("not reached")
+    0
+}
