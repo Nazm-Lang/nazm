@@ -89,6 +89,14 @@ done
 [ -n "$parts" ] || parts="fmt args init check doc fix lsp test interface docs bindgen reload agent mcp"
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)
+# The runtime ABI is the toolchain's own (`rb_abi_revision`, `toolchain/pipeline/rtbox.nz`), which the frozen
+# seed does not have (small-object-allocator, task 5.2): the reference's `"runtime_abi"` member is re-pointed
+# from the seed's revision to the toolchain's before the comparison, and the value itself is held by
+# `tests/runtime-abi.sh`. Every other byte is compared as before.
+abi_seed=$(sed -n 's/^pub fn rt_abi_revision() -> Int ! {} { \([0-9]*\) }$/\1/p' "$root/toolchain/pipeline/rtext.nz")
+abi_own=$(sed -n 's/^pub fn rb_abi_revision() -> Int ! {} { \([0-9]*\) }$/\1/p' "$root/toolchain/pipeline/rtbox.nz")
+[ -n "$abi_seed" ] && [ -n "$abi_own" ] || { echo "run.sh: the runtime ABI revisions could not be read from rtext.nz and rtbox.nz"; exit 2; }
+abi_repoint() { perl -pi -e "s/\"runtime_abi\":$abi_seed(?=[,}])/\"runtime_abi\":$abi_own/g" "$1"; }
 . "$root/toolchain/lib/stage.sh"
 stage_name=commands
 stage_init "$root" contained
@@ -612,6 +620,7 @@ part_args() {
       (fixture "$fx" "$d/got")
       if [ "$cmd" = nazm ]; then eval "set -- $line"; else eval "set -- $cmd $line"; fi
       record "$d/ref" "$ref" "$@"
+      if [ "$cmd" = reload-check ]; then abi_repoint "$d/ref.record"; fi
       record "$d/got" "$port" "$@"
       if grep -q '^exit 6$' "$d/got.record"; then
         refused=$((refused + 1)); echo "  refused: $cmd $line"
@@ -1241,6 +1250,7 @@ part_reload() {
       d="$work/rl"
       mkdir -p "$d"
       (cd "$dir" && { rc=0; "$ref" reload-check "$(basename "$x")" "$(basename "$y")" > "$d/ref.o" 2> "$d/ref.e" || rc=$?; echo "exit $rc" > "$d/ref.r"; })
+      abi_repoint "$d/ref.o"
       (cd "$dir" && { rc=0; "$port" reload-check "$(basename "$x")" "$(basename "$y")" > "$d/got.o" 2> "$d/got.e" || rc=$?; echo "exit $rc" > "$d/got.r"; })
       if grep -q '^exit 6$' "$d/got.r"; then
         refused=$((refused + 1)); echo "  refused: $(basename "$x") $(basename "$y"): $(head -c 100 "$d/got.e")"

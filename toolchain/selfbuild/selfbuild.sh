@@ -279,6 +279,13 @@ say "corpus: $agree programs built by stage $stages run as the seed's builds do,
 if bash "$root/toolchain/selfbuild/boxes.sh" "$root" "$nazm" "$last" "$out/boxes" -- --backend "$backend" --no-cache --target "$target" > "$out/boxes.log" 2>&1; then boxes=1; else boxes=0; fi
 while IFS= read -r l; do say "$l"; done < "$out/boxes.log"
 
+# --- the toolchain's own runtime ABI revision, which the seed's answers cannot hold (small-object-allocator 5.2) ---
+if bash "$root/toolchain/commands/tests/runtime-abi.sh" "$last" "$out/runtime-abi" > "$out/runtime-abi.txt" 2>&1; then
+    say "runtime ABI: $(tail -1 "$out/runtime-abi.txt") (toolchain/commands/tests/runtime-abi.sh)"
+else
+    bad=$((bad + 1)); say "runtime ABI: FAILED (toolchain/commands/tests/runtime-abi.sh):"; sed 's/^/  /' "$out/runtime-abi.txt"
+fi
+
 # --- the self-built interpreter runs the corpus as the seed's does --------------------------------
 # The last stage's `interp` is given the seed's `nazm core-ir --json` of each corpus program (as
 # `toolchain/interp/tests/run.sh` gives it) and must print, fail and exit as the seed's `nazm run

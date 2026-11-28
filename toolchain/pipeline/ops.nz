@@ -1135,10 +1135,11 @@ fn arg_value(fx: Fx, args: Vec[Operand], i: Int) -> Int {
 }
 
 /// Whether `t` is a box that is one block `{count, value}` (small-object-allocator, `rtbox.nz`):
-/// every `Box[T]` but one of a record laid out field by field, which stays a `Vec` of one.
+/// every `Box[T]` but one of a record laid out field by field, which stays a `Vec` of one, and every
+/// one under `--seed-boxes` (the seed's lowering, for the comparison with it).
 fn one_box(lo: Lo, t: Str) -> Bool {
     let s = spell(t)
-    s.kind == "vec" && s.head == "Box" && strs_len(s.args) > 0 && strs_len(soa_elem_fields(lo, strs_get(s.args, 0))) == 0
+    !lo.p.seed_boxes && s.kind == "vec" && s.head == "Box" && strs_len(s.args) > 0 && strs_len(soa_elem_fields(lo, strs_get(s.args, 0))) == 0
 }
 
 /// The bytes of a one-block box of `t`: its count, then the value at `rb_value_offset()`.
@@ -1151,6 +1152,34 @@ fn box_fresh(fx: Fx, dst: Int, t: Str) {
     let none = is_null(fx, h)
     guard(fx, none, "N0406", "out of memory");
     set(fx, dst, h);
+}
+
+/// `box_fresh` as the frozen seed lowers it (`--seed-boxes`): a sequence header with room for exactly
+/// one `t` (`prims::box_fresh`).
+fn seed_box_fresh(fx: Fx, dst: Int, t: Str) {
+    let h = rt_v(fx, "nz.seq_new", ints_new(), "ptr")
+    let none = is_null(fx, h)
+    guard(fx, none, "N0406", "out of memory");
+    set(fx, dst, h);
+    let size = size_of(fx, t)
+    let bytes = iconst(fx, if size < 1 { 1 } else { size })
+    let data = rt_v(fx, "malloc", ints_of(bytes), "ptr")
+    let refused = is_null(fx, data)
+    guard(fx, refused, "N0406", "out of memory");
+    store(fx, h, 16, data);
+    let one = iconst(fx, 1)
+    store(fx, h, 8, one);
+}
+
+/// `box_fill` as the frozen seed lowers it (`--seed-boxes`): the one element written into the room
+/// `seed_box_fresh` made (`prims::box_fill`).
+fn seed_box_fill(fx: Fx, dst: Int, args: Vec[Operand], t: Str) {
+    let h = arg_value(fx, args, 0)
+    let data = load(fx, "ptr", h, 16)
+    store_element(fx, data, args, 1, t, false);
+    let one = iconst(fx, 1)
+    store(fx, h, 0, one);
+    set(fx, dst, one);
 }
 
 /// `box_get`: the value's own copy, by its law, read from after the count.
@@ -1276,9 +1305,11 @@ fn primitive(fx: Fx, dst: Int, op: Str, elem: Str, args: Vec[Operand]) {
         primitive(fx, dst, if op == "box_fresh" { "vec_new" } else { "vec_push" }, elem, args)
         return
     }
-    if op == "box_fresh" { box_fresh(fx, dst, element(op, elem)); return }
-    if op == "box_fill" { box_fill(fx, dst, args, element(op, elem)); return }
-    if op == "box_get" && !soa_box { box_get(fx, dst, args, element(op, elem)); return }
+    // `--seed-boxes`: the seed's sequence of one, for the comparison with it.
+    let seed_box = fx.lo.p.seed_boxes
+    if op == "box_fresh" { if seed_box { seed_box_fresh(fx, dst, element(op, elem)) } else { box_fresh(fx, dst, element(op, elem)) }; return }
+    if op == "box_fill" { if seed_box { seed_box_fill(fx, dst, args, element(op, elem)) } else { box_fill(fx, dst, args, element(op, elem)) }; return }
+    if op == "box_get" && !soa_box && !seed_box { box_get(fx, dst, args, element(op, elem)); return }
     if op == "chain_empty" { primitive(fx, dst, "vec_new", elem, args); return }
     if op == "chain_push" { primitive(fx, dst, "vec_push", elem, args); return }
     if op == "chain_len" { primitive(fx, dst, "vec_len", elem, args); return }

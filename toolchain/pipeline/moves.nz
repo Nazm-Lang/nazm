@@ -1,0 +1,339 @@
+// Moves in MIR (small-object-allocator, design *M*; `docs/internal/architecture.md` §7.42).
+//
+// Lowering reads every place with `copy` and drops each owning local at its scope's end. Where a
+// `copy` of an owning local is the last thing that happens to it before its own drop, the copy's
+// retain and the drop's release cancel: this pass makes that copy a `move` and deletes those drops.
+//
+// `_t = copy _l` (in a block of the source) becomes `_t = move _l` when, with `_l` an owning local
+// (a type with a release, not a parameter, not a task list, and never the base of a field borrow):
+//
+//   - every path on from it along the source's edges reaches a `drop _l` before anything else names
+//     `_l` (a read, a write, a copy, a move, a return, a branch or a switch on it), and before a
+//     `return` or an `exit`; and it does not come back to the copy;
+//   - no path from the function's entry reaches one of those drops without passing the copy;
+//   - on every failure edge on the way, nothing names `_l` but a drop (the failure blocks drop every
+//     owning local, a moved one included: LIR's `move` clears the local, and a drop of a cleared
+//     local releases nothing, as it does for one never assigned).
+//
+// Those `drop _l` on the source's paths are deleted; the failure blocks' are kept. Anything else is
+// left as it is: no conditional drop is introduced. The validator (`verify.nz`) checks the result,
+// and `mutants.nz` holds the validator to a drop after a move and a move of a local used later.
+
+use "mir.nz"
+use "types.nz"
+use "@std/hashmap"
+use "@std/text"
+
+/// Every function of `p` with its copies made moves where the rule above allows; `p` itself is not
+/// changed.
+pub fn moves(p: MirProgram, tt: TypeTable) -> MirProgram ! {} {
+    let fns: Vec[MirFn] = vec_new()
+    for f in p.fns { vec_push(fns, if f.foreign == "" { moves_fn(f, tt) } else { f }) }
+    MirProgram(fns: fns, entry: p.entry, seed_boxes: p.seed_boxes)
+}
+
+/// The locals the pass may move: owning, not parameters, not a closure's captures, not task lists,
+/// not borrowed into.
+fn movable(f: MirFn, tt: TypeTable) -> Ints {
+    let ok = ints_new()
+    for i in 0..vec_len(f.locals) {
+        let t = vec_get(f.locals, i).ty
+        ints_push(ok, if i >= f.params && t != "Tasks" && managed(tt, t) { 1 } else { 0 })
+    }
+    for c in f.captures { if c >= 0 && c < ints_len(ok) { ints_set(ok, c, 0) } }
+    for b in f.blocks {
+        for s in b.stmts {
+            match s {
+                Stmt.Assign(dst: d, value: Rvalue.FieldBorrow(base: base, f: _), unwind: _) => {
+                    // The borrowing local, and the local it borrows from, whose value it points into.
+                    ints_set(ok, d, 0)
+                    match base {
+                        Operand.Local(l: x) => { if x >= 0 && x < ints_len(ok) { ints_set(ok, x, 0) } },
+                        Operand.Const(c: _) => {},
+                    }
+                },
+                _ => {},
+            }
+        }
+    }
+    ok
+}
+
+fn moves_fn(f: MirFn, tt: TypeTable) -> MirFn {
+    let ok = movable(f, tt)
+    // A copy of the blocks, whose copies become moves as the pass goes; `gone` marks the drops
+    // deleted so far (removed at the end, so positions stay put meanwhile).
+    let blocks: Vec[Block] = vec_new()
+    for b in f.blocks {
+        let ss: Vec[Stmt] = vec_new()
+        for s in b.stmts { vec_push(ss, s) }
+        vec_push(blocks, Block(stmts: ss, term: b.term, origin: b.origin, ats: b.ats, term_at: b.term_at))
+    }
+    let w = MirFn(identity: f.identity, name: f.name, effects: f.effects, params: f.params, ret: f.ret, type_args: f.type_args,
+        foreign: f.foreign, export: f.export, module: f.module, def: f.def, node: f.node, captures: f.captures,
+        locals: f.locals, blocks: blocks)
+    let gone: Vec[Ints] = vec_new()
+    for b in f.blocks {
+        let g = ints_new()
+        for s in b.stmts { ints_push(g, 0) }
+        vec_push(gone, g)
+    }
+    let mut changed = false
+    for bi in 0..vec_len(blocks) {
+        let b = vec_get(blocks, bi)
+        if b.origin == origin_source() {
+            for si in 0..vec_len(b.stmts) {
+                match vec_get(b.stmts, si) {
+                    Stmt.Assign(dst: d, value: Rvalue.Copy(l: l), unwind: u) => {
+                        if l >= 0 && l < ints_len(ok) && ints_get(ok, l) == 1 && d != l {
+                            let drops = ints_new()
+                            if last_use(w, gone, bi, si, l, drops) && only_through(w, bi, si, drops) {
+                                vec_set(b.stmts, si, Stmt.Assign(dst: d, value: Rvalue.Move(l: l), unwind: u))
+                                let mut k = 0
+                                while k < ints_len(drops) {
+                                    ints_set(vec_get(gone, ints_get(drops, k)), ints_get(drops, k + 1), 1)
+                                    k += 2
+                                }
+                                changed = true
+                            }
+                        }
+                    },
+                    _ => {},
+                }
+            }
+        }
+    }
+    if !changed { return f }
+    let out: Vec[Block] = vec_new()
+    for bi in 0..vec_len(blocks) {
+        let b = vec_get(blocks, bi)
+        let g = vec_get(gone, bi)
+        let stmts: Vec[Stmt] = vec_new()
+        let ats = strs_new()
+        for si in 0..vec_len(b.stmts) {
+            if ints_get(g, si) == 0 {
+                vec_push(stmts, vec_get(b.stmts, si))
+                strs_push(ats, if si < strs_len(b.ats) { strs_get(b.ats, si) } else { "" })
+            }
+        }
+        vec_push(out, Block(stmts: stmts, term: b.term, origin: b.origin, ats: ats, term_at: b.term_at))
+    }
+    MirFn(identity: f.identity, name: f.name, effects: f.effects, params: f.params, ret: f.ret, type_args: f.type_args,
+        foreign: f.foreign, export: f.export, module: f.module, def: f.def, node: f.node, captures: f.captures,
+        locals: f.locals, blocks: out)
+}
+
+// --- what names a local -----------------------------------------------------------------------------
+
+fn op_is(o: Operand, l: Int) -> Bool {
+    match o {
+        Operand.Local(l: x) => x == l,
+        Operand.Const(c: _) => false,
+    }
+}
+
+fn ops_name(os: Vec[Operand], l: Int) -> Bool {
+    for o in os { if op_is(o, l) { return true } }
+    false
+}
+
+fn ints_name(xs: Ints, l: Int) -> Bool {
+    for x in xs { if x == l { return true } }
+    false
+}
+
+/// Whether an rvalue names local `l` in any way.
+pub fn rvalue_names(v: Rvalue, l: Int) -> Bool ! {} {
+    match v {
+        Rvalue.Use(o: o) => op_is(o, l),
+        Rvalue.Copy(l: x) => x == l,
+        Rvalue.Move(l: x) => x == l,
+        Rvalue.Neg(o: o) => op_is(o, l),
+        Rvalue.Arith(op: _, a: a, b: b) => op_is(a, l) || op_is(b, l),
+        Rvalue.Bits(op: _, a: a, b: b) => op_is(a, l) || op_is(b, l),
+        Rvalue.Complement(o: o) => op_is(o, l),
+        Rvalue.Convert(mode: _, to: _, o: o) => op_is(o, l),
+        Rvalue.Fits(to: _, o: o) => op_is(o, l),
+        Rvalue.Array(elems: es) => ops_name(es, l),
+        Rvalue.ArrayRepeat(value: o, count: _) => op_is(o, l),
+        Rvalue.Index(base: a, index: b) => op_is(a, l) || op_is(b, l),
+        Rvalue.Compare(op: _, law: _, operand: _, a: a, b: b) => op_is(a, l) || op_is(b, l),
+        Rvalue.Hash(operand: _, value: o) => op_is(o, l),
+        Rvalue.Call(callee: _, args: args) => ops_name(args, l),
+        Rvalue.CallIndirect(callee: c, args: args) => op_is(c, l) || ops_name(args, l),
+        Rvalue.Closure(func: _, captures: cs) => ops_name(cs, l),
+        Rvalue.Capture(env: e, index: _) => e == l,
+        Rvalue.Primitive(op: _, elem: _, args: args) => ops_name(args, l),
+        Rvalue.Record(ty: _, fields: _, names: _, locals: ls) => ints_name(ls, l),
+        Rvalue.Variant(ty: _, variant: _, vname: _, fields: _, names: _, locals: ls) => ints_name(ls, l),
+        Rvalue.Field(base: b, f: _) => op_is(b, l),
+        Rvalue.FieldBorrow(base: b, f: _) => op_is(b, l),
+        Rvalue.Payload(base: b, ty: _, variant: _, vname: _, field: _, fname: _) => b == l,
+    }
+}
+
+/// Whether a statement names local `l` other than by dropping it.
+pub fn stmt_names(s: Stmt, l: Int) -> Bool ! {} {
+    match s {
+        Stmt.Assign(dst: d, value: v, unwind: _) => d == l || rvalue_names(v, l),
+        Stmt.SetField(base: b, path: _, value: x) => b == l || x == l,
+        Stmt.SetElement(base: b, path: path, value: x, unwind: _) => {
+            if b == l || x == l { return true }
+            for step in path {
+                match step {
+                    PathRef.Index(local: i, len: _) => { if i == l { return true } },
+                    PathRef.Field(f: _) => {},
+                }
+            }
+            false
+        },
+        Stmt.Drop(l: _) => false,
+        Stmt.ScopeOpen(list: x, unwind: _) => x == l,
+        Stmt.Spawn(list: x, callee: _, args: args, unwind: _) => x == l || ops_name(args, l),
+        Stmt.ScopeJoin(list: x) => x == l,
+        Stmt.CheckFailed(unwind: _) => false,
+        Stmt.StackCheck(unwind: _) => false,
+    }
+}
+
+/// Whether a terminator names local `l`.
+pub fn term_names(t: Term, l: Int) -> Bool ! {} {
+    match t {
+        Term.Branch(cond: c, then: _, other: _) => op_is(c, l),
+        Term.Switch(scrutinee: s, ty: _, variants: _, names: _, blocks: _) => s == l,
+        Term.Return(l: x) => x == l,
+        Term.Exit(o: o) => op_is(o, l),
+        _ => false,
+    }
+}
+
+fn is_drop_of(s: Stmt, l: Int) -> Bool {
+    match s {
+        Stmt.Drop(l: x) => x == l,
+        _ => false,
+    }
+}
+
+// --- the two conditions --------------------------------------------------------------------------------
+
+/// Whether every source path on from statement `si` of block `bi` (the copy) reaches a drop of `l`
+/// before anything else names it, never coming back to the copy, and every failure path on the way
+/// names it only to drop it. The drops found go into `drops` as block and statement pairs.
+fn last_use(f: MirFn, gone: Vec[Ints], bi: Int, si: Int, l: Int, drops: Ints) -> Bool {
+    let n = vec_len(f.blocks)
+    // 1: a block entered on a source path was checked; 2: on a failure path.
+    let seen = ints_new()
+    for i in 0..n { ints_push(seen, 0) }
+    let work = ints_new()
+    if !walk(f, gone, bi, si + 1, l, drops, work) { return false }
+    let fail = ints_new()
+    collect_fail(f, gone, bi, si + 1, fail)
+    while ints_len(work) > 0 || ints_len(fail) > 0 {
+        if ints_len(work) > 0 {
+            let b = ints_pop(work)
+            if b < 0 || b >= n { return false }
+            // Back at the copy's block from its start: the copy would run again on a moved local.
+            if b == bi { return false }
+            if ints_get(seen, b) != 1 {
+                ints_set(seen, b, 1)
+                if vec_get(f.blocks, b).origin == origin_unwind() {
+                    ints_push(fail, b)
+                } else {
+                    if !walk(f, gone, b, 0, l, drops, work) { return false }
+                    collect_fail(f, gone, b, 0, fail)
+                }
+            }
+        } else {
+            let b = ints_pop(fail)
+            if b < 0 || b >= n { return false }
+            if ints_get(seen, b) == 0 {
+                ints_set(seen, b, 2)
+                // A failure path: anything but a drop of `l` that names it, and the pass is off.
+                let x = vec_get(f.blocks, b)
+                for s in x.stmts { if stmt_names(s, l) { return false } }
+                if vec_len(x.term) == 1 {
+                    let t = vec_get(x.term, 0)
+                    if term_names(t, l) { return false }
+                    for y in successors(t) { ints_push(fail, y) }
+                }
+                for s in x.stmts {
+                    let u = stmt_unwind(s)
+                    if u >= 0 { ints_push(fail, u) }
+                }
+            }
+        }
+    }
+    true
+}
+
+/// Block `b` from statement `from` on a source path: false when something names `l` before a drop
+/// of it, or the path ends (`return`, `exit`, `unwind`) still holding it; at a drop, the drop is
+/// noted and the path ends; otherwise the successors are queued.
+fn walk(f: MirFn, gone: Vec[Ints], b: Int, from: Int, l: Int, drops: Ints, work: Ints) -> Bool {
+    let x = vec_get(f.blocks, b)
+    let g = vec_get(gone, b)
+    for si in from..vec_len(x.stmts) {
+        if ints_get(g, si) == 0 {
+            let s = vec_get(x.stmts, si)
+            if is_drop_of(s, l) {
+                ints_push(drops, b)
+                ints_push(drops, si)
+                return true
+            }
+            if stmt_names(s, l) { return false }
+        }
+    }
+    if vec_len(x.term) == 0 { return false }
+    let t = vec_get(x.term, 0)
+    if term_names(t, l) { return false }
+    let next = successors(t)
+    // A `return`, an `exit` or an `unwind` with `l` not yet dropped: not the shape this pass takes.
+    if ints_len(next) == 0 { return false }
+    for y in next { ints_push(work, y) }
+    true
+}
+
+/// The failure edges of block `b`'s statements from `from` on: every edge a statement on the way
+/// may take.
+fn collect_fail(f: MirFn, gone: Vec[Ints], b: Int, from: Int, fail: Ints) {
+    let x = vec_get(f.blocks, b)
+    let g = vec_get(gone, b)
+    for si in from..vec_len(x.stmts) {
+        if ints_get(g, si) == 0 {
+            let u = stmt_unwind(vec_get(x.stmts, si))
+            if u >= 0 { ints_push(fail, u) }
+        }
+    }
+}
+
+/// Whether no path from the function's entry reaches one of `drops` without passing the copy at
+/// statement `si` of block `bi`: the copy's block is entered but not left.
+fn only_through(f: MirFn, bi: Int, si: Int, drops: Ints) -> Bool {
+    let n = vec_len(f.blocks)
+    let seen = ints_new()
+    for i in 0..n { ints_push(seen, 0) }
+    let work = ints_new()
+    ints_push(work, 0)
+    while ints_len(work) > 0 {
+        let b = ints_pop(work)
+        if b >= 0 && b < n && ints_get(seen, b) == 0 {
+            ints_set(seen, b, 1)
+            let x = vec_get(f.blocks, b)
+            // The statements reached in `b`: all, or in the copy's block only those before the copy.
+            let upto = if b == bi { si } else { vec_len(x.stmts) }
+            let mut k = 0
+            while k < ints_len(drops) {
+                if ints_get(drops, k) == b && ints_get(drops, k + 1) < upto { return false }
+                k += 2
+            }
+            for j in 0..upto {
+                let u = stmt_unwind(vec_get(x.stmts, j))
+                if u >= 0 { ints_push(work, u) }
+            }
+            if b != bi && vec_len(x.term) == 1 {
+                for y in successors(vec_get(x.term, 0)) { ints_push(work, y) }
+            }
+        }
+    }
+    true
+}

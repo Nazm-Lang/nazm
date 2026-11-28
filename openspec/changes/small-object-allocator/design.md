@@ -95,11 +95,34 @@ is `rb_abi_revision()` in `rtbox.nz`, **52**, with the history line there:
 
 The object cache's configuration and the runtime digest (`objcache.nz`, whose digest also covers
 the `box` unit) and `pipeline runtime-abi` read it there. A runtime artifact built at 51 is another
-runtime: its key differs and the build makes its own. `nazm inspect` and `nazm reload --check` print
-the revision from text copied from the seed (`capdata.nz`, generated from the reference binary, and
-`reload.nz`), still 51; they move with task 5.1, with the comparisons that hold them to the seed.
-`docs/user/stability.md`'s `Runtime ABI` row is held to the seed's constant by the seed's own test
-(`crates/nazm-cli/tests/docs.rs`), so the toolchain's 52 is a row of its own beneath it.
+runtime: its key differs and the build makes its own. `nazm inspect` (`capdata.nz`, generated from
+the reference binary but for this one member) and `nazm reload-check` (`reload.nz`) print
+`rb_abi_revision()` too (task 5.2). `docs/user/stability.md`'s `Runtime ABI` row is held to the
+seed's constant by the seed's own test (`crates/nazm-cli/tests/docs.rs`, frozen with the seed), so
+the toolchain's 52 is a row of its own beneath it, which the toolchain's harness
+(`toolchain/harness/cli/docs.nz`) holds to `nazm inspect`.
+
+## The comparisons with the seed after the freeze (task 5.2)
+
+The seed stays the oracle for every byte the toolchain has not changed on purpose:
+
+- `toolchain/pipeline/tests/run.sh` takes every comparison with the seed with the pipeline's
+  `--seed-boxes` (a box lowered as the seed's sequence of one: `seed_box_fresh`, `seed_box_fill`,
+  and `one_box` false) and its object keys and runtime digest with `--seed-runtime` (revision 51, the
+  digest without the `box` unit and the release queue's box path). So every input, box programs
+  included, is still compared byte for byte, MIR, LIR, debug text, runtime units and object keys.
+- What is the toolchain's own is held to `toolchain/pipeline/tests/expected.txt`: its runtime
+  identity (`pipeline runtime-abi`) and, for the three box programs of `boxes.sh`, SHA-256 digests of
+  the pipeline's LIR text and runtime units, by default and with a stack size and a heap limit
+  (`EXPECT=write` writes it again; a change to it is reviewed as a runtime change). Digests, not the
+  texts, keep the file small; the texts are one `pipeline ops` away.
+- `rtext.nz` is held to the crate's texts by `runtime_text.py --check` except the functions its `OWN`
+  list names, which a change since the freeze edits in `rtext.nz` directly (the fan-in design's D1);
+  the allocator edits none, so the list starts empty.
+- `nazm inspect`'s and `nazm reload-check`'s `runtime_abi` are held to `rb_abi_revision()` by
+  `toolchain/commands/tests/runtime-abi.sh`, which both self-builds run on their last stage (as
+  `linux-build.sh` holds the Linux answers); `inspect.sh` and `commands/tests/run.sh` re-point the
+  reference's member to that revision and compare every other byte.
 
 ## M — moves in MIR
 
@@ -119,6 +142,30 @@ The validator (`verify.nz`) already checks ownership; it must accept the moved f
 drop after a move (new mutants). The pipeline's MIR then differs from the seed's for most programs,
 so the MIR comparison with the seed is taken with the pass off (`--no-moves`, the pipeline's own
 switch) and the moved MIR is checked by the validator, the self-build and the corpus.
+
+**As built (task 3.1–3.2, `toolchain/pipeline/moves.nz`).** Three refinements of the rule above,
+each logged (decisions-log, 2026-11-29):
+
+- *Failure blocks keep their drops.* A failure block is shared by every failing statement of the
+  function and drops every owning local, ones never assigned included: LIR's `drop` releases what the
+  local holds and clears it, and LIR's `move` clears the local it takes from, so a drop of a moved
+  local releases nothing. The rule's "exactly one drop … that no other path reaches" is therefore
+  applied to the source paths (through `return` and `exit` alike); on a failure path from the copy,
+  nothing may name the local but a drop. Without this, any call between the copy and the drop (the
+  common case: a value passed on) would keep the copy.
+- *Excluded locals:* parameters, task lists, a closure's captures, a local a field borrow writes,
+  and the local it borrows from (a borrowed field points into the value a move would hand on, and
+  could outlive it).
+- *Where it runs:* in `pipeline build` (what `nazm build` generates) and `pipeline mutants`; the
+  printing modes (`mir`, `lir`, `ops`, `tables`, `runtime`, `cost`, …) print the seed's MIR and what it
+  lowers to unless `--moves` is given, so `nazm mir`, `nazm lir`, `nazm explain-cost` and every
+  comparison with the seed are unchanged; `--no-moves` turns the pass off in a build too (for the A/B
+  of task 4.1).
+
+The validator gains a state, *moved* (empty because a `move` took the value on every path): a read
+of it is "after a move took its value", and a `drop` of it in a source block is a defect (a failure
+block's is not, as above). Two mutants hold it to that (`mutants.nz`, kinds 5 and 6): a `drop` added
+after a `move`, and a `copy` made a `move` where its block reads the local again.
 
 ## Risks
 
