@@ -12,6 +12,7 @@ use "types.nz"
 use "mir.nz"
 use "lir.nz"
 use "runtime.nz"
+use "rtbox.nz"
 use "@std/hash"
 use "@std/hashmap"
 use "@std/json"
@@ -354,6 +355,8 @@ fn note_needs(lo: Lo, name: Str) {
     let part = match hashmap_get(lo.parts, name) { Some(p) => p, None => "" }
     let need = text_to_lower(part)
     if need != "" && need != "base" && need != "libc" && need != "heap" { hashmap_set(lo.needs, need, true); }
+    // A box is freed through the sequences' release queue (`rtbox.nz`).
+    if need == "boxes" { hashmap_set(lo.needs, "sequences", true); }
     hashmap_set(lo.needs, "shims", true)
     if name == "nz.stack_check" || name == "nz.stack_check_frame" { hashmap_set(lo.needs, "stack", true); }
     if name == "nz.strs_release" { hashmap_set(lo.needs, "strings", true); }
@@ -1010,6 +1013,7 @@ fn check_call(fx: Fx, failed: Int) {
 
 fn retain_value(fx: Fx, v: Int, t: Str) {
     let s = spell(t)
+    if one_box(fx.lo, t) { rt(fx, "nz.box_retain", ints_of(v)); return }
     if t == "Ints" || t == "Strs" || s.kind == "vec" && s.head != "Chan" { rt(fx, "nz.arr_retain", ints_of(v)); return }
     if t == "Chan" || s.head == "Chan" { rt(fx, "nz.chan_retain", ints_of(v)); return }
     if t == "Select" { rt(fx, "nz.sel_retain", ints_of(v)); return }
@@ -1039,6 +1043,15 @@ fn release_value(fx: Fx, v: Int, t: Str) {
     if s.head == "Chan" && strs_len(s.args) > 0 { rt(fx, "nz.chanv_release", ints_of(v)); return }
     if t == "Select" { rt(fx, "nz.sel_release", ints_of(v)); return }
     if s.kind == "unknown" { rt(fx, "nz.closure_release", ints_of(v)); return }
+    if one_box(fx.lo, t) {
+        // A box: its value's release (none when it owns nothing), its block's bytes, the queue.
+        let elem = strs_get(s.args, 0)
+        let f = if owns_ty(fx, elem) { addr_of(fx, helper(fx.lo, "vel", elem)) } else { null(fx) }
+        let n = iconst(fx, box_bytes(fx, elem))
+        let q = release_queue(fx)
+        rt(fx, "nz.box_release", ints_of4(v, f, n, q));
+        return
+    }
     if s.kind == "vec" {
         // `Ints` and `Strs` are `Vec[Int]` and `Vec[Str]` (R1, 5b.18): a vector of strings
         // releases each element as any vector of owned elements does.
@@ -1121,20 +1134,30 @@ fn arg_value(fx: Fx, args: Vec[Operand], i: Int) -> Int {
     if i < vec_len(args) { opvalue(fx, vec_get(args, i)) } else { iconst(fx, 0) }
 }
 
-/// `box_fresh`: a sequence header with room for exactly one `t` (`prims::box_fresh`).
+/// Whether `t` is a box that is one block `{count, value}` (small-object-allocator, `rtbox.nz`):
+/// every `Box[T]` but one of a record laid out field by field, which stays a `Vec` of one.
+fn one_box(lo: Lo, t: Str) -> Bool {
+    let s = spell(t)
+    s.kind == "vec" && s.head == "Box" && strs_len(s.args) > 0 && strs_len(soa_elem_fields(lo, strs_get(s.args, 0))) == 0
+}
+
+/// The bytes of a one-block box of `t`: its count, then the value at `rb_value_offset()`.
+fn box_bytes(fx: Fx, t: Str) -> Int { rb_value_offset() + size_of(fx, t) }
+
+/// `box_fresh`: one block for the count and one `t`, the count 1 (`nz.box_new`).
 fn box_fresh(fx: Fx, dst: Int, t: Str) {
-    let h = rt_v(fx, "nz.seq_new", ints_new(), "ptr")
+    let n = iconst(fx, box_bytes(fx, t))
+    let h = rt_v(fx, "nz.box_new", ints_of(n), "ptr")
     let none = is_null(fx, h)
     guard(fx, none, "N0406", "out of memory");
     set(fx, dst, h);
-    let size = size_of(fx, t)
-    let bytes = iconst(fx, if size < 1 { 1 } else { size })
-    let data = rt_v(fx, "malloc", ints_of(bytes), "ptr")
-    let refused = is_null(fx, data)
-    guard(fx, refused, "N0406", "out of memory");
-    store(fx, h, 16, data);
-    let one = iconst(fx, 1)
-    store(fx, h, 8, one);
+}
+
+/// `box_get`: the value's own copy, by its law, read from after the count.
+fn box_get(fx: Fx, dst: Int, args: Vec[Operand], t: Str) {
+    let h = arg_value(fx, args, 0)
+    let slot = ptr_off(fx, h, rb_value_offset())
+    read_element(fx, dst, slot, t);
 }
 
 /// `box_fill`: the one element written into the room `box_fresh` made (`prims::box_fill`).
@@ -1234,27 +1257,28 @@ fn soa_primitive(fx: Fx, dst: Int, op: Str, elem: Str, args: Vec[Operand]) -> Bo
     true
 }
 
+/// `box_fill`: the value written after the count `box_fresh` set, taking a reference of the box's own.
 fn box_fill(fx: Fx, dst: Int, args: Vec[Operand], t: Str) {
     let h = arg_value(fx, args, 0)
-    let data = load(fx, "ptr", h, 16)
-    store_element(fx, data, args, 1, t, false);
+    let slot = ptr_off(fx, h, rb_value_offset())
+    store_element(fx, slot, args, 1, t, false);
     let one = iconst(fx, 1)
-    store(fx, h, 0, one);
     set(fx, dst, one);
 }
 
 fn primitive(fx: Fx, dst: Int, op: Str, elem: Str, args: Vec[Operand]) {
     // Immutable indirection (R1a): a `Box[T]` and a `Chain[T]` are their `Vec[T]`, so each of
     // their operations is the `Vec` one it means.
-    // A box's storage is made with it, exactly one element (`prims::box_fresh`), and its one element
-    // written there (`prims::box_fill`).
+    // A box is one block, its count and its value (small-object-allocator, `rtbox.nz`).
     // A box of a record laid out field by field is its `Vec`'s one element (`--layout soa`).
-    if (op == "box_fresh" || op == "box_fill") && strs_len(soa_elem_fields(fx.lo, element(op, elem))) > 0 {
+    let soa_box = (op == "box_fresh" || op == "box_fill" || op == "box_get") && strs_len(soa_elem_fields(fx.lo, element(op, elem))) > 0
+    if soa_box && op != "box_get" {
         primitive(fx, dst, if op == "box_fresh" { "vec_new" } else { "vec_push" }, elem, args)
         return
     }
     if op == "box_fresh" { box_fresh(fx, dst, element(op, elem)); return }
     if op == "box_fill" { box_fill(fx, dst, args, element(op, elem)); return }
+    if op == "box_get" && !soa_box { box_get(fx, dst, args, element(op, elem)); return }
     if op == "chain_empty" { primitive(fx, dst, "vec_new", elem, args); return }
     if op == "chain_push" { primitive(fx, dst, "vec_push", elem, args); return }
     if op == "chain_len" { primitive(fx, dst, "vec_len", elem, args); return }
@@ -4279,6 +4303,7 @@ fn type_name(lo: Lo, t: Str) -> Str {
         return base + (if str_len(spelled) <= 512 { ".g." + spelled } else { ".d." + blake3_hex(bytes_from_str(joined)) })
     }
     if s.kind == "array" { return "arr" + strs_get(s.args, 1) + "." + type_name(lo, strs_get(s.args, 0)) }
+    if one_box(lo, t) { return "box." + encode(tkey(strs_get(s.args, 0))) }
     if s.kind == "vec" && s.head != "Chan" { return "vec." + encode(tkey(strs_get(s.args, 0))) }
     if s.kind == "unknown" { return "a function value" }
     // A generic channel's, by its element's key as a vector's is (6.3.6).
@@ -4515,6 +4540,21 @@ fn equal(fx: Fx, a: Int, b: Int, t: Str, differ: Int) {
         let step = add_imm(fx, iv3, 1)
         set_var(fx, i, step);
         jump(fx, head);
+        switch_to(fx.fb, done);
+    } else if one_box(fx.lo, t) {
+        // A one-block box: one block is equal to itself; otherwise the values after the counts.
+        let elem = strs_get(s.args, 0)
+        let ha = load(fx, "ptr", a, 0)
+        let hb = load(fx, "ptr", b, 0)
+        let done = new_lblock(fx.fb)
+        let walk = new_lblock(fx.fb)
+        let one = cmp(fx, "eq", ha, hb)
+        branch(fx, one, done, walk);
+        switch_to(fx.fb, walk);
+        let x = ptr_off(fx, ha, rb_value_offset())
+        let y = ptr_off(fx, hb, rb_value_offset())
+        field_equal(fx, x, y, elem, differ);
+        jump(fx, done);
         switch_to(fx.fb, done);
     } else if s.kind == "vec" && s.head != "Chan" {
         // A `Box` or `Chain`, a `Vec` underneath: one storage is equal to itself; otherwise the
@@ -5231,14 +5271,14 @@ pub fn lir_texts_with(c: Cir, tt: TypeTable, p: MirProgram, needs: HashMap[Str, 
     if p.entry < 0 && !hashmap_has(needs, "@lib") { return Err("this program has no `main` to compile") }
     let lx = lx_new(c, tt, p)
     let runtime: HashMap[Str, Str] = hashmap_new()
-    for row in text_split(runtime_table(), "\n") {
+    for row in text_split(runtime_table() + "\n" + rb_runtime_table(), "\n") {
         match text_find(row, "|") {
             Some(i) => { hashmap_set(runtime, str_slice(row, 0, i), str_slice(row, i + 1, str_len(row))); },
             None => {},
         }
     }
     let parts: HashMap[Str, Str] = hashmap_new()
-    for row in text_split(runtime_parts(), "\n") {
+    for row in text_split(runtime_parts() + "\n" + rb_runtime_parts(), "\n") {
         match text_find(row, "|") {
             Some(i) => { hashmap_set(parts, str_slice(row, 0, i), str_slice(row, i + 1, str_len(row))); },
             None => {},

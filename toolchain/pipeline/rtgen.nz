@@ -7,6 +7,7 @@
 // (`core.rs`, `entry.rs`, `switch.rs`, `platform.rs`, `heap.rs`, `lib.rs`).
 
 use "rtext.nz"
+use "rtbox.nz"
 use "@std/hash"
 use "@std/hashmap"
 use "@std/text"
@@ -30,6 +31,8 @@ pub struct Needs {
     wide: Bool,
     tls: Bool,
     single: Bool,
+    /// A one-block box (`rtbox.nz`): the `box` unit and the release queue's box path.
+    boxes: Bool,
 }
 
 /// The needs named in `names` (`Needs::by_names`, `single` among them).
@@ -51,6 +54,7 @@ pub fn needs_of(names: HashMap[Str, Bool]) -> Needs ! {} {
         wide: hashmap_has(names, "wide"),
         tls: hashmap_has(names, "tls"),
         single: hashmap_has(names, "single"),
+        boxes: hashmap_has(names, "boxes"),
     )
 }
 
@@ -59,11 +63,11 @@ pub fn settled(n: Needs) -> Needs ! {} {
     Needs(
         tasks: n.tasks || n.net,
         channels: n.channels,
-        sequences: n.sequences || n.tasks || n.channels || n.net,
+        sequences: n.sequences || n.tasks || n.channels || n.net || n.boxes,
         io: n.io || n.files || n.net,
         join: n.join,
         strings: n.strings || n.join || n.io || n.files || n.net,
-        shims: n.shims,
+        shims: n.shims || n.boxes,
         stack: n.stack,
         closures: n.closures,
         foreign: n.foreign,
@@ -73,6 +77,7 @@ pub fn settled(n: Needs) -> Needs ! {} {
         wide: n.wide,
         tls: n.tls,
         single: n.single,
+        boxes: n.boxes,
     )
 }
 
@@ -82,7 +87,7 @@ fn with_foreign(n: Needs, foreign: Bool) -> Needs {
         tasks: n.tasks, channels: n.channels, sequences: n.sequences, io: n.io, join: n.join,
         strings: n.strings, shims: n.shims, stack: n.stack, closures: n.closures,
         foreign: foreign, numbers: n.numbers, files: n.files, net: n.net, wide: n.wide,
-        tls: n.tls, single: n.single,
+        tls: n.tls, single: n.single, boxes: n.boxes,
     )
 }
 
@@ -336,7 +341,7 @@ pub fn emit_runtime(needs: Needs) -> Str ! {} {
     if n.closures { strs_push(out, rt_core_CLOSURE_RUNTIME()) }
     if n.shims {
         strs_push(out, rt_core_SHIM_RUNTIME())
-        if n.sequences { strs_push(out, rt_core_SHIM_SEQUENCE_RUNTIME()) }
+        if n.sequences { strs_push(out, if n.boxes { rb_drain_with_boxes(rt_core_SHIM_SEQUENCE_RUNTIME()) } else { rt_core_SHIM_SEQUENCE_RUNTIME() }) }
         if n.io { strs_push(out, rt_core_SHIM_IO_RUNTIME()) }
         if n.join { strs_push(out, rt_core_SHIM_JOIN_RUNTIME()) }
         if n.tasks { strs_push(out, rt_core_SHIM_TASK_RUNTIME()) }
@@ -798,6 +803,14 @@ pub fn runtime_units(needs: Needs, triple: Str, entry: Str, roots: Int, calls_c:
             strs_push(texts, emit_os(t))
         }
     }
+    // The small-block heap (R1.5 3.1) in a hosted program with no heap limit that calls no C.
+    let small = small_ok && heap < 0 && t != "" && !calls_c
+    // A program with a one-block box (small-object-allocator): the box's entries and the object
+    // allocator, renamed below as every other unit is.
+    if n.boxes {
+        strs_push(names, "box")
+        strs_push(texts, rb_box_unit(small, n.single))
+    }
     if heap >= 0 {
         for i in 0..strs_len(texts) {
             if strs_get(names, i) != "stack" { strs_set(texts, i, count_heap(strs_get(texts, i))) }
@@ -805,9 +818,8 @@ pub fn runtime_units(needs: Needs, triple: Str, entry: Str, roots: Int, calls_c:
         strs_push(names, "heap")
         strs_push(texts, emit_heap(heap))
     }
-    // The small-block heap (R1.5 3.1) in a hosted program with no heap limit that calls no C:
-    // every unit but the stack's and the TLS engine's renamed, and its own unit.
-    let small = small_ok && heap < 0 && t != "" && !calls_c
+    // Where the small-block heap is: every unit but the stack's and the TLS engine's renamed, and
+    // its own unit.
     if small {
         for i in 0..strs_len(texts) {
             let name = strs_get(names, i)

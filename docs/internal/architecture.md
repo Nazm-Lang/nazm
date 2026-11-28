@@ -9726,3 +9726,35 @@ separate object for by default on that triple — `apple-m1` for arm64, `penryn`
 `backend::tests::a_whole_program_link_generates_for_the_cpu_a_separate_object_is_compiled_for`
 holds it to what `clang -###` resolves; an `-O2` executable of the four-task loop had 28
 exclusive-loop atomics and no LSE instruction before, none and 31 after. One mutant.
+
+## 7.121 One-block boxes and the object allocator — small-object-allocator, 2026-11-28
+
+Written before the code (`openspec/changes/small-object-allocator/`). The seed is frozen; this law is
+the toolchain's (`toolchain/pipeline/`), and its runtime additions are in `rtbox.nz`, not in the
+generated `rtext.nz`.
+
+**What is settled.**
+
+- **A box is one block** `{ i64 count, T value }` of `8 + size(T)` bytes, the value at 8 (no Nazm
+  layout is aligned past 8), for every `Box[T]` but one of a record laid out field by field
+  (`--layout soa`), which stays a `Vec` of one. `nz.box_new(n)` makes it with a count of 1 and counts
+  one sequence allocated; `nz.box_retain` and `nz.box_release` keep the count at 0, plainly (a box
+  never crosses a task, `N0321`). A box's helpers are keyed `box.T`.
+- **A box is freed through the release queue.** After its last reference `nz.box_release` calls
+  `nz.vec_free(h, f, -(8 + size(T)), q)`; a negative stride is a box, and `nz.vec_drain` releases its
+  value with `f` (null when `T` owns nothing), frees the block with `nz.obj_free(h, 8 + size(T))` and
+  counts one sequence reclaimed. Only a program with a box (`Needs.boxes`) has that path.
+- **The object allocator** (`box` unit): `nz.obj_alloc(n)` and `nz.obj_free(p, n)`, the size stated
+  at both ends, no header. Where the small-block heap is (§7.119), blocks of up to 256 bytes come from
+  per-thread lists of sixteen 16-byte classes, refilled from a shared list of batches or a new 16 KiB
+  chunk; with more than one thread a list of two batches (256 blocks) gives one to the shared list
+  under a spin lock, and the functions are `noinline`. Chunks are never given back to C. Under a heap
+  limit the pair is `malloc`/`free` renamed to the counted heap, so the limit and `N0406` are
+  unchanged; elsewhere it is C's.
+- **The runtime ABI revision of the toolchain is 52** (`rb_abi_revision`), the seed's 51.
+
+**Evidence.** 2026-11-28, at 55900449 (clean tree): `cargo xtask contained --profile p4t4 selfbuild` (nazm backend) passed in 884.8 s and `cargo xtask contained --profile p4t4 linux-selfbuild` (llvm, `--release`) passed in 1160.5 s: stages 1 = 2 = 3 (9 of 9), Core IR 9/9, corpus 68 agree 0 disagree (with `boxes.nz` and `boxes_tasks.nz`), interpreter 70/70, `nazm-check` byte for byte, the 256 MiB probe stopped with N0406; and `toolchain/selfbuild/boxes.sh` in both: the box programs (a tree, a
+300,000-box chain, boxes of strings and records, in vectors, equality, a 264-byte box, eight tasks
+building trees, binary-trees) built with and without a heap limit agree with the seed's builds in
+output, memory report and status, 6 of 6. A program without a box has the seed's units byte for
+byte (`examples/pipeline.nz`, checked by hand). Speed and memory: not measured (task 4.1).

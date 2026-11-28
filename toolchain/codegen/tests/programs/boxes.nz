@@ -1,0 +1,112 @@
+// One-block boxes (small-object-allocator): a tree made and checked, a chain long enough that a
+// recursive release would exhaust the stack, boxes of strings, records and enums, boxes in a vector
+// and a record, equality by what a box holds, a box shared and released twice, and boxes made and
+// freed by more than one size class. Run as the seed's build runs it, with the memory report too.
+
+use "@std/text"
+
+enum Tree { Leaf, Node(left: Box[Tree], right: Box[Tree]) }
+
+enum Chain { End, Link(value: Int, next: Box[Chain]) }
+
+struct Named {
+    name: Str,
+    size: Int,
+}
+
+struct Holder {
+    inner: Box[Named],
+    count: Int,
+}
+
+struct Wide {
+    a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int, h: Int,
+    i: Int, j: Int, k: Int, l: Int, m: Int, n: Int, o: Int, p: Int,
+    q: Int, r: Int, s: Int, t: Int, u: Int, v: Int, w: Int, x: Int,
+    y: Int, z: Int, aa: Int, bb: Int, cc: Int, dd: Int, ee: Int, ff: Int,
+    label: Str,
+}
+
+fn make(depth: Int) -> Tree {
+    if depth > 0 {
+        Tree.Node(left: box_new(make(depth - 1)), right: box_new(make(depth - 1)))
+    } else {
+        Tree.Leaf
+    }
+}
+
+fn check(t: Tree) -> Int {
+    match t {
+        Tree.Leaf => 1,
+        Tree.Node(left: l, right: r) => 1 + check(box_get(l)) + check(box_get(r)),
+    }
+}
+
+fn chain(n: Int) -> Chain {
+    let mut c = Chain.End
+    for i in 0..n {
+        c = Chain.Link(value: i, next: box_new(c))
+    }
+    c
+}
+
+fn chain_sum(c: Chain) -> Int {
+    let mut total = 0
+    let mut at = c
+    let mut going = true
+    while going {
+        match at {
+            Chain.End => { going = false },
+            Chain.Link(value: v, next: n) => {
+                total += v
+                at = box_get(n)
+            },
+        }
+    }
+    total
+}
+
+fn wide(k: Int) -> Wide {
+    Wide(a: k, b: k, c: k, d: k, e: k, f: k, g: k, h: k, i: k, j: k, k: k, l: k, m: k, n: k, o: k, p: k,
+        q: k, r: k, s: k, t: k, u: k, v: k, w: k, x: k, y: k, z: k, aa: k, bb: k, cc: k, dd: k, ee: k, ff: k,
+        label: "w" + int_to_str(k))
+}
+
+fn main(io: IoCap) {
+    // A tree, made and checked many times: every class's blocks freed and made again.
+    let long_lived = make(10)
+    let mut total = 0
+    for i in 0..20 { total += check(make(8)) }
+    println(f"trees: {total} long: {check(long_lived)}")
+
+    // A chain of 300,000 boxes: freed through the release queue, not by recursion.
+    let c = chain(300000)
+    println(f"chain: {chain_sum(c)}")
+
+    // Boxes of a string, a record and a record with a box inside.
+    let s = box_new("hello " + "box")
+    let named = box_new(Named(name: "n" + int_to_str(7), size: 7))
+    let h = Holder(inner: box_new(Named(name: "inner", size: 3)), count: 2)
+    println(f"{box_get(s)} {box_get(named).name} {box_get(h.inner).name} {h.count}")
+
+    // A box shared by two names and a vector, then released by each.
+    let shared = box_new(Named(name: "shared", size: 1))
+    let again = shared
+    let v = vec_new[Box[Named]]()
+    v.push(shared)
+    v.push(again)
+    v.push(box_new(Named(name: "third", size: 3)))
+    let mut sizes = 0
+    for i in 0..v.len() { sizes += box_get(v.get(i)).size }
+    println(f"vector: {v.len()} {sizes} {box_get(again).name}")
+
+    // Equality by what a box holds: the same box, two equal boxes, two different ones.
+    let x = box_new(41 + 1)
+    let y = box_new(42)
+    let z = box_new(43)
+    println(f"equal: {x == x} {x == y} {x == z} {x != z}")
+
+    // A box larger than the allocator's classes (`malloc`'s path).
+    let big = box_new(wide(5))
+    println(f"wide: {box_get(big).ff} {box_get(big).label}")
+}

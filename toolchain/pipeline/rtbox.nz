@@ -1,0 +1,234 @@
+// What the toolchain adds to the runtime the seed froze (`openspec/changes/small-object-allocator/`,
+// `docs/internal/architecture.md` §7.121). `rtext.nz` stays the generated copy of the seed's texts;
+// this file is the source of what is the toolchain's own: the one-block box, the object allocator
+// that frees it, the box path of the release queue, and the toolchain's runtime ABI revision.
+
+use "@std/text"
+
+/// The toolchain's runtime ABI revision: the contract between generated code and the runtime, in
+/// every object key and the runtime digest. The seed's is `rt_abi_revision()`, frozen at 51; the
+/// revisions after it are the toolchain's alone.
+///
+/// 52 is the small-object allocator (2026-11-28): a box is one block `{count, value}` made by
+/// `nz.box_new`, kept by `nz.box_retain` and `nz.box_release`, freed through `nz.vec_free` with a
+/// negative stride (minus the block's size) whose `nz.vec_drain` path releases the value and gives
+/// the block to `nz.obj_free`; `nz.obj_alloc` and `nz.obj_free` are the `box` unit's.
+pub fn rb_abi_revision() -> Int ! {} { 52 }
+
+/// The box entries LIR may import, as `runtime.nz`'s table spells a row: symbol, then signature.
+pub fn rb_runtime_table() -> Str ! {} {
+    "nz.box_new|plain (i64) -> ptr\nnz.box_retain|plain (ptr)\nnz.box_release|plain (ptr, ptr, i64, ptr)"
+}
+
+/// The part each defines: `Boxes`, which a program reaching it needs (`Needs.boxes`).
+pub fn rb_runtime_parts() -> Str ! {} {
+    "nz.box_new|Boxes\nnz.box_retain|Boxes\nnz.box_release|Boxes"
+}
+
+/// A box's value is at 8, after its count: no Nazm layout is aligned past 8.
+pub fn rb_value_offset() -> Int ! {} { 8 }
+
+// --- the release queue's box path ---------------------------------------------------------------------
+
+/// `text` (the seed's `SHIM_SEQUENCE_RUNTIME`) with `nz.vec_drain` given a box path: a negative stride
+/// is a box whose block is minus the stride's bytes; its value is released with `f` unless `f` is null,
+/// the block given to `nz.obj_free`, and one sequence counted reclaimed, as a sequence's emptying counts.
+pub fn rb_drain_with_boxes(text: Str) -> Str ! {} {
+    let head = "define hidden void @nz.vec_drain(ptr %h, ptr %f, i64 %stride, ptr %q) {\nentry:\n"
+    let boxed = head
+        + "  %isbox = icmp slt i64 %stride, 0\n"
+        + "  br i1 %isbox, label %box, label %seq\n"
+        + "box:\n"
+        + "  %bnone = icmp eq ptr %f, null\n"
+        + "  br i1 %bnone, label %bfree, label %bdrop\n"
+        + "bdrop:\n"
+        + "  %bv = getelementptr i8, ptr %h, i64 8\n"
+        + "  call void %f(ptr %bv, ptr %q)\n"
+        + "  br label %bfree\n"
+        + "bfree:\n"
+        + "  %bn = sub i64 0, %stride\n"
+        + "  call void @nz.obj_free(ptr %h, i64 %bn)\n"
+        + "  %bc = atomicrmw add ptr @nz.seq_reclaimed, i64 1 monotonic\n"
+        + "  ret void\n"
+        + "seq:\n"
+    let t1 = text_replace(text, head, boxed)
+    let t2 = text_replace(t1, "  %i = phi i64 [ 0, %entry ], [ %next, %body ]\n", "  %i = phi i64 [ 0, %seq ], [ %next, %body ]\n")
+    "\ndeclare void @nz.obj_free(ptr, i64)\n" + t2
+}
+
+// --- the box unit -------------------------------------------------------------------------------------
+
+/// One count's step: atomic, or plain in a program of one thread (as `PLAIN_IN_ONE_THREAD` makes the
+/// seed's counts).
+fn rb_count(name: Str, global: Str, single: Bool) -> Str {
+    if single {
+        "  %" + name + " = load i64, ptr " + global + "\n  %" + name + ".plain = add i64 %" + name + ", 1\n  store i64 %" + name + ".plain, ptr " + global + "\n"
+    } else {
+        "  %" + name + " = atomicrmw add ptr " + global + ", i64 1 monotonic\n"
+    }
+}
+
+/// The box's own entries: made (count 1, one sequence counted), kept and released. The count is plain:
+/// a box never crosses a task (`N0321`), as a sequence's count.
+fn rb_box_entries(single: Bool) -> Str {
+    "@nz.seq_allocated = external global i64\n"
+        + "declare void @nz.vec_free(ptr, ptr, i64, ptr)\n\n"
+        + "define hidden ptr @nz.box_new(i64 %n) {\nentry:\n"
+        + "  %p = call ptr @nz.obj_alloc(i64 %n)\n"
+        + "  %none = icmp eq ptr %p, null\n"
+        + "  br i1 %none, label %out, label %ok\n"
+        + "ok:\n  store i64 1, ptr %p\n"
+        + rb_count("c", "@nz.seq_allocated", single)
+        + "  ret ptr %p\nout:\n  ret ptr null\n}\n\n"
+        + "define hidden void @nz.box_retain(ptr %h) {\nentry:\n"
+        + "  %none = icmp eq ptr %h, null\n"
+        + "  br i1 %none, label %done, label %bump\n"
+        + "bump:\n  %rc = load i64, ptr %h\n  %rc2 = add i64 %rc, 1\n  store i64 %rc2, ptr %h\n  br label %done\n"
+        + "done:\n  ret void\n}\n\n"
+        + "define hidden void @nz.box_release(ptr %h, ptr %f, i64 %n, ptr %q) {\nentry:\n"
+        + "  %none = icmp eq ptr %h, null\n"
+        + "  br i1 %none, label %done, label %drop\n"
+        + "drop:\n  %rc = load i64, ptr %h\n  %rc2 = sub i64 %rc, 1\n  store i64 %rc2, ptr %h\n"
+        + "  %last = icmp sle i64 %rc2, 0\n"
+        + "  br i1 %last, label %free, label %done\n"
+        + "free:\n  %s = sub i64 0, %n\n"
+        + "  call void @nz.vec_free(ptr %h, ptr %f, i64 %s, ptr %q)\n"
+        + "  br label %done\n"
+        + "done:\n  ret void\n}\n"
+}
+
+/// The object allocator where the small-block heap is not: C's `malloc` and `free`, which the counted
+/// heap's renaming makes `nz.heap_malloc` and `nz.heap_free` under a heap limit, so every byte is
+/// reserved before it exists and `N0406` is unchanged.
+fn rb_obj_plain() -> Str {
+    "declare ptr @malloc(i64)\ndeclare void @free(ptr)\n\n"
+        + "define hidden ptr @nz.obj_alloc(i64 %n) {\nentry:\n  %p = call ptr @malloc(i64 %n)\n  ret ptr %p\n}\n\n"
+        + "define hidden void @nz.obj_free(ptr %p, i64 %n) {\nentry:\n  call void @free(ptr %p)\n  ret void\n}\n"
+}
+
+/// The `box` unit: the box's entries and the object allocator. `small` where the small-block heap is
+/// (§7.119); `single` for a program of one thread.
+pub fn rb_box_unit(small: Bool, single: Bool) -> Str ! {} {
+    "; Generated by nazm build. Do not edit.\nsource_filename = \"box\"\n\n"
+        + rb_box_entries(single) + "\n" + (if small { rb_obj_small(single) } else { rb_obj_plain() })
+}
+
+// --- the small object allocator (design.md, *A*) ------------------------------------------------------
+
+/// Blocks of up to this many bytes are the allocator's, in classes of 16 bytes; a larger one is
+/// `malloc`'s (the small-block heap's large path).
+fn rb_small_max() -> Int { 256 }
+
+/// The bytes of a chunk a class is refilled from.
+fn rb_chunk() -> Int { 16384 }
+
+/// The blocks of a batch handed between a thread and the shared list.
+fn rb_batch() -> Int { 128 }
+
+/// One class's index from `%n` (bytes) into `%c`, as `nz.small_malloc` computes it.
+fn rb_class() -> Str {
+    "  %n15 = add i64 %n, 15\n  %c0 = lshr i64 %n15, 4\n  %czero = icmp eq i64 %c0, 0\n  %c = select i1 %czero, i64 1, i64 %c0\n"
+}
+
+/// The spin lock over the shared lists: taken from `at` into `next`.
+fn rb_lock(at: Str, next: Str) -> Str {
+    at + ":\n  %" + at + ".x = cmpxchg ptr @nz.obj_lock, i32 0, i32 1 acquire monotonic\n"
+        + "  %" + at + ".got = extractvalue { i32, i1 } %" + at + ".x, 1\n"
+        + "  br i1 %" + at + ".got, label %" + next + ", label %" + at + "\n"
+}
+
+fn rb_unlock() -> Str { "  store atomic i32 0, ptr @nz.obj_lock release, align 4\n" }
+
+/// The small object allocator: per-thread lists of sixteen classes (plain globals in a program of one
+/// thread), refilled from the shared list's batches or a new chunk; with more than one thread a list of
+/// two batches gives one to the shared list, and every function is `noinline` (§7.119's preemption rule).
+fn rb_obj_small(single: Bool) -> Str {
+    let tls = if single { "" } else { "thread_local " }
+    let attr = if single { "" } else { " noinline" }
+    let max = int_to_str(rb_small_max())
+    let chunk = int_to_str(rb_chunk())
+    let batch = int_to_str(rb_batch())
+    let spill_at = int_to_str(2 * rb_batch())
+    let out = strs_new()
+    strs_push(out, "@nz.obj_lists = internal " + tls + "global [17 x ptr] zeroinitializer\n")
+    strs_push(out, "@nz.obj_counts = internal " + tls + "global [17 x i64] zeroinitializer\n")
+    if !single {
+        strs_push(out, "@nz.obj_spare = internal global [17 x ptr] zeroinitializer\n")
+        strs_push(out, "@nz.obj_lock = internal global i32 0\n")
+    }
+    strs_push(out, "\ndeclare ptr @malloc(i64)\ndeclare void @free(ptr)\n\n")
+    // Allocation: the list's head, or a refill and then its head; a large block is `malloc`'s.
+    strs_push(out, "define hidden ptr @nz.obj_alloc(i64 %n)" + attr + " {\nentry:\n"
+        + "  %big = icmp ugt i64 %n, " + max + "\n  br i1 %big, label %large, label %small\n"
+        + "large:\n  %lp = call ptr @malloc(i64 %n)\n  ret ptr %lp\n"
+        + "small:\n" + rb_class()
+        + "  %slot = getelementptr [17 x ptr], ptr @nz.obj_lists, i64 0, i64 %c\n"
+        + "  %head = load ptr, ptr %slot\n  %empty = icmp eq ptr %head, null\n"
+        + "  br i1 %empty, label %refill, label %pop\n"
+        + "refill:\n  %ok = call i1 @nz.obj_refill(i64 %c)\n  br i1 %ok, label %again, label %refused\n"
+        + "again:\n  %head2 = load ptr, ptr %slot\n  br label %pop\n"
+        + "pop:\n  %h = phi ptr [ %head, %small ], [ %head2, %again ]\n"
+        + "  %next = load ptr, ptr %h\n  store ptr %next, ptr %slot\n"
+        + "  %cnt = getelementptr [17 x i64], ptr @nz.obj_counts, i64 0, i64 %c\n"
+        + "  %k = load i64, ptr %cnt\n  %k1 = sub i64 %k, 1\n  store i64 %k1, ptr %cnt\n  ret ptr %h\n"
+        + "refused:\n  ret ptr null\n}\n\n")
+    // Freeing: onto this thread's list; with more than one thread, two batches give one away.
+    let spill = if single { "  ret void\n" } else {
+        "  %full = icmp uge i64 %k1, " + spill_at + "\n  br i1 %full, label %spill, label %kept\n"
+            + "spill:\n  call void @nz.obj_spill(i64 %c)\n  ret void\nkept:\n  ret void\n"
+    }
+    strs_push(out, "define hidden void @nz.obj_free(ptr %p, i64 %n)" + attr + " {\nentry:\n"
+        + "  %none = icmp eq ptr %p, null\n  br i1 %none, label %done, label %give\n"
+        + "done:\n  ret void\n"
+        + "give:\n  %big = icmp ugt i64 %n, " + max + "\n  br i1 %big, label %large, label %small\n"
+        + "large:\n  call void @free(ptr %p)\n  ret void\n"
+        + "small:\n" + rb_class()
+        + "  %slot = getelementptr [17 x ptr], ptr @nz.obj_lists, i64 0, i64 %c\n"
+        + "  %head = load ptr, ptr %slot\n  store ptr %head, ptr %p\n  store ptr %p, ptr %slot\n"
+        + "  %cnt = getelementptr [17 x i64], ptr @nz.obj_counts, i64 0, i64 %c\n"
+        + "  %k = load i64, ptr %cnt\n  %k1 = add i64 %k, 1\n  store i64 %k1, ptr %cnt\n"
+        + spill + "}\n\n")
+    // Refilling an empty list: a batch from the shared list, else a chunk cut into blocks of the class.
+    let take = if single { "  br label %carve\n" } else {
+        "  br label %lock\n" + rb_lock("lock", "locked")
+            + "locked:\n  %sp = getelementptr [17 x ptr], ptr @nz.obj_spare, i64 0, i64 %c\n"
+            + "  %b = load ptr, ptr %sp\n  %has = icmp ne ptr %b, null\n  br i1 %has, label %take, label %none\n"
+            + "take:\n  %bnp = getelementptr i8, ptr %b, i64 8\n  %bn = load ptr, ptr %bnp\n  store ptr %bn, ptr %sp\n"
+            + rb_unlock()
+            + "  %tslot = getelementptr [17 x ptr], ptr @nz.obj_lists, i64 0, i64 %c\n  store ptr %b, ptr %tslot\n"
+            + "  %tcnt = getelementptr [17 x i64], ptr @nz.obj_counts, i64 0, i64 %c\n  store i64 " + batch + ", ptr %tcnt\n"
+            + "  ret i1 true\n"
+            + "none:\n" + rb_unlock() + "  br label %carve\n"
+    }
+    strs_push(out, "define internal i1 @nz.obj_refill(i64 %c) noinline {\nentry:\n" + take
+        + "carve:\n  %bytes = shl i64 %c, 4\n  %chunk = call ptr @malloc(i64 " + chunk + ")\n"
+        + "  %cnone = icmp eq ptr %chunk, null\n  br i1 %cnone, label %no, label %cut\n"
+        + "cut:\n  %k = udiv i64 " + chunk + ", %bytes\n  br label %loop\n"
+        + "loop:\n  %i = phi i64 [ 0, %cut ], [ %i1, %link ]\n  %i1 = add i64 %i, 1\n"
+        + "  %off = mul i64 %i, %bytes\n  %blk = getelementptr i8, ptr %chunk, i64 %off\n"
+        + "  %more = icmp ult i64 %i1, %k\n  br i1 %more, label %link, label %last\n"
+        + "link:\n  %noff = add i64 %off, %bytes\n  %nb = getelementptr i8, ptr %chunk, i64 %noff\n"
+        + "  store ptr %nb, ptr %blk\n  br label %loop\n"
+        + "last:\n  store ptr null, ptr %blk\n"
+        + "  %slot = getelementptr [17 x ptr], ptr @nz.obj_lists, i64 0, i64 %c\n  store ptr %chunk, ptr %slot\n"
+        + "  %cnt = getelementptr [17 x i64], ptr @nz.obj_counts, i64 0, i64 %c\n  store i64 %k, ptr %cnt\n"
+        + "  ret i1 true\nno:\n  ret i1 false\n}\n")
+    if !single {
+        // Giving a batch away: the list's first `batch` blocks, cut from the rest, onto the shared list,
+        // linked through each batch's first block's second word.
+        strs_push(out, "\ndefine internal void @nz.obj_spill(i64 %c) noinline {\nentry:\n"
+            + "  %slot = getelementptr [17 x ptr], ptr @nz.obj_lists, i64 0, i64 %c\n"
+            + "  %b = load ptr, ptr %slot\n  br label %walk\n"
+            + "walk:\n  %i = phi i64 [ 1, %entry ], [ %i1, %step ]\n  %cur = phi ptr [ %b, %entry ], [ %nx, %step ]\n"
+            + "  %end = icmp uge i64 %i, " + batch + "\n  br i1 %end, label %cut, label %step\n"
+            + "step:\n  %nx = load ptr, ptr %cur\n  %i1 = add i64 %i, 1\n  br label %walk\n"
+            + "cut:\n  %rest = load ptr, ptr %cur\n  store ptr null, ptr %cur\n  store ptr %rest, ptr %slot\n"
+            + "  %cnt = getelementptr [17 x i64], ptr @nz.obj_counts, i64 0, i64 %c\n"
+            + "  %k = load i64, ptr %cnt\n  %k1 = sub i64 %k, " + batch + "\n  store i64 %k1, ptr %cnt\n"
+            + "  br label %lock\n" + rb_lock("lock", "locked")
+            + "locked:\n  %sp = getelementptr [17 x ptr], ptr @nz.obj_spare, i64 0, i64 %c\n"
+            + "  %old = load ptr, ptr %sp\n  %bl = getelementptr i8, ptr %b, i64 8\n  store ptr %old, ptr %bl\n"
+            + "  store ptr %b, ptr %sp\n" + rb_unlock() + "  ret void\n}\n")
+    }
+    str_join(out, "")
+}

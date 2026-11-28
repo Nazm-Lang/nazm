@@ -273,6 +273,12 @@ for f in "$root"/compiler/conformance/*.nz "$root"/tests/compat/v1/run/*.nz "$ro
 done
 say "corpus: $agree programs built by stage $stages run as the seed's builds do, $disagree disagree, $unbuilt not built"
 
+# --- the box programs without a heap limit, the memory report on (small-object-allocator) ---------
+# The corpus above runs under a heap limit; `boxes.sh` builds the box programs with and without one,
+# by the seed and by the last stage, and compares output, memory report and status.
+if bash "$root/toolchain/selfbuild/boxes.sh" "$root" "$nazm" "$last" "$out/boxes" -- --backend "$backend" --no-cache --target "$target" > "$out/boxes.log" 2>&1; then boxes=1; else boxes=0; fi
+while IFS= read -r l; do say "$l"; done < "$out/boxes.log"
+
 # --- the self-built interpreter runs the corpus as the seed's does --------------------------------
 # The last stage's `interp` is given the seed's `nazm core-ir --json` of each corpus program (as
 # `toolchain/interp/tests/run.sh` gives it) and must print, fail and exit as the seed's `nazm run
@@ -359,6 +365,7 @@ awk '{ k = $NF; v = $(NF - 1); if (!($1 in m) || v > m[$1]) { m[$1] = v; w[$1] =
 [ "$fix" -eq 0 ] || fail "the stages are not a fixpoint"
 [ "$corediffer" -eq 0 ] || fail "the self-built front end and the reference disagree on Core IR"
 [ "$disagree" -eq 0 ] && [ "$unbuilt" -eq 0 ] || fail "the last stage's builds do not all run as the seed's do"
+[ "$boxes" -eq 1 ] || fail "the box programs do not all run as the seed's builds do"
 [ "$idisagree" -eq 0 ] || fail "the self-built interpreter does not run the corpus as the seed's does"
 [ "$cagree" -eq 1 ] || fail "the self-built nazm-check does not report the tree as the seed's build does"
 say "selfbuild complete ($backend backend): stages 1 to $stages byte-identical, every program built by \`nazm build\`; $agree programs agree with the seed's builds; $iagree run by the self-built interpreter as by the seed's; nazm-check agrees; the bounded heap holds"
