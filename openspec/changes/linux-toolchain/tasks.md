@@ -27,6 +27,6 @@
 ## L5 — the claim
 
 - [x] 5.1 `docs/user/support.md`: the "internal" paragraph replaced by what ran (2026-11-28), the x86_64 row's *where* cell; `limitations.md`'s compile-only clause
-- [ ] 5.4 The compiler's own target table (`nazm_lir::backend::SUPPORT`, `toolchain.support` in `capdata.nz`) given the Linux evidence, so the status cells can change with it (`crates/nazm-cli/tests/docs.rs` ties them)
-- [ ] 5.2 `getting-started.md` (Linux), `limitations.md`, the 0.12.0 release notes' Linux rows
-- [ ] 5.3 `rewrite-in-nazm` 4.2b (Linux half) and `r9-code-generator` 6.3b updated from the evidence
+- [x] 5.4 The compiler's own target table (`nazm_lir::backend::SUPPORT`, `toolchain.support` in `capdata.nz`) given the Linux evidence, so the status cells can change with it (`crates/nazm-cli/tests/docs.rs` ties them) — 2026-11-28, decided no change (decisions-log): the table is the frozen seed's backends' evidence, not the Nazm-built toolchain's; `support.md` states the Linux evidence beside it
+- [x] 5.2 `getting-started.md` (Linux), `limitations.md`, the 0.12.0 release notes' Linux rows — 2026-11-28: getting-started has an *On Linux* section (clang, the C headers, glibc 2.38+, what `--release` makes, x86_64 emulated only); `support.md`'s archive table has the x86_64 row; `limitations.md` done in 5.1; the 0.12.0 notes do not exist yet: their Linux rows are written with them at release (release-0-12-0 4.1)
+- [x] 5.3 `rewrite-in-nazm` 4.2b (Linux half) and `r9-code-generator` 6.3b updated from the evidence — 2026-11-28: 4.2b notes the Linux half done (it stays open for WebAssembly and WASI); 6.3b was ticked in L3
