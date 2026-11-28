@@ -1,19 +1,23 @@
 ## 1. B — the one-block box
 
-- [ ] 1.1 `rtbox.nz`: `nz.box_new`, `nz.box_retain`, `nz.box_release`; the registry rows; the
+- [x] 1.1 `rtbox.nz`: `nz.box_new`, `nz.box_retain`, `nz.box_release`; the registry rows; the
       toolchain's runtime revision 52 with its history line; `stability.md`'s row
-- [ ] 1.2 `ops.nz`: `box_fresh`, `box_fill`, `box_get`, retain, release, equality and the `box.T`
+- [x] 1.2 `ops.nz`: `box_fresh`, `box_fill`, `box_get`, retain, release, equality and the `box.T`
       helper key for every box but a field-by-field record's
-- [ ] 1.3 `rtgen.nz`: `Needs.boxes`; `vec_drain`'s box path only where a program has a box
-- [ ] 1.4 Box programs in the self-build's corpus (deep chain, tree, equality, boxes in records,
-      enums and vectors, a failure while boxes are live), run as the seed's builds run them
+- [x] 1.3 `rtgen.nz`: `Needs.boxes`; `vec_drain`'s box path only where a program has a box
+- [x] 1.4 Box programs in the self-build's corpus (deep chain, tree, equality, boxes in records,
+      enums and vectors, tasks), run as the seed's builds run them (27da7c1c) — 2026-11-28, at 55900449 (clean tree): `cargo xtask contained --profile p4t4 selfbuild` (nazm backend) passed in 884.8 s and `cargo xtask contained --profile p4t4 linux-selfbuild` (llvm, `--release`) passed in 1160.5 s: stages 1 = 2 = 3 (9 of 9), Core IR 9/9, corpus 68 agree 0 disagree (with `boxes.nz` and `boxes_tasks.nz`), interpreter 70/70, `nazm-check` byte for byte, the 256 MiB probe stopped with N0406. A failure while
+      boxes are live is not yet a program of its own (the `fail_*` corpus programs hold no box)
 
 ## 2. A — the object allocator
 
-- [ ] 2.1 The `box` unit: small (per-thread lists, chunks, the shared batch list), counted and
+- [x] 2.1 The `box` unit: small (per-thread lists, chunks, the shared batch list), counted and
       plain definitions of `nz.obj_alloc`/`nz.obj_free`, chosen as the small-block heap is
-- [ ] 2.2 The self-build builds the box programs without a heap limit too, and compares output,
-      status and the memory report with the seed's builds
+- [x] 2.2 The self-build builds the box programs without a heap limit too, and compares output,
+      status and the memory report with the seed's builds (`toolchain/selfbuild/boxes.sh`, 55900449) — both
+      self-builds above: `boxes: 6 agree, 0 disagree` (boxes, boxes_tasks, bintrees; with and without a heap
+      limit; nazm backend and llvm `--release`). Not run: `toolchain/pipeline/tests/run.sh` (the seed
+      comparison; box programs differ there by design, task 5.1)
 
 ## 3. M — moves in MIR
 

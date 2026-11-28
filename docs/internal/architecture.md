@@ -9753,5 +9753,8 @@ generated `rtext.nz`.
   unchanged; elsewhere it is C's.
 - **The runtime ABI revision of the toolchain is 52** (`rb_abi_revision`), the seed's 51.
 
-**Evidence.** To be written with the code: the self-build's corpus with box programs, built with
-and without a heap limit, run as the seed's builds run them, memory report included.
+**Evidence.** 2026-11-28, at 55900449 (clean tree): `cargo xtask contained --profile p4t4 selfbuild` (nazm backend) passed in 884.8 s and `cargo xtask contained --profile p4t4 linux-selfbuild` (llvm, `--release`) passed in 1160.5 s: stages 1 = 2 = 3 (9 of 9), Core IR 9/9, corpus 68 agree 0 disagree (with `boxes.nz` and `boxes_tasks.nz`), interpreter 70/70, `nazm-check` byte for byte, the 256 MiB probe stopped with N0406; and `toolchain/selfbuild/boxes.sh` in both: the box programs (a tree, a
+300,000-box chain, boxes of strings and records, in vectors, equality, a 264-byte box, eight tasks
+building trees, binary-trees) built with and without a heap limit agree with the seed's builds in
+output, memory report and status, 6 of 6. A program without a box has the seed's units byte for
+byte (`examples/pipeline.nz`, checked by hand). Speed and memory: not measured (task 4.1).
