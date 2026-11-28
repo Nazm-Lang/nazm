@@ -4,13 +4,105 @@
 use "mir.nz"
 use "types.nz"
 use "verify.nz"
+use "moves.nz"
 
 /// The kinds of breakage, by number: a drop removed (a leak), a failure edge removed, a jump to a
-/// block that does not exist, a return of the wrong local, and a move of a parameter.
-fn kinds() -> Int { 5 }
+/// block that does not exist, a return of the wrong local, a move of a parameter, and the two a wrong
+/// move makes (small-object-allocator, design *M*): a drop after a move, and a move of a local that
+/// is read later.
+fn kinds() -> Int { 7 }
 
 fn kind_name(k: Int) -> Str {
-    if k == 0 { "a drop removed" } else if k == 1 { "a failure edge removed" } else if k == 2 { "a jump past the last block" } else if k == 3 { "a return of a local of another type" } else { "a parameter moved" }
+    if k == 0 { "a drop removed" } else if k == 1 { "a failure edge removed" } else if k == 2 { "a jump past the last block" } else if k == 3 { "a return of a local of another type" } else if k == 4 { "a parameter moved" } else if k == 5 { "a drop after a move" } else { "a move of a local read later" }
+}
+
+/// The locals the validator tracks as owning: not parameters, of a type with a release, not
+/// written by a field borrow.
+fn owning(f: MirFn, tt: TypeTable) -> Ints {
+    let ok = ints_new()
+    for i in 0..vec_len(f.locals) {
+        let t = vec_get(f.locals, i).ty
+        ints_push(ok, if i >= f.params && t != "Tasks" && managed(tt, t) { 1 } else { 0 })
+    }
+    for b in f.blocks {
+        for s in b.stmts {
+            match s {
+                Stmt.Assign(dst: d, value: Rvalue.FieldBorrow(base: _, f: _), unwind: _) => ints_set(ok, d, 0),
+                _ => {},
+            }
+        }
+    }
+    ok
+}
+
+/// Whether statement `s` reads `l` (names it other than as the destination it overwrites).
+fn reads(s: Stmt, l: Int) -> Bool {
+    match s {
+        Stmt.Assign(dst: _, value: v, unwind: _) => rvalue_names(v, l),
+        _ => stmt_names(s, l),
+    }
+}
+
+/// Mutants 5 and 6, in a block of the source: after a `move _l`, a `drop _l` added; or a `copy _l`
+/// that a later statement or the terminator of its block reads (before `_l` is dropped or written
+/// again) made a `move`.
+fn apply_moves(f: MirFn, tt: TypeTable, kind: Int, undo: Vec[Block], at: Ints) -> Bool {
+    let ok = owning(f, tt)
+    for bi in 0..vec_len(f.blocks) {
+        let b = vec_get(f.blocks, bi)
+        if b.origin == origin_source() {
+            for si in 0..vec_len(b.stmts) {
+                match vec_get(b.stmts, si) {
+                    Stmt.Assign(dst: d, value: Rvalue.Move(l: l), unwind: u) => {
+                        if kind == 5 && l >= 0 && l < ints_len(ok) && ints_get(ok, l) == 1 {
+                            let stmts: Vec[Stmt] = vec_new()
+                            let ats = strs_new()
+                            for j in 0..vec_len(b.stmts) {
+                                vec_push(stmts, vec_get(b.stmts, j))
+                                strs_push(ats, if j < strs_len(b.ats) { strs_get(b.ats, j) } else { "" })
+                                if j == si {
+                                    vec_push(stmts, Stmt.Drop(l: l))
+                                    strs_push(ats, "")
+                                }
+                            }
+                            vec_push(undo, b)
+                            ints_push(at, bi)
+                            vec_set(f.blocks, bi, Block(stmts: stmts, term: b.term, origin: b.origin, ats: ats, term_at: b.term_at))
+                            return true
+                        }
+                    },
+                    Stmt.Assign(dst: d, value: Rvalue.Copy(l: l), unwind: u) => {
+                        if kind == 6 && l >= 0 && l < ints_len(ok) && ints_get(ok, l) == 1 && read_later(b, si, l) {
+                            let stmts: Vec[Stmt] = vec_new()
+                            for j in 0..vec_len(b.stmts) {
+                                vec_push(stmts, if j == si { Stmt.Assign(dst: d, value: Rvalue.Move(l: l), unwind: u) } else { vec_get(b.stmts, j) })
+                            }
+                            vec_push(undo, b)
+                            ints_push(at, bi)
+                            vec_set(f.blocks, bi, Block(stmts: stmts, term: b.term, origin: b.origin, ats: b.ats, term_at: b.term_at))
+                            return true
+                        }
+                    },
+                    _ => {},
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Whether a statement after `si` in `b`, or its terminator, reads `l` before `l` is dropped or written.
+fn read_later(b: Block, si: Int, l: Int) -> Bool {
+    for j in (si + 1)..vec_len(b.stmts) {
+        let s = vec_get(b.stmts, j)
+        if reads(s, l) { return true }
+        if stmt_names(s, l) { return false }
+        match s {
+            Stmt.Drop(l: x) => { if x == l { return false } },
+            _ => {},
+        }
+    }
+    vec_len(b.term) == 1 && term_names(vec_get(b.term, 0), l)
 }
 
 /// Apply mutant `kind` to the first place it fits in `f`; whether it found one. `undo` receives the
@@ -115,7 +207,7 @@ pub fn mutants(p: MirProgram, tt: TypeTable) -> Strs ! {} {
             for k in 0..kinds() {
                 let undo: Vec[Block] = vec_new()
                 let at = ints_new()
-                if apply(f, k, undo, at) {
+                if (k < 5 && apply(f, k, undo, at)) || (k >= 5 && apply_moves(f, tt, k, undo, at)) {
                     made += 1
                     if strs_len(verify_fn(p, tt, f)) > 0 { caught += 1 } else { strs_push(out, "missed: " + kind_name(k) + " in `" + f.identity + "`") }
                     vec_set(f.blocks, ints_get(at, 0), vec_get(undo, 0))

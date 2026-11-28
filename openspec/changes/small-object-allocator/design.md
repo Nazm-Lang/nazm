@@ -143,6 +143,30 @@ drop after a move (new mutants). The pipeline's MIR then differs from the seed's
 so the MIR comparison with the seed is taken with the pass off (`--no-moves`, the pipeline's own
 switch) and the moved MIR is checked by the validator, the self-build and the corpus.
 
+**As built (task 3.1–3.2, `toolchain/pipeline/moves.nz`).** Three refinements of the rule above,
+each logged (decisions-log, 2026-11-29):
+
+- *Failure blocks keep their drops.* A failure block is shared by every failing statement of the
+  function and drops every owning local, ones never assigned included: LIR's `drop` releases what the
+  local holds and clears it, and LIR's `move` clears the local it takes from, so a drop of a moved
+  local releases nothing. The rule's "exactly one drop … that no other path reaches" is therefore
+  applied to the source paths (through `return` and `exit` alike); on a failure path from the copy,
+  nothing may name the local but a drop. Without this, any call between the copy and the drop (the
+  common case: a value passed on) would keep the copy.
+- *Excluded locals:* parameters, task lists, a closure's captures, a local a field borrow writes,
+  and the local it borrows from (a borrowed field points into the value a move would hand on, and
+  could outlive it).
+- *Where it runs:* in `pipeline build` (what `nazm build` generates) and `pipeline mutants`; the
+  printing modes (`mir`, `lir`, `ops`, `tables`, `runtime`, `cost`, …) print the seed's MIR and what it
+  lowers to unless `--moves` is given, so `nazm mir`, `nazm lir`, `nazm explain-cost` and every
+  comparison with the seed are unchanged; `--no-moves` turns the pass off in a build too (for the A/B
+  of task 4.1).
+
+The validator gains a state, *moved* (empty because a `move` took the value on every path): a read
+of it is "after a move took its value", and a `drop` of it in a source block is a defect (a failure
+block's is not, as above). Two mutants hold it to that (`mutants.nz`, kinds 5 and 6): a `drop` added
+after a `move`, and a `copy` made a `move` where its block reads the local again.
+
 ## Risks
 
 - **A stale assumption that a box is a `Vec`.** Every place `ops.nz` treats a `vec` kind is

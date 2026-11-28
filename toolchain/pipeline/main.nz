@@ -70,6 +70,7 @@ use "program.nz"
 use "text.nz"
 use "verify.nz"
 use "mutants.nz"
+use "moves.nz"
 use "lir.nz"
 use "ops.nz"
 use "rtgen.nz"
@@ -117,7 +118,7 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
     // LLVM backend's flags (`--llvm`, `--debug`, `--release`, `--no-small`), which `build` reads.
     let mut target = "aarch64-apple-darwin"
     let mut from = 0
-    let mut fl = Flags(llvm: false, debug: false, release: false, small_ok: true, soa: false, prebuilt: false, lib: false, seed_boxes: false, seed_runtime: false)
+    let mut fl = Flags(llvm: false, debug: false, release: false, small_ok: true, soa: false, prebuilt: false, lib: false, seed_boxes: false, seed_runtime: false, moves: false, no_moves: false)
     let mut more = true
     while more && from < strs_len(given) {
         let a = strs_get(given, from)
@@ -145,6 +146,12 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
             from += 1
         } else if a == "--prebuilt" {
             fl.prebuilt = true
+            from += 1
+        } else if a == "--moves" {
+            fl.moves = true
+            from += 1
+        } else if a == "--no-moves" {
+            fl.no_moves = true
             from += 1
         } else if a == "--seed-boxes" {
             fl.seed_boxes = true
@@ -221,7 +228,7 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
     }
     // A native build's rewrite of Core IR (N66), as `nazm build` makes it before MIR.
     if mode == "build" { vectorize(c) }
-    let p = match lower_program(c) {
+    let lowered = match lower_program(c) {
         Ok(p) => if fl.seed_boxes { MirProgram(fns: p.fns, entry: p.entry, seed_boxes: true) } else { p },
         Err(e) => {
             eprint("pipeline: " + e + "\n")
@@ -229,6 +236,7 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
         },
     }
     let tt = table_build(c)
+    let p = if (mode == "build" || mode == "mutants" || fl.moves) && !fl.no_moves { moves(lowered, tt) } else { lowered }
     if mode == "mutants" {
         let lines = mutants(p, tt)
         for l in lines { print(l + "\n") }
@@ -361,6 +369,12 @@ struct Flags {
     /// revision, and a digest without the toolchain's `box` unit) in object keys and the digest.
     seed_boxes: Bool,
     seed_runtime: Bool,
+    /// Moves in MIR (small-object-allocator, design *M*, `moves.nz`): on for `build` and `mutants`,
+    /// where code is made and the validator is held to account; `--moves` turns it on for the other
+    /// modes (`mir`, `lir`, `ops`, ...), which otherwise print the seed's MIR and what it lowers to,
+    /// and `--no-moves` off everywhere.
+    moves: Bool,
+    no_moves: Bool,
 }
 
 fn bytes_arg(a: Str) -> Int {
