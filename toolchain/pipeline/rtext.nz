@@ -1259,13 +1259,21 @@ tsleep:
   ; Woken, timed out or spurious alike: look again, and the deadline check decides. Through
   ; `nz.ctimedwait`, which takes the monotonic deadline (Q1-M-12).
   %tw = call i32 @nz.ctimedwait(ptr %wcv, ptr %s, ptr %ts)
-  br label %woke
+  %twc = icmp eq i32 %tw, -7
+  br i1 %twc, label %cancel, label %woke
 fsleep:
   %fw = call i32 @pthread_cond_wait(ptr %wcv, ptr %s)
-  br label %recheck
+  %fwc = icmp eq i32 %fw, -7
+  br i1 %fwc, label %cancel, label %recheck
 woke:
   %wu = call i32 @pthread_mutex_unlock(ptr %s)
   br label %look
+cancel:
+  ; A cancellation seen while waiting (supervision, SV2): out as a deadline passed would be, the
+  ; task's failure already recorded.
+  %cu = call i32 @pthread_mutex_unlock(ptr %s)
+  %o4 = atomicrmw sub ptr @nz.sel_waiters, i64 1 seq_cst
+  ret i64 -2
 }
 
 ; A monotonic clock in milliseconds: `nz_os_clock` 4, the platform's monotonic clock (Gate 3).
@@ -1697,13 +1705,21 @@ sleep:
   br i1 %istimed, label %tsleep, label %fsleep
 tsleep:
   %tw = call i32 @pthread_cond_timedwait(ptr %wcv, ptr %s, ptr %ts)
-  br label %woke
+  %twc = icmp eq i32 %tw, -7
+  br i1 %twc, label %cancel, label %woke
 fsleep:
   %fw = call i32 @pthread_cond_wait(ptr %wcv, ptr %s)
-  br label %recheck
+  %fwc = icmp eq i32 %fw, -7
+  br i1 %fwc, label %cancel, label %recheck
 woke:
   %wu = call i32 @pthread_mutex_unlock(ptr %s)
   br label %look
+cancel:
+  ; A cancellation seen while waiting (supervision, SV2): out as a deadline passed would be, the
+  ; task's failure already recorded.
+  %cu = call i32 @pthread_mutex_unlock(ptr %s)
+  %o4 = atomicrmw sub ptr @nz.sel_waiters, i64 1 seq_cst
+  ret i64 -2
 }
 "#
 }
@@ -1738,6 +1754,10 @@ start:
   br label %loop
 loop:
   %c = call i32 @nz.ctimedwait(ptr %cv, ptr %m, ptr %ts)
+  ; A cancellation seen while asleep (supervision, SV2) ends the sleep, the task's failure recorded.
+  %cancelled = icmp eq i32 %c, -7
+  br i1 %cancelled, label %woke, label %again
+again:
   %r1 = call i32 @nz_os_clock(i32 4, ptr %t)
   %s1 = load i64, ptr %t
   %tn = getelementptr i8, ptr %t, i64 8
@@ -2071,6 +2091,10 @@ pub fn rt_core_POOL_RUNTIME() -> Str ! {} {
 @nz.pool_joiners = hidden global i64 0
 @nz.pool_mon = hidden global i64 0
 @nz.cur_task = hidden thread_local global ptr null
+; Supervision's wait (SV2, runtime ABI 59): null unless the program supervises, when `nz.sv_init` sets
+; it before anything runs; then every `nz.cwait` and `nz.ctimedwait` is its, which answers -7 for a
+; wait that observed a cancellation (recorded as the task's failure) and is otherwise a wait.
+@nz.sv_hook = hidden global ptr null
 @.pool.env.sched = private unnamed_addr constant [15 x i8] c"NAZM_SCHEDULER\00"
 @.pool.env.workers = private unnamed_addr constant [13 x i8] c"NAZM_WORKERS\00"
 @.pool.env.stack = private unnamed_addr constant [16 x i8] c"NAZM_TASK_STACK\00"
@@ -3392,6 +3416,13 @@ out:
 ; caller looks at its condition again, as with any condition variable.
 define hidden i32 @nz.cwait(ptr %cv, ptr %m) noinline {
 entry:
+  %hook = load ptr, ptr @nz.sv_hook
+  %hooked = icmp ne ptr %hook, null
+  br i1 %hooked, label %sv, label %plain
+sv:
+  %hr = call i32 %hook(ptr %cv, ptr %m, ptr null)
+  ret i32 %hr
+plain:
   %t = load ptr, ptr @nz.cur_task
   %isthread = icmp eq ptr %t, null
   br i1 %isthread, label %thread, label %task
@@ -3409,6 +3440,13 @@ task:
 define hidden i32 @nz.ctimedwait(ptr %cv, ptr %m, ptr %ts) noinline {
 entry:
   %nap = alloca [2 x i64], align 8
+  %hook = load ptr, ptr @nz.sv_hook
+  %hooked = icmp ne ptr %hook, null
+  br i1 %hooked, label %sv, label %plain
+sv:
+  %hr = call i32 %hook(ptr %cv, ptr %m, ptr %ts)
+  ret i32 %hr
+plain:
   %t = load ptr, ptr @nz.cur_task
   %isthread = icmp eq ptr %t, null
   br i1 %isthread, label %thread, label %task
@@ -4406,10 +4444,55 @@ look:
   br i1 %waiting, label %sleep, label %woken
 sleep:
   %w = call i32 @pthread_cond_wait(ptr %rcv, ptr %m)
-  br label %look
-woken:
+  %wc = icmp eq i32 %w, -7
+  br i1 %wc, label %cancel, label %look
+cancel:
+  ; A cancellation seen while parked (supervision, SV2): a record still waiting leaves its list, as
+  ; a close would never take it, and the state is 7; one a waker took first goes on as woken.
+  %st2 = load i64, ptr %rsp
+  %still = icmp eq i64 %st2, 0
+  br i1 %still, label %leave, label %woken
+leave:
+  call void @nz.chq_unpark(ptr %c, ptr %rec, ptr %qp, ptr %qtp)
   call void @nz.chq_spare(ptr %c, ptr %rec)
-  ret i64 %st
+  ret i64 7
+woken:
+  %stw = load i64, ptr %rsp
+  call void @nz.chq_spare(ptr %c, ptr %rec)
+  ret i64 %stw
+}
+
+; Take `%rec` off the list at `%qp` (its tail at `%qtp`) and count it out of `waiting`, if it is on
+; it; the mutex held (a cancelled wait, supervision SV2).
+define hidden void @nz.chq_unpark(ptr %c, ptr %rec, ptr %qp, ptr %qtp) noinline {
+entry:
+  br label %walk
+walk:
+  %prev = phi ptr [ null, %entry ], [ %cur, %step ]
+  %link = phi ptr [ %qp, %entry ], [ %cur, %step ]
+  %cur = load ptr, ptr %link
+  %end = icmp eq ptr %cur, null
+  br i1 %end, label %out, label %test
+test:
+  %hit = icmp eq ptr %cur, %rec
+  br i1 %hit, label %unlink, label %step
+step:
+  br label %walk
+unlink:
+  %next = load ptr, ptr %rec
+  store ptr %next, ptr %link
+  %tail = load ptr, ptr %qtp
+  %wastail = icmp eq ptr %tail, %rec
+  br i1 %wastail, label %retail, label %count
+retail:
+  store ptr %prev, ptr %qtp
+  br label %count
+count:
+  %nwp = getelementptr i8, ptr %c, i64 512
+  %nw = atomicrmw sub ptr %nwp, i64 1 seq_cst
+  br label %out
+out:
+  ret void
 }
 
 ; The head of the list at `%qp` (its tail at `%qtp`), taken off it and counted out of `waiting`;
@@ -4671,8 +4754,8 @@ t5.sleep.trace:
 t5.sleep.go:
   ; Back with its record off the list and counted out by whoever took it.
   %st = call i64 @nz.chq_park(ptr %c, ptr %m, ptr %rec, ptr %sqp, ptr %sqtp)
-  %sent = icmp eq i64 %st, 1
-  br i1 %sent, label %moved, label %check
+  switch i64 %st, label %check [ i64 1, label %moved
+                                 i64 7, label %refuse ]
 moved:
   %u6 = call i32 @pthread_mutex_unlock(ptr %m)
   ret i1 true
@@ -4803,8 +4886,8 @@ t6.sleep.trace:
 t6.sleep.go:
   ; Back with its record off the list and counted out by whoever took it.
   %st = call i64 @nz.chq_park(ptr %c, ptr %m, ptr %rec, ptr %rqp, ptr %rqtp)
-  %handed = icmp eq i64 %st, 1
-  br i1 %handed, label %given, label %check
+  switch i64 %st, label %check [ i64 1, label %given
+                                 i64 7, label %drained ]
 given:
   %gv = getelementptr i8, ptr %rec, i64 160
   call void @llvm.memcpy.p0.p0.i64(ptr %dst, ptr %gv, i64 %stride, i1 false)
@@ -7118,7 +7201,8 @@ clock:
   br i1 %bounded, label %timed, label %forever
 forever:
   %r0 = call i32 @nz.cwait(ptr %cv, ptr %w)
-  br label %check
+  %c0 = icmp eq i32 %r0, -7
+  br i1 %c0, label %closed, label %check
 timed:
   %now = call i64 @nz.net_now()
   %past = icmp sge i64 %now, %deadline
@@ -7130,7 +7214,10 @@ sleep:
   %np = getelementptr i8, ptr %ts, i64 8
   store i64 %nsec, ptr %np
   %r1 = call i32 @nz.ctimedwait(ptr %cv, ptr %w, ptr %ts)
-  br label %check
+  ; A cancellation seen while waiting (supervision, SV2) answers as a handle closed meanwhile, the
+  ; task's failure already recorded.
+  %c1 = icmp eq i32 %r1, -7
+  br i1 %c1, label %closed, label %check
 ready:
   %u0 = call i32 @pthread_mutex_unlock(ptr %w)
   ret i64 0
@@ -16768,6 +16855,694 @@ pub fn rt_switch_RELAX_X86_64() -> Str ! {} {
 "#
 }
 
+pub fn rt_seed_core_SELECT_RUNTIME() -> Str ! {} {
+    r#"
+@nz.sel_gen = hidden global i64 0
+@nz.sel_waiters = hidden global i64 0
+@nz.sel_sync = hidden global ptr null
+
+define hidden ptr @nz.sel_sync_get() noinline {
+entry:
+  %s = load atomic ptr, ptr @nz.sel_sync acquire, align 8
+  %unmade = icmp eq ptr %s, null
+  br i1 %unmade, label %make, label %have
+have:
+  ret ptr %s
+make:
+  %fresh = call ptr @malloc(i64 256)
+  %oom = icmp eq ptr %fresh, null
+  br i1 %oom, label %nomem, label %init
+nomem:
+  ret ptr null
+init:
+  %mi = call i32 @pthread_mutex_init(ptr %fresh, ptr null)
+  %fcv = getelementptr i8, ptr %fresh, i64 128
+  %ci = call i32 @pthread_cond_init(ptr %fcv, ptr null)
+  %pair = cmpxchg ptr @nz.sel_sync, ptr null, ptr %fresh acq_rel acquire
+  %won = extractvalue {ptr, i1} %pair, 1
+  br i1 %won, label %mine, label %theirs
+mine:
+  ret ptr %fresh
+theirs:
+  %md = call i32 @pthread_mutex_destroy(ptr %fresh)
+  %cd = call i32 @pthread_cond_destroy(ptr %fcv)
+  call void @free(ptr %fresh)
+  %other = extractvalue {ptr, i1} %pair, 0
+  ret ptr %other
+}
+
+; Called after a typed channel changed in a way a selector waits for: a value queued or taken, or
+; a close. With nobody selecting it touches nothing but one load (6.4): a selector counts itself
+; in `nz.sel_waiters` before it reads the event count and looks at its channels, so a change made
+; before this load saw no selector is one that selector's look finds.
+define hidden void @nz.sel_signal() noinline {
+entry:
+  %who = load atomic i64, ptr @nz.sel_waiters seq_cst, align 8
+  %any = icmp sgt i64 %who, 0
+  br i1 %any, label %wake, label %quiet
+wake:
+  %gen = atomicrmw add ptr @nz.sel_gen, i64 1 seq_cst
+  %s = call ptr @nz.sel_sync_get()
+  %lost = icmp eq ptr %s, null
+  br i1 %lost, label %quiet, label %tell
+tell:
+  %l = call i32 @pthread_mutex_lock(ptr %s)
+  %scv = getelementptr i8, ptr %s, i64 128
+  %bc = call i32 @pthread_cond_broadcast(ptr %scv)
+  %u = call i32 @pthread_mutex_unlock(ptr %s)
+  br label %quiet
+quiet:
+  ret void
+}
+
+; `chan_close_of`: the channel's close (`nz.chq_close`), then the event a selector waits for.
+define hidden void @nz.chanv_close(ptr %c) noinline {
+entry:
+  call void @nz.chq_close(ptr %c)
+  call void @nz.sel_signal()
+  ret void
+}
+
+; One look at one channel, without waiting (`nz.chq_try`): 1 and the oldest slot copied out to
+; `%dst` (its reference handed over), 2 when closed and drained, 0 when neither.
+define hidden i64 @nz.chanv_try(ptr %c, ptr %dst) noinline {
+entry:
+  %got = call i64 @nz.chq_try(ptr %c, ptr %dst)
+  %took = icmp eq i64 %got, 1
+  br i1 %took, label %take, label %out
+take:
+  call void @nz.sel_signal()
+  br label %out
+out:
+  ret i64 %got
+}
+
+; `%h` is a `Vec[Chan[T]]`; `%timed` nonzero gives up after `%ms` milliseconds. The result:
+; `i` a value from channel `i` in `%dst`, `-3 - i` channel `i` closed and drained, `-1` no
+; channels, `-2` timed out, and the most negative `i64` out of memory — which no `-3 - i`
+; can be. The lowest ready index wins.
+define hidden i64 @nz.chanv_select(ptr %h, ptr %dst, i64 %ms, i64 %timed) noinline {
+entry:
+  %ts = alloca [2 x i64], align 8
+  %now = alloca [2 x i64], align 8
+  %count = load i64, ptr %h
+  %nothing = icmp sle i64 %count, 0
+  br i1 %nothing, label %none, label %setup
+none:
+  ret i64 -1
+setup:
+  %s = call ptr @nz.sel_sync_get()
+  %oom = icmp eq ptr %s, null
+  br i1 %oom, label %nomem, label %counted
+nomem:
+  ret i64 -9223372036854775808
+counted:
+  %sel = atomicrmw add ptr @nz.sched_selects, i64 1 monotonic
+  %in = atomicrmw add ptr @nz.sel_waiters, i64 1 seq_cst
+  %istimed = icmp ne i64 %timed, 0
+  br i1 %istimed, label %deadline, label %look
+deadline:
+  ; `nz_os_clock` 4 is the monotonic clock: a deadline no step of the wall clock moves (Q1-M-12).
+  %r0 = call i32 @nz_os_clock(i32 4, ptr %ts)
+  %sec0 = load i64, ptr %ts
+  %tsn = getelementptr i8, ptr %ts, i64 8
+  %nsec0 = load i64, ptr %tsn
+  %pos = icmp sgt i64 %ms, 0
+  %wait_ms = select i1 %pos, i64 %ms, i64 0
+  %addsec = sdiv i64 %wait_ms, 1000
+  %addms = srem i64 %wait_ms, 1000
+  %addns = mul i64 %addms, 1000000
+  %ns1 = add i64 %nsec0, %addns
+  %carry = icmp sge i64 %ns1, 1000000000
+  %ns2 = sub i64 %ns1, 1000000000
+  %nsf = select i1 %carry, i64 %ns2, i64 %ns1
+  %sec1 = add i64 %sec0, %addsec
+  %sec2 = add i64 %sec1, 1
+  %secf = select i1 %carry, i64 %sec2, i64 %sec1
+  store i64 %secf, ptr %ts
+  store i64 %nsf, ptr %tsn
+  br label %look
+look:
+  %g0 = load atomic i64, ptr @nz.sel_gen seq_cst, align 8
+  %cdp = getelementptr i8, ptr %h, i64 16
+  %cdata = load ptr, ptr %cdp
+  br label %scan
+scan:
+  %i = phi i64 [ 0, %look ], [ %inext, %onward ]
+  %more = icmp slt i64 %i, %count
+  br i1 %more, label %probe, label %idle
+probe:
+  %coff = mul i64 %i, 8
+  %cpp = getelementptr i8, ptr %cdata, i64 %coff
+  %ch = load ptr, ptr %cpp
+  %got = call i64 @nz.chanv_try(ptr %ch, ptr %dst)
+  %took = icmp eq i64 %got, 1
+  br i1 %took, label %value, label %closedq
+closedq:
+  %drained = icmp eq i64 %got, 2
+  br i1 %drained, label %ended, label %onward
+onward:
+  %inext = add i64 %i, 1
+  br label %scan
+value:
+  %o1 = atomicrmw sub ptr @nz.sel_waiters, i64 1 seq_cst
+  ret i64 %i
+ended:
+  %o2 = atomicrmw sub ptr @nz.sel_waiters, i64 1 seq_cst
+  %enc = sub i64 -3, %i
+  ret i64 %enc
+idle:
+  br i1 %istimed, label %check, label %wait
+check:
+  %r1 = call i32 @nz_os_clock(i32 4, ptr %now)
+  %nsec = load i64, ptr %now
+  %nwn = getelementptr i8, ptr %now, i64 8
+  %nnsec = load i64, ptr %nwn
+  %dsec = load i64, ptr %ts
+  %dtn = getelementptr i8, ptr %ts, i64 8
+  %dnsec = load i64, ptr %dtn
+  %later = icmp sgt i64 %nsec, %dsec
+  %samesec = icmp eq i64 %nsec, %dsec
+  %nslate = icmp sge i64 %nnsec, %dnsec
+  %atlast = and i1 %samesec, %nslate
+  %past = or i1 %later, %atlast
+  br i1 %past, label %timeout, label %wait
+timeout:
+  %o3 = atomicrmw sub ptr @nz.sel_waiters, i64 1 seq_cst
+  %to = atomicrmw add ptr @nz.sched_timeouts, i64 1 monotonic
+  ret i64 -2
+wait:
+  %wl = call i32 @pthread_mutex_lock(ptr %s)
+  %wcv = getelementptr i8, ptr %s, i64 128
+  br label %recheck
+recheck:
+  %g1 = load atomic i64, ptr @nz.sel_gen seq_cst, align 8
+  %still = icmp eq i64 %g1, %g0
+  br i1 %still, label %sleep, label %woke
+sleep:
+  br i1 %istimed, label %tsleep, label %fsleep
+tsleep:
+  ; Woken, timed out or spurious alike: look again, and the deadline check decides. Through
+  ; `nz.ctimedwait`, which takes the monotonic deadline (Q1-M-12).
+  %tw = call i32 @nz.ctimedwait(ptr %wcv, ptr %s, ptr %ts)
+  br label %woke
+fsleep:
+  %fw = call i32 @pthread_cond_wait(ptr %wcv, ptr %s)
+  br label %recheck
+woke:
+  %wu = call i32 @pthread_mutex_unlock(ptr %s)
+  br label %look
+}
+
+; A monotonic clock in milliseconds: `nz_os_clock` 4, the platform's monotonic clock (Gate 3).
+define hidden i64 @nz.time_now_ms() {
+entry:
+  %tp = alloca [2 x i64], align 8
+  %r = call i32 @nz_os_clock(i32 4, ptr %tp)
+  %sec = load i64, ptr %tp
+  %tpn = getelementptr i8, ptr %tp, i64 8
+  %nsec = load i64, ptr %tpn
+  %msec = mul i64 %sec, 1000
+  %frac = sdiv i64 %nsec, 1000000
+  %t = add i64 %msec, %frac
+  ret i64 %t
+}
+
+; Gate 2 (§11): the same monotonic clock, and the wall clock, in nanoseconds.
+define hidden i64 @nz.time_now_ns() {
+entry:
+  %tp = alloca [2 x i64], align 8
+  %r = call i32 @nz_os_clock(i32 4, ptr %tp)
+  %sec = load i64, ptr %tp
+  %tpn = getelementptr i8, ptr %tp, i64 8
+  %nsec = load i64, ptr %tpn
+  %ns = mul i64 %sec, 1000000000
+  %t = add i64 %ns, %nsec
+  ret i64 %t
+}
+
+define hidden i64 @nz.time_wall_ns() {
+entry:
+  %tp = alloca [2 x i64], align 8
+  %r = call i32 @nz_os_clock(i32 0, ptr %tp)
+  %sec = load i64, ptr %tp
+  %tpn = getelementptr i8, ptr %tp, i64 8
+  %nsec = load i64, ptr %tpn
+  %ns = mul i64 %sec, 1000000000
+  %t = add i64 %ns, %nsec
+  ret i64 %t
+}
+
+; One offer to one channel, without waiting (`nz.chq_offer`): 1 and the slot at `%src` queued or
+; handed to a parked receiver (its reference theirs now), 2 when closed, 0 when full.
+define hidden i64 @nz.chanv_offer(ptr %c, ptr %src) noinline {
+entry:
+  %put = call i64 @nz.chq_offer(ptr %c, ptr %src)
+  %sent = icmp eq i64 %put, 1
+  br i1 %sent, label %told, label %out
+told:
+  call void @nz.sel_signal()
+  br label %out
+out:
+  ret i64 %put
+}
+
+; A select over channels of different types (6.4): `{ i64 rc, i64 n, i64 cap, ptr cases }`, 32
+; bytes, its count plain — a select never crosses into a task. A case is 32 bytes, `{ ptr chan,
+; i64 kind, ptr slot, ptr out }`: kind 0 a receive onto the vector `out`, 1 a send of the value at
+; `slot` (the select's own reference), 2 a send done. The select holds a reference to each case's
+; channel and each receive case's vector.
+define hidden ptr @nz.sel_new() noinline {
+entry:
+  %s = call ptr @malloc(i64 32)
+  %bad = icmp eq ptr %s, null
+  br i1 %bad, label %none, label %init
+none:
+  ret ptr null
+init:
+  store i64 1, ptr %s
+  %np = getelementptr i8, ptr %s, i64 8
+  store i64 0, ptr %np
+  %cp = getelementptr i8, ptr %s, i64 16
+  store i64 0, ptr %cp
+  %dp = getelementptr i8, ptr %s, i64 24
+  store ptr null, ptr %dp
+  ret ptr %s
+}
+
+define hidden void @nz.sel_retain(ptr %s) {
+entry:
+  %none = icmp eq ptr %s, null
+  br i1 %none, label %done, label %bump
+bump:
+  %rc = load i64, ptr %s
+  %rc1 = add i64 %rc, 1
+  store i64 %rc1, ptr %s
+  br label %done
+done:
+  ret void
+}
+
+; The last reference gives back each case's channel and receive vector and frees a send case's
+; value still unsent, by the channel's own element release.
+define hidden void @nz.sel_release(ptr %s) noinline {
+entry:
+  %none = icmp eq ptr %s, null
+  br i1 %none, label %done, label %drop
+drop:
+  %rc = load i64, ptr %s
+  %rc1 = sub i64 %rc, 1
+  store i64 %rc1, ptr %s
+  %last = icmp sle i64 %rc1, 0
+  br i1 %last, label %walk, label %done
+walk:
+  %np = getelementptr i8, ptr %s, i64 8
+  %n = load i64, ptr %np
+  %dp = getelementptr i8, ptr %s, i64 24
+  %cases = load ptr, ptr %dp
+  br label %test
+test:
+  %i = phi i64 [ 0, %walk ], [ %inext, %next ]
+  %more = icmp slt i64 %i, %n
+  br i1 %more, label %one, label %free
+one:
+  %coff = mul i64 %i, 32
+  %k = getelementptr i8, ptr %cases, i64 %coff
+  %ch = load ptr, ptr %k
+  %kp = getelementptr i8, ptr %k, i64 8
+  %kind = load i64, ptr %kp
+  %slp = getelementptr i8, ptr %k, i64 16
+  %sl = load ptr, ptr %slp
+  %relp = getelementptr i8, ptr %ch, i64 72
+  %rel = load ptr, ptr %relp
+  %norel = icmp eq ptr %rel, null
+  %isrecv = icmp eq i64 %kind, 0
+  br i1 %isrecv, label %recv, label %send
+recv:
+  %outp = getelementptr i8, ptr %k, i64 24
+  %out = load ptr, ptr %outp
+  br i1 %norel, label %plain, label %count
+count:
+  ; The vector's last reference: its elements go by the channel's element release first.
+  %orcp = getelementptr i8, ptr %out, i64 24
+  %orc = load i64, ptr %orcp
+  %olast = icmp sle i64 %orc, 1
+  br i1 %olast, label %elems, label %plain
+elems:
+  %olen = load i64, ptr %out
+  %odp = getelementptr i8, ptr %out, i64 16
+  %odata = load ptr, ptr %odp
+  %stp = getelementptr i8, ptr %ch, i64 64
+  %stride = load i64, ptr %stp
+  br label %etest
+etest:
+  %j = phi i64 [ 0, %elems ], [ %jnext, %ebody ]
+  %emore = icmp slt i64 %j, %olen
+  br i1 %emore, label %ebody, label %emptied
+ebody:
+  %eoff = mul i64 %j, %stride
+  %eslot = getelementptr i8, ptr %odata, i64 %eoff
+  call void %rel(ptr %eslot, ptr null)
+  %jnext = add i64 %j, 1
+  br label %etest
+emptied:
+  store i64 0, ptr %out
+  br label %plain
+plain:
+  call void @nz.seq_release(ptr %out)
+  br label %chan
+send:
+  %unsent = icmp eq i64 %kind, 1
+  %hasrel = xor i1 %norel, true
+  %give = and i1 %unsent, %hasrel
+  br i1 %give, label %value, label %slotfree
+value:
+  call void %rel(ptr %sl, ptr null)
+  br label %slotfree
+slotfree:
+  call void @free(ptr %sl)
+  br label %chan
+chan:
+  call void @nz.chanv_release(ptr %ch)
+  br label %next
+next:
+  %inext = add i64 %i, 1
+  br label %test
+free:
+  call void @free(ptr %cases)
+  call void @free(ptr %s)
+  br label %done
+done:
+  ret void
+}
+
+; Room for one more case: its address, or null when there is no memory.
+define hidden ptr @nz.sel_case(ptr %s) noinline {
+entry:
+  %np = getelementptr i8, ptr %s, i64 8
+  %n = load i64, ptr %np
+  %cp = getelementptr i8, ptr %s, i64 16
+  %cap = load i64, ptr %cp
+  %dp = getelementptr i8, ptr %s, i64 24
+  %full = icmp sge i64 %n, %cap
+  br i1 %full, label %grow, label %room
+grow:
+  %twice = mul i64 %cap, 2
+  %tiny = icmp slt i64 %twice, 4
+  %want = select i1 %tiny, i64 4, i64 %twice
+  %bytes = mul i64 %want, 32
+  %old = load ptr, ptr %dp
+  %new = call ptr @realloc(ptr %old, i64 %bytes)
+  %failed = icmp eq ptr %new, null
+  br i1 %failed, label %nomem, label %kept
+nomem:
+  ret ptr null
+kept:
+  store ptr %new, ptr %dp
+  store i64 %want, ptr %cp
+  br label %room
+room:
+  %cases = load ptr, ptr %dp
+  %off = mul i64 %n, 32
+  %k = getelementptr i8, ptr %cases, i64 %off
+  %n1 = add i64 %n, 1
+  store i64 %n1, ptr %np
+  ret ptr %k
+}
+
+; `sel_recv`: a receive case onto `%out`, its index; the most negative `i64` out of memory.
+define hidden i64 @nz.sel_recv(ptr %s, ptr %c, ptr %out) noinline {
+entry:
+  %np = getelementptr i8, ptr %s, i64 8
+  %i = load i64, ptr %np
+  %k = call ptr @nz.sel_case(ptr %s)
+  %bad = icmp eq ptr %k, null
+  br i1 %bad, label %nomem, label %fill
+nomem:
+  ret i64 -9223372036854775808
+fill:
+  call void @nz.chan_retain(ptr %c)
+  call void @nz.arr_retain(ptr %out)
+  store ptr %c, ptr %k
+  %kp = getelementptr i8, ptr %k, i64 8
+  store i64 0, ptr %kp
+  %slp = getelementptr i8, ptr %k, i64 16
+  store ptr null, ptr %slp
+  %outp = getelementptr i8, ptr %k, i64 24
+  store ptr %out, ptr %outp
+  ret i64 %i
+}
+
+; `sel_send`: a send case holding the slot at `%src` — the caller's reference, the select's now —
+; its index; the most negative `i64` out of memory, the reference still the caller's.
+define hidden i64 @nz.sel_send(ptr %s, ptr %c, ptr %src) noinline {
+entry:
+  %stp = getelementptr i8, ptr %c, i64 64
+  %stride = load i64, ptr %stp
+  %sl = call ptr @malloc(i64 %stride)
+  %noslot = icmp eq ptr %sl, null
+  br i1 %noslot, label %nomem, label %have
+nomem:
+  ret i64 -9223372036854775808
+have:
+  %np = getelementptr i8, ptr %s, i64 8
+  %i = load i64, ptr %np
+  %k = call ptr @nz.sel_case(ptr %s)
+  %bad = icmp eq ptr %k, null
+  br i1 %bad, label %undo, label %fill
+undo:
+  call void @free(ptr %sl)
+  ret i64 -9223372036854775808
+fill:
+  call void @llvm.memcpy.p0.p0.i64(ptr %sl, ptr %src, i64 %stride, i1 false)
+  call void @nz.chan_retain(ptr %c)
+  store ptr %c, ptr %k
+  %kp = getelementptr i8, ptr %k, i64 8
+  store i64 1, ptr %kp
+  %slp = getelementptr i8, ptr %k, i64 16
+  store ptr %sl, ptr %slp
+  %outp = getelementptr i8, ptr %k, i64 24
+  store ptr null, ptr %outp
+  ret i64 %i
+}
+
+; `sel_wait` and `sel_wait_until` (`%timed` nonzero, after `%ms`): the lowest ready case performed —
+; `i` a value received onto its vector or sent; `-3 - i` case `i`'s channel closed; `-1` no case
+; left; `-2` timed out; the most negative `i64` out of memory. The waiting is `nz.chanv_select`'s.
+define hidden i64 @nz.sel_wait(ptr %sel, i64 %ms, i64 %timed) noinline {
+entry:
+  %ts = alloca [2 x i64], align 8
+  %now = alloca [2 x i64], align 8
+  %np = getelementptr i8, ptr %sel, i64 8
+  %count = load i64, ptr %np
+  %dp = getelementptr i8, ptr %sel, i64 24
+  %cdata = load ptr, ptr %dp
+  br label %live
+live:
+  %li = phi i64 [ 0, %entry ], [ %linext, %spent ]
+  %lmore = icmp slt i64 %li, %count
+  br i1 %lmore, label %lcase, label %none
+lcase:
+  %loff = mul i64 %li, 32
+  %lk = getelementptr i8, ptr %cdata, i64 %loff
+  %lkp = getelementptr i8, ptr %lk, i64 8
+  %lkind = load i64, ptr %lkp
+  %done2 = icmp eq i64 %lkind, 2
+  br i1 %done2, label %spent, label %setup
+spent:
+  %linext = add i64 %li, 1
+  br label %live
+none:
+  ret i64 -1
+setup:
+  %s = call ptr @nz.sel_sync_get()
+  %oom = icmp eq ptr %s, null
+  br i1 %oom, label %nomem, label %counted
+nomem:
+  ret i64 -9223372036854775808
+counted:
+  %selc = atomicrmw add ptr @nz.sched_selects, i64 1 monotonic
+  %in = atomicrmw add ptr @nz.sel_waiters, i64 1 seq_cst
+  %istimed = icmp ne i64 %timed, 0
+  br i1 %istimed, label %deadline, label %look
+deadline:
+  %r0 = call i32 @nz_os_clock(i32 4, ptr %ts)
+  %sec0 = load i64, ptr %ts
+  %tsn = getelementptr i8, ptr %ts, i64 8
+  %nsec0 = load i64, ptr %tsn
+  %pos = icmp sgt i64 %ms, 0
+  %waitms = select i1 %pos, i64 %ms, i64 0
+  %addsec = sdiv i64 %waitms, 1000
+  %addms = srem i64 %waitms, 1000
+  %addns = mul i64 %addms, 1000000
+  %ns1 = add i64 %nsec0, %addns
+  %carry = icmp sge i64 %ns1, 1000000000
+  %ns2 = sub i64 %ns1, 1000000000
+  %nsf = select i1 %carry, i64 %ns2, i64 %ns1
+  %sec1 = add i64 %sec0, %addsec
+  %sec2 = add i64 %sec1, 1
+  %secf = select i1 %carry, i64 %sec2, i64 %sec1
+  store i64 %secf, ptr %ts
+  store i64 %nsf, ptr %tsn
+  br label %look
+look:
+  %g0 = load atomic i64, ptr @nz.sel_gen seq_cst, align 8
+  br label %scan
+scan:
+  %i = phi i64 [ 0, %look ], [ %inext, %onward ]
+  %more = icmp slt i64 %i, %count
+  br i1 %more, label %probe, label %idle
+probe:
+  %coff = mul i64 %i, 32
+  %k = getelementptr i8, ptr %cdata, i64 %coff
+  %ch = load ptr, ptr %k
+  %kp = getelementptr i8, ptr %k, i64 8
+  %kind = load i64, ptr %kp
+  %isrecv = icmp eq i64 %kind, 0
+  br i1 %isrecv, label %recv, label %sendq
+recv:
+  ; Room on the vector first, so a value taken always has somewhere to go.
+  %outp = getelementptr i8, ptr %k, i64 24
+  %out = load ptr, ptr %outp
+  %stp = getelementptr i8, ptr %ch, i64 64
+  %stride = load i64, ptr %stp
+  %data = call ptr @nz.arr_grow(ptr %out, i64 %stride)
+  %nogrow = icmp eq ptr %data, null
+  br i1 %nogrow, label %grown_oom, label %try
+grown_oom:
+  %o0 = atomicrmw sub ptr @nz.sel_waiters, i64 1 seq_cst
+  ret i64 -9223372036854775808
+try:
+  %olen = load i64, ptr %out
+  %doff = mul i64 %olen, %stride
+  %dst = getelementptr i8, ptr %data, i64 %doff
+  %got = call i64 @nz.chanv_try(ptr %ch, ptr %dst)
+  %took = icmp eq i64 %got, 1
+  br i1 %took, label %received, label %closedq
+received:
+  %olen1 = add i64 %olen, 1
+  store i64 %olen1, ptr %out
+  br label %value
+sendq:
+  %unsent = icmp eq i64 %kind, 1
+  br i1 %unsent, label %offer, label %onward
+offer:
+  %slp = getelementptr i8, ptr %k, i64 16
+  %sl = load ptr, ptr %slp
+  %got2 = call i64 @nz.chanv_offer(ptr %ch, ptr %sl)
+  %sent = icmp eq i64 %got2, 1
+  br i1 %sent, label %gone, label %closedq2
+gone:
+  store i64 2, ptr %kp
+  br label %value
+closedq:
+  %rdrained = icmp eq i64 %got, 2
+  br i1 %rdrained, label %ended, label %onward
+closedq2:
+  %refused = icmp eq i64 %got2, 2
+  br i1 %refused, label %ended, label %onward
+onward:
+  %inext = add i64 %i, 1
+  br label %scan
+value:
+  %o1 = atomicrmw sub ptr @nz.sel_waiters, i64 1 seq_cst
+  ret i64 %i
+ended:
+  %o2 = atomicrmw sub ptr @nz.sel_waiters, i64 1 seq_cst
+  %enc = sub i64 -3, %i
+  ret i64 %enc
+idle:
+  br i1 %istimed, label %check, label %wait
+check:
+  %rn1 = call i32 @nz_os_clock(i32 4, ptr %now)
+  %nsec = load i64, ptr %now
+  %nwn = getelementptr i8, ptr %now, i64 8
+  %nnsec = load i64, ptr %nwn
+  %dsec = load i64, ptr %ts
+  %dtn = getelementptr i8, ptr %ts, i64 8
+  %dnsec = load i64, ptr %dtn
+  %later = icmp sgt i64 %nsec, %dsec
+  %samesec = icmp eq i64 %nsec, %dsec
+  %nslate = icmp sge i64 %nnsec, %dnsec
+  %atlast = and i1 %samesec, %nslate
+  %passed = or i1 %later, %atlast
+  br i1 %passed, label %timeout, label %wait
+timeout:
+  %o3 = atomicrmw sub ptr @nz.sel_waiters, i64 1 seq_cst
+  %to = atomicrmw add ptr @nz.sched_timeouts, i64 1 monotonic
+  ret i64 -2
+wait:
+  %wl = call i32 @pthread_mutex_lock(ptr %s)
+  %wcv = getelementptr i8, ptr %s, i64 128
+  br label %recheck
+recheck:
+  %g1 = load atomic i64, ptr @nz.sel_gen seq_cst, align 8
+  %still = icmp eq i64 %g1, %g0
+  br i1 %still, label %sleep, label %woke
+sleep:
+  br i1 %istimed, label %tsleep, label %fsleep
+tsleep:
+  %tw = call i32 @pthread_cond_timedwait(ptr %wcv, ptr %s, ptr %ts)
+  br label %woke
+fsleep:
+  %fw = call i32 @pthread_cond_wait(ptr %wcv, ptr %s)
+  br label %recheck
+woke:
+  %wu = call i32 @pthread_mutex_unlock(ptr %s)
+  br label %look
+}
+"#
+}
+
+pub fn rt_seed_core_SLEEP_RUNTIME() -> Str ! {} {
+    r#"
+define hidden i64 @nz.time_sleep_ms(i64 %ms) noinline {
+entry:
+  %some = icmp sgt i64 %ms, 0
+  br i1 %some, label %start, label %done
+start:
+  %m = alloca [64 x i8], align 16
+  %cv = alloca [64 x i8], align 16
+  %ts = alloca [2 x i64], align 8
+  %t = alloca [2 x i64], align 8
+  %mi = call i32 @pthread_mutex_init(ptr %m, ptr null)
+  %ci = call i32 @pthread_cond_init(ptr %cv, ptr null)
+  ; The monotonic clock, as `nz.ctimedwait` takes it (Q1-M-12).
+  %r0 = call i32 @nz_os_clock(i32 4, ptr %ts)
+  %s0 = load i64, ptr %ts
+  %np = getelementptr i8, ptr %ts, i64 8
+  %n0 = load i64, ptr %np
+  %sn = mul i64 %s0, 1000000000
+  %now = add i64 %sn, %n0
+  %wait = mul i64 %ms, 1000000
+  %deadline = add i64 %now, %wait
+  %sec = sdiv i64 %deadline, 1000000000
+  %nsec = srem i64 %deadline, 1000000000
+  store i64 %sec, ptr %ts
+  store i64 %nsec, ptr %np
+  %l = call i32 @pthread_mutex_lock(ptr %m)
+  br label %loop
+loop:
+  %c = call i32 @nz.ctimedwait(ptr %cv, ptr %m, ptr %ts)
+  %r1 = call i32 @nz_os_clock(i32 4, ptr %t)
+  %s1 = load i64, ptr %t
+  %tn = getelementptr i8, ptr %t, i64 8
+  %n1 = load i64, ptr %tn
+  %sn1 = mul i64 %s1, 1000000000
+  %now1 = add i64 %sn1, %n1
+  %early = icmp slt i64 %now1, %deadline
+  br i1 %early, label %loop, label %woke
+woke:
+  %u = call i32 @pthread_mutex_unlock(ptr %m)
+  %md = call i32 @pthread_mutex_destroy(ptr %m)
+  %cd = call i32 @pthread_cond_destroy(ptr %cv)
+  br label %done
+done:
+  ret i64 0
+}
+"#
+}
+
 pub fn rt_seed_core_POOL_RUNTIME() -> Str ! {} {
     r#"
 @nz.pool_mode = hidden global i64 0
@@ -19145,6 +19920,802 @@ define hidden void @nz.chan_close(ptr %c) noinline {
 entry:
   call void @nz.chq_close(ptr %c)
   ret void
+}
+"#
+}
+
+pub fn rt_seed_net_NET_RUNTIME() -> Str ! {} {
+    r#"
+@nz.net_state = hidden global i64 0
+@nz.net_poller = hidden global i64 0
+@nz.net_thread = hidden global i64 0
+
+declare i32 @nz_net_poller()
+declare i32 @nz_net_arm(i32, i32, i64, i64)
+declare i64 @nz_net_poll(i32, ptr)
+declare i64 @nz_net_fill(ptr, i64, i64, ptr)
+declare i64 @nz_net_format(ptr, ptr, i64)
+declare i32 @nz_net_prepare(i32)
+declare i32 @nz_net_open(ptr, i64, i64)
+declare i64 @nz_net_connect(i32, ptr, i64)
+declare i64 @nz_net_error(i32)
+declare i64 @nz_net_send(i32, ptr, i64)
+declare i64 @nz_net_sendto(i32, ptr, i64, ptr, i64)
+declare i64 @nz_net_eagain()
+declare i64 @nz_net_etimedout()
+declare i64 @nz_net_resolve(ptr, i64, ptr, i64)
+declare i64 @nz_net_read(i32, ptr, i64)
+declare i32 @nz_net_bind(i32, ptr, i32)
+declare i32 @nz_net_listen(i32)
+declare i32 @nz_net_accept(i32)
+declare i64 @nz_net_recvfrom(i32, ptr, i64, ptr, ptr)
+declare i32 @nz_net_shutdown(i32, i32)
+declare i32 @nz_net_name(i32, i32, ptr, ptr)
+declare i64 @nz_net_write(i32, ptr, i64)
+declare i32 @nz_os_spawn_in(ptr, ptr, ptr, ptr, ptr, i64, ptr)
+declare i64 @nz_os_reap(i64, i32, ptr)
+declare i32 @nz_os_terminate(i64)
+declare i32 @nz_os_key()
+declare i64 @nz_os_child_id(i64)
+declare i64 @nz_os_pid()
+declare i32 @nz_os_signal_group(i64, i64)
+declare void @nz_os_nap(i64)
+
+; The monotonic clock in nanoseconds: what `nz.ctimedwait`'s deadline is measured against
+; (Q1-M-12). A wall-clock deadline there is decades ahead of the monotonic clock: a thread waited
+; out the nap's 100 ms cap on every wait however little was left, and a pool task never timed out.
+define hidden i64 @nz.net_now() {
+entry:
+  %ts = alloca [16 x i8], align 8
+  call void @llvm.memset.p0.i64(ptr %ts, i8 0, i64 16, i1 false)
+  %r = call i32 @nz_os_clock(i32 4, ptr %ts)
+  %s = load i64, ptr %ts
+  %np = getelementptr i8, ptr %ts, i64 8
+  %n = load i64, ptr %np
+  %sn = mul i64 %s, 1000000000
+  %t = add i64 %sn, %n
+  ret i64 %t
+}
+
+; Start the reactor once: the first caller makes the poller and the thread, the rest wait for it.
+define hidden void @nz.net_start() noinline {
+entry:
+  %st = load atomic i64, ptr @nz.net_state acquire, align 8
+  %ready = icmp eq i64 %st, 2
+  br i1 %ready, label %done, label %race
+race:
+  %pair = cmpxchg ptr @nz.net_state, i64 0, i64 1 acq_rel acquire
+  %won = extractvalue { i64, i1 } %pair, 1
+  br i1 %won, label %make, label %spin
+make:
+  %q = call i32 @nz_net_poller()
+  %qw = sext i32 %q to i64
+  store i64 %qw, ptr @nz.net_poller
+  %c = call i32 @pthread_create(ptr @nz.net_thread, ptr null, ptr @nz.net_reactor, ptr null)
+  store atomic i64 2, ptr @nz.net_state release, align 8
+  br label %done
+spin:
+  %again = load atomic i64, ptr @nz.net_state acquire, align 8
+  %up = icmp eq i64 %again, 2
+  br i1 %up, label %done, label %spin
+done:
+  ret void
+}
+
+; The reactor: forever, wait for events and wake each one's handle.
+define hidden ptr @nz.net_reactor(ptr %arg) {
+entry:
+  %buf = alloca [64 x i64], align 8
+  %qw = load i64, ptr @nz.net_poller
+  %q = trunc i64 %qw to i32
+  br label %wait
+wait:
+  %n = call i64 @nz_net_poll(i32 %q, ptr %buf)
+  br label %each
+each:
+  %i = phi i64 [ 0, %wait ], [ %i1, %woke ]
+  %more = icmp slt i64 %i, %n
+  br i1 %more, label %one, label %wait
+one:
+  %hp = getelementptr i64, ptr %buf, i64 %i
+  %h = load i64, ptr %hp
+  call void @nz.net_event(i64 %h)
+  br label %woke
+woke:
+  %i1 = add i64 %i, 1
+  br label %each
+}
+
+; An event for handle `h`: wake its waiters, if its descriptor is still that generation's.
+define hidden void @nz.net_event(i64 %h) noinline {
+entry:
+  %fd = and i64 %h, 4294967295
+  %gen = lshr i64 %h, 32
+  call void @nz.os_acquire()
+  %cap = load i64, ptr @nz.os_cap
+  %fits = icmp slt i64 %fd, %cap
+  br i1 %fits, label %slot, label %none
+slot:
+  %slots = load ptr, ptr @nz.os_slots
+  %off = mul i64 %fd, 64
+  %s = getelementptr i8, ptr %slots, i64 %off
+  %g = load i64, ptr %s
+  %same = icmp eq i64 %g, %gen
+  br i1 %same, label %found, label %none
+found:
+  %wp = getelementptr i8, ptr %s, i64 32
+  %w = load ptr, ptr %wp
+  call void @nz.os_release()
+  call void @nz.net_wake(ptr %w)
+  ret void
+none:
+  call void @nz.os_release()
+  ret void
+}
+
+; Wake everyone waiting on record `w` (null: nobody ever has).
+define hidden void @nz.net_wake(ptr %w) noinline {
+entry:
+  %none = icmp eq ptr %w, null
+  br i1 %none, label %done, label %wake
+wake:
+  %l = call i32 @pthread_mutex_lock(ptr %w)
+  %seqp = getelementptr i8, ptr %w, i64 128
+  %seq = load i64, ptr %seqp
+  %seq1 = add i64 %seq, 1
+  store i64 %seq1, ptr %seqp
+  %interestp = getelementptr i8, ptr %w, i64 136
+  store i64 0, ptr %interestp
+  %u = call i32 @pthread_mutex_unlock(ptr %w)
+  %cv = getelementptr i8, ptr %w, i64 64
+  call void @nz.cwake(ptr %cv)
+  br label %done
+done:
+  ret void
+}
+
+; The wait record of live handle `h`, made the first time; null for a handle that is not live.
+define hidden ptr @nz.net_waitrec(i64 %h) noinline {
+entry:
+  call void @nz.os_acquire()
+  %s = call ptr @nz.os_live(i64 %h)
+  %dead = icmp eq ptr %s, null
+  br i1 %dead, label %none, label %live
+none:
+  call void @nz.os_release()
+  ret ptr null
+live:
+  %wp = getelementptr i8, ptr %s, i64 32
+  %w = load ptr, ptr %wp
+  %fresh = icmp eq ptr %w, null
+  br i1 %fresh, label %make, label %have
+have:
+  call void @nz.os_release()
+  ret ptr %w
+make:
+  %m = call ptr @malloc(i64 256)
+  %oom = icmp eq ptr %m, null
+  br i1 %oom, label %none, label %init
+init:
+  call void @llvm.memset.p0.i64(ptr %m, i8 0, i64 256, i1 false)
+  %mi = call i32 @pthread_mutex_init(ptr %m, ptr null)
+  %cv = getelementptr i8, ptr %m, i64 64
+  %ci = call i32 @pthread_cond_init(ptr %cv, ptr null)
+  store ptr %m, ptr %wp
+  call void @nz.os_release()
+  ret ptr %m
+}
+
+; Whether `h` is no longer live — closed, or closing.
+define hidden i1 @nz.net_closing(i64 %h) noinline {
+entry:
+  call void @nz.os_acquire()
+  %s = call ptr @nz.os_live(i64 %h)
+  call void @nz.os_release()
+  %gone = icmp eq ptr %s, null
+  ret i1 %gone
+}
+
+; When a wait on `h` gives up, as the wall clock's nanoseconds; 0 for never.
+define hidden i64 @nz.net_deadline(i64 %h) noinline {
+entry:
+  call void @nz.os_acquire()
+  %s = call ptr @nz.os_live(i64 %h)
+  %dead = icmp eq ptr %s, null
+  br i1 %dead, label %never, label %read
+read:
+  %mp = getelementptr i8, ptr %s, i64 40
+  %ms = load i64, ptr %mp
+  call void @nz.os_release()
+  %some = icmp sgt i64 %ms, 0
+  br i1 %some, label %at, label %none
+at:
+  %now = call i64 @nz.net_now()
+  %ns = mul i64 %ms, 1000000
+  %d = add i64 %now, %ns
+  ret i64 %d
+never:
+  call void @nz.os_release()
+  br label %none
+none:
+  ret i64 0
+}
+
+; Wait until `h` may be ready in direction `dir` (1 reading, 2 writing): 0 to try again, the
+; status of a deadline that passed (-ETIMEDOUT), or -65536 for a handle closed meanwhile.
+define hidden i64 @nz.net_wait(i64 %h, i64 %dir, i64 %deadline) noinline {
+entry:
+  %ts = alloca [16 x i8], align 8
+  %w = call ptr @nz.net_waitrec(i64 %h)
+  %none = icmp eq ptr %w, null
+  br i1 %none, label %gone, label %arm
+gone:
+  ret i64 -65536
+arm:
+  call void @nz.net_start()
+  %l = call i32 @pthread_mutex_lock(ptr %w)
+  %seqp = getelementptr i8, ptr %w, i64 128
+  %seq0 = load i64, ptr %seqp
+  %interestp = getelementptr i8, ptr %w, i64 136
+  %was = load i64, ptr %interestp
+  %interest = or i64 %was, %dir
+  store i64 %interest, ptr %interestp
+  %qw = load i64, ptr @nz.net_poller
+  %q = trunc i64 %qw to i32
+  %fd = trunc i64 %h to i32
+  %a = call i32 @nz_net_arm(i32 %q, i32 %fd, i64 %interest, i64 %h)
+  %cv = getelementptr i8, ptr %w, i64 64
+  br label %check
+check:
+  %seq = load i64, ptr %seqp
+  %moved = icmp ne i64 %seq, %seq0
+  br i1 %moved, label %ready, label %open
+open:
+  %closing = call i1 @nz.net_closing(i64 %h)
+  br i1 %closing, label %closed, label %clock
+clock:
+  %bounded = icmp ne i64 %deadline, 0
+  br i1 %bounded, label %timed, label %forever
+forever:
+  %r0 = call i32 @nz.cwait(ptr %cv, ptr %w)
+  br label %check
+timed:
+  %now = call i64 @nz.net_now()
+  %past = icmp sge i64 %now, %deadline
+  br i1 %past, label %expired, label %sleep
+sleep:
+  %sec = sdiv i64 %deadline, 1000000000
+  %nsec = srem i64 %deadline, 1000000000
+  store i64 %sec, ptr %ts
+  %np = getelementptr i8, ptr %ts, i64 8
+  store i64 %nsec, ptr %np
+  %r1 = call i32 @nz.ctimedwait(ptr %cv, ptr %w, ptr %ts)
+  br label %check
+ready:
+  %u0 = call i32 @pthread_mutex_unlock(ptr %w)
+  ret i64 0
+closed:
+  %u1 = call i32 @pthread_mutex_unlock(ptr %w)
+  ret i64 -65536
+expired:
+  %u2 = call i32 @pthread_mutex_unlock(ptr %w)
+  %t = call i64 @nz_net_etimedout()
+  %neg = sub i64 0, %t
+  ret i64 %neg
+}
+
+; Whether the failure just reported is "would block".
+define hidden i1 @nz.net_would_block() {
+entry:
+  %ep = call ptr @nz_errno_location()
+  %e = load i32, ptr %ep
+  %w = sext i32 %e to i64
+  %again = call i64 @nz_net_eagain()
+  %is = icmp eq i64 %w, %again
+  ret i1 %is
+}
+
+; A read from connected socket `h`, pinned by the caller, waiting at most its deadline.
+define hidden i64 @nz.net_recv(i64 %h, ptr %buf, i64 %n) {
+entry:
+  %deadline = call i64 @nz.net_deadline(i64 %h)
+  %fd = trunc i64 %h to i32
+  br label %try
+try:
+  %r = call i64 @nz_net_read(i32 %fd, ptr %buf, i64 %n)
+  %ok = icmp sge i64 %r, 0
+  br i1 %ok, label %done, label %failed
+done:
+  ret i64 %r
+failed:
+  %e = call i64 @nz.os_errno()
+  %block = call i1 @nz.net_would_block()
+  br i1 %block, label %wait, label %error
+error:
+  ret i64 %e
+wait:
+  %w = call i64 @nz.net_wait(i64 %h, i64 1, i64 %deadline)
+  %go = icmp eq i64 %w, 0
+  br i1 %go, label %try, label %stop
+stop:
+  ret i64 %w
+}
+
+; A write to connected socket `h`, pinned by the caller: the bytes the system took.
+define hidden i64 @nz.net_send(i64 %h, ptr %buf, i64 %n) {
+entry:
+  %deadline = call i64 @nz.net_deadline(i64 %h)
+  %fd = trunc i64 %h to i32
+  br label %try
+try:
+  %r = call i64 @nz_net_send(i32 %fd, ptr %buf, i64 %n)
+  %ok = icmp sge i64 %r, 0
+  br i1 %ok, label %done, label %failed
+done:
+  ret i64 %r
+failed:
+  %e = call i64 @nz.os_errno()
+  %block = call i1 @nz.net_would_block()
+  br i1 %block, label %wait, label %error
+error:
+  ret i64 %e
+wait:
+  %w = call i64 @nz.net_wait(i64 %h, i64 2, i64 %deadline)
+  %go = icmp eq i64 %w, 0
+  br i1 %go, label %try, label %stop
+stop:
+  ret i64 %w
+}
+
+; `HOST:PORT` (IPv6 bracketed) into the caller's 128 bytes: its length, or -22.
+define hidden i64 @nz.net_parse(ptr %p, i64 %n, ptr %out) {
+entry:
+  br label %scan
+scan:
+  %i = phi i64 [ %n, %entry ], [ %i1, %step ]
+  %any = icmp sgt i64 %i, 0
+  br i1 %any, label %look, label %bad
+look:
+  %i1 = sub i64 %i, 1
+  %cp = getelementptr i8, ptr %p, i64 %i1
+  %c = load i8, ptr %cp
+  %colon = icmp eq i8 %c, 58
+  br i1 %colon, label %port, label %step
+step:
+  br label %scan
+port:
+  %first = add i64 %i1, 1
+  %plen = sub i64 %n, %first
+  %some = icmp sgt i64 %plen, 0
+  %few = icmp sle i64 %plen, 5
+  %shape = and i1 %some, %few
+  br i1 %shape, label %digits, label %bad
+digits:
+  %j = phi i64 [ %first, %port ], [ %j1, %digit ]
+  %v = phi i64 [ 0, %port ], [ %v1, %digit ]
+  %end = icmp eq i64 %j, %n
+  br i1 %end, label %ranged, label %next
+next:
+  %dp = getelementptr i8, ptr %p, i64 %j
+  %d = load i8, ptr %dp
+  %lo = icmp uge i8 %d, 48
+  %hi = icmp ule i8 %d, 57
+  %isd = and i1 %lo, %hi
+  br i1 %isd, label %digit, label %bad
+digit:
+  %dz = zext i8 %d to i64
+  %dv = sub i64 %dz, 48
+  %v10 = mul i64 %v, 10
+  %v1 = add i64 %v10, %dv
+  %j1 = add i64 %j, 1
+  br label %digits
+ranged:
+  %fits = icmp ule i64 %v, 65535
+  br i1 %fits, label %host, label %bad
+host:
+  %c0 = load i8, ptr %p
+  %bracket = icmp eq i8 %c0, 91
+  br i1 %bracket, label %six, label %four
+six:
+  %close = sub i64 %i1, 1
+  %long = icmp sgt i64 %close, 1
+  br i1 %long, label %six2, label %bad
+six2:
+  %cbp = getelementptr i8, ptr %p, i64 %close
+  %cb = load i8, ptr %cbp
+  %closed = icmp eq i8 %cb, 93
+  br i1 %closed, label %six3, label %bad
+six3:
+  %hp6 = getelementptr i8, ptr %p, i64 1
+  %hn6 = sub i64 %close, 1
+  br label %fill
+four:
+  %nonempty = icmp sgt i64 %i1, 0
+  br i1 %nonempty, label %fill, label %bad
+fill:
+  %hp = phi ptr [ %hp6, %six3 ], [ %p, %four ]
+  %hn = phi i64 [ %hn6, %six3 ], [ %i1, %four ]
+  %v6 = phi i64 [ 1, %six3 ], [ 0, %four ]
+  %cs = call ptr @nz.cstr(ptr %hp, i64 %hn)
+  %nocopy = icmp eq ptr %cs, null
+  br i1 %nocopy, label %bad, label %filled
+filled:
+  %len = call i64 @nz_net_fill(ptr %cs, i64 %v, i64 %v6, ptr %out)
+  call void @free(ptr %cs)
+  %ok = icmp sgt i64 %len, 0
+  br i1 %ok, label %good, label %bad
+good:
+  ret i64 %len
+bad:
+  ret i64 -22
+}
+
+define hidden i64 @nz.os_tcp_listen(ptr %p, i64 %n) {
+entry:
+  %sa = alloca [128 x i8], align 8
+  %len = call i64 @nz.net_parse(ptr %p, i64 %n, ptr %sa)
+  %bad = icmp slt i64 %len, 0
+  br i1 %bad, label %invalid, label %open
+invalid:
+  ret i64 %len
+open:
+  %fd = call i32 @nz_net_open(ptr %sa, i64 1, i64 1)
+  %nofd = icmp slt i32 %fd, 0
+  br i1 %nofd, label %fail, label %bind
+fail:
+  %e = call i64 @nz.os_errno()
+  ret i64 %e
+bind:
+  %l = trunc i64 %len to i32
+  %b = call i32 @nz_net_bind(i32 %fd, ptr %sa, i32 %l)
+  %bfail = icmp slt i32 %b, 0
+  br i1 %bfail, label %undo, label %listen
+listen:
+  %li = call i32 @nz_net_listen(i32 %fd)
+  %lfail = icmp slt i32 %li, 0
+  br i1 %lfail, label %undo, label %adopt
+undo:
+  %ue = call i64 @nz.os_errno()
+  %c = call i32 @nz_os_close(i32 %fd)
+  ret i64 %ue
+adopt:
+  %h = call i64 @nz.os_adopt(i32 %fd, i64 5, ptr null)
+  ret i64 %h
+}
+
+define hidden i64 @nz.os_tcp_accept(i64 %h) {
+entry:
+  %k = call i64 @nz.os_pin(i64 %h)
+  %bad = icmp slt i64 %k, 0
+  br i1 %bad, label %failed, label %pinned
+failed:
+  ret i64 %k
+pinned:
+  %listener = icmp eq i64 %k, 5
+  br i1 %listener, label %start, label %invalid
+invalid:
+  call void @nz.os_unpin(i64 %h)
+  ret i64 -22
+start:
+  %deadline = call i64 @nz.net_deadline(i64 %h)
+  %fd = trunc i64 %h to i32
+  br label %try
+try:
+  %c = call i32 @nz_net_accept(i32 %fd)
+  %got = icmp sge i32 %c, 0
+  br i1 %got, label %adopt, label %none
+adopt:
+  %p = call i32 @nz_net_prepare(i32 %c)
+  call void @nz.os_unpin(i64 %h)
+  %nh = call i64 @nz.os_adopt(i32 %c, i64 4, ptr null)
+  ret i64 %nh
+none:
+  %e = call i64 @nz.os_errno()
+  %block = call i1 @nz.net_would_block()
+  br i1 %block, label %wait, label %error
+error:
+  call void @nz.os_unpin(i64 %h)
+  ret i64 %e
+wait:
+  %w = call i64 @nz.net_wait(i64 %h, i64 1, i64 %deadline)
+  %go = icmp eq i64 %w, 0
+  br i1 %go, label %try, label %stop
+stop:
+  call void @nz.os_unpin(i64 %h)
+  ret i64 %w
+}
+
+define hidden i64 @nz.os_tcp_connect(ptr %p, i64 %n, i64 %ms) {
+entry:
+  %sa = alloca [128 x i8], align 8
+  %len = call i64 @nz.net_parse(ptr %p, i64 %n, ptr %sa)
+  %bad = icmp slt i64 %len, 0
+  br i1 %bad, label %invalid, label %open
+invalid:
+  ret i64 %len
+open:
+  %fd = call i32 @nz_net_open(ptr %sa, i64 1, i64 0)
+  %nofd = icmp slt i32 %fd, 0
+  br i1 %nofd, label %fail, label %adopt
+fail:
+  %e = call i64 @nz.os_errno()
+  ret i64 %e
+adopt:
+  %h = call i64 @nz.os_adopt(i32 %fd, i64 4, ptr null)
+  %noh = icmp slt i64 %h, 0
+  br i1 %noh, label %nohandle, label %connect
+nohandle:
+  ret i64 %h
+connect:
+  %r = call i64 @nz_net_connect(i32 %fd, ptr %sa, i64 %len)
+  switch i64 %r, label %refused [
+    i64 0, label %connected
+    i64 1, label %under
+  ]
+connected:
+  ret i64 %h
+refused:
+  %c0 = call i64 @nz.os_close(i64 %h)
+  ret i64 %r
+under:
+  %bounded = icmp sgt i64 %ms, 0
+  %now = call i64 @nz.net_now()
+  %ns = mul i64 %ms, 1000000
+  %at = add i64 %now, %ns
+  %deadline = select i1 %bounded, i64 %at, i64 0
+  br label %wait
+wait:
+  %w = call i64 @nz.net_wait(i64 %h, i64 2, i64 %deadline)
+  %go = icmp eq i64 %w, 0
+  br i1 %go, label %settled, label %gaveup
+gaveup:
+  %c1 = call i64 @nz.os_close(i64 %h)
+  ret i64 %w
+settled:
+  %err = call i64 @nz_net_error(i32 %fd)
+  %ok = icmp eq i64 %err, 0
+  br i1 %ok, label %connected, label %failed
+failed:
+  %c2 = call i64 @nz.os_close(i64 %h)
+  %neg = sub i64 0, %err
+  ret i64 %neg
+}
+
+define hidden i64 @nz.os_udp_bind(ptr %p, i64 %n) {
+entry:
+  %sa = alloca [128 x i8], align 8
+  %len = call i64 @nz.net_parse(ptr %p, i64 %n, ptr %sa)
+  %bad = icmp slt i64 %len, 0
+  br i1 %bad, label %invalid, label %open
+invalid:
+  ret i64 %len
+open:
+  %fd = call i32 @nz_net_open(ptr %sa, i64 2, i64 0)
+  %nofd = icmp slt i32 %fd, 0
+  br i1 %nofd, label %fail, label %bind
+fail:
+  %e = call i64 @nz.os_errno()
+  ret i64 %e
+bind:
+  %l = trunc i64 %len to i32
+  %b = call i32 @nz_net_bind(i32 %fd, ptr %sa, i32 %l)
+  %bfail = icmp slt i32 %b, 0
+  br i1 %bfail, label %undo, label %adopt
+undo:
+  %ue = call i64 @nz.os_errno()
+  %c = call i32 @nz_os_close(i32 %fd)
+  ret i64 %ue
+adopt:
+  %h = call i64 @nz.os_adopt(i32 %fd, i64 6, ptr null)
+  ret i64 %h
+}
+
+define hidden i64 @nz.os_udp_send_to(i64 %h, ptr %buf, i64 %n, ptr %ap, i64 %an) {
+entry:
+  %sa = alloca [128 x i8], align 8
+  %len = call i64 @nz.net_parse(ptr %ap, i64 %an, ptr %sa)
+  %bad = icmp slt i64 %len, 0
+  br i1 %bad, label %invalid, label %pin
+invalid:
+  ret i64 %len
+pin:
+  %k = call i64 @nz.os_pin(i64 %h)
+  %dead = icmp slt i64 %k, 0
+  br i1 %dead, label %failed, label %pinned
+failed:
+  ret i64 %k
+pinned:
+  %udp = icmp eq i64 %k, 6
+  br i1 %udp, label %start, label %wrong
+wrong:
+  call void @nz.os_unpin(i64 %h)
+  ret i64 -22
+start:
+  %deadline = call i64 @nz.net_deadline(i64 %h)
+  %fd = trunc i64 %h to i32
+  br label %try
+try:
+  %r = call i64 @nz_net_sendto(i32 %fd, ptr %buf, i64 %n, ptr %sa, i64 %len)
+  %ok = icmp sge i64 %r, 0
+  br i1 %ok, label %done, label %none
+done:
+  call void @nz.os_unpin(i64 %h)
+  ret i64 %r
+none:
+  %e = call i64 @nz.os_errno()
+  %block = call i1 @nz.net_would_block()
+  br i1 %block, label %wait, label %error
+error:
+  call void @nz.os_unpin(i64 %h)
+  ret i64 %e
+wait:
+  %w = call i64 @nz.net_wait(i64 %h, i64 2, i64 %deadline)
+  %go = icmp eq i64 %w, 0
+  br i1 %go, label %try, label %stop
+stop:
+  call void @nz.os_unpin(i64 %h)
+  ret i64 %w
+}
+
+define hidden i64 @nz.os_udp_recv_from(i64 %h, ptr %buf, i64 %n, ptr %from, i64 %fn) {
+entry:
+  %sa = alloca [128 x i8], align 8
+  %slen = alloca i32, align 4
+  %txt = alloca [80 x i8], align 8
+  %k = call i64 @nz.os_pin(i64 %h)
+  %dead = icmp slt i64 %k, 0
+  br i1 %dead, label %failed, label %pinned
+failed:
+  ret i64 %k
+pinned:
+  %udp = icmp eq i64 %k, 6
+  br i1 %udp, label %start, label %wrong
+wrong:
+  call void @nz.os_unpin(i64 %h)
+  ret i64 -22
+start:
+  %deadline = call i64 @nz.net_deadline(i64 %h)
+  %fd = trunc i64 %h to i32
+  br label %try
+try:
+  store i32 128, ptr %slen
+  %r = call i64 @nz_net_recvfrom(i32 %fd, ptr %buf, i64 %n, ptr %sa, ptr %slen)
+  %ok = icmp sge i64 %r, 0
+  br i1 %ok, label %got, label %none
+got:
+  call void @llvm.memset.p0.i64(ptr %from, i8 0, i64 %fn, i1 false)
+  %tn = call i64 @nz_net_format(ptr %sa, ptr %txt, i64 80)
+  %short = icmp slt i64 %fn, %tn
+  %cn = select i1 %short, i64 %fn, i64 %tn
+  call void @llvm.memcpy.p0.p0.i64(ptr %from, ptr %txt, i64 %cn, i1 false)
+  call void @nz.os_unpin(i64 %h)
+  ret i64 %r
+none:
+  %e = call i64 @nz.os_errno()
+  %block = call i1 @nz.net_would_block()
+  br i1 %block, label %wait, label %error
+error:
+  call void @nz.os_unpin(i64 %h)
+  ret i64 %e
+wait:
+  %w = call i64 @nz.net_wait(i64 %h, i64 1, i64 %deadline)
+  %go = icmp eq i64 %w, 0
+  br i1 %go, label %try, label %stop
+stop:
+  call void @nz.os_unpin(i64 %h)
+  ret i64 %w
+}
+
+define hidden i64 @nz.os_set_timeout(i64 %h, i64 %ms) noinline {
+entry:
+  %neg = icmp slt i64 %h, 0
+  br i1 %neg, label %failed, label %range
+failed:
+  ret i64 %h
+range:
+  %bad = icmp slt i64 %ms, 0
+  br i1 %bad, label %invalid, label %lock
+invalid:
+  ret i64 -22
+lock:
+  call void @nz.os_acquire()
+  %s = call ptr @nz.os_live(i64 %h)
+  %dead = icmp eq ptr %s, null
+  br i1 %dead, label %closed, label %set
+closed:
+  call void @nz.os_release()
+  ret i64 -65536
+set:
+  %mp = getelementptr i8, ptr %s, i64 40
+  store i64 %ms, ptr %mp
+  call void @nz.os_release()
+  ret i64 0
+}
+
+define hidden i64 @nz.os_shutdown(i64 %h, i64 %how) {
+entry:
+  %k = call i64 @nz.os_pin(i64 %h)
+  %dead = icmp slt i64 %k, 0
+  br i1 %dead, label %failed, label %pinned
+failed:
+  ret i64 %k
+pinned:
+  %tcp = icmp eq i64 %k, 4
+  %range = icmp ult i64 %how, 3
+  %ok = and i1 %tcp, %range
+  br i1 %ok, label %shut, label %invalid
+invalid:
+  call void @nz.os_unpin(i64 %h)
+  ret i64 -22
+shut:
+  %fd = trunc i64 %h to i32
+  %w = trunc i64 %how to i32
+  %r = call i32 @nz_net_shutdown(i32 %fd, i32 %w)
+  %e = call i64 @nz.os_errno()
+  call void @nz.os_unpin(i64 %h)
+  %bad = icmp slt i32 %r, 0
+  %out = select i1 %bad, i64 %e, i64 0
+  ret i64 %out
+}
+
+; A socket's own address (`peer` 0) or its peer's (1) into `buf`: the length, 0 for none.
+define hidden i64 @nz.os_net_addr(i64 %h, i64 %peer, ptr %buf, i64 %cap) {
+entry:
+  %sa = alloca [128 x i8], align 8
+  %slen = alloca i32, align 4
+  %k = call i64 @nz.os_pin(i64 %h)
+  %dead = icmp slt i64 %k, 0
+  br i1 %dead, label %none, label %pinned
+none:
+  ret i64 0
+pinned:
+  %tcp = icmp eq i64 %k, 4
+  %listener = icmp eq i64 %k, 5
+  %udp = icmp eq i64 %k, 6
+  %socket0 = or i1 %tcp, %listener
+  %socket = or i1 %socket0, %udp
+  %wantpeer = icmp ne i64 %peer, 0
+  %ok = select i1 %wantpeer, i1 %tcp, i1 %socket
+  br i1 %ok, label %ask, label %unpinned
+unpinned:
+  call void @nz.os_unpin(i64 %h)
+  ret i64 0
+ask:
+  store i32 128, ptr %slen
+  %fd = trunc i64 %h to i32
+  br i1 %wantpeer, label %peerof, label %own
+peerof:
+  %rp = call i32 @nz_net_name(i32 %fd, i32 1, ptr %sa, ptr %slen)
+  br label %asked
+own:
+  %ro = call i32 @nz_net_name(i32 %fd, i32 0, ptr %sa, ptr %slen)
+  br label %asked
+asked:
+  %r = phi i32 [ %rp, %peerof ], [ %ro, %own ]
+  call void @nz.os_unpin(i64 %h)
+  %bad = icmp slt i32 %r, 0
+  br i1 %bad, label %none, label %format
+format:
+  %n = call i64 @nz_net_format(ptr %sa, ptr %buf, i64 %cap)
+  ret i64 %n
+}
+
+define hidden i64 @nz.os_resolve(ptr %p, i64 %n, i64 %port, ptr %out, i64 %cap) {
+entry:
+  %range = icmp ult i64 %port, 65536
+  br i1 %range, label %copy, label %invalid
+invalid:
+  ret i64 -22
+copy:
+  %c = call ptr @nz.cstr(ptr %p, i64 %n)
+  %none = icmp eq ptr %c, null
+  br i1 %none, label %oom, label %ask
+oom:
+  ret i64 -12
+ask:
+  %r = call i64 @nz_net_resolve(ptr %c, i64 %port, ptr %out, i64 %cap)
+  call void @free(ptr %c)
+  ret i64 %r
 }
 "#
 }

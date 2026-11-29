@@ -222,6 +222,13 @@ OWN = [
     # and `waiting` 128 bytes apart and 256 from its start, and the slot map (`nz.chq_index`), which the
     # generic channel's release walks the ring by.
     "rt_core_GENERIC_CHANNEL_RUNTIME",
+    # supervision SV2 (runtime ABI 59): a wait that observes a cancellation — `nz.cwait` and
+    # `nz.ctimedwait` through `@nz.sv_hook`, answering -7 — leaves it: a channel's parked record taken
+    # off its list (`nz.chq_unpark`), a select, a sleep and the reactor's wait out as their deadline or
+    # close would be. The pool's and the channel's texts are named above.
+    "rt_core_SELECT_RUNTIME",
+    "rt_core_SLEEP_RUNTIME",
+    "rt_net_NET_RUNTIME",
 ]
 
 fresh = [(re.match(r"pub fn ([A-Za-z0-9_]+)\(", f).group(1), f) for f in fns]

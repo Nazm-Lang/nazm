@@ -480,6 +480,12 @@ fn cn_stmt(c: Canon, s: Int) -> Int {
         cn_block(c, js_get(j, s, "body"));
         return 0;
     }
+    // A program that supervises: a `defer` carried for the failure edge (`supervision`, SV6).
+    if op == "defer" {
+        cn_tag(c, "defer");
+        cn_block(c, js_get(j, s, "body"));
+        return 0;
+    }
     if op == "spawn" {
         cn_tag(c, "spawn");
         cn_bytes(c, js_str(j, s, "callee"));
