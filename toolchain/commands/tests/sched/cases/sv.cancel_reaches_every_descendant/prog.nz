@@ -1,30 +1,39 @@
 // supervision item 5: a scope left by a cancellation cancels every task it started, plain and handle,
 // and joins them; nested three deep, the cancellation reaches every descendant, each unwinding with its
-// deferred blocks, before the killed task's own deferred block outside its scope runs.
-fn leaf(name: Str, never: Chan[Int]) -> Int {
-    defer { println(name + ": unwound") }
+// deferred block (which reports on `log`, in whatever order they run), before the killed task's own
+// deferred block outside its scope runs and finds every report there.
+fn leaf(bit: Int, log: Chan[Int], never: Chan[Int]) -> Int {
+    defer { chan_send_of(log, bit) }
     let got = vec_new[Int]()
     chan_recv_of(never, got)
-    println(name + ": never")
+    println("leaf: never")
     0
 }
 
-fn middle(never: Chan[Int], tasks: SpawnCap) -> Int {
-    defer { println("middle: unwound") }
+fn middle(log: Chan[Int], never: Chan[Int], tasks: SpawnCap) -> Int {
+    defer { chan_send_of(log, 8) }
     scope {
-        spawn leaf("plain under middle", never)
-        let h = task_spawn(tasks, task_start(leaf, "handle under middle", never))
+        spawn leaf(2, log, never)
+        let h = task_spawn(tasks, task_start(leaf, 4, log, never))
         let got = vec_new[Int]()
         chan_recv_of(never, got);
     }
     0
 }
 
-fn top(r: Chan[Int], never: Chan[Int], tasks: SpawnCap) -> Int {
-    defer { println("top: unwound, after its scope") }
+fn top(r: Chan[Int], log: Chan[Int], never: Chan[Int], tasks: SpawnCap) -> Int {
+    defer {
+        let got = vec_new[Int]()
+        let mut seen = 0
+        while vec_len(got) < 4 {
+            chan_recv_of(log, got)
+            seen += vec_get(got, vec_len(got) - 1)
+        }
+        println("top: unwound after its scope, every descendant had: " + int_to_str(seen))
+    }
     scope {
-        spawn middle(never, tasks)
-        let h = task_spawn(tasks, task_start(leaf, "handle under top", never))
+        spawn middle(log, never, tasks)
+        let h = task_spawn(tasks, task_start(leaf, 1, log, never))
         chan_send_of(r, 1)
         let got = vec_new[Int]()
         chan_recv_of(never, got);
@@ -34,9 +43,10 @@ fn top(r: Chan[Int], never: Chan[Int], tasks: SpawnCap) -> Int {
 
 fn main(tasks: SpawnCap) -> Int {
     let r = chan_new_of[Int](1)
+    let log = chan_new_of[Int](8)
     let never = chan_new_of[Int](1)
     scope {
-        let t = task_spawn(tasks, task_start(top, r, never, tasks))
+        let t = task_spawn(tasks, task_start(top, r, log, never, tasks))
         let got = vec_new[Int]()
         chan_recv_of(r, got)
         let k = task_kill(t)
