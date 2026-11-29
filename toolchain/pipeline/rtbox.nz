@@ -42,7 +42,10 @@ use "@std/text"
 /// claimed acquire-release, slots read acquire and written release, `waiting` read after a `fence
 /// seq_cst` on both sides of the handshake, and a failed claim backing off 1, 2, 4 … 64 calls of
 /// `nz_os_relax` before it looks again.
-pub fn rb_abi_revision() -> Int ! {} { 57 }
+///
+/// 58 wakes a sleeping worker once (fan-in-and-start-up, 2026-11-29): whoever signals it clears its
+/// sleeping flag under its lock, so the tasks queued for it before it runs again signal nothing more.
+pub fn rb_abi_revision() -> Int ! {} { 58 }
 
 /// The box entries LIR may import, as `runtime.nz`'s table spells a row: symbol, then signature.
 pub fn rb_runtime_table() -> Str ! {} {

@@ -2494,6 +2494,9 @@ t9.signal.trace:
   call void @nz.trace_count(i64 9, i64 1)
   br label %t9.signal.go
 t9.signal.go:
+  ; Woken once: the flag is cleared with the signal, under the lock, so the tasks queued for it
+  ; before it runs again signal nothing more (the worker clears it too when it wakes).
+  store atomic i64 0, ptr %slp monotonic, align 8
   %cv = getelementptr i8, ptr %w, i64 128
   %b = call i32 @pthread_cond_broadcast(ptr %cv)
   br label %out
@@ -2542,12 +2545,26 @@ signal:
   br i1 %t16.signal.is, label %t16.signal.trace, label %t16.signal.go
 t16.signal.trace:
   call void @nz.trace_count(i64 16, i64 1)
-  call void @nz.trace_count(i64 9, i64 1)
   br label %t16.signal.go
 t16.signal.go:
+  ; Under the lock, still asleep and not yet signalled: woken once (`nz.pool_push`'s rule).
   %l = call i32 @pthread_mutex_lock(ptr %w)
+  %sl2 = load atomic i64, ptr %slp monotonic, align 8
+  %still = icmp ne i64 %sl2, 0
+  br i1 %still, label %wake, label %done
+wake:
+  %t9.wake.on = load i64, ptr @nz.trace_on
+  %t9.wake.is = icmp ne i64 %t9.wake.on, 0
+  br i1 %t9.wake.is, label %t9.wake.trace, label %t9.wake.go
+t9.wake.trace:
+  call void @nz.trace_count(i64 9, i64 1)
+  br label %t9.wake.go
+t9.wake.go:
+  store atomic i64 0, ptr %slp monotonic, align 8
   %cv = getelementptr i8, ptr %w, i64 128
   %b = call i32 @pthread_cond_broadcast(ptr %cv)
+  br label %done
+done:
   %u = call i32 @pthread_mutex_unlock(ptr %w)
   ret void
 }

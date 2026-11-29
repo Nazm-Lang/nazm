@@ -7829,6 +7829,17 @@ with each failure within one operation; it never sleeps and holds no lock. After
 position is loaded again rather than taken from the failed compare-and-swap, which by then is stale.
 Runtime ABI 56 → 57.
 
+**Amended (fan-in-and-start-up, 2026-11-29): a sleeping worker is woken once.** After FS2, at one
+worker, the eight senders of fan-in fill the ring and park together several thousand times a run, and
+the receiving `main` refills and wakes them one by one: each `nz.task_wake` found the worker still
+marked sleeping and signalled it again (5,783–6,581 signals for 885–929 sleeps). Whoever signals a
+sleeping worker now clears its sleeping flag in the same step, under the worker's lock
+(`nz.pool_push`; `nz.pool_inbox` looks at the flag again under the lock first), so the tasks queued
+for it before it runs again signal nothing more. The worker is in its wait when the flag is set and
+the lock free, so the one signal reaches it, and it looks at every queue and its inbox when it runs;
+a push that then sees the flag clear is found by that look, or by the inbox handshake of the FS4
+amendment if the worker marks itself sleeping again. Runtime ABI 57 → 58.
+
 **Amended (supervision, 0.12.0, written before the code): tasks with a handle.** A task started by
 `task_spawn`, `task_spawn_linked` or `task_spawn_trapped` (spec, *Supervision*) has an exit block, and
 its task record one word more, a pointer to it (null for a plain `spawn` task, which pays those 8 bytes
@@ -9849,7 +9860,7 @@ generated `rtext.nz`.
   under a spin lock, and the functions are `noinline`. Chunks are never given back to C. Under a heap
   limit the pair is `malloc`/`free` renamed to the counted heap, so the limit and `N0406` are
   unchanged; elsewhere it is C's.
-- **The runtime ABI revision of the toolchain is 57** (`rb_abi_revision`; 52 the allocator's, 53 the scheduler's trace, fan-in-and-start-up FS0, 54 supervision's SV1, §7.122, 55 start-up's inbox, fan-in-and-start-up FS4, 56 the channel's cache lines, FS1, 57 its atomics and back-off, FS2, §7.84), the seed's 51.
+- **The runtime ABI revision of the toolchain is 58** (`rb_abi_revision`; 52 the allocator's, 53 the scheduler's trace, fan-in-and-start-up FS0, 54 supervision's SV1, §7.122, 55 start-up's inbox, fan-in-and-start-up FS4, 56 the channel's cache lines, FS1, 57 its atomics and back-off, FS2, 58 a sleeping worker woken once, §7.84), the seed's 51.
 
 **Evidence.** 2026-11-28, at 55900449 (clean tree): `cargo xtask contained --profile p4t4 selfbuild` (nazm backend) passed in 884.8 s and `cargo xtask contained --profile p4t4 linux-selfbuild` (llvm, `--release`) passed in 1160.5 s: stages 1 = 2 = 3 (9 of 9), Core IR 9/9, corpus 68 agree 0 disagree (with `boxes.nz` and `boxes_tasks.nz`), interpreter 70/70, `nazm-check` byte for byte, the 256 MiB probe stopped with N0406; and `toolchain/selfbuild/boxes.sh` in both: the box programs (a tree, a
 300,000-box chain, boxes of strings and records, in vectors, equality, a 264-byte box, eight tasks
