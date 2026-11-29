@@ -19,6 +19,12 @@
 # cargo, nextest or rustc process runs (--wait waits up to an hour; --force marks the numbers as taken
 # under load). A language whose tool is missing is skipped and listed. Results: OUT/concurrency_all.txt
 # (the load before each measurement) and OUT/*.json (hyperfine's).
+#
+# NAZM_HOST_RUN=PATH-TO-XTASK-BINARY (the holder's decision of 2026-11-29, openspec fan-in-and-start-up
+# H1): Nazm's programs are built with `--heap-limit 2G` and timed on the host, one run at a time, through
+# `PATH host-run` (its report line's wall time and peak memory; docs/internal/runbook.md, R6). The other
+# languages are unchanged. Nazm's httpd (a server left running) is not run on the host: it is skipped
+# here and stays a contained measurement. Without NAZM_HOST_RUN nothing differs from before.
 set -uo pipefail
 NAZM=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 OUT=$2
@@ -36,6 +42,10 @@ DOTNET=${DOTNET:-$HOME/.dotnet/dotnet}
 export DOTNET_ROOT=${DOTNET_ROOT:-$(dirname "$DOTNET")}
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
 B=$OUT/bin
+HOSTRUN=${NAZM_HOST_RUN:-}
+HEAP=()
+[ -n "$HOSTRUN" ] && HEAP=(--heap-limit 2G)
+HRREPORT=$OUT/host-run-report.txt
 
 note "host: $(sysctl -n machdep.cpu.brand_string 2>/dev/null || uname -m), $CPUS processors"
 note "nazm: $("$NAZM" --version)"
@@ -51,7 +61,7 @@ if have go; then
     LANGS+=(go)
 else SKIPPED+=("go: not installed"); fi
 for p in spawn pingpong fanin idle httpd primes; do
-    "$NAZM" build --opt-level 2 "$HERE/nazm/$p.nz" -o "$B/nazm-$p" >/dev/null 2>&1 || note "nazm $p failed to build"
+    "$NAZM" build --opt-level 2 ${HEAP[@]+"${HEAP[@]}"} "$HERE/nazm/$p.nz" -o "$B/nazm-$p" >/dev/null 2>&1 || note "nazm $p failed to build"
 done
 LANGS+=(nazm)
 if have rustc; then
@@ -90,7 +100,8 @@ note "skipped: ${SKIPPED[*]}"
 # cmd LANG PROG ARG -> the command line
 cmd() {
     case $1 in
-        go|nazm|rust|c|cpp) echo "$B/$1-$2 $3" ;;
+        nazm) if [ -n "$HOSTRUN" ]; then echo "$HOSTRUN host-run --deadline-secs 900 --report $HRREPORT -- $B/nazm-$2 $3"; else echo "$B/$1-$2 $3"; fi ;;
+        go|rust|c|cpp) echo "$B/$1-$2 $3" ;;
         java) c=$(echo "$2" | awk '{print toupper(substr($0,1,1)) substr($0,2)}'); echo "$JAVA_HOME_BIN/java -cp $B/java $c $3" ;;
         csharp) echo "$B/cs-$2.dir/p $3" ;;
         node) echo "node $HERE/javascript/$2.js $3" ;;
@@ -142,6 +153,27 @@ settle() {
     local t=0
     while ! quiet && [ $t -lt 120 ]; do sleep 5; t=$((t + 1)); done
 }
+# host_times PROG ARG RUNS: Nazm through host-run, one run at a time; wall and peak from its report line.
+host_times() {
+    local prog=$1 arg=$2 runs=$3 i ws=() ps=()
+    for i in $(seq 0 "$runs"); do
+        : >"$HRREPORT"
+        $(cmd nazm "$prog" "$arg") >/dev/null 2>&1
+        [ "$i" -eq 0 ] && continue   # the warm-up run
+        ws+=("$(sed -n 's/.*; wall \([0-9.]*\) s.*/\1/p' "$HRREPORT" | tail -1)")
+        ps+=("$(sed -n 's/.*peak resident \([0-9]*\) bytes.*/\1/p' "$HRREPORT" | tail -1)")
+    done
+    python3 -I - "$OUT/$prog-$arg-nazm.json" "$(load)" "${ws[*]}" "${ps[*]}" <<'PYEOF' | tee -a "$LOG"
+import json, statistics, sys
+t = [float(x) for x in sys.argv[3].split() if x]
+m = [int(x) for x in sys.argv[4].split() if x]
+json.dump({"method": "host-run wall time", "times": t, "peak_bytes": m}, open(sys.argv[1], "w"))
+if t:
+    print(f"  nazm    {statistics.mean(t)*1000:10.1f} ± {statistics.pstdev(t)*1000:8.1f} ms  min {min(t)*1000:.1f}  mem {max(m)/1048576 if m else 0:.1f} MiB  load {sys.argv[2]}  (host-run)")
+else:
+    print("  nazm    no wall time read from host-run")
+PYEOF
+}
 time_all() { # PROG ARG RUNS
     local prog=$1 arg=$2 runs=$3 l
     note "== $prog $arg"
@@ -149,6 +181,7 @@ time_all() { # PROG ARG RUNS
         has $l $prog || continue
         settle
         local ld=$(load)
+        if [ "$l" = nazm ] && [ -n "$HOSTRUN" ]; then host_times "$prog" "$arg" "$runs"; continue; fi
         hyperfine -N --warmup 1 --runs "$runs" --export-json "$OUT/$prog-$arg-$l.json" "$(cmd $l $prog $arg)" >/dev/null 2>&1
         python3 -I - "$OUT/$prog-$arg-$l.json" "$l" "$ld" <<'PYEOF' | tee -a "$LOG"
 import json, statistics, sys
@@ -159,7 +192,12 @@ print(f"  {sys.argv[2]:7s} {statistics.mean(t)*1000:10.1f} ± {statistics.pstdev
 PYEOF
     done
 }
-rss() { /usr/bin/time -l $1 2>&1 >/dev/null | awk '/maximum resident/ {print $1}'; }
+rss() { # LANG COMMAND: peak resident bytes; Nazm on the host reads host-run's report
+    if [ "$1" = nazm ] && [ -n "$HOSTRUN" ]; then
+        : >"$HRREPORT"; $2 >/dev/null 2>&1
+        sed -n 's/.*peak resident \([0-9]*\) bytes.*/\1/p' "$HRREPORT" | tail -1
+    else /usr/bin/time -l $2 2>&1 >/dev/null | awk '/maximum resident/ {print $1}'; fi
+}
 
 time_all spawn 1000000 5
 time_all pingpong 100000 10
@@ -169,13 +207,14 @@ for l in "${LANGS[@]}"; do
     hi=$(hi_of $l)
     settle
     note "== idle $l, load $(load)"
-    a=$(rss "$(cmd $l idle $hi)"); b=$(rss "$(cmd $l idle 1000)")
+    a=$(rss $l "$(cmd $l idle $hi)"); b=$(rss $l "$(cmd $l idle 1000)")
     note "$l idle: peak RSS $a bytes at $hi, $b at 1000: $(( (a - b) / (hi - 1000) )) bytes per task"
 done
 port=8100
 for round in 1 2 3; do
     for l in nazm go java csharp node python; do
         has $l httpd || continue
+        if [ "$l" = nazm ] && [ -n "$HOSTRUN" ]; then note "http $l: skipped (a running server is not started through host-run; measured contained)"; continue; fi
         port=$((port + 1))
         $(cmd $l httpd 127.0.0.1:$port) >/dev/null 2>&1 & pid=$!
         tries=0
