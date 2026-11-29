@@ -24,6 +24,7 @@ mod rules;
 mod seed;
 mod suite;
 mod supply;
+mod tokenbench;
 
 use std::process::ExitCode;
 
@@ -135,6 +136,12 @@ fn main() -> ExitCode {
                 .unwrap_or(5);
             bench::run(mode, runs)
         }
+        // The token-cost benchmark driver (release-0-12-0 3.4): runs `claude -p` on the holder's
+        // subscription, so it is paced and never started by a gate.
+        Some("token-bench") => {
+            let rest: Vec<String> = args.collect();
+            tokenbench::run(&rest)
+        }
         Some("guide") => match guide::write() {
             Ok(()) => {
                 println!("docs/user/guide.md rewritten from docs/user/grammar.ebnf");
@@ -226,6 +233,9 @@ fn help() {
                            out, by name, each that builds compiler stages (CI's subset)\n  \
            bench           measure; --save records a baseline, --check compares to one,\n  \
                            --runs N sets the repetitions (default 5)\n  \
+           token-bench     the token-cost benchmark driver: plan | validate | run | report.\n  \
+                           `run` spends the holder's Claude subscription: paced, resumable,\n  \
+                           idle-only (openspec/changes/token-benchmark)\n  \
            mutate          inject catalogued defects; each must be caught. Run it as\n  \
                            `cargo xtask contained mutate`, never directly on a checkout.\n  \
                            --only NAME        select by substring, repeatably\n  \
