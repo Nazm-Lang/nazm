@@ -1,0 +1,47 @@
+// Where a module's text comes from, and the name a reader knows it by: what a failure is reported
+// with, by `entry.nz` when the run ends and by supervision's `task_exit_message` while it runs.
+
+use "../../compiler/stdlib_data.nz"
+
+/// The directory part of `path`, with its `/`, or `""`.
+pub fn dir_of(path: Str) -> Str ! {} {
+    let mut i = str_len(path) - 1
+    while i >= 0 {
+        if str_byte(path, i) == 47 { return str_slice(path, 0, i + 1) }
+        i -= 1
+    }
+    ""
+}
+
+/// The module a definition key names: what precedes its `::`.
+pub fn module_of(key: Str) -> Str ! {} {
+    for i in 0..str_len(key) - 1 {
+        if str_byte(key, i) == 58 && str_byte(key, i + 1) == 58 { return str_slice(key, 0, i) }
+    }
+    key
+}
+
+/// The name a module's file goes by: the root as the user named it, another of the program's
+/// modules its key beside the root, a library module (`@std/seq`) its key with `.nz`.
+pub fn display(key: Str, root_key: Str, root: Str) -> Str ! {} {
+    if key == root_key { root } else if str_len(key) > 0 && str_byte(key, 0) == 64 { key + ".nz" } else { dir_of(root) + key }
+}
+
+/// A module's text: the root's own when `over` stands in for it (a harness's text, a session's), a
+/// library module's from `std`, any other read from its file.
+pub fn source(io: IoCap, key: Str, root_key: Str, root: Str, std: Str, over: Str, has_over: Bool) -> Str {
+    if has_over && key == root_key { return over }
+    if std == "" && str_len(key) > 0 && str_byte(key, 0) == 64 {
+        // No library directory named: the library this program carries (`compiler/stdlib_data.nz`).
+        let name = str_slice(key, 1, str_len(key))
+        if name == "core/prelude" { return sd_prelude() }
+        if str_len(name) > 4 && str_slice(name, 0, 4) == "std/" { return sd_std(str_slice(name, 4, str_len(name))) }
+        return ""
+    }
+    let path = if str_len(key) > 0 && str_byte(key, 0) == 64 {
+        std + "/" + str_slice(key, 1, str_len(key)) + ".nz"
+    } else {
+        display(key, root_key, root)
+    }
+    if file_exists(path) { read_file(path) } else { "" }
+}

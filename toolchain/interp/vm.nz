@@ -34,6 +34,8 @@ pub const X_BLOCKED: Int = 3
 pub const X_YIELD: Int = 4
 pub const X_SPAWN: Int = 5
 pub const X_JOIN: Int = 6
+/// A spawn from a `TaskStart` (supervision), which the scheduler carries out as it does `spawn`.
+pub const X_TSPAWN: Int = 7
 
 /// Record a failure at instruction `pc`'s span.
 pub fn fail(p: Prog, vm: Vm, pc: Int, code: Str, message: Str, help: Str) -> V {
@@ -557,6 +559,19 @@ pub fn exec(p: Prog, vm: Vm, caps: Caps) -> Int {
             pc += 1
         } else if op == OP_SPAWN {
             status = X_SPAWN
+            break
+        } else if op == OP_TSTART {
+            // A `TaskStart` (supervision): the function, and the arguments it takes off the stack.
+            let n = ints_get(p.b, pc)
+            let obj = alloc(h, K_START, ints_get(pa, pc))
+            let held = items(h, obj)
+            let from = vec_len(ops) - n
+            for i in 0..n { vec_push(held, vec_get(ops, from + i)) }
+            for i in 0..n { let x = vec_pop(ops) }
+            vec_push(ops, V.Ref(obj: obj))
+            pc += 1
+        } else if op == OP_TSPAWN {
+            status = X_TSPAWN
             break
         } else if op == OP_JOIN {
             status = X_JOIN
