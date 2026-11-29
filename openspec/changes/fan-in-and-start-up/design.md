@@ -424,6 +424,8 @@ are resolved by rebasing onto the allocator's merge. S3 is measured after that m
   numbers are Linux's under Docker and not comparable with the 2026-10-19 macOS table. Recommended: (a),
   for the comparison with the earlier rounds, and (b) later for the million-connection run, which is
   Linux in Docker by decision (c) anyway.
+  **Decided (a) (the copyright holder, 2026-11-29: "continue next with your recommendations"):** benchmark programs built with `--heap-limit 2G` are timed on the macOS host,
+  one at a time through `host-run`, in a quiet window; programs built without a limit stay contained.
 - **H2 — a correction, not a choice.** `release-0-12-0`'s item 1 gives fan-in as 845 ms; the code it
   describes measured 365.9 ms median (244.7–798.3) after the same day's fix. The proposal's text is the
   holder's to correct; this change starts from 366 ms.
