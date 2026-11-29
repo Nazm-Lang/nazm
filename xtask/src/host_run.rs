@@ -551,27 +551,29 @@ fn execute(opts: &Options, report: &Path, host: &Host) -> Result<Ran, String> {
         .map(|s| contained::drain(s, opts.output_cap));
     let pgid = child.id();
     let start = Instant::now();
+    // The child is reaped by a thread blocked in `wait`, which reads the clock the moment the child is
+    // gone: a polling loop here added up to its interval to every wall time (the first 0.12.0 quiet
+    // window read 20 ms steps into 100 ms fan-in runs). The deadline is a timeout on that thread's answer.
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let s = child.wait();
+        let _ = tx.send((s, Instant::now()));
+    });
     let mut timed_out = false;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(s)) => break s,
-            Ok(None) => {}
-            Err(e) => return Err(format!("waiting for the stage: {e}")),
-        }
-        if start.elapsed() >= Duration::from_secs(opts.deadline) {
+    let (status, end) = match rx.recv_timeout(Duration::from_secs(opts.deadline)) {
+        Ok((s, end)) => (s.map_err(|e| format!("waiting for the stage: {e}"))?, end),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
             timed_out = true;
             // Our own process group, which we created for this one stage.
             let _ = Command::new("/bin/kill")
                 .args(["-KILL", "--", &format!("-{pgid}")])
                 .status();
-            let _ = child.kill();
-            break child
-                .wait()
-                .map_err(|e| format!("reaping the stage: {e}"))?;
+            let (s, end) = rx.recv().map_err(|e| format!("reaping the stage: {e}"))?;
+            (s.map_err(|e| format!("reaping the stage: {e}"))?, end)
         }
-        std::thread::sleep(Duration::from_millis(20));
+        Err(e) => return Err(format!("waiting for the stage: {e}")),
     };
-    let wall = start.elapsed();
+    let wall = end.duration_since(start);
     let take = |rx: Option<std::sync::mpsc::Receiver<(Vec<u8>, u64)>>| {
         rx.and_then(|r| r.recv_timeout(Duration::from_secs(5)).ok())
             .unwrap_or_default()
