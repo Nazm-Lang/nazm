@@ -735,10 +735,9 @@ fn the_committed_trial_set_is_well_formed_and_its_references_agree_with_its_case
             eprintln!("SKIPPED {arm}: `{tool}` is not installed here");
             continue;
         };
-        // The TypeScript arm runs `node --check solution.ts` and `node solution.ts`, which need
-        // Node's type stripping without a flag in both; the trial set is checked on Node 24 (CI's
-        // Node 22 runs .ts but its `--check` refused them). An older Node is skipped and said, as a
-        // missing tool is.
+        // The TypeScript arm runs `node solution.ts` by type stripping without a flag, and checks
+        // it with `stripTypeScriptTypes`; the trial set is checked on Node 24. An older Node is
+        // skipped and said, as a missing tool is.
         if arm == "typescript" && !node_strips_types(&version) {
             eprintln!(
                 "SKIPPED {arm}: node {version} is older than the Node 24 the trial set is checked on"
@@ -752,22 +751,6 @@ fn the_committed_trial_set_is_well_formed_and_its_references_agree_with_its_case
             .arg(tmp.path())
             .output()
             .unwrap();
-        if !o.status.success() && arm == "typescript" {
-            // Say why `node --check` refused a reference, with the Node that ran it.
-            let dir = tempfile::tempdir().unwrap();
-            let file = dir.path().join("solution.ts");
-            std::fs::copy(tasks.join("reference/typescript/sum.ts"), &file).unwrap();
-            let c = Command::new("node")
-                .args(["--check", "solution.ts"])
-                .current_dir(dir.path())
-                .output()
-                .unwrap();
-            panic!(
-                "{arm} on node {version}: {}\n`node --check` on sum.ts: {}",
-                text(&o),
-                text(&c)
-            );
-        }
         assert!(o.status.success(), "{arm}: {}", text(&o));
         assert_eq!(text(&o).matches("pass ").count(), 5, "{arm}: {}", text(&o));
         ran += 1;

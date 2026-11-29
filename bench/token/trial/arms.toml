@@ -28,11 +28,13 @@ version = ["python3", "--version"]
 
 [[arm]]
 id = "typescript"
-# Needs Node 24 or later: `node --check` and `node` run solution.ts by type stripping, no flag.
+# Needs Node 24 or later. `node` runs solution.ts by type stripping, no flag. `node --check` does not
+# strip types (Node 24.22 parses the file as JavaScript), so the check parses it with Node's own
+# `stripTypeScriptTypes`, which refuses invalid TypeScript syntax; neither checks types.
 language = "TypeScript"
 file = "solution.ts"
 # Node 24 runs TypeScript directly by erasing the types, with no compile step.
 run = ["node", "solution.ts"]
-check = ["node", "--check", "solution.ts"]
+check = ["node", "--no-warnings", "-e", "require('node:module').stripTypeScriptTypes(require('node:fs').readFileSync('solution.ts', 'utf8'))"]
 bash_allow = ["node *"]
 version = ["node", "--version"]
