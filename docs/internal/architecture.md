@@ -7765,6 +7765,15 @@ hottest, pay it once per operation beside at least two atomic accesses to a cont
 of task 0.5 confirms it in the quiet window. Runtime ABI 52 → 53 (the toolchain's revision; the
 seed's stays 51).
 
+**Amended (supervision, 0.12.0, written before the code): tasks with a handle.** A task started by
+`task_spawn`, `task_spawn_linked` or `task_spawn_trapped` (spec, *Supervision*) has an exit block, and
+its task record one word more, a pointer to it (null for a plain `spawn` task, which pays those 8 bytes
+and nothing else); the cancel request is a bit of the record's existing state word. Every wait of the
+pool and of the thread model — a channel's park, a select, a join, a sleep, the reactor — looks at
+that bit before it parks and after it wakes, and a cancelled wait takes its record off the list it is
+on, as a close does. The pool's scheduling, pinning, stealing and preemption are unchanged: a
+cancellation is cooperative and preempts nothing. §7.122 gives the rest.
+
 ## 7.85 The standard library 1.0 — N84, 2026-10-04
 
 Written before the code. Area 16 is PARTIAL: N45's foundation is 34 functions in eight modules, enough
@@ -9783,3 +9792,50 @@ generated `rtext.nz`.
 building trees, binary-trees) built with and without a heap limit agree with the seed's builds in
 output, memory report and status, 6 of 6. A program without a box has the seed's units byte for
 byte (`examples/pipeline.nz`, checked by hand). Speed and memory: not measured (task 4.1).
+
+## 7.122 Supervision: exit blocks, cancellation, links and monitors — supervision, 2026-11-29
+
+Written before the code (`openspec/changes/supervision/`, its `design.md` the full argument). The seed
+is frozen; this law is the toolchain's: the checker in `compiler/`, the interpreter in
+`toolchain/interp/`, lowering and the runtime in `toolchain/pipeline/` (new parts in `rtbox.nz`, edited
+functions of `rtext.nz` named in `runtime_text.py`'s `OWN`). The seed refuses the new built-ins and
+keeps semantic epoch 91 and runtime ABI 51; the toolchain's epoch is 92.
+
+**What is settled.**
+
+- **A start is a value, a spawn makes a handle.** `task_start(f, a…)` is checked as `spawn f(a…)`
+  and lowered to a **start block**: the function, the argument block and a generated copier that
+  retains each argument into a fresh block. `nz.task_spawn_h` starts a task from a start, plain,
+  linked or trapped, on fresh copies, so one start is spawned any number of times without a double
+  release. A start is a counted handle with an atomic count, immutable once made.
+- **The exit block** (`rtbox.nz`): an atomic count, the task's id (a process-wide 64-bit counter,
+  `main` 0, never reused), its state, the exit kind (0 running, 1 normal, 2 failed, 3 cancelled,
+  4 killed by a link), the failure's code and text, `by`, the link (the spawner's record and the
+  trapped channel), the monitors' list and the observed flag. Freed with the last of the handle and
+  the task's own reference; a handle outlives the task as a record of its end.
+- **Ending.** The task entry's landing pad (the unwinding targets) or failure-bit exit (the others)
+  classifies the end, writes the exit block, applies the link rules, then delivers to monitors and the
+  trapped channel. A handle task's failure is **contained**: the entry does not leave it for the join
+  unless, at the join, nothing has observed it (`task_wait`, `task_exit_kind`, a monitor's or trapped
+  link's delivery); then it is reported as a plain task's failure, first by start order.
+- **A delivery never waits** (`nz.chq_deliver`): the channel's ordinary send if there is room, else a
+  wait record **with no task** on the channel's list of parked senders, holding the id, taken in order
+  as room appears and released by a close.
+- **Cancellation** is a bit of the task record's state word, set by `task_kill` or a link, which wakes
+  the task if it is parked. Every wait looks at it before parking and after waking; a cancelled wait
+  leaves its list and answers "cancelled", and the generated call raises the unwind. Waits during that
+  unwind are not cancelled again; a failure during it makes the exit *failed*.
+- **Deferred blocks on the failure edge**, behind `nz.task_unwinds_defers()`: true in a handle task and
+  in any task or `main` being cancelled or killed. A function without `defer` is unchanged; one with
+  `defer` pays a call on the failure edge only. A plain task's or `main`'s failure still runs none.
+- **Scopes left abnormally** kill their linked and trapped children; left by a cancellation they also
+  cancel the rest; then they join. A long-lived scope **reaps** tasks that ended with nothing to
+  report, by compaction when its list would grow; a failed task not yet observed stays listed.
+- **Deadlock detection** (if its A/B ships it): the pool checks at the transition of the last worker
+  to sleep; the thread model and the interpreter keep one count of threads not in an indefinite wait,
+  incremented by the waker before it wakes; a task-less delivery record is not a waiter.
+- **The scheduler does not change meaning.** The pool, the thread model and the interpreter agree on
+  output, ending and memory report for every new built-in, at every worker count.
+
+**Runtime ABI.** One bump per runtime slice, numbered at merge, each with its `stability.md` row and a
+line in §7.84's amendment.

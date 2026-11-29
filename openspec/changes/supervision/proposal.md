@@ -112,6 +112,8 @@ the new built-ins, and the seed comparisons that meet them are re-pointed, liste
 
 Each has a recommendation; nothing that depends on one is started before its answer.
 
+**All six answered as recommended (the copyright holder, 2026-11-29: "continue next with your recommendations"):** Q1 cooperative kill in 0.12.0, stated in the limitations; Q2 `fail_with` added; Q3 deadlock detection on by default if the A/B shows at most 1% on `pingpong` and `fanin`, otherwise kept designed; Q4 `TaskHandle` and `TaskStart` reserved; Q5 no change to plain `spawn` children in 0.12.0; Q6 the toolchain's epoch and built-in table diverge from the seed's, with seed comparisons re-pointed.
+
 - **Q1 — A kill is cooperative.** A task is cancelled at its next wait or `task_cancelled()`; one
   that computes without waiting cannot be stopped, and the supervisor's shutdown waits for it (OTP's
   `brutal_kill` has no equivalent). The alternatives cost every program: a poll at every loop back

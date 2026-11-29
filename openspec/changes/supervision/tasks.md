@@ -7,8 +7,8 @@ suite green on the platforms of `design.md` §14, `cargo xtask check`, `cargo li
 ## 0 — Specification
 
 - [x] 0.1 The design, the requirements and the draft specification text (`design.md`, Appendix A); every detail decision logged in `docs/internal/decisions-log.md` (2026-11-29, `supervision`)
-- [ ] 0.2 The holder's answers to Q1–Q6 recorded in `proposal.md`; the design amended where an answer differs from the recommendation
-- [ ] 0.3 Appendix A applied to `docs/user/spec.md` in its own commit, before any code (`CONTRIBUTING.md`, *Semantics first*); architecture gains the runtime section and §7.84's amendment
+- [x] 0.2 The holder's answers to Q1–Q6 recorded in `proposal.md`; the design amended where an answer differs from the recommendation
+- [x] 0.3 Appendix A applied to `docs/user/spec.md` in its own commit, before any code (`CONTRIBUTING.md`, *Semantics first*); architecture gains the runtime section and §7.84's amendment
 
 ## 1 — SV1: handles, exit reasons, `fail_with` (checker, interpreter, runtime)
 
