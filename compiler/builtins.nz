@@ -231,7 +231,6 @@ fn bi_seed_rows() -> Strs {
     s
 }
 
-
 // The toolchain's own built-ins, after the seed's (`supervision`, 0.12.0, semantic epoch 92): task
 // handles, exit reasons, cancellation, links, monitors and a failure on purpose (`docs/user/spec.md`,
 // *Supervision*). `task_start` takes a named function and its arguments, which no row can spell: its
