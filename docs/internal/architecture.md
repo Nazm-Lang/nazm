@@ -7790,6 +7790,25 @@ reads the clock only when the worker has a timed task. The trace adds `spawn_loc
 taking a worker's lock: a task's own spawns, and a spawn from outside that had to wake a sleeping
 worker) and `spawn_inbox` (spawns pushed on an inbox), eighteen counts a thread. Runtime ABI 54 → 55.
 
+**Amended (fan-in-and-start-up FS1, 2026-11-29): the channel's cache lines.** In the quiet window's
+fan-in (`performance-log.md`, *Fan-in and start-up before their fixes*) the receiving `main` stalled
+on its look at `waiting` (offset 24), which shared a line with `enqueue` (16), written by every
+producer's claim, and with `dequeue` (8). The header is now 640 bytes: the fields above keep their
+offsets in its first 128 bytes and the slot map follows at 128–159, while `dequeue` moves to 256,
+`enqueue` to 384 and `waiting` to 512. Being 128 bytes apart and at least 256 from the start, each of
+the three is on a cache line of its own — 128 bytes on Apple silicon, two 64-byte lines elsewhere —
+and on none of the read-mostly fields' lines, wherever `malloc` put the block, so no alignment or
+second pointer is needed for the free. A position's slot is `nz.chq_index`: its index, `p & mask` for
+a power-of-two capacity (`mask` = cap − 1) and `p mod cap` otherwise (`mask` = −1, the old division),
+mapped as `((i & lmask) << ssh) | (i >> lsh)`. For a power of two of at least 64 whose slot size
+divides 128 (`S` = 128 / slot size slots a line, `L` = cap / S lines) the map sends consecutive
+positions to consecutive lines (`lmask` = L − 1, `ssh` = log₂ S, `lsh` = log₂ L), so neighbouring
+claims by different producers write different lines; otherwise it is the identity (`lmask` = −1,
+`ssh` = 0, `lsh` = 63). Either way it is a permutation of the slots that depends only on the position
+modulo the capacity, so `p` and `p + cap` share a slot and the doubled-sequence argument above is
+unchanged; the ring is initialised and a `Chan[T]`'s last release walks it through the same map. The
+memory report still counts one channel per `nz.chq_new`. Runtime ABI 55 → 56.
+
 **Amended (supervision, 0.12.0, written before the code): tasks with a handle.** A task started by
 `task_spawn`, `task_spawn_linked` or `task_spawn_trapped` (spec, *Supervision*) has an exit block, and
 its task record one word more, a pointer to it (null for a plain `spawn` task, which pays those 8 bytes
@@ -9810,7 +9829,7 @@ generated `rtext.nz`.
   under a spin lock, and the functions are `noinline`. Chunks are never given back to C. Under a heap
   limit the pair is `malloc`/`free` renamed to the counted heap, so the limit and `N0406` are
   unchanged; elsewhere it is C's.
-- **The runtime ABI revision of the toolchain is 55** (`rb_abi_revision`; 52 the allocator's, 53 the scheduler's trace, fan-in-and-start-up FS0, 54 supervision's SV1, §7.122, 55 start-up's inbox, fan-in-and-start-up FS4, §7.84), the seed's 51.
+- **The runtime ABI revision of the toolchain is 56** (`rb_abi_revision`; 52 the allocator's, 53 the scheduler's trace, fan-in-and-start-up FS0, 54 supervision's SV1, §7.122, 55 start-up's inbox, fan-in-and-start-up FS4, 56 the channel's cache lines, FS1, §7.84), the seed's 51.
 
 **Evidence.** 2026-11-28, at 55900449 (clean tree): `cargo xtask contained --profile p4t4 selfbuild` (nazm backend) passed in 884.8 s and `cargo xtask contained --profile p4t4 linux-selfbuild` (llvm, `--release`) passed in 1160.5 s: stages 1 = 2 = 3 (9 of 9), Core IR 9/9, corpus 68 agree 0 disagree (with `boxes.nz` and `boxes_tasks.nz`), interpreter 70/70, `nazm-check` byte for byte, the 256 MiB probe stopped with N0406; and `toolchain/selfbuild/boxes.sh` in both: the box programs (a tree, a
 300,000-box chain, boxes of strings and records, in vectors, equality, a 264-byte box, eight tasks

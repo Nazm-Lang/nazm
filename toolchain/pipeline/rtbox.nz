@@ -32,7 +32,12 @@ use "@std/text"
 /// inbox at 576; a spinner pauses each round (`nz_os_relax`, in the `switch` unit) and reads the clock
 /// every 64 rounds; `nz.pool_timers` reads no clock without a timer; the trace counts `spawn_locked` and
 /// `spawn_inbox`.
-pub fn rb_abi_revision() -> Int ! {} { 55 }
+///
+/// 56 is the channel's cache lines (fan-in-and-start-up FS1, 2026-11-29): a channel's header is 640 bytes,
+/// `dequeue` at 256, `enqueue` at 384 and `waiting` at 512, each on a line of its own; the slot map at
+/// 128–159 (`mask`, `lmask`, `ssh`, `lsh`), read through `nz.chq_index`, puts neighbouring positions of a
+/// power-of-two ring of at least 64 on different lines and takes a mask in place of a division.
+pub fn rb_abi_revision() -> Int ! {} { 56 }
 
 /// The box entries LIR may import, as `runtime.nz`'s table spells a row: symbol, then signature.
 pub fn rb_runtime_table() -> Str ! {} {

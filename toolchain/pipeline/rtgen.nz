@@ -327,7 +327,7 @@ pub fn emit_runtime(needs: Needs) -> Str ! {} {
     }
     if n.channels {
         strs_push(out, pool_hooked(if n.seed { rt_seed_core_CHANNEL_RUNTIME() } else { rt_core_CHANNEL_RUNTIME() }))
-        strs_push(out, pool_hooked(rt_core_GENERIC_CHANNEL_RUNTIME()))
+        strs_push(out, pool_hooked(if n.seed { rt_seed_core_GENERIC_CHANNEL_RUNTIME() } else { rt_core_GENERIC_CHANNEL_RUNTIME() }))
         strs_push(out, pool_hooked(rt_core_SELECT_RUNTIME()))
     }
     if n.strings {

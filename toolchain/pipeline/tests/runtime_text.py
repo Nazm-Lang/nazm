@@ -218,6 +218,10 @@ OWN = [
     # `spawn_locked`.
     "rt_switch_RELAX_AARCH64",
     "rt_switch_RELAX_X86_64",
+    # fan-in-and-start-up FS1 (runtime ABI 56): the channel's header in 640 bytes, `dequeue`, `enqueue`
+    # and `waiting` 128 bytes apart and 256 from its start, and the slot map (`nz.chq_index`), which the
+    # generic channel's release walks the ring by.
+    "rt_core_GENERIC_CHANNEL_RUNTIME",
 ]
 
 fresh = [(re.match(r"pub fn ([A-Za-z0-9_]+)\(", f).group(1), f) for f in fns]

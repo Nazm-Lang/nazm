@@ -3895,9 +3895,9 @@ contents:
   br i1 %norel, label %destroy, label %walk
 walk:
   %cap = load i64, ptr %c
-  %dqp = getelementptr i8, ptr %c, i64 8
+  %dqp = getelementptr i8, ptr %c, i64 256
   %d0 = load i64, ptr %dqp
-  %eqp = getelementptr i8, ptr %c, i64 16
+  %eqp = getelementptr i8, ptr %c, i64 384
   %e0 = load i64, ptr %eqp
   %ev = and i64 %e0, 4611686018427387903
   %stp = getelementptr i8, ptr %c, i64 64
@@ -3913,7 +3913,7 @@ test:
   %more = icmp ult i64 %p, %ev
   br i1 %more, label %body, label %destroy
 body:
-  %idx = urem i64 %p, %cap
+  %idx = call i64 @nz.chq_index(ptr %c, i64 %p)
   %off = mul i64 %idx, %ss
   %slot = getelementptr i8, ptr %data0, i64 %off
   %val = getelementptr i8, ptr %slot, i64 8
@@ -3958,10 +3958,18 @@ drained:
 
 pub fn rt_core_CHANNEL_RUNTIME() -> Str ! {} {
     r#"
-; A channel (6.4): `{ i64 cap, i64 dequeue, i64 enqueue, i64 waiting, ptr ring, ptr mutex, ptr cond,
-; i64 rc, i64 stride, ptr release, ptr receivers, ptr receivers_tail, ptr senders, ptr senders_tail,
-; ptr spares, i64 old }`, 128 bytes, the same for an `Int` channel (stride 8, no release) and a
-; `Chan[T]`. The ring is `cap` slots of `{ i64 sequence, value }`, the value rounded up to 8 bytes:
+; A channel (6.4): `{ i64 cap, pad, pad, pad, ptr ring, ptr mutex, ptr cond, i64 rc, i64 stride,
+; ptr release, ptr receivers, ptr receivers_tail, ptr senders, ptr senders_tail, ptr spares, i64 old,
+; i64 mask, i64 lmask, i64 ssh, i64 lsh }` in its first 160 bytes, then `dequeue` at 256, `enqueue` at
+; 384 and `waiting` at 512, in 640 bytes, the same for an `Int` channel (stride 8, no release) and a
+; `Chan[T]` (fan-in-and-start-up FS1: each of the three, which every operation touches, on a cache line
+; of its own and none of them on a line with the fields read after creation, wherever `malloc` put the
+; block, since they are 128 bytes apart and 256 from the start). A position's slot is
+; `((i & lmask) << ssh) | (i >> lsh)` of its index `i` — `p & mask` where the capacity is a power of
+; two (`mask` = cap - 1), `p mod cap` otherwise (`mask` = -1): for a power of two of at least 64 whose
+; slots divide a 128-byte line, consecutive positions on different lines (`L` lines of `S` slots:
+; `lmask` = L - 1, `ssh` = log2 S, `lsh` = log2 L), otherwise the index itself (`lmask` = -1, `ssh` = 0,
+; `lsh` = 63) — a permutation of the slots either way, so position `p` and `p + cap` share a slot. The ring is `cap` slots of `{ i64 sequence, value }`, the value rounded up to 8 bytes:
 ; a bounded queue taken without a lock — a sender claims enqueue position `p` when its slot's
 ; sequence is `2p` (free) and publishes the value as `2p + 1`, a receiver claims dequeue position
 ; `p` when the sequence is `2p + 1` and frees the slot for the lap after as `2(p + cap)`; doubled, so
@@ -3974,7 +3982,7 @@ pub fn rt_core_CHANNEL_RUNTIME() -> Str ! {} {
 ; task may wait long for its worker, and while it is counted every operation would take the lock.
 define hidden ptr @nz.chq_new(i64 %cap, i64 %stride, ptr %release) {
 entry:
-  %c = call ptr @malloc(i64 128)
+  %c = call ptr @malloc(i64 640)
   %bad = icmp eq ptr %c, null
   br i1 %bad, label %fail, label %ring
 fail:
@@ -4024,11 +4032,11 @@ init:
   %mi = call i32 @pthread_mutex_init(ptr %m, ptr null)
   %vi = call i32 @pthread_cond_init(ptr %v, ptr null)
   store i64 %cap, ptr %c
-  %dqp = getelementptr i8, ptr %c, i64 8
+  %dqp = getelementptr i8, ptr %c, i64 256
   store i64 0, ptr %dqp
-  %eqp = getelementptr i8, ptr %c, i64 16
+  %eqp = getelementptr i8, ptr %c, i64 384
   store i64 0, ptr %eqp
-  %nwp = getelementptr i8, ptr %c, i64 24
+  %nwp = getelementptr i8, ptr %c, i64 512
   store i64 0, ptr %nwp
   %datap = getelementptr i8, ptr %c, i64 32
   store ptr %d, ptr %datap
@@ -4056,14 +4064,43 @@ init:
   store ptr null, ptr %spp
   %fbp = getelementptr i8, ptr %c, i64 120
   store i64 0, ptr %fbp
+  ; The slot map (FS1): a mask for a power of two, and neighbouring positions on different lines for
+  ; one of at least 64 whose slot size divides 128.
+  %cm1 = sub i64 %cap, 1
+  %pbits = and i64 %cap, %cm1
+  %pow = icmp eq i64 %pbits, 0
+  %mask = select i1 %pow, i64 %cm1, i64 -1
+  %maskp = getelementptr i8, ptr %c, i64 128
+  store i64 %mask, ptr %maskp
+  %big = icmp uge i64 %cap, 64
+  %lrem = urem i64 128, %ss
+  %fits = icmp eq i64 %lrem, 0
+  %pb = and i1 %pow, %big
+  %mapped = and i1 %pb, %fits
+  %per0 = udiv i64 128, %ss
+  %per = select i1 %fits, i64 %per0, i64 1
+  %lines = udiv i64 %cap, %per
+  %ssh0 = call i64 @llvm.cttz.i64(i64 %per, i1 false)
+  %lsh0 = call i64 @llvm.cttz.i64(i64 %lines, i1 false)
+  %lm0 = sub i64 %lines, 1
+  %lmask = select i1 %mapped, i64 %lm0, i64 -1
+  %ssh = select i1 %mapped, i64 %ssh0, i64 0
+  %lsh = select i1 %mapped, i64 %lsh0, i64 63
+  %lmp = getelementptr i8, ptr %c, i64 136
+  store i64 %lmask, ptr %lmp
+  %sshp = getelementptr i8, ptr %c, i64 144
+  store i64 %ssh, ptr %sshp
+  %lshp = getelementptr i8, ptr %c, i64 152
+  store i64 %lsh, ptr %lshp
   br label %seqs
 seqs:
-  ; Slot `i` is free for position `i`: its sequence `2i`.
+  ; Position `i`'s slot is free for it: its sequence `2i`.
   %i = phi i64 [ 0, %init ], [ %inext, %seq ]
   %more = icmp ult i64 %i, %cap
   br i1 %more, label %seq, label %made
 seq:
-  %soff = mul i64 %i, %ss
+  %si = call i64 @nz.chq_index(ptr %c, i64 %i)
+  %soff = mul i64 %si, %ss
   %sl = getelementptr i8, ptr %d, i64 %soff
   %i2 = shl i64 %i, 1
   store i64 %i2, ptr %sl
@@ -4072,6 +4109,38 @@ seq:
 made:
   %n = atomicrmw add ptr @nz.chan_allocated, i64 1 monotonic
   ret ptr %c
+}
+
+; Position `%p`'s slot (FS1): its index — `p & mask` for a power of two, else `p mod cap` — through the
+; slot map. Inlined wherever it is called.
+declare i64 @llvm.cttz.i64(i64, i1)
+
+define hidden i64 @nz.chq_index(ptr %c, i64 %p) alwaysinline {
+entry:
+  %maskp = getelementptr i8, ptr %c, i64 128
+  %mask = load i64, ptr %maskp
+  %pw = icmp sge i64 %mask, 0
+  br i1 %pw, label %masked, label %rem
+masked:
+  %im = and i64 %p, %mask
+  br label %map
+rem:
+  %cap = load i64, ptr %c
+  %ir = urem i64 %p, %cap
+  br label %map
+map:
+  %i = phi i64 [ %im, %masked ], [ %ir, %rem ]
+  %lmp = getelementptr i8, ptr %c, i64 136
+  %lmask = load i64, ptr %lmp
+  %sshp = getelementptr i8, ptr %c, i64 144
+  %ssh = load i64, ptr %sshp
+  %lshp = getelementptr i8, ptr %c, i64 152
+  %lsh = load i64, ptr %lshp
+  %lo = and i64 %i, %lmask
+  %los = shl i64 %lo, %ssh
+  %hi = lshr i64 %i, %lsh
+  %idx = or i64 %los, %hi
+  ret i64 %idx
 }
 
 ; The whole of a channel goes at once, its count already at nothing: its spare wait records, the
@@ -4114,7 +4183,7 @@ whole:
 define hidden i64 @nz.chq_enq(ptr %c, ptr %src) noinline {
 entry:
   %cap = load i64, ptr %c
-  %eqp = getelementptr i8, ptr %c, i64 16
+  %eqp = getelementptr i8, ptr %c, i64 384
   %datap = getelementptr i8, ptr %c, i64 32
   %data = load ptr, ptr %datap
   %stp = getelementptr i8, ptr %c, i64 64
@@ -4131,7 +4200,7 @@ look:
 closed:
   ret i64 2
 probe:
-  %idx = urem i64 %e, %cap
+  %idx = call i64 @nz.chq_index(ptr %c, i64 %e)
   %off = mul i64 %idx, %ss
   %slot = getelementptr i8, ptr %data, i64 %off
   %seq = load atomic i64, ptr %slot seq_cst, align 8
@@ -4171,8 +4240,8 @@ nope:
 define hidden i64 @nz.chq_deq(ptr %c, ptr %dst) noinline {
 entry:
   %cap = load i64, ptr %c
-  %dqp = getelementptr i8, ptr %c, i64 8
-  %eqp = getelementptr i8, ptr %c, i64 16
+  %dqp = getelementptr i8, ptr %c, i64 256
+  %eqp = getelementptr i8, ptr %c, i64 384
   %datap = getelementptr i8, ptr %c, i64 32
   %data = load ptr, ptr %datap
   %stp = getelementptr i8, ptr %c, i64 64
@@ -4183,7 +4252,7 @@ entry:
   br label %look
 look:
   %d = load atomic i64, ptr %dqp seq_cst, align 8
-  %idx = urem i64 %d, %cap
+  %idx = call i64 @nz.chq_index(ptr %c, i64 %d)
   %off = mul i64 %idx, %ss
   %slot = getelementptr i8, ptr %data, i64 %off
   %seq = load atomic i64, ptr %slot seq_cst, align 8
@@ -4304,7 +4373,7 @@ woken:
 ; the list is not empty.
 define hidden ptr @nz.chq_take(ptr %c, ptr %qp, ptr %qtp) noinline {
 entry:
-  %nwp = getelementptr i8, ptr %c, i64 24
+  %nwp = getelementptr i8, ptr %c, i64 512
   %nw = atomicrmw sub ptr %nwp, i64 1 seq_cst
   %rec = load ptr, ptr %qp
   %next = load ptr, ptr %rec
@@ -4396,7 +4465,7 @@ old:
 ; After a value went in without the lock: anyone parked is told, under it.
 define hidden void @nz.chq_after_put(ptr %c) noinline {
 entry:
-  %nwp = getelementptr i8, ptr %c, i64 24
+  %nwp = getelementptr i8, ptr %c, i64 512
   %nw = load atomic i64, ptr %nwp seq_cst, align 8
   %any = icmp sgt i64 %nw, 0
   br i1 %any, label %tell, label %out
@@ -4414,7 +4483,7 @@ out:
 ; After a value came out without the lock: a parked sender's value takes the slot, under it.
 define hidden void @nz.chq_after_take(ptr %c) noinline {
 entry:
-  %nwp = getelementptr i8, ptr %c, i64 24
+  %nwp = getelementptr i8, ptr %c, i64 512
   %nw = load atomic i64, ptr %nwp seq_cst, align 8
   %any = icmp sgt i64 %nw, 0
   br i1 %any, label %tell, label %out
@@ -4432,8 +4501,8 @@ out:
 ; Whether the ring is empty, nothing claimed in it either.
 define hidden i1 @nz.chq_empty(ptr %c) noinline {
 entry:
-  %dqp = getelementptr i8, ptr %c, i64 8
-  %eqp = getelementptr i8, ptr %c, i64 16
+  %dqp = getelementptr i8, ptr %c, i64 256
+  %eqp = getelementptr i8, ptr %c, i64 384
   %e = load atomic i64, ptr %eqp seq_cst, align 8
   %ev = and i64 %e, 4611686018427387903
   %d = load atomic i64, ptr %dqp seq_cst, align 8
@@ -4447,7 +4516,7 @@ entry:
 ; record of its own until a receiver moves its value into the ring (1) or it should look again (3).
 define hidden i1 @nz.chq_send(ptr %c, ptr %src) noinline {
 entry:
-  %nwp = getelementptr i8, ptr %c, i64 24
+  %nwp = getelementptr i8, ptr %c, i64 512
   %nw = load atomic i64, ptr %nwp seq_cst, align 8
   %quiet = icmp eq i64 %nw, 0
   br i1 %quiet, label %fast, label %slow
@@ -4479,7 +4548,7 @@ t1.slow.go:
   %m = load ptr, ptr %mp
   %vp = getelementptr i8, ptr %c, i64 48
   %cv = load ptr, ptr %vp
-  %eqp = getelementptr i8, ptr %c, i64 16
+  %eqp = getelementptr i8, ptr %c, i64 384
   %rqp = getelementptr i8, ptr %c, i64 80
   %rqtp = getelementptr i8, ptr %c, i64 88
   %sqp = getelementptr i8, ptr %c, i64 96
@@ -4588,7 +4657,7 @@ refuse:
 ; own until a sender hands it a value (1) or it should look again (3).
 define hidden i1 @nz.chq_recv(ptr %c, ptr %dst) noinline {
 entry:
-  %nwp = getelementptr i8, ptr %c, i64 24
+  %nwp = getelementptr i8, ptr %c, i64 512
   %nw = load atomic i64, ptr %nwp seq_cst, align 8
   %quiet = icmp eq i64 %nw, 0
   br i1 %quiet, label %fast, label %slow
@@ -4714,7 +4783,7 @@ oback:
 ; neither.
 define hidden i64 @nz.chq_try(ptr %c, ptr %dst) noinline {
 entry:
-  %nwp = getelementptr i8, ptr %c, i64 24
+  %nwp = getelementptr i8, ptr %c, i64 512
   %nw = load atomic i64, ptr %nwp seq_cst, align 8
   %quiet = icmp eq i64 %nw, 0
   br i1 %quiet, label %fast, label %slow
@@ -4768,7 +4837,7 @@ none:
 ; receiver, 2 closed, 0 full.
 define hidden i64 @nz.chq_offer(ptr %c, ptr %src) noinline {
 entry:
-  %nwp = getelementptr i8, ptr %c, i64 24
+  %nwp = getelementptr i8, ptr %c, i64 512
   %nw = load atomic i64, ptr %nwp seq_cst, align 8
   %quiet = icmp eq i64 %nw, 0
   br i1 %quiet, label %fast, label %slow
@@ -4786,7 +4855,7 @@ ffull:
 slow:
   %mp = getelementptr i8, ptr %c, i64 40
   %m = load ptr, ptr %mp
-  %eqp = getelementptr i8, ptr %c, i64 16
+  %eqp = getelementptr i8, ptr %c, i64 384
   %rqp = getelementptr i8, ptr %c, i64 80
   %rqtp = getelementptr i8, ptr %c, i64 88
   %stp = getelementptr i8, ptr %c, i64 64
@@ -4831,7 +4900,7 @@ full:
 ; then takes what is left or finds the channel drained, a sender finds it closed.
 define hidden void @nz.chq_close(ptr %c) noinline {
 entry:
-  %eqp = getelementptr i8, ptr %c, i64 16
+  %eqp = getelementptr i8, ptr %c, i64 384
   %was = atomicrmw or ptr %eqp, i64 4611686018427387904 seq_cst
   %mp = getelementptr i8, ptr %c, i64 40
   %m = load ptr, ptr %mp
@@ -16383,6 +16452,7 @@ RuntimeSymbol { symbol: "nz.sel_signal", ret: "void", params: [], attrs: "noinli
 RuntimeSymbol { symbol: "nz.chanv_try", ret: "i64", params: ["ptr", "ptr"], attrs: "noinline", declared: false, part: Channels, responsibility: "one look at a channel without waiting", ownership: "borrows the channel; hands the slot's reference over when it returns 1", effect: "", failure: Never, safety: Locked }
 RuntimeSymbol { symbol: "nz.chq_new", ret: "ptr", params: ["i64", "i64", "ptr"], attrs: "", declared: false, part: Channels, responsibility: "a channel of slots of this stride, an `Int` channel's or a `Chan[T]`'s (6.4)", ownership: "one reference, owned by the caller", effect: "", failure: Null, safety: Any }
 RuntimeSymbol { symbol: "nz.chq_free", ret: "void", params: ["ptr"], attrs: "", declared: false, part: Channels, responsibility: "free a channel whose last reference went (6.4)", ownership: "takes the channel", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.chq_index", ret: "i64", params: ["ptr", "i64"], attrs: "alwaysinline", declared: false, part: Channels, responsibility: "a position's slot in a channel's ring: its index by mask or remainder, through the slot map (fan-in-and-start-up FS1)", ownership: "none", effect: "", failure: Never, safety: Any }
 RuntimeSymbol { symbol: "nz.chq_enq", ret: "i64", params: ["ptr", "ptr"], attrs: "noinline", declared: false, part: Channels, responsibility: "one value in at the tail without a lock: 0 queued, 1 full, 2 closed (6.4)", ownership: "takes the slot's reference when it returns 0", effect: "", failure: Never, safety: Any }
 RuntimeSymbol { symbol: "nz.chq_deq", ret: "i64", params: ["ptr", "ptr"], attrs: "noinline", declared: false, part: Channels, responsibility: "one value out at the head without a lock: 0 taken, 1 empty, 2 closed and drained (6.4)", ownership: "hands the slot's reference over when it returns 0", effect: "", failure: Never, safety: Any }
 RuntimeSymbol { symbol: "nz.chq_record", ret: "ptr", params: ["ptr"], attrs: "noinline", declared: false, part: Channels, responsibility: "a wait record, its value at 160: a spare, or a new one (6.4)", ownership: "the channel owns it; null when there is no memory", effect: "", failure: Null, safety: Locked }
@@ -18009,6 +18079,95 @@ free:
 freed:
   call void @free(ptr %tid)
   ret i32 0
+}
+"#
+}
+
+pub fn rt_seed_core_GENERIC_CHANNEL_RUNTIME() -> Str ! {} {
+    r#"
+define hidden ptr @nz.chanv_new(i64 %cap, i64 %stride, ptr %release) {
+entry:
+  %c = call ptr @nz.chq_new(i64 %cap, i64 %stride, ptr %release)
+  ret ptr %c
+}
+
+; The last reference releases what is still queued, from the dequeue position to the enqueue
+; position, by the element's own release function — then everything `nz.chan_release` frees for an
+; `Int` channel. Nothing is in flight: nothing holds a reference.
+define hidden void @nz.chanv_release(ptr %c) {
+entry:
+  %none = icmp eq ptr %c, null
+  br i1 %none, label %done, label %drop
+drop:
+  %refs = getelementptr i8, ptr %c, i64 56
+  %old = atomicrmw sub ptr %refs, i64 1 release
+  %last = icmp eq i64 %old, 1
+  br i1 %last, label %contents, label %done
+contents:
+  fence acquire
+  %relp = getelementptr i8, ptr %c, i64 72
+  %rel = load ptr, ptr %relp
+  %norel = icmp eq ptr %rel, null
+  br i1 %norel, label %destroy, label %walk
+walk:
+  %cap = load i64, ptr %c
+  %dqp = getelementptr i8, ptr %c, i64 8
+  %d0 = load i64, ptr %dqp
+  %eqp = getelementptr i8, ptr %c, i64 16
+  %e0 = load i64, ptr %eqp
+  %ev = and i64 %e0, 4611686018427387903
+  %stp = getelementptr i8, ptr %c, i64 64
+  %stride = load i64, ptr %stp
+  %s7 = add i64 %stride, 7
+  %s8 = and i64 %s7, -8
+  %ss = add i64 %s8, 8
+  %datap0 = getelementptr i8, ptr %c, i64 32
+  %data0 = load ptr, ptr %datap0
+  br label %test
+test:
+  %p = phi i64 [ %d0, %walk ], [ %next, %body ]
+  %more = icmp ult i64 %p, %ev
+  br i1 %more, label %body, label %destroy
+body:
+  %idx = urem i64 %p, %cap
+  %off = mul i64 %idx, %ss
+  %slot = getelementptr i8, ptr %data0, i64 %off
+  %val = getelementptr i8, ptr %slot, i64 8
+  call void %rel(ptr %val, ptr null)
+  %next = add i64 %p, 1
+  br label %test
+destroy:
+  call void @nz.chq_free(ptr %c)
+  br label %done
+done:
+  ret void
+}
+
+; Copies one slot in from `%src` — the sender's own reference, which the channel or a parked
+; receiver now holds — or refuses, copying nothing, when closed (`nz.chq_send`).
+define hidden i1 @nz.chanv_send(ptr %c, ptr %src) noinline {
+entry:
+  %ok = call i1 @nz.chq_send(ptr %c, ptr %src)
+  br i1 %ok, label %sent, label %refused
+sent:
+  call void @nz.sel_signal()
+  ret i1 true
+refused:
+  ret i1 false
+}
+
+; Copies the oldest slot out to `%dst` — the reference moves to the receiver — or reports the
+; channel closed and drained (`nz.chq_recv`).
+define hidden i1 @nz.chanv_recv(ptr %c, ptr %dst) noinline {
+entry:
+  %ok = call i1 @nz.chq_recv(ptr %c, ptr %dst)
+  br i1 %ok, label %taken, label %drained
+taken:
+  ; Room made, which a select's send case waits for (6.4).
+  call void @nz.sel_signal()
+  ret i1 true
+drained:
+  ret i1 false
 }
 "#
 }
