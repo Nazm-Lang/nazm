@@ -23,7 +23,7 @@
 
 ## 5. Not done, and whose
 
-- [ ] 5.1 The trial run: 5 tasks x 3 arms, `--limit 1` first (the holder reads the first record, which is also the real check of the flags). The holder starts it, in a window when no working session needs the allowance
+- [ ] 5.1 The trial run (pins decided (the copyright holder, 2026-11-29: "continue next with your recommendations"): `--model claude-sonnet-5-5 --effort medium`, the Nazm arm keeps `docs/user/guide.md`, run only while the holder is away, with the idle check on; whether the full run needs a separate OS user is decided before 5.3): 5 tasks x 3 arms, `--limit 1` first (the holder reads the first record, which is also the real check of the flags). The holder starts it, in a window when no working session needs the allowance
 - [ ] 5.2 The pre-registration (`evaluation-preregistration.md`): the holder's act; it binds the decision rule
 - [ ] 5.3 The full set: 30-50 tasks, the maintenance family, a holdout kept outside the agent's reach; powered from the trial's variance
 - [ ] 5.4 A port of the driver to Nazm, once the trial has shown its shape is right
