@@ -12,7 +12,18 @@ pipeline's `tests/run.sh` green.
 ## FS0 — measure first
 
 - [ ] 0.4 Trace counters per worker and per thread, `NAZM_SCHED_TRACE` and its `nazm-sched-trace:` line; ABI bump (design FS0)
-- [ ] 0.5 In the holder's quiet window (H1 decided 2026-11-29: the macOS host, heap-limited builds through `host-run`): `sample` profiles and counters of `spawn` and `fanin` (producers 1, 2, 4, 8, 16; `NAZM_WORKERS` 1, 2, 4, 10), recorded in `performance-log.md`; FS1–FS4's order confirmed or changed in this file, and any fix whose cause did not show dropped
+- [x] 0.5 In the holder's quiet window (H1 decided 2026-11-29: the macOS host, heap-limited builds through `host-run`): `sample` profiles and counters of `spawn` and `fanin` (producers 1, 2, 4, 8, 16; `NAZM_WORKERS` 1, 2, 4, 10), recorded in `performance-log.md`; FS1–FS4's order confirmed or changed in this file, and any fix whose cause did not show dropped
+
+**The order 0.5 gives** (`performance-log.md`, *Fan-in and start-up before their fixes*; decisions log 2026-11-29): FS4 first (start-up is 6.0× Go and S1 is two thirds of `main`'s samples), then FS1 and FS2 (fan-in's time follows the failed claims, r = 0.97; the consumer stalls on the line `enqueue` shares with `waiting`). FS3 is dropped: parks are at most 194 in a million operations and do not follow the time. In FS4, S4's counters and S6's joiner did not show and are dropped; the spinner cap of 4.2 waits for a profile after the inbox (with tasks pinned to their worker's inbox, a sleeping worker costs a signal per task). The sections below are in that order.
+
+## FS4 — start-up (first, by 0.5)
+
+- [ ] 4.1 Per-worker inbox for spawns from outside a worker, the sleeping-flag handshake, round robin per spawning thread
+- [ ] 4.2 `nz.os_relax` per round; the clock every 64 rounds. At most half the workers spin: deferred by 0.5 until a profile after 4.1
+- [ ] 4.3 `nz.pool_timers` without a clock read when no timer is set. *The report-only counters (S4) dropped by 0.5: not in any stack.*
+- [x] 4.4 *Dropped by 0.5 (S6 not shown: `join_wait` 0 at two workers and more).*
+- [ ] 4.5 Mutant: the sleeping-flag look after the inbox push removed — killed
+- [ ] 4.6 Only if 0.5 (rerun after the allocator's merge) shows the record's allocation above a tenth of `spawn`: a per-thread cache of at most 256 task records
 
 ## FS1 + FS2 — the channel
 
@@ -24,18 +35,9 @@ pipeline's `tests/run.sh` green.
 
 ## FS3 — parking and waking
 
-- [ ] 3.1 Bounded spin before parking: always for a thread, for a task only when its worker has nothing else queued
-- [ ] 3.2 The waiting task in the wait record's padding; `nz.chq_wake` wakes it directly through a pool hook; threads keep their condition variables
-- [ ] 3.3 Mutant: a task spins with others queued on its worker — killed by a fairness test
-
-## FS4 — start-up
-
-- [ ] 4.1 Per-worker inbox for spawns from outside a worker, the sleeping-flag handshake, round robin per spawning thread
-- [ ] 4.2 At most half the workers spin; `nz.os_relax` per round; the clock every 64 rounds
-- [ ] 4.3 `pool_live`, `pool_peak`, `sched_spawned` only under `NAZM_SCHED_REPORT`; `nz.pool_timers` without a clock read when no timer is set
-- [ ] 4.4 The joiner field: an ending task wakes only a joiner registered on it; `nz.pool_joiners` gone
-- [ ] 4.5 Mutants: the sleeping-flag look after the inbox push removed; the joiner field ignored — each killed
-- [ ] 4.6 Only if 0.5 (rerun after the allocator's merge) shows the record's allocation above a tenth of `spawn`: a per-thread cache of at most 256 task records
+- [x] 3.1 *Dropped by 0.5 (C5 not shown).* Bounded spin before parking: always for a thread, for a task only when its worker has nothing else queued
+- [x] 3.2 *Dropped by 0.5.* The waiting task in the wait record's padding; `nz.chq_wake` wakes it directly through a pool hook; threads keep their condition variables
+- [x] 3.3 *Dropped by 0.5.* Mutant: a task spins with others queued on its worker — killed by a fairness test
 
 ## Close
 
