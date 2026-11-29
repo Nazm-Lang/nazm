@@ -12,12 +12,13 @@ suite green on the platforms of `design.md` §14, `cargo xtask check`, `cargo li
 
 ## 1 — SV1: handles, exit reasons, `fail_with` (checker, interpreter, runtime)
 
-- [ ] 1.1 `compiler/builtins.nz` becomes the toolchain's source (its generator's check narrowed, as `runtime_text.py`'s was); the fifteen built-ins and `TaskHandle`, `TaskStart` added; `N0638` and the checks of `design.md` §4.1 and §9 in `compiler/sema.nz`; the toolchain's semantic epoch 91 → 92 in `capdata.nz` with its `stability.md` row
-- [ ] 1.2 The code registry: `N0638`, `N0417`, `N0418` declared in the toolchain's code table and `docs/user/diagnostics.md`'s registry and *Applied to* paragraph
-- [ ] 1.3 The interpreter (`toolchain/interp/`): starts, handles, exit reasons, containment, `fail_with`
-- [ ] 1.4 Lowering (`toolchain/pipeline/`): `task_start`'s start block and generated copier, the spawns, the exit block (`rtbox.nz`), the entry's classification of the end; runtime ABI bump
+- [x] 1.1 `compiler/builtins.nz` becomes the toolchain's source (its generator's check narrowed, as `runtime_text.py`'s was); the fifteen built-ins and `TaskHandle`, `TaskStart` added; `N0638` and the checks of `design.md` §4.1 and §9 in `compiler/sema.nz`; the toolchain's semantic epoch 91 → 92 in `capdata.nz` with its `stability.md` row
+- [x] 1.2 The code registry: `N0638`, `N0417`, `N0418` declared in the toolchain's code table and `docs/user/diagnostics.md`'s registry and *Applied to* paragraph
+- [x] 1.3 The interpreter (`toolchain/interp/`): starts, handles, exit reasons, containment, `fail_with`
+- [x] 1.4 Lowering (`toolchain/pipeline/`): `task_start`'s start block and generated copier, the spawns, the exit block (`rtbox.nz`), the entry's classification of the end; runtime ABI bump
 - [ ] 1.5 Seed comparisons that meet the new built-ins re-pointed by name (front-end dumps, `nazm-check`, the corpus against the seed), listed in the decisions log
-- [ ] 1.6 `nazm.interface`: confirm a signature naming `TaskHandle` or `TaskStart` round-trips without a schema change, or bump it
+  - Done 2026-11-29: the `sv.*` cases left out of the front-end comparisons and `commands/tests/run.sh` by name; `semantic_epoch` re-pointed in `inspect.sh` and `commands/tests/run.sh`. Open: the front-end comparison's `keys` and `units` modes and the check keys `nazm resolved` and the snapshot print, which differ from the seed's since the checker identity moved (a seed-identity switch of the front end); `nazm capabilities`' built-in table does not yet list the fifteen
+- [x] 1.6 `nazm.interface`: confirm a signature naming `TaskHandle` or `TaskStart` round-trips without a schema change, or bump it
 - [ ] 1.7 Tests: the checker cases and run-time items 1, 2 and 9 of `design.md` §14; mutants for containment and restart copies
 
 ## 2 — SV2 + SV6: cancellation and the unwind's deferred blocks

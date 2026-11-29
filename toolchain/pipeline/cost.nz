@@ -24,7 +24,7 @@ struct CsSite {
 }
 
 fn cs_allocates(op: Str) -> Bool {
-    text_contains(" ints_new strs_new vec_new box_new chain_from_vec chain_empty box_fresh box_fill chain_push cell_new chan_new chan_new_of atomic_new str_concat str_append str_concat_num int_to_str str_from_byte str_join read_file arg chan_recv_of chan_select_of chan_select_until sel_new sel_recv sel_send sel_wait sel_wait_until cstr_copy num_to_str float_to_str_fixed str_pad_start str_pad_end bytes_new bytes_from_str bytes_to_str text_concat scalar_text os_error_text os_local_addr os_peer_addr os_env_get os_env_at os_mkdtemp ints_push strs_push vec_push ", " " + op + " ")
+    text_contains(" ints_new strs_new vec_new box_new chain_from_vec chain_empty box_fresh box_fill chain_push cell_new chan_new chan_new_of atomic_new str_concat str_append str_concat_num int_to_str str_from_byte str_join read_file arg chan_recv_of chan_select_of chan_select_until sel_new sel_recv sel_send sel_wait sel_wait_until cstr_copy num_to_str float_to_str_fixed str_pad_start str_pad_end bytes_new bytes_from_str bytes_to_str text_concat scalar_text os_error_text os_local_addr os_peer_addr os_env_get os_env_at os_mkdtemp ints_push strs_push vec_push task_start task_spawn task_spawn_linked task_spawn_trapped task_exit_code task_exit_message fail_with ", " " + op + " ")
 }
 
 fn cs_retains(op: Str) -> Bool {
@@ -36,7 +36,7 @@ fn cs_channel(op: Str) -> Bool {
 }
 
 fn cs_blocks(op: Str) -> Bool {
-    text_contains(" chan_send chan_recv chan_send_of chan_recv_of chan_select_of chan_select_until sel_wait sel_wait_until ", " " + op + " ")
+    text_contains(" chan_send chan_recv chan_send_of chan_recv_of chan_select_of chan_select_until sel_wait sel_wait_until task_wait ", " " + op + " ")
 }
 
 /// The blocks a block may transfer to: its statements' failure edges, then its terminator's.

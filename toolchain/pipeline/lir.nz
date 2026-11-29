@@ -441,7 +441,8 @@ fn note_rvalue(v: Rvalue, used: Strs, lx: Lx) {
         Rvalue.Payload(base: _, ty: t, variant: _, vname: _, field: _, fname: _) => strs_push(used, t),
         Rvalue.Field(base: _, f: r) => strs_push(used, r.rec),
         Rvalue.FieldBorrow(base: _, f: r) => strs_push(used, r.rec),
-        Rvalue.Primitive(op: _, elem: e, args: _) => { if e != "" { strs_push(used, e) } },
+        // Supervision's `elem` is a function or a scope's list, not a type.
+        Rvalue.Primitive(op: o, elem: e, args: _) => { if e != "" && !text_starts_with(o, "task_") { strs_push(used, e) } },
         Rvalue.Compare(op: _, law: _, operand: t, a: _, b: _) => strs_push(used, t),
         Rvalue.Hash(operand: t, value: _) => strs_push(used, t),
         Rvalue.Closure(func: g, captures: _) => { for t in closure_types(vec_get(lx.p.fns, g)) { strs_push(used, t) } },
@@ -457,6 +458,12 @@ pub fn callees_of(f: MirFn) -> Ints ! {} {
                 Stmt.Assign(dst: _, value: v, unwind: _) => match v {
                     Rvalue.Call(callee: g, args: _) => ints_push(out, g),
                     Rvalue.Closure(func: g, captures: _) => ints_push(out, g),
+                    // A start names its function in `elem` (supervision).
+                    Rvalue.Primitive(op: o, elem: e, args: _) => {
+                        if o == "task_start" {
+                            match text_parse_int(e) { Ok(g) => ints_push(out, g), Err(x) => {} }
+                        }
+                    },
                     _ => {},
                 },
                 Stmt.Spawn(list: _, callee: g, args: _, unwind: _) => ints_push(out, g),

@@ -33,6 +33,9 @@ pub struct Needs {
     single: Bool,
     /// A one-block box (`rtbox.nz`): the `box` unit and the release queue's box path.
     boxes: Bool,
+    /// Supervision's `sv` unit (`rtbox.nz`): a program that starts tasks from a `TaskStart` or reads a
+    /// handle, or fails on purpose.
+    supervise: Bool,
     /// The frozen seed's runtime texts, for the comparisons with it (`--seed-boxes`,
     /// `--seed-runtime`): the toolchain's own changes to `rtext.nz` since the freeze taken out
     /// (`seed_text`).
@@ -59,6 +62,7 @@ pub fn needs_of(names: HashMap[Str, Bool]) -> Needs ! {} {
         tls: hashmap_has(names, "tls"),
         single: hashmap_has(names, "single"),
         boxes: hashmap_has(names, "boxes"),
+        supervise: hashmap_has(names, "supervise"),
         seed: hashmap_has(names, "seed"),
     )
 }
@@ -66,12 +70,12 @@ pub fn needs_of(names: HashMap[Str, Bool]) -> Needs ! {} {
 /// What the parts imply about each other (`Needs::settled`).
 pub fn settled(n: Needs) -> Needs ! {} {
     Needs(
-        tasks: n.tasks || n.net,
+        tasks: n.tasks || n.net || n.supervise,
         channels: n.channels,
-        sequences: n.sequences || n.tasks || n.channels || n.net || n.boxes,
+        sequences: n.sequences || n.tasks || n.channels || n.net || n.boxes || n.supervise,
         io: n.io || n.files || n.net,
         join: n.join,
-        strings: n.strings || n.join || n.io || n.files || n.net,
+        strings: n.strings || n.join || n.io || n.files || n.net || n.supervise,
         shims: n.shims || n.boxes,
         stack: n.stack,
         closures: n.closures,
@@ -83,6 +87,7 @@ pub fn settled(n: Needs) -> Needs ! {} {
         tls: n.tls,
         single: n.single,
         boxes: n.boxes,
+        supervise: n.supervise,
         seed: n.seed,
     )
 }
@@ -93,7 +98,7 @@ fn with_foreign(n: Needs, foreign: Bool) -> Needs {
         tasks: n.tasks, channels: n.channels, sequences: n.sequences, io: n.io, join: n.join,
         strings: n.strings, shims: n.shims, stack: n.stack, closures: n.closures,
         foreign: foreign, numbers: n.numbers, files: n.files, net: n.net, wide: n.wide,
-        tls: n.tls, single: n.single, boxes: n.boxes, seed: n.seed,
+        tls: n.tls, single: n.single, boxes: n.boxes, supervise: n.supervise, seed: n.seed,
     )
 }
 
@@ -861,6 +866,11 @@ pub fn runtime_units(needs: Needs, triple: Str, entry: Str, roots: Int, calls_c:
     if n.boxes {
         strs_push(names, "box")
         strs_push(texts, rb_box_unit(small, n.single))
+    }
+    // A program that supervises (0.12.0): its starts, handles and exit blocks.
+    if n.supervise {
+        strs_push(names, "sv")
+        strs_push(texts, rb_sv_unit(n.single))
     }
     if heap >= 0 {
         for i in 0..strs_len(texts) {

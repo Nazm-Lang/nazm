@@ -9785,7 +9785,7 @@ generated `rtext.nz`.
   under a spin lock, and the functions are `noinline`. Chunks are never given back to C. Under a heap
   limit the pair is `malloc`/`free` renamed to the counted heap, so the limit and `N0406` are
   unchanged; elsewhere it is C's.
-- **The runtime ABI revision of the toolchain is 53** (`rb_abi_revision`; 52 the allocator's, 53 the scheduler's trace, fan-in-and-start-up FS0), the seed's 51.
+- **The runtime ABI revision of the toolchain is 54** (`rb_abi_revision`; 52 the allocator's, 53 the scheduler's trace, fan-in-and-start-up FS0, 54 supervision's SV1, §7.122), the seed's 51.
 
 **Evidence.** 2026-11-28, at 55900449 (clean tree): `cargo xtask contained --profile p4t4 selfbuild` (nazm backend) passed in 884.8 s and `cargo xtask contained --profile p4t4 linux-selfbuild` (llvm, `--release`) passed in 1160.5 s: stages 1 = 2 = 3 (9 of 9), Core IR 9/9, corpus 68 agree 0 disagree (with `boxes.nz` and `boxes_tasks.nz`), interpreter 70/70, `nazm-check` byte for byte, the 256 MiB probe stopped with N0406; and `toolchain/selfbuild/boxes.sh` in both: the box programs (a tree, a
 300,000-box chain, boxes of strings and records, in vectors, equality, a 264-byte box, eight tasks
@@ -9839,3 +9839,21 @@ keeps semantic epoch 91 and runtime ABI 51; the toolchain's epoch is 92.
 
 **Runtime ABI.** One bump per runtime slice, numbered at merge, each with its `stability.md` row and a
 line in §7.84's amendment.
+
+**As built (SV1, 2026-11-29): handles, exit reasons, `fail_with`.** Runtime ABI 53 → 54. Narrower
+than the text above in three places, each to be widened by its slice. *The task record*: the pool's
+record is unchanged; what a task started from a start carries is in its spawn block, whose header in a
+program that reaches supervision's built-ins is two words longer — the task's id at 24 and its exit
+block at 32, null for a `spawn` task — so `task_self` reads its block (a pool task's record's at 64, a
+thread's through `nz.sv_begin`'s thread-local), and no program that does not supervise pays a byte. The
+cancel bit is SV2's. *The join*: such a program's scopes join through `nz.sv_scope_join_to`, the thread
+model's join over `nz.join_one` with the exit block read; every other program keeps `nz.scope_join`
+byte for byte. *Waiting*: one process-wide mutex and condition variable (`nz.sv_sync`, made at first
+use) for every `task_wait`; a task's end wakes them all (`nz.cwake`, the pool's or the thread's), which
+is correct and costs each waiter a look per end — a field per exit block is for when a measurement
+asks. `fail_with`'s text is a buffer of its own (`nz.sv_fail_with`); a start's task that ends with it
+frees it after copying it into the exit block (only `N0418`'s text is such a buffer), and a join that
+reports an unobserved handle failure reports a copy, so an exit block always owns its text. The
+interpreter numbers tasks as the runtime counts ids, `main` 0 and each task in the order started, and
+answers a failure's text as the compiled program writes it (`what at FILE:LINE:COL`).
+

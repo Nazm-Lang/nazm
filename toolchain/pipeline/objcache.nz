@@ -82,7 +82,7 @@ fn everything(boxes: Bool) -> Needs {
     Needs(
         tasks: true, channels: true, sequences: true, io: true, join: true, strings: true,
         shims: true, stack: true, closures: true, foreign: true, numbers: true, files: true,
-        net: true, wide: true, tls: true, single: false, boxes: boxes, seed: !boxes,
+        net: true, wide: true, tls: true, single: false, boxes: boxes, supervise: false, seed: !boxes,
     )
 }
 
@@ -106,6 +106,8 @@ pub fn runtime_digest_of(seed: Bool) -> Str ! {} {
     if !seed {
         strs_push(parts, rb_box_unit(false, false))
         strs_push(parts, rb_box_unit(true, false))
+        strs_push(parts, rb_sv_unit(false))
+        strs_push(parts, rb_sv_unit(true))
     }
     for t in text_split("aarch64-darwin aarch64-linux x86_64-darwin x86_64-linux x86_64-windows aarch64-android", " ") {
         strs_push(parts, emit_switch(t))

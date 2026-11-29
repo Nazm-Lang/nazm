@@ -1,0 +1,38 @@
+// supervision item 2: a handle task's failure is contained when it is observed — by `task_wait`, or
+// by `task_exit_kind` answering failed — and the program goes on; its siblings are unaffected.
+fn bad_index(n: Int) -> Int {
+    let v = vec_new[Int]()
+    vec_get(v, n)
+}
+
+fn on_purpose(why: Str) -> Int {
+    fail_with(why)
+}
+
+fn count(out: Chan[Int], n: Int) -> Int {
+    let mut i = 0
+    while i < n {
+        chan_send_of(out, i)
+        i += 1
+    }
+    chan_close_of(out)
+    0
+}
+
+fn main(tasks: SpawnCap) -> Int {
+    let out = chan_new_of[Int](2)
+    let mut total = 0
+    scope {
+        let a = task_spawn(tasks, task_start(bad_index, 3))
+        let b = task_spawn(tasks, task_start(on_purpose, "observed by its kind"))
+        let c = task_spawn(tasks, task_start(count, out, 10))
+        let got = vec_new[Int]()
+        while chan_recv_of(out, got) { total += vec_pop(got) }
+        println("waited: " + int_to_str(task_wait(a)) + " " + task_exit_code(a))
+        while task_exit_kind(b) == 0 { let z = vec_len(got) }
+        println("polled: " + int_to_str(task_exit_kind(b)) + " " + task_exit_message(b))
+        println("sibling: " + int_to_str(task_wait(c)));
+    }
+    println("total " + int_to_str(total))
+    0
+}

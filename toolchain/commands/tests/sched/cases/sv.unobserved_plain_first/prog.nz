@@ -1,0 +1,17 @@
+// supervision item 2: with a `spawn` task failing first by start order, its failure is the one
+// reported, though a handle task failed unobserved too.
+fn later(n: Int) -> Int { n / (n - n) }
+
+fn on_purpose(n: Int) -> Int {
+    if n > 0 { fail_with("unseen " + int_to_str(n)) }
+    0
+}
+
+fn main(tasks: SpawnCap) -> Int {
+    scope {
+        spawn later(4)
+        let u = task_spawn(tasks, task_start(on_purpose, 3))
+        println("spawned");
+    }
+    0
+}

@@ -1,0 +1,21 @@
+// supervision item 2: a handle task's failure nothing observed ends the program at the scope's
+// closing brace, as a `spawn` task's does: the first by start order, here the handle task's.
+fn quiet(n: Int) -> Int { n }
+
+fn on_purpose(n: Int) -> Int {
+    if n > 0 { fail_with("unseen " + int_to_str(n)) }
+    0
+}
+
+fn later(n: Int) -> Int { n / (n - n) }
+
+fn main(tasks: SpawnCap) -> Int {
+    scope {
+        let q = task_spawn(tasks, task_start(quiet, 1))
+        let u = task_spawn(tasks, task_start(on_purpose, 3))
+        spawn later(4)
+        println("spawned");
+    }
+    println("not reached")
+    0
+}

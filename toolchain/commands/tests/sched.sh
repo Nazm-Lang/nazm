@@ -19,7 +19,10 @@
 #     main FILE.nz                  the program
 #     flags FLAG...                 more `nazm build` flags (`--heap-limit 256M`)
 #     timeout SECONDS               a run's deadline (120 by default)
-#     builds BUILD...               fewer of the five builds below (`seed llvm0 llvm2 nazm0 nazm2`)
+#     builds BUILD...               fewer of the five builds below (`seed llvm0 llvm2 nazm0 nazm2`), or
+#                                   `interp` too: the Nazm `nazm run --interpret`, run once a line,
+#                                   compared with EXPECT.interp where there is one, else EXPECT
+#     check EXPECT                  `nazm check FILE.nz` by the Nazm `nazm`: status, stdout, stderr
 #     run MODES WORKERS HOW EXPECT [VAR=VALUE ...] [ARGS=x*N]
 #
 # MODES is `matrix` (every scheduler: `threads`, `pool` at NAZM_WORKERS 1, 2, 4 and unset, and the
@@ -40,6 +43,10 @@
 # the answer has one. The memory report is compared whole. A run with NAZM_SCHED_TRACE (FS0) must also
 # print exactly one well-formed `nazm-sched-trace:` line, which is then left out (its counts are the
 # schedule's), and the seed does not run it; a run without it must print none.
+#
+# The `sv.*` cases are supervision's (`openspec/changes/supervision/`, SV1 onward): programs the seed
+# refuses (its epoch is 91), so they are built by the Nazm `nazm` only, checked by it, and run by its
+# interpreter beside the compiled builds; their answers are the design's, not a seed's run.
 #
 # The Nazm `nazm` is SCHED_STAGE/{nazm,pl,cg} when given (a self-build's stage), otherwise stage 0:
 # the seed builds the builder (`toolchain/selfbuild/programs.txt`) under a 2 GiB heap limit, as the
@@ -127,8 +134,22 @@ one() {
     cp -R "$src/." "$w/"
     builds=$(awk '$1 == "builds" { $1 = ""; print }' "$src/case")
     builds=${builds:-seed llvm0 llvm2 nazm0 nazm2}
+    # `check EXPECT`: the Nazm `nazm`'s `nazm check` of the program.
+    ck=$(awk '$1 == "check" { print $2 }' "$src/case")
+    if [ -n "$ck" ]; then
+        (cd "$w" && NAZM_LIBRARY="$root/library" timeout "$deadline" "$stage/nazm" check "$main" > "$w/check.stdout" 2> "$w/check.stderr" < /dev/null; echo $? > "$w/check.status")
+        printf -- '--- status\n%s\n--- stdout\n' "$(cat "$w/check.status")" > "$w/check.got"
+        cat "$w/check.stdout" >> "$w/check.got"
+        printf -- '--- stderr\n' >> "$w/check.got"
+        cat "$w/check.stderr" >> "$w/check.got"
+        if cmp -s "$w/$ck" "$w/check.got"; then echo "check - - agree" >> "$res"; else
+            echo "check - - disagree" >> "$res"
+            { echo "$c: nazm check differs from $ck"; diff "$w/$ck" "$w/check.got" | head -40 | cut -c1-400; } >> "$log"
+        fi
+    fi
     for b in $builds; do
         case $b in
+            interp) continue ;;
             seed) (cd "$w" && "$seed" build --no-cache $flags "$main" -o "$w/$b.exe") > "$w/$b.build" 2>&1 < /dev/null ;;
             *)
                 be=${b%?}; opt=${b#"$be"}
@@ -174,6 +195,20 @@ one() {
             traced=0
             case " ${vars[*]-} " in *' NAZM_SCHED_TRACE='*) traced=1 ;; esac
             for b in $builds; do
+                if [ "$b" = interp ]; then
+                    # Once a line: the scheduler means nothing to the interpreter.
+                    [ "$r" = "${runs[0]}" ] || continue
+                    o="$w/$n.interp"
+                    (cd "$w" && timeout "$deadline" "${env[@]}" NAZM_LIBRARY="$root/library" "$stage/nazm" run --interpret "$main" ${args[@]+"${args[@]}"} > "$o.stdout" 2> "$o.stderr" < /dev/null; echo $? > "$o.status")
+                    want="$w/$expect"
+                    [ -f "$w/$expect.interp" ] && want="$w/$expect.interp"
+                    { printf -- '--- status\n%s\n--- stdout\n' "$(cat "$o.status")"; cat "$o.stdout"; printf -- '--- stderr\n'; cat "$o.stderr"; } > "$o.got"
+                    if cmp -s "$want" "$o.got"; then echo "interp - - agree" >> "$res"; else
+                        echo "interp - - disagree" >> "$res"
+                        { echo "$c: line $n, the interpreter: differs from $(basename "$want")"; diff "$want" "$o.got" | head -24 | cut -c1-400; } >> "$log"
+                    fi
+                    continue
+                fi
                 [ -x "$w/$b.exe" ] || continue
                 # The seed's runtime has no trace (FS0 is the shipped runtime's).
                 [ "$traced" = 1 ] && [ "$b" = seed ] && continue
@@ -248,7 +283,7 @@ fi
 # --- the summary -----------------------------------------------------------------------------------
 cat "$out"/runs/*.log
 total=$(cat "$out"/runs/*.res | wc -l)
-for b in seed llvm0 llvm2 nazm0 nazm2; do
+for b in seed llvm0 llvm2 nazm0 nazm2 interp check; do
     a=$(cat "$out"/runs/*.res | awk -v b="$b" '$1 == b && $4 == "agree"' | wc -l)
     d=$(cat "$out"/runs/*.res | awk -v b="$b" '$1 == b && $4 == "disagree"' | wc -l)
     u=$(cat "$out"/runs/*.res | awk -v b="$b" '$1 == b && $4 == "unbuilt"' | wc -l)
