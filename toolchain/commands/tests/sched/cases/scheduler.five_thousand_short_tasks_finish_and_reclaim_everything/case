@@ -1,0 +1,3 @@
+# scheduler::five_thousand_short_tasks_finish_and_reclaim_everything
+main prog.nz
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1

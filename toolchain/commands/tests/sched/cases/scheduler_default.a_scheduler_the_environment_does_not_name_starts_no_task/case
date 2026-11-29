@@ -1,0 +1,6 @@
+# scheduler_default::a_scheduler_the_environment_does_not_name_starts_no_task
+main fanin.nz
+run =bogus - exact expect.1 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1
+run =Pool - exact expect.1 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1
+run =thread - exact expect.1 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1
+run = - exact expect.1 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1

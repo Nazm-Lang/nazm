@@ -1,0 +1,21 @@
+fn taker(io: IoCap, c: Chan[Str], done: Chan) -> Int ! { io } {
+let got = vec_new[Str]();
+if chan_recv_of(c, got) { chan_send(done, 1); } else { chan_send(done, 10); }
+0 }
+fn giver(io: IoCap, c: Chan[Str], done: Chan, v: Int) -> Int ! { io } {
+if chan_send_of(c, int_to_str(v)) { chan_send(done, 100); } else { chan_send(done, 1000); }
+0 }
+fn closer(io: IoCap, a: Chan[Str], b: Chan[Str]) -> Int ! { io } { chan_close_of(a); chan_close_of(b); 0 }
+fn main(io: IoCap, t: SpawnCap) -> Int ! { io, spawn } {
+let empty = chan_new_of[Str](1); let full = chan_new_of[Str](1); let done = chan_new(64);
+let sent = chan_send_of(full, str_concat("se", "ven"));
+scope {
+let mut i = 0;
+while i < 8 { spawn taker(io, empty, done); spawn giver(io, full, done, i); i = i + 1; }
+spawn closer(io, empty, full);
+}
+let got = ints_new(); let mut k = 0; let mut s = 0;
+while k < 16 { if chan_recv(done, got) { s = s + ints_pop(got); } k = k + 1; }
+let left = vec_new[Str]();
+let r = chan_recv_of(full, left);
+print(int_to_str(s)); print(" "); print(vec_get(left, 0)); 0 }

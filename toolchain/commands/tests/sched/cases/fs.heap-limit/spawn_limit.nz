@@ -1,0 +1,23 @@
+// A spawn loop under a heap limit (fan-in-and-start-up, design §7.6): tasks that stay parked are
+// spawned until the counted heap is spent, and the program stops with `N0406`, every byte of the
+// pool's records counted.
+fn wait(gate: Chan, started: Atomic) -> Int {
+    atomic_add(started, 1)
+    let buf = ints_new()
+    if chan_recv(gate, buf) { 1 } else { 0 }
+}
+
+fn main(io: IoCap, tasks: SpawnCap) -> Int ! { io, spawn } {
+    let gate = chan_new(1)
+    let started = atomic_new(0)
+    scope {
+        let mut i = 0
+        while i < 100000000 {
+            spawn wait(gate, started)
+            i += 1
+        }
+        chan_close(gate);
+    }
+    println("not reached")
+    0
+}

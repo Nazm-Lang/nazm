@@ -1,0 +1,3 @@
+# concurrent::a_scope_that_joins_cleanly_still_produces_its_value
+main prog.nz
+run matrix - exact expect.1

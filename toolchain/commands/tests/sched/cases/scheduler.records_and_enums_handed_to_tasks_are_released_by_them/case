@@ -1,0 +1,3 @@
+# scheduler::records_and_enums_handed_to_tasks_are_released_by_them
+main prog.nz
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1

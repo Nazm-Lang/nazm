@@ -1,0 +1,3 @@
+# concurrent::a_worker_pool_runs_natively
+main prog.nz
+run matrix - exact expect.1

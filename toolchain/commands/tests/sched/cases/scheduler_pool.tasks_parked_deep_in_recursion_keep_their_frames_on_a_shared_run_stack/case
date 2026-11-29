@@ -1,0 +1,5 @@
+# A thread per task only where few are alive at once: the runner allows 512 processes (threads among them).
+# scheduler_pool::tasks_parked_deep_in_recursion_keep_their_frames_on_a_shared_run_stack
+main frames.nz
+run pool 1,2,4,default exact expect.1 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1
+run - - exact expect.1 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1

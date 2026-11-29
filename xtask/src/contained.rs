@@ -266,7 +266,7 @@ pub(crate) fn cache_key(f: &CacheFields) -> String {
 pub(crate) fn cache_namespace(workload: &str) -> Option<&'static str> {
     match workload {
         "mutate" => Some("mutate"),
-        "tests" | "selfhost" | "bootstrap" | "selfbuild" | "linux-selfbuild"
+        "tests" | "selfhost" | "bootstrap" | "selfbuild" | "sched" | "linux-selfbuild"
         | "linux-x86-build" | "elfrun" => Some("src"),
         _ => None,
     }
@@ -1345,6 +1345,7 @@ mod tests {
             "selfhost",
             "bootstrap",
             "selfbuild",
+            "sched",
             "linux-selfbuild",
             "linux-x86-build",
             "elfrun",

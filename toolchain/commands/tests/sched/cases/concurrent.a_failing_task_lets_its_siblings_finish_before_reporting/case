@@ -1,0 +1,3 @@
+# concurrent::a_failing_task_lets_its_siblings_finish_before_reporting
+main prog.nz
+run matrix - exact expect.1

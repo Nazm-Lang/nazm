@@ -1,0 +1,4 @@
+# design §7.4: a selecting receiver over a mapped ring and a parked sender, with a send case
+main select.nz
+timeout 300
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1 ARGS=20

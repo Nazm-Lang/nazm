@@ -1,0 +1,3 @@
+# scheduler_pool::contended_channels_deliver_every_value_once_without_a_lock_while_nobody_waits
+main contended.nz
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1

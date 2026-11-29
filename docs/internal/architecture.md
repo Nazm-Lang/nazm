@@ -7740,6 +7740,31 @@ enlisting (both under the mutex), so the argument above is unchanged; a waiter t
 counts itself in again if it parks again. Counted the same way afterwards: ≥ 0.995 of each side
 without the lock, parks 800–3,100, signals 660–2,500, in ten runs. Runtime ABI 49 → 50.
 
+**Amended (fan-in-and-start-up FS0, 2026-11-29): the scheduler's trace.** The shipped runtime
+(`toolchain/pipeline/rtext.nz`, edited directly since the seed's freeze) counts, per thread, what
+the pool and the channel do, so the fixes that follow are chosen by what a run shows rather than by
+reading: sends and receives without the lock and under it, failed compare-and-swaps claiming a
+position, senders and receivers parked on a channel, wait records woken, pool tasks parked, sleeping
+workers signalled, steals and the tasks they took, spins that found work and spins that did not,
+workers gone to sleep, and joins that waited for a running task. The counts are kept only under the
+internal variable `NAZM_SCHED_TRACE`, read once by the entry (`nz.trace_init`) before `main` runs, and
+printed at exit (`atexit`, so a failing or `exit_with` ending prints them too) as one line on standard
+error, `nazm-sched-trace: send_free=… join_wait=… threads=N`, the totals followed by each thread's
+sixteen counts (` wI=` a worker by its index, ` t=` any other thread). It is not a stable report:
+`NAZM_SCHED_REPORT` and `NAZM_MEMORY_REPORT` are unchanged, and the line's fields may change with any
+revision. Each thread's counters are its own block on two 128-byte lines (`nz.trace_block`, made on a
+thread's first count, a worker's when it starts), written by their owner alone with a plain load and
+store; the report reads them, the process ending. *What it costs when the variable is unset:* the
+flag `@nz.trace_on` is written once, by the entry, before any task or thread exists, and never again,
+so its line stays shared in every core's cache; each counted place loads it and takes a branch the
+predictor learns at once, and the count itself is a call outside the hot path (`nz.trace_count`,
+`noinline`). Nothing is allocated, written or shared, the memory per task and the memory report are
+unchanged, and every counted place is already a compare-and-swap, a lock, a park, a wake or a system
+call, against which one load of a read-only line is noise — the lock-free send and receive, the
+hottest, pay it once per operation beside at least two atomic accesses to a contended line. The A/B
+of task 0.5 confirms it in the quiet window. Runtime ABI 52 → 53 (the toolchain's revision; the
+seed's stays 51).
+
 ## 7.85 The standard library 1.0 — N84, 2026-10-04
 
 Written before the code. Area 16 is PARTIAL: N45's foundation is 34 functions in eight modules, enough
@@ -9751,7 +9776,7 @@ generated `rtext.nz`.
   under a spin lock, and the functions are `noinline`. Chunks are never given back to C. Under a heap
   limit the pair is `malloc`/`free` renamed to the counted heap, so the limit and `N0406` are
   unchanged; elsewhere it is C's.
-- **The runtime ABI revision of the toolchain is 52** (`rb_abi_revision`), the seed's 51.
+- **The runtime ABI revision of the toolchain is 53** (`rb_abi_revision`; 52 the allocator's, 53 the scheduler's trace, fan-in-and-start-up FS0), the seed's 51.
 
 **Evidence.** 2026-11-28, at 55900449 (clean tree): `cargo xtask contained --profile p4t4 selfbuild` (nazm backend) passed in 884.8 s and `cargo xtask contained --profile p4t4 linux-selfbuild` (llvm, `--release`) passed in 1160.5 s: stages 1 = 2 = 3 (9 of 9), Core IR 9/9, corpus 68 agree 0 disagree (with `boxes.nz` and `boxes_tasks.nz`), interpreter 70/70, `nazm-check` byte for byte, the 256 MiB probe stopped with N0406; and `toolchain/selfbuild/boxes.sh` in both: the box programs (a tree, a
 300,000-box chain, boxes of strings and records, in vectors, equality, a 264-byte box, eight tasks

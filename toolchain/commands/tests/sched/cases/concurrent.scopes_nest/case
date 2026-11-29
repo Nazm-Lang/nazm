@@ -1,0 +1,3 @@
+# concurrent::scopes_nest
+main prog.nz
+run matrix - exact expect.1

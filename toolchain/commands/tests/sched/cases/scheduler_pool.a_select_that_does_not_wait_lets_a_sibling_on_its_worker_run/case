@@ -1,0 +1,4 @@
+# scheduler_pool::a_select_that_does_not_wait_lets_a_sibling_on_its_worker_run
+# How often the select looks before its sibling ends is the schedule's: no schedule report.
+main poll.nz
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1

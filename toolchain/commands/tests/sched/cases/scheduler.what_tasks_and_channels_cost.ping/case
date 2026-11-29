@@ -1,0 +1,3 @@
+# scheduler::what_tasks_and_channels_cost
+main ping.nz
+run matrix - exact expect.1

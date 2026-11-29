@@ -1,0 +1,3 @@
+# generic_channels::a_queued_string_outlives_the_binding_it_was_sent_from
+main prog.nz
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1

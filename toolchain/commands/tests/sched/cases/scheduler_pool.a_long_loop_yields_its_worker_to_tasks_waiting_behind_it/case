@@ -1,0 +1,7 @@
+# scheduler_pool::a_long_loop_yields_its_worker_to_tasks_waiting_behind_it
+main starve.nz
+# With one or two workers only preemption ends the long loops' hold, and Linux has none yet (the test
+# is macOS's, at two workers).
+run threads - exact expect.1 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1
+run pool 4,default exact expect.1 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1
+run - - exact expect.1 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1

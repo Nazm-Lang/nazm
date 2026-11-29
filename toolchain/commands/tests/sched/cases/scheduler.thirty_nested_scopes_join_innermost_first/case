@@ -1,0 +1,3 @@
+# scheduler::thirty_nested_scopes_join_innermost_first
+main prog.nz
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1

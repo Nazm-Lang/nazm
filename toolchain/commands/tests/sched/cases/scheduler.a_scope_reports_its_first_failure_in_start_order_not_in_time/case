@@ -1,0 +1,3 @@
+# scheduler::a_scope_reports_its_first_failure_in_start_order_not_in_time
+main prog.nz
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1

@@ -1,0 +1,3 @@
+# scheduler_pool::a_parked_tasks_deadline_fires_on_the_pool
+main dead.nz
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1

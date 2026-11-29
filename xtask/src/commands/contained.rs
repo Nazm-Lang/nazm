@@ -148,6 +148,24 @@ pub(crate) fn run_contained(args: &[String]) -> ExitCode {
                 )),
             )
         }
+        // fan-in-and-start-up 0.2 and 0.3: the scheduler suite for the shipped runtime
+        // (`toolchain/commands/tests/sched.sh`): the 75 scheduler tests' programs and design §7's,
+        // built by the seed and by the Nazm toolchain's `nazm` (stage 0, which the script builds),
+        // run under every scheduler and worker count; the profile's job count is its cases at once.
+        Some("sched") => {
+            bounds.deadline = Duration::from_secs(3 * 3600);
+            if let Some(a) = args.get(1) {
+                eprintln!("contained: sched takes nothing after it, not {a:?}");
+                return ExitCode::FAILURE;
+            }
+            (
+                "sched",
+                shell(&format!(
+                    "cargo build --locked -p nazm-cli --jobs {j} \
+                     && SCHED_JOBS={j} bash toolchain/commands/tests/sched.sh /work/sched"
+                )),
+            )
+        }
         // linux-toolchain L2: the aarch64 Linux self-build, release grade
         // (`toolchain/selfbuild/linux-selfbuild.sh`): seed, then stages 1 to 3 `--release --backend
         // llvm`, every check `host-selfbuild.sh` makes, and the `nazm.selfbuild-record/1` record.
@@ -720,7 +738,7 @@ pub(crate) fn run_contained(args: &[String]) -> ExitCode {
         }
         other => {
             eprintln!(
-                "contained: unknown workload {:?}\n  probe | tests | selfhost | bootstrap | selfbuild | linux-selfbuild | linux-x86-build [smoke] | linux-x86-run | elfrun | bench | mutate | fuzz [SECONDS] [TARGET...] | archive | run <command>",
+                "contained: unknown workload {:?}\n  probe | tests | selfhost | bootstrap | selfbuild | sched | linux-selfbuild | linux-x86-build [smoke] | linux-x86-run | elfrun | bench | mutate | fuzz [SECONDS] [TARGET...] | archive | run <command>",
                 other.unwrap_or("<none>")
             );
             return ExitCode::FAILURE;
@@ -1176,6 +1194,7 @@ mod tests {
             "mutate",
             "bootstrap",
             "selfbuild",
+            "sched",
             "linux-selfbuild",
             "linux-x86-build",
             "linux-x86-run",
