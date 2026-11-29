@@ -25,7 +25,14 @@ use "@std/text"
 /// in a program that supervises a spawn block two words longer (the id, the exit block; `nz.sv_next_id`,
 /// `nz.sv_begin`, `nz.sv_self`) and its scopes joined by `nz.sv_scope_join_to`. Any other program's code
 /// and runtime are unchanged.
-pub fn rb_abi_revision() -> Int ! {} { 54 }
+///
+/// 55 is start-up's fix (fan-in-and-start-up FS4, 2026-11-29): a spawn from outside a worker (`main`, a
+/// thread) is pushed on the chosen worker's inbox without its lock (`nz.pool_inbox`) and moved onto its
+/// unstarted queue by whoever holds that lock (`nz.pool_drain`); the worker record is 704 bytes, the
+/// inbox at 576; a spinner pauses each round (`nz_os_relax`, in the `switch` unit) and reads the clock
+/// every 64 rounds; `nz.pool_timers` reads no clock without a timer; the trace counts `spawn_locked` and
+/// `spawn_inbox`.
+pub fn rb_abi_revision() -> Int ! {} { 55 }
 
 /// The box entries LIR may import, as `runtime.nz`'s table spells a row: symbol, then signature.
 pub fn rb_runtime_table() -> Str ! {} {

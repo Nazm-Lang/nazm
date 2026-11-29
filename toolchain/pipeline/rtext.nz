@@ -2087,6 +2087,8 @@ declare ptr @nz_ctx_prepare(ptr, ptr)
 declare i64 @nz.os_cpus()
 declare void @nz.os_preempt_init(ptr)
 declare void @nz.os_preempt(ptr)
+; The pool's pause instruction (FS4), in the switch unit: `isb` on arm64, `pause` on x86-64.
+declare void @nz_os_relax()
 
 ; The scheduler this process runs (N83, §7.84; the default N106's, §7.107): 1 one OS thread per
 ; task, 2 the pool, 4 a pool that could not start or a NAZM_SCHEDULER that names neither — no
@@ -2264,11 +2266,13 @@ make:
   %more = icmp slt i64 %i, %count
   br i1 %more, label %one, label %publish
 one:
-  %w = call ptr @malloc(i64 448)
+  ; 704 bytes (fan-in-and-start-up FS4): the inbox at 576, on a cache line no other field of the
+  ; record is on (the record's lines are 128 bytes from wherever `malloc` put it).
+  %w = call ptr @malloc(i64 704)
   %wnull = icmp eq ptr %w, null
   br i1 %wnull, label %fail, label %winit
 winit:
-  call void @llvm.memset.p0.i64(ptr %w, i8 0, i64 448, i1 false)
+  call void @llvm.memset.p0.i64(ptr %w, i8 0, i64 704, i1 false)
   %wmi = call i32 @pthread_mutex_init(ptr %w, ptr null)
   %wcv = getelementptr i8, ptr %w, i64 128
   %wci = call i32 @pthread_cond_init(ptr %wcv, ptr null)
@@ -2388,9 +2392,13 @@ check:
   %r = load atomic ptr, ptr %rp monotonic, align 8
   %fp = getelementptr i8, ptr %w, i64 352
   %f = load atomic ptr, ptr %fp monotonic, align 8
+  %ibp = getelementptr i8, ptr %w, i64 576
+  %ib = load atomic ptr, ptr %ibp monotonic, align 8
   %rq = icmp ne ptr %r, null
   %fq = icmp ne ptr %f, null
-  %queued = or i1 %rq, %fq
+  %iq = icmp ne ptr %ib, null
+  %rfq = or i1 %rq, %fq
+  %queued = or i1 %rfq, %iq
   br i1 %queued, label %ask, label %keep
 ask:
   %askp = getelementptr i8, ptr %w, i64 416
@@ -2475,7 +2483,7 @@ count:
   br label %wake
 wake:
   %slp = getelementptr i8, ptr %w, i64 376
-  %sl = load i64, ptr %slp
+  %sl = load atomic i64, ptr %slp monotonic, align 8
   %asleep = icmp ne i64 %sl, 0
   br i1 %asleep, label %signal, label %out
 signal:
@@ -2493,10 +2501,96 @@ out:
   ret void
 }
 
+; Queue a task started outside a worker — by `main` or another thread — on the worker's inbox, without
+; its lock (fan-in-and-start-up FS4): a list of tasks pushed by compare-and-swap at offset 576 and taken
+; whole by whoever holds the worker's lock (`nz.pool_drain`). The worker is signalled only if it
+; sleeps: the pusher's fence orders its push before its look at the sleeping flag, and the worker's
+; fence orders its flag before its last look at the inbox, so one of the two sees the other.
+define hidden void @nz.pool_inbox(ptr %w, ptr %t) noinline {
+entry:
+  %ip = getelementptr i8, ptr %w, i64 576
+  %np = getelementptr i8, ptr %t, i64 48
+  %h0 = load atomic ptr, ptr %ip monotonic, align 8
+  br label %push
+push:
+  %h = phi ptr [ %h0, %entry ], [ %seen, %again ]
+  store ptr %h, ptr %np
+  %pair = cmpxchg ptr %ip, ptr %h, ptr %t seq_cst monotonic
+  %ok = extractvalue {ptr, i1} %pair, 1
+  br i1 %ok, label %pushed, label %again
+again:
+  %seen = extractvalue {ptr, i1} %pair, 0
+  br label %push
+pushed:
+  %t17.pushed.on = load i64, ptr @nz.trace_on
+  %t17.pushed.is = icmp ne i64 %t17.pushed.on, 0
+  br i1 %t17.pushed.is, label %t17.pushed.trace, label %t17.pushed.go
+t17.pushed.trace:
+  call void @nz.trace_count(i64 17, i64 1)
+  br label %t17.pushed.go
+t17.pushed.go:
+  fence seq_cst
+  %slp = getelementptr i8, ptr %w, i64 376
+  %sl = load atomic i64, ptr %slp monotonic, align 8
+  %asleep = icmp ne i64 %sl, 0
+  br i1 %asleep, label %signal, label %quiet
+quiet:
+  ret void
+signal:
+  %t16.signal.on = load i64, ptr @nz.trace_on
+  %t16.signal.is = icmp ne i64 %t16.signal.on, 0
+  br i1 %t16.signal.is, label %t16.signal.trace, label %t16.signal.go
+t16.signal.trace:
+  call void @nz.trace_count(i64 16, i64 1)
+  call void @nz.trace_count(i64 9, i64 1)
+  br label %t16.signal.go
+t16.signal.go:
+  %l = call i32 @pthread_mutex_lock(ptr %w)
+  %cv = getelementptr i8, ptr %w, i64 128
+  %b = call i32 @pthread_cond_broadcast(ptr %cv)
+  %u = call i32 @pthread_mutex_unlock(ptr %w)
+  ret void
+}
+
+; The worker's inbox moved onto its unstarted queue in the order it was pushed (FS4), behind what is
+; queued already; the worker's lock held, by the worker itself or by a worker stealing from it.
+define hidden void @nz.pool_drain(ptr %w) noinline {
+entry:
+  %ip = getelementptr i8, ptr %w, i64 576
+  %h0 = load atomic ptr, ptr %ip monotonic, align 8
+  %none = icmp eq ptr %h0, null
+  br i1 %none, label %out, label %take
+take:
+  %all = atomicrmw xchg ptr %ip, ptr null acquire
+  br label %rev
+rev:
+  %cur = phi ptr [ %all, %take ], [ %nx, %step ]
+  %prev = phi ptr [ null, %take ], [ %cur, %step ]
+  %end = icmp eq ptr %cur, null
+  br i1 %end, label %queue, label %step
+step:
+  %cnp = getelementptr i8, ptr %cur, i64 48
+  %nx = load ptr, ptr %cnp
+  store ptr %prev, ptr %cnp
+  br label %rev
+queue:
+  %q = phi ptr [ %prev, %rev ], [ %qn, %qstep ]
+  %qend = icmp eq ptr %q, null
+  br i1 %qend, label %out, label %qstep
+qstep:
+  %qnp = getelementptr i8, ptr %q, i64 48
+  %qn = load ptr, ptr %qnp
+  call void @nz.pool_push(ptr %w, ptr %q)
+  br label %queue
+out:
+  ret void
+}
+
 ; The next task this worker runs, its lock held, or null: the head of its two queues queued first,
-; so its runnable tasks still run first in, first out (§7.84).
+; so its runnable tasks still run first in, first out (§7.84). Its inbox is moved onto them first.
 define hidden ptr @nz.pool_take(ptr %w) {
 entry:
+  call void @nz.pool_drain(ptr %w)
   %rp = getelementptr i8, ptr %w, i64 256
   %r = load atomic ptr, ptr %rp monotonic, align 8
   %fp = getelementptr i8, ptr %w, i64 352
@@ -2575,12 +2669,18 @@ probe:
   %v = load ptr, ptr %vp
   %vcp = getelementptr i8, ptr %v, i64 368
   %seen = load atomic i64, ptr %vcp monotonic, align 8
-  %has = icmp sgt i64 %seen, 0
+  %vibp = getelementptr i8, ptr %v, i64 576
+  %vib = load atomic ptr, ptr %vibp monotonic, align 8
+  %hasq = icmp sgt i64 %seen, 0
+  %hasi = icmp ne ptr %vib, null
+  %has = or i1 %hasq, %hasi
   br i1 %has, label %lockv, label %pass
 pass:
   br label %scan
 lockv:
   %lv = call i32 @pthread_mutex_lock(ptr %v)
+  ; Tasks on its inbox are its unstarted tasks too (FS4).
+  call void @nz.pool_drain(ptr %v)
   %c = load atomic i64, ptr %vcp monotonic, align 8
   %still = icmp sgt i64 %c, 0
   br i1 %still, label %cut, label %gone
@@ -2672,15 +2772,19 @@ let:
   %start = call i64 @nz.pool_now()
   %rp = getelementptr i8, ptr %w, i64 256
   %fp = getelementptr i8, ptr %w, i64 352
+  %ibp = getelementptr i8, ptr %w, i64 576
   %arr = load ptr, ptr @nz.pool_workers
   br label %round
 round:
-  %n = phi i64 [ 0, %let ], [ %nnext, %clock ]
+  %n = phi i64 [ 0, %let ], [ %nnext, %clock ], [ %nnext, %time ]
   %r = load atomic ptr, ptr %rp monotonic, align 8
   %f = load atomic ptr, ptr %fp monotonic, align 8
+  %ib = load atomic ptr, ptr %ibp monotonic, align 8
   %rs = icmp ne ptr %r, null
   %fs = icmp ne ptr %f, null
-  %mine = or i1 %rs, %fs
+  %is = icmp ne ptr %ib, null
+  %rfs = or i1 %rs, %fs
+  %mine = or i1 %rfs, %is
   br i1 %mine, label %found, label %others
 others:
   br label %scan
@@ -2699,7 +2803,13 @@ probe:
 next:
   br label %scan
 clock:
+  ; A pause instruction each round, the clock every 64 (FS4): a clock read is a system library call.
   %nnext = add i64 %n, 1
+  call void @nz_os_relax()
+  %low = and i64 %nnext, 63
+  %tick = icmp eq i64 %low, 0
+  br i1 %tick, label %time, label %round
+time:
   %now = call i64 @nz.pool_now()
   %spent = sub i64 %now, %start
   %over = icmp sgt i64 %spent, 50000
@@ -2744,14 +2854,20 @@ entry:
 ; remaining deadline into `%ts` and says whether there is one.
 define hidden i1 @nz.pool_timers(ptr %w, ptr %ts) noinline {
 entry:
-  %now = call i64 @nz.pool_now()
   %headp = getelementptr i8, ptr %w, i64 280
   %first = load ptr, ptr %headp
+  ; No timed task: no clock read (FS4).
+  %untimed = icmp eq ptr %first, null
+  br i1 %untimed, label %idle, label %read
+idle:
+  ret i1 false
+read:
+  %now = call i64 @nz.pool_now()
   store ptr null, ptr %headp
   br label %walk
 walk:
-  %t = phi ptr [ %first, %entry ], [ %next, %keep ], [ %next, %drop ]
-  %soon = phi i64 [ 0, %entry ], [ %soon2, %keep ], [ %soon, %drop ]
+  %t = phi ptr [ %first, %read ], [ %next, %keep ], [ %next, %drop ]
+  %soon = phi i64 [ 0, %read ], [ %soon2, %keep ], [ %soon, %drop ]
   %atend = icmp eq ptr %t, null
   br i1 %atend, label %finish, label %look
 look:
@@ -2872,9 +2988,22 @@ recheck:
   ; finds the worker marked sleeping and signals it.
   %h2 = call ptr @nz.pool_take(ptr %w)
   %none = icmp eq ptr %h2, null
-  br i1 %none, label %sleep, label %back
+  br i1 %none, label %marked, label %back
 back:
   call void @nz.pool_push(ptr %w, ptr %h2)
+  br label %look
+marked:
+  ; Marked sleeping, then a last look at the inbox (FS4), which a pusher fills without the lock: the
+  ; fence orders the mark before the look, as the pusher's orders its push before its look at the mark.
+  %slp = getelementptr i8, ptr %w, i64 376
+  store atomic i64 1, ptr %slp seq_cst, align 8
+  fence seq_cst
+  %ibp = getelementptr i8, ptr %w, i64 576
+  %ib = load atomic ptr, ptr %ibp monotonic, align 8
+  %mail = icmp ne ptr %ib, null
+  br i1 %mail, label %awake, label %sleep
+awake:
+  store atomic i64 0, ptr %slp monotonic, align 8
   br label %look
 sleep:
   %t14.sleep.on = load i64, ptr @nz.trace_on
@@ -2884,19 +3013,17 @@ t14.sleep.trace:
   call void @nz.trace_count(i64 14, i64 1)
   br label %t14.sleep.go
 t14.sleep.go:
-  %slp = getelementptr i8, ptr %w, i64 376
-  store i64 1, ptr %slp
   %cv = getelementptr i8, ptr %w, i64 128
   br i1 %timed, label %tw, label %fw
 tw:
   ; The soonest deadline is monotonic; the wait measures the wall clock (Q1-M-12).
   call void @nz.timed_nap(ptr %ts, ptr %nap)
   %a = call i32 @pthread_cond_timedwait(ptr %cv, ptr %w, ptr %nap)
-  store i64 0, ptr %slp
+  store atomic i64 0, ptr %slp monotonic, align 8
   br label %look
 fw:
   %b = call i32 @pthread_cond_wait(ptr %cv, ptr %w)
-  store i64 0, ptr %slp
+  store atomic i64 0, ptr %slp monotonic, align 8
   br label %look
 go:
   %sp = getelementptr i8, ptr %h, i64 24
@@ -3009,8 +3136,8 @@ zero:
   store ptr %fn, ptr %fp
   %blp = getelementptr i8, ptr %t, i64 64
   store ptr %blk, ptr %blp
-  ; A task's own tasks start on its worker, which other workers steal from (6.3); `main`'s go
-  ; round robin.
+  ; A task's own tasks start on its worker, which other workers steal from (6.3), under its lock;
+  ; `main`'s and any other thread's go round robin onto the chosen worker's inbox, without it (FS4).
   %cur = load ptr, ptr @nz.cur_task
   %intask = icmp ne ptr %cur, null
   br i1 %intask, label %local, label %rr
@@ -3034,6 +3161,18 @@ placed:
   %live = atomicrmw add ptr @nz.pool_live, i64 1 monotonic
   %now = add i64 %live, 1
   %pk = atomicrmw max ptr @nz.pool_peak, i64 %now monotonic
+  br i1 %intask, label %lockw, label %inbox
+inbox:
+  call void @nz.pool_inbox(ptr %w, ptr %t)
+  ret i32 0
+lockw:
+  %t16.lockw.on = load i64, ptr @nz.trace_on
+  %t16.lockw.is = icmp ne i64 %t16.lockw.on, 0
+  br i1 %t16.lockw.is, label %t16.lockw.trace, label %t16.lockw.go
+t16.lockw.trace:
+  call void @nz.trace_count(i64 16, i64 1)
+  br label %t16.lockw.go
+t16.lockw.go:
   %l = call i32 @pthread_mutex_lock(ptr %w)
   call void @nz.pool_push(ptr %w, ptr %t)
   %u = call i32 @pthread_mutex_unlock(ptr %w)
@@ -3493,12 +3632,14 @@ freed:
 ; it, 4 failed compare-and-swaps claiming a position, 5 senders and 6 receivers parked on a channel,
 ; 7 channel wait records woken, 8 pool tasks parked, 9 sleeping workers signalled, 10 steals,
 ; 11 tasks stolen, 12 spins that found work, 13 spins that did not, 14 workers gone to sleep, 15 joins
-; that waited for a running task.
+; that waited for a running task; since FS4 (runtime ABI 55), 16 tasks started by taking a worker's
+; lock (a task's own spawns, and a spawn from outside a worker that then had to wake the worker) and
+; 17 spawns from outside a worker pushed on its inbox.
 @nz.trace_on = hidden global i64 0
 @nz.trace_list = hidden global ptr null
 @nz.trace_me = hidden thread_local global ptr null
 @.trace.env = private unnamed_addr constant [17 x i8] c"NAZM_SCHED_TRACE\00"
-@.trace.fmt = private unnamed_addr constant [264 x i8] c"nazm-sched-trace: send_free=%lld send_locked=%lld recv_free=%lld recv_locked=%lld cas_failed=%lld park_send=%lld park_recv=%lld chan_wake=%lld task_park=%lld signal=%lld steal=%lld stolen=%lld spin_found=%lld spin_empty=%lld sleep=%lld join_wait=%lld threads=%lld\00"
+@.trace.fmt = private unnamed_addr constant [299 x i8] c"nazm-sched-trace: send_free=%lld send_locked=%lld recv_free=%lld recv_locked=%lld cas_failed=%lld park_send=%lld park_recv=%lld chan_wake=%lld task_park=%lld signal=%lld steal=%lld stolen=%lld spin_found=%lld spin_empty=%lld sleep=%lld join_wait=%lld spawn_locked=%lld spawn_inbox=%lld threads=%lld\00"
 @.trace.worker = private unnamed_addr constant [8 x i8] c" w%lld=\00"
 @.trace.thread = private unnamed_addr constant [4 x i8] c" t=\00"
 @.trace.first = private unnamed_addr constant [5 x i8] c"%lld\00"
@@ -3521,7 +3662,7 @@ off:
   ret void
 }
 
-; This thread's counters: `{ next, who, i64 x 16 }` on two 128-byte lines of their own, `who` a
+; This thread's counters: `{ next, who, i64 x 18 }` on two 128-byte lines of their own, `who` a
 ; worker's index or -1, on the list the report walks; null without memory.
 define hidden ptr @nz.trace_block(i64 %who) noinline {
 entry:
@@ -3573,12 +3714,12 @@ out:
   ret void
 }
 
-; At exit: the totals, then each thread's sixteen counts, on one line.
+; At exit: the totals, then each thread's eighteen counts, on one line.
 define hidden void @nz.trace_report() noinline {
 entry:
   %buf = alloca [512 x i8], align 8
-  %tot = alloca [16 x i64], align 8
-  call void @llvm.memset.p0.i64(ptr %tot, i8 0, i64 128, i1 false)
+  %tot = alloca [18 x i64], align 8
+  call void @llvm.memset.p0.i64(ptr %tot, i8 0, i64 144, i1 false)
   %first = load atomic ptr, ptr @nz.trace_list acquire, align 8
   br label %sum
 sum:
@@ -3599,7 +3740,7 @@ addk:
   %t1 = add i64 %t0, %v
   store i64 %t1, ptr %tp
   %k1 = add i64 %k, 1
-  %kmore = icmp slt i64 %k1, 16
+  %kmore = icmp slt i64 %k1, 18
   br i1 %kmore, label %addk, label %sumnext
 sumnext:
   %bn = load ptr, ptr %b
@@ -3637,7 +3778,11 @@ print:
   %c14 = load i64, ptr %q14
   %q15 = getelementptr i64, ptr %tot, i64 15
   %c15 = load i64, ptr %q15
-  %n = call i32 (ptr, i64, ptr, ...) @snprintf(ptr %buf, i64 512, ptr @.trace.fmt, i64 %c0, i64 %c1, i64 %c2, i64 %c3, i64 %c4, i64 %c5, i64 %c6, i64 %c7, i64 %c8, i64 %c9, i64 %c10, i64 %c11, i64 %c12, i64 %c13, i64 %c14, i64 %c15, i64 %nb)
+  %q16 = getelementptr i64, ptr %tot, i64 16
+  %c16 = load i64, ptr %q16
+  %q17 = getelementptr i64, ptr %tot, i64 17
+  %c17 = load i64, ptr %q17
+  %n = call i32 (ptr, i64, ptr, ...) @snprintf(ptr %buf, i64 512, ptr @.trace.fmt, i64 %c0, i64 %c1, i64 %c2, i64 %c3, i64 %c4, i64 %c5, i64 %c6, i64 %c7, i64 %c8, i64 %c9, i64 %c10, i64 %c11, i64 %c12, i64 %c13, i64 %c14, i64 %c15, i64 %c16, i64 %c17, i64 %nb)
   %len = sext i32 %n to i64
   %w0 = call i64 @write(i32 2, ptr %buf, i64 %len)
   br label %each
@@ -3670,7 +3815,7 @@ counts:
   %lj = sext i32 %nj to i64
   %w3 = call i64 @write(i32 2, ptr %buf, i64 %lj)
   %j1 = add i64 %j, 1
-  %jmore = icmp slt i64 %j1, 16
+  %jmore = icmp slt i64 %j1, 18
   br i1 %jmore, label %counts, label %eachnext
 eachnext:
   %en = load ptr, ptr %e
@@ -16265,6 +16410,8 @@ RuntimeSymbol { symbol: "nz.pool_sync", ret: "ptr", params: [], attrs: "", decla
 RuntimeSymbol { symbol: "nz.pool_start", ret: "i1", params: [], attrs: "noinline", declared: false, part: Tasks, responsibility: "start the pool's tables and workers (N83)", ownership: "the process owns them", effect: "", failure: Status, safety: Any }
 RuntimeSymbol { symbol: "nz.pool_push", ret: "void", params: ["ptr", "ptr"], attrs: "", declared: false, part: Tasks, responsibility: "queue a runnable task on its worker, unstarted or resumed, and signal the worker if it sleeps (N83, 6.3)", ownership: "the worker's queue holds the task", effect: "", failure: Never, safety: Locked }
 RuntimeSymbol { symbol: "nz.pool_take", ret: "ptr", params: ["ptr"], attrs: "", declared: false, part: Tasks, responsibility: "the next task a worker runs: the older head of its resumed and unstarted queues (6.3)", ownership: "the worker runs the task", effect: "", failure: Never, safety: Locked }
+RuntimeSymbol { symbol: "nz.pool_inbox", ret: "void", params: ["ptr", "ptr"], attrs: "noinline", declared: false, part: Tasks, responsibility: "queue a task started outside a worker on that worker's inbox without its lock, and signal the worker only if it sleeps (fan-in-and-start-up FS4)", ownership: "the worker's inbox holds the task", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.pool_drain", ret: "void", params: ["ptr"], attrs: "noinline", declared: false, part: Tasks, responsibility: "move a worker's inbox onto its unstarted queue in the order it was pushed (FS4)", ownership: "the worker's queue holds the tasks", effect: "", failure: Never, safety: Locked }
 RuntimeSymbol { symbol: "nz.pool_steal", ret: "i1", params: ["ptr"], attrs: "noinline", declared: false, part: Tasks, responsibility: "move half of another worker's unstarted tasks, at most 64, to this one (6.3)", ownership: "the tasks move to this worker", effect: "", failure: Never, safety: Locked }
 RuntimeSymbol { symbol: "nz.pool_spin", ret: "i1", params: ["ptr"], attrs: "noinline", declared: false, part: Tasks, responsibility: "look for work for up to 50 microseconds before a worker sleeps (6.3)", ownership: "none", effect: "", failure: Never, safety: Locked }
 RuntimeSymbol { symbol: "nz.pool_monitor", ret: "ptr", params: ["ptr"], attrs: "noinline", declared: false, part: Tasks, responsibility: "the preemption monitor: look at the workers every 10 ms (6.3)", ownership: "none", effect: "", failure: Never, safety: Owner }
@@ -16472,6 +16619,30 @@ pub fn rt_abi_revision() -> Int ! {} { 51 }
 
 pub fn rt_target_note() -> Str ! {} {
     r#"verified on aarch64-apple-darwin with Apple clang; other targets are unverified rather than unsupported"#
+}
+
+pub fn rt_switch_RELAX_AARCH64() -> Str ! {} {
+    r#"
+.p2align 2
+{GLOBAL} {P}nz_os_relax
+{HIDDEN} {P}nz_os_relax
+{TYPE_RELAX}
+{P}nz_os_relax:
+  isb
+  ret
+"#
+}
+
+pub fn rt_switch_RELAX_X86_64() -> Str ! {} {
+    r#"
+.p2align 4
+{GLOBAL} {P}nz_os_relax
+{HIDDEN} {P}nz_os_relax
+{TYPE_RELAX}
+{P}nz_os_relax:
+  pause
+  retq
+"#
 }
 
 pub fn rt_seed_core_POOL_RUNTIME() -> Str ! {} {

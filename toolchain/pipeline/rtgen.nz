@@ -487,19 +487,31 @@ fn module_asm(source: Str, asm: Str) -> Str {
     str_join(out, "")
 }
 
-/// The task pool's context switch for `t` (`emit_switch`): module-level assembly.
-pub fn emit_switch(t: Str) -> Str ! {} {
-    if t == "x86_64-windows" { return module_asm("<nazm task switch>", rt_switch_X86_64_WINDOWS()) }
+/// The task pool's context switch for `t` (`emit_switch`): module-level assembly. With `seed` (the
+/// comparisons with the frozen seed, `Needs.seed`) the seed's unit; otherwise the toolchain's, which
+/// adds `nz_os_relax`, the pool's pause instruction (fan-in-and-start-up FS4: `isb` on arm64, as
+/// Rust's `spin_loop`; `pause` on x86-64).
+pub fn emit_switch(t: Str, seed: Bool) -> Str ! {} {
     let a64 = t == "aarch64-darwin" || t == "aarch64-linux" || t == "aarch64-android"
+    let relax = if seed { "" } else if a64 { rt_switch_RELAX_AARCH64() } else { rt_switch_RELAX_X86_64() }
+    if t == "x86_64-windows" {
+        let mut w = text_replace(relax, "{GLOBAL}", ".globl")
+        w = text_replace(w, "{HIDDEN} {P}nz_os_relax\n", "")
+        w = text_replace(w, "{TYPE_RELAX}\n", "")
+        w = text_replace(w, "{P}", "")
+        return module_asm("<nazm task switch>", rt_switch_X86_64_WINDOWS() + w)
+    }
     let body = if a64 { rt_switch_AARCH64() } else { rt_switch_X86_64() }
     let d = darwin(t)
     let kind = if a64 { "%function" } else { "@function" }
     let ty_switch = if d { "" } else { ".type nz_ctx_switch," + kind }
     let ty_prepare = if d { "" } else { ".type nz_ctx_prepare," + kind }
-    let mut asm = text_replace(body, "{GLOBAL}", ".globl")
+    let ty_relax = if d { "" } else { ".type nz_os_relax," + kind }
+    let mut asm = text_replace(body + relax, "{GLOBAL}", ".globl")
     asm = text_replace(asm, "{HIDDEN}", if d { ".private_extern" } else { ".hidden" })
     asm = text_replace(asm, "{TYPE_SWITCH}", ty_switch)
     asm = text_replace(asm, "{TYPE_PREPARE}", ty_prepare)
+    asm = text_replace(asm, "{TYPE_RELAX}", ty_relax)
     asm = text_replace(asm, "{L}", if d { "L" } else { ".L" })
     asm = text_replace(asm, "{P}", if d { "_" } else { "" })
     module_asm("<nazm task switch>", asm)
@@ -790,7 +802,7 @@ pub fn runtime_units(needs: Needs, triple: Str, entry: Str, roots: Int, calls_c:
     if t != "" {
         if n.tasks || n.channels {
             strs_push(names, "switch")
-            strs_push(texts, emit_switch(t))
+            strs_push(texts, emit_switch(t, n.seed))
         }
         let init = emit_init(t)
         if init != "" {

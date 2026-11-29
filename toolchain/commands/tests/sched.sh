@@ -225,7 +225,7 @@ one() {
                 # Under NAZM_SCHED_TRACE, exactly one trace line of the FS0 form, whose counts are the
                 # schedule's; without it, none.
                 tl=$(grep -c '^nazm-sched-trace: ' "$o.stderr")
-                tf=$(grep -cE '^nazm-sched-trace: send_free=[0-9]+ send_locked=[0-9]+ recv_free=[0-9]+ recv_locked=[0-9]+ cas_failed=[0-9]+ park_send=[0-9]+ park_recv=[0-9]+ chan_wake=[0-9]+ task_park=[0-9]+ signal=[0-9]+ steal=[0-9]+ stolen=[0-9]+ spin_found=[0-9]+ spin_empty=[0-9]+ sleep=[0-9]+ join_wait=[0-9]+ threads=[0-9]+( (w[0-9]+|t)=[0-9]+(,[0-9]+){15})+$' "$o.stderr")
+                tf=$(grep -cE '^nazm-sched-trace: send_free=[0-9]+ send_locked=[0-9]+ recv_free=[0-9]+ recv_locked=[0-9]+ cas_failed=[0-9]+ park_send=[0-9]+ park_recv=[0-9]+ chan_wake=[0-9]+ task_park=[0-9]+ signal=[0-9]+ steal=[0-9]+ stolen=[0-9]+ spin_found=[0-9]+ spin_empty=[0-9]+ sleep=[0-9]+ join_wait=[0-9]+ spawn_locked=[0-9]+ spawn_inbox=[0-9]+ threads=[0-9]+( (w[0-9]+|t)=[0-9]+(,[0-9]+){17})+$' "$o.stderr")
                 if [ "$traced" = 1 ] && [ "$tf" != 1 -o "$tl" != 1 ]; then echo "--- trace: $tl lines, $tf well formed" >> "$o.got"; fi
                 if [ "$traced" = 0 ] && [ "$tl" != 0 ]; then echo "--- trace: $tl lines unasked" >> "$o.got"; fi
                 if [ "$how" = nostdout ]; then

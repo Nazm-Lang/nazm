@@ -110,7 +110,7 @@ pub fn runtime_digest_of(seed: Bool) -> Str ! {} {
         strs_push(parts, rb_sv_unit(true))
     }
     for t in text_split("aarch64-darwin aarch64-linux x86_64-darwin x86_64-linux x86_64-windows aarch64-android", " ") {
-        strs_push(parts, emit_switch(t))
+        strs_push(parts, emit_switch(t, seed))
         strs_push(parts, emit_errno(t))
         strs_push(parts, emit_os(t))
         strs_push(parts, emit_stack(t))

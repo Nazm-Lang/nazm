@@ -18,9 +18,9 @@ pipeline's `tests/run.sh` green.
 
 ## FS4 — start-up (first, by 0.5)
 
-- [ ] 4.1 Per-worker inbox for spawns from outside a worker, the sleeping-flag handshake, round robin per spawning thread
-- [ ] 4.2 `nz.os_relax` per round; the clock every 64 rounds. At most half the workers spin: deferred by 0.5 until a profile after 4.1
-- [ ] 4.3 `nz.pool_timers` without a clock read when no timer is set. *The report-only counters (S4) dropped by 0.5: not in any stack.*
+- [x] 4.1 Per-worker inbox for spawns from outside a worker, the sleeping-flag handshake, round robin per spawning thread
+- [x] 4.2 `nz.os_relax` per round; the clock every 64 rounds. At most half the workers spin: deferred by 0.5 until a profile after 4.1
+- [x] 4.3 `nz.pool_timers` without a clock read when no timer is set. *The report-only counters (S4) dropped by 0.5: not in any stack.*
 - [x] 4.4 *Dropped by 0.5 (S6 not shown: `join_wait` 0 at two workers and more).*
 - [ ] 4.5 Mutant: the sleeping-flag look after the inbox push removed — killed
 - [ ] 4.6 Only if 0.5 (rerun after the allocator's merge) shows the record's allocation above a tenth of `spawn`: a per-thread cache of at most 256 task records
