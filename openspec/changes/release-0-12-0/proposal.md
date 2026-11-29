@@ -29,8 +29,9 @@ item's own change is written.
 
 1. **A million connections on a small server, proved.** Today (`performance-log.md`, the
    concurrency round): spawning 1,000,000 tasks takes 1,501 ms against Go's 271 and Node's 183;
-   fan-in of 1,000,000 values from 8 producers is 845 ms against Go's 67, eighth of nine, and the one
-   regression of that round; memory per blocked task is 1.2 KiB (Go 2.7 KiB), and the HTTP server's
+   fan-in of 1,000,000 values from 8 producers was 845 ms against Go's 67, eighth of nine, and the one
+   regression of that round (after the same day's ABI 50 fix the shipped code measured a median of
+   365.9 ms, 244.7–798.3, bimodal: `fan-in-and-start-up` design, H2, corrected 2026-11-29); memory per blocked task is 1.2 KiB (Go 2.7 KiB), and the HTTP server's
    9.6 MiB under load is the least of six. Proposed: fix fan-in (the 8-producer, one-channel case
    after the lock-free hand-off) and task start-up; then a published, reproducible run of 1,000,000
    concurrent idle and active connections on Linux (needs Linux first), with memory, latency
