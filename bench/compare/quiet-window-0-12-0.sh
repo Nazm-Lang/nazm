@@ -124,15 +124,8 @@ hr_once() { # STDERR_FILE CMD... -> echoes "wall peak"
 ab() {
     local d=$OUT/allocator-ab; run mkdir -p "$d"
     run "$NAZM" build --opt-level 2 --heap-limit 2G "$HERE/nazm/bintrees.nz" -o "$d/bintrees-moves" || return 1
-    # `--no-moves` is the pipeline's flag, not `nazm build`'s: the B side is built through a wrapper named
-    # by NAZM_PIPELINE that passes it to the real pipeline (its flags come before the mode).
-    local pl=${NAZM_PIPELINE:-}
-    if [ "$DRY" = 0 ]; then
-        [ -n "$pl" ] && [ -x "$pl" ] || { say "1a: NAZM_PIPELINE must name the toolchain's pipeline (stage3/pl)"; return 1; }
-        mkdir -p "$B"
-        printf '#!/bin/sh\nexec "%s" --no-moves "$@"\n' "$pl" >"$B/pl-no-moves" && chmod +x "$B/pl-no-moves"
-    fi
-    run env NAZM_PIPELINE="$B/pl-no-moves" "$NAZM" build --opt-level 2 --heap-limit 2G "$HERE/nazm/bintrees.nz" -o "$d/bintrees-nomoves" || return 1
+    # `nazm build --no-moves` turns the MIR move pass off in the pipeline it starts: one toolchain, both sides.
+    run "$NAZM" build --opt-level 2 --heap-limit 2G --no-moves "$HERE/nazm/bintrees.nz" -o "$d/bintrees-nomoves" || return 1
     if [ "$DRY" = 1 ]; then
         echo "+ 10 x interleaved: host-run bintrees-moves 18, host-run bintrees-nomoves 18 (after 1 warm-up each) -> $d/ab.tsv"
         return

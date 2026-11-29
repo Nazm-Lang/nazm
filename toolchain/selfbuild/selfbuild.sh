@@ -286,6 +286,13 @@ else
     bad=$((bad + 1)); say "runtime ABI: FAILED (toolchain/commands/tests/runtime-abi.sh):"; sed 's/^/  /' "$out/runtime-abi.txt"
 fi
 
+# --- `nazm build --no-moves`, which the seed has no flag for (small-object-allocator 4.1) ---
+if bash "$root/toolchain/commands/tests/no-moves.sh" "$last" "$out/no-moves" --backend "$backend" --target "$target" > "$out/no-moves.txt" 2>&1; then
+    say "no-moves: $(tail -1 "$out/no-moves.txt") (toolchain/commands/tests/no-moves.sh)"
+else
+    bad=$((bad + 1)); say "no-moves: FAILED (toolchain/commands/tests/no-moves.sh):"; sed 's/^/  /' "$out/no-moves.txt"
+fi
+
 # --- the self-built interpreter runs the corpus as the seed's does --------------------------------
 # The last stage's `interp` is given the seed's `nazm core-ir --json` of each corpus program (as
 # `toolchain/interp/tests/run.sh` gives it) and must print, fail and exit as the seed's `nazm run
