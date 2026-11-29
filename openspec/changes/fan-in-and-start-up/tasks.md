@@ -12,7 +12,7 @@ pipeline's `tests/run.sh` green.
 ## FS0 — measure first
 
 - [ ] 0.4 Trace counters per worker and per thread, `NAZM_SCHED_TRACE` and its `nazm-sched-trace:` line; ABI bump (design FS0)
-- [ ] 0.5 In the holder's quiet window (H1 decides where): `sample` profiles and counters of `spawn` and `fanin` (producers 1, 2, 4, 8, 16; `NAZM_WORKERS` 1, 2, 4, 10), recorded in `performance-log.md`; FS1–FS4's order confirmed or changed in this file, and any fix whose cause did not show dropped
+- [ ] 0.5 In the holder's quiet window (H1 decided 2026-11-29: the macOS host, heap-limited builds through `host-run`): `sample` profiles and counters of `spawn` and `fanin` (producers 1, 2, 4, 8, 16; `NAZM_WORKERS` 1, 2, 4, 10), recorded in `performance-log.md`; FS1–FS4's order confirmed or changed in this file, and any fix whose cause did not show dropped
 
 ## FS1 + FS2 — the channel
 
