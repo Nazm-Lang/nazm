@@ -752,6 +752,22 @@ fn the_committed_trial_set_is_well_formed_and_its_references_agree_with_its_case
             .arg(tmp.path())
             .output()
             .unwrap();
+        if !o.status.success() && arm == "typescript" {
+            // Say why `node --check` refused a reference, with the Node that ran it.
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("solution.ts");
+            std::fs::copy(tasks.join("reference/typescript/sum.ts"), &file).unwrap();
+            let c = Command::new("node")
+                .args(["--check", "solution.ts"])
+                .current_dir(dir.path())
+                .output()
+                .unwrap();
+            panic!(
+                "{arm} on node {version}: {}\n`node --check` on sum.ts: {}",
+                text(&o),
+                text(&c)
+            );
+        }
         assert!(o.status.success(), "{arm}: {}", text(&o));
         assert_eq!(text(&o).matches("pass ").count(), 5, "{arm}: {}", text(&o));
         ran += 1;
