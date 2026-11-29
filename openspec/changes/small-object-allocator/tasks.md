@@ -39,6 +39,8 @@
 
 - [ ] 4.1 `python3 bench/compare/compare.py NAZM OUT --runs 10 --only bintrees` against C, Rust and
       Go: time and peak memory at depth 18, before and after each of B, A and M
+      *(2026-11-29: the whole and M measured, `performance-log.md`: main 2,289.0 ms and 50.1 MiB; M's A/B 2,290.2 against
+      2,341.5 ms without moves. Still open: the 0.11.0 baseline on the same harness, and B and A apart.)*
 - [ ] 4.2 Whether sequence headers, strings and closures should move to sized frees too
 
 ## 5. Decisions for the copyright holder

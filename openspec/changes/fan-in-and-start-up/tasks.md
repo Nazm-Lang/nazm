@@ -42,5 +42,5 @@ pipeline's `tests/run.sh` green.
 ## Close
 
 - [ ] 5.1 The macOS self-build's fixpoint and the Linux self-build's corpus and interpreter agreement rerun on the last slice's merge; Windows on `suad` through `win-run.ps1`
-- [ ] 5.2 Quiet window: the A/B and then `concurrency_all.sh` (design §8), recorded in `performance-log.md` with the load before each number; nothing claimed the window did not measure
+- [x] 5.2 Quiet window: the A/B and then `concurrency_all.sh` (design §8), recorded in `performance-log.md` with the load before each number; nothing claimed the window did not measure
 - [ ] 5.3 `docs/user/spec.md`'s *What this model does not promise* and §7.84 brought up to what ships (the spec still says "no work stealing and no preemption"); the scheduler section of `docs/user/limitations.md` if a number there changes
