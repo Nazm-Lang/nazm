@@ -4193,7 +4193,9 @@ entry:
   %ss = add i64 %s8, 8
   br label %look
 look:
-  %e = load atomic i64, ptr %eqp seq_cst, align 8
+  ; A failed claim backs off (FS2): 1, 2, 4 … 64 pause instructions, then looks again.
+  %bo = phi i64 [ 1, %entry ], [ %bo, %other ], [ %bo2, %backed ]
+  %e = load atomic i64, ptr %eqp monotonic, align 8
   %shutbit = and i64 %e, 4611686018427387904
   %refused = icmp ne i64 %shutbit, 0
   br i1 %refused, label %closed, label %probe
@@ -4203,13 +4205,13 @@ probe:
   %idx = call i64 @nz.chq_index(ptr %c, i64 %e)
   %off = mul i64 %idx, %ss
   %slot = getelementptr i8, ptr %data, i64 %off
-  %seq = load atomic i64, ptr %slot seq_cst, align 8
+  %seq = load atomic i64, ptr %slot acquire, align 8
   %e2 = shl i64 %e, 1
   %free = icmp eq i64 %seq, %e2
   br i1 %free, label %claim, label %other
 claim:
   %e1 = add i64 %e, 1
-  %pair = cmpxchg ptr %eqp, i64 %e, i64 %e1 seq_cst seq_cst
+  %pair = cmpxchg ptr %eqp, i64 %e, i64 %e1 acq_rel monotonic
   %won = extractvalue {i64, i1} %pair, 1
   br i1 %won, label %fill, label %lost
 lost:
@@ -4220,12 +4222,23 @@ t4.lost.trace:
   call void @nz.trace_count(i64 4, i64 1)
   br label %t4.lost.go
 t4.lost.go:
+  br label %pause
+pause:
+  %k = phi i64 [ 0, %t4.lost.go ], [ %k1, %pause ]
+  call void @nz_os_relax()
+  %k1 = add i64 %k, 1
+  %more = icmp ult i64 %k1, %bo
+  br i1 %more, label %pause, label %backed
+backed:
+  %bd = shl i64 %bo, 1
+  %bmax = icmp ugt i64 %bd, 64
+  %bo2 = select i1 %bmax, i64 64, i64 %bd
   br label %look
 fill:
   %val = getelementptr i8, ptr %slot, i64 8
   call void @llvm.memcpy.p0.p0.i64(ptr %val, ptr %src, i64 %stride, i1 false)
   %pub = or i64 %e2, 1
-  store atomic i64 %pub, ptr %slot seq_cst, align 8
+  store atomic i64 %pub, ptr %slot release, align 8
   ret i64 0
 other:
   ; The slot still holds the value of the lap before: full. Otherwise another sender moved on.
@@ -4251,18 +4264,20 @@ entry:
   %ss = add i64 %s8, 8
   br label %look
 look:
-  %d = load atomic i64, ptr %dqp seq_cst, align 8
+  ; A failed claim, or a position claimed but not yet written, backs off (FS2).
+  %bo = phi i64 [ 1, %entry ], [ %bo, %other ], [ %bo2, %backed ]
+  %d = load atomic i64, ptr %dqp monotonic, align 8
   %idx = call i64 @nz.chq_index(ptr %c, i64 %d)
   %off = mul i64 %idx, %ss
   %slot = getelementptr i8, ptr %data, i64 %off
-  %seq = load atomic i64, ptr %slot seq_cst, align 8
+  %seq = load atomic i64, ptr %slot acquire, align 8
   %d2 = shl i64 %d, 1
   %want = or i64 %d2, 1
   %ready = icmp eq i64 %seq, %want
   br i1 %ready, label %claim, label %other
 claim:
   %d1 = add i64 %d, 1
-  %pair = cmpxchg ptr %dqp, i64 %d, i64 %d1 seq_cst seq_cst
+  %pair = cmpxchg ptr %dqp, i64 %d, i64 %d1 acq_rel monotonic
   %won = extractvalue {i64, i1} %pair, 1
   br i1 %won, label %take, label %lost
 lost:
@@ -4273,22 +4288,33 @@ t4.lost.trace:
   call void @nz.trace_count(i64 4, i64 1)
   br label %t4.lost.go
 t4.lost.go:
+  br label %pause
+pause:
+  %k = phi i64 [ 0, %t4.lost.go ], [ 0, %unwritten ], [ %k1, %pause ]
+  call void @nz_os_relax()
+  %k1 = add i64 %k, 1
+  %more = icmp ult i64 %k1, %bo
+  br i1 %more, label %pause, label %backed
+backed:
+  %bd = shl i64 %bo, 1
+  %bmax = icmp ugt i64 %bd, 64
+  %bo2 = select i1 %bmax, i64 64, i64 %bd
   br label %look
 take:
   %out = getelementptr i8, ptr %slot, i64 8
   call void @llvm.memcpy.p0.p0.i64(ptr %dst, ptr %out, i64 %stride, i1 false)
   %next = add i64 %d, %cap
   %lap = shl i64 %next, 1
-  store atomic i64 %lap, ptr %slot seq_cst, align 8
+  store atomic i64 %lap, ptr %slot release, align 8
   ret i64 0
 other:
   %behind = icmp slt i64 %seq, %want
   br i1 %behind, label %unwritten, label %look
 unwritten:
-  %e = load atomic i64, ptr %eqp seq_cst, align 8
+  %e = load atomic i64, ptr %eqp monotonic, align 8
   %ev = and i64 %e, 4611686018427387903
   %none = icmp eq i64 %ev, %d
-  br i1 %none, label %nothing, label %look
+  br i1 %none, label %nothing, label %pause
 nothing:
   %shutbit = and i64 %e, 4611686018427387904
   %isshut = icmp ne i64 %shutbit, 0
@@ -4465,8 +4491,11 @@ old:
 ; After a value went in without the lock: anyone parked is told, under it.
 define hidden void @nz.chq_after_put(ptr %c) noinline {
 entry:
+  ; The handshake's one sequentially consistent step on this side (FS2): this fence orders the slot
+  ; just written before the look at `waiting`, as a waiter's orders its count before its last look.
+  fence seq_cst
   %nwp = getelementptr i8, ptr %c, i64 512
-  %nw = load atomic i64, ptr %nwp seq_cst, align 8
+  %nw = load atomic i64, ptr %nwp monotonic, align 8
   %any = icmp sgt i64 %nw, 0
   br i1 %any, label %tell, label %out
 tell:
@@ -4483,8 +4512,11 @@ out:
 ; After a value came out without the lock: a parked sender's value takes the slot, under it.
 define hidden void @nz.chq_after_take(ptr %c) noinline {
 entry:
+  ; The handshake's one sequentially consistent step on this side (FS2): this fence orders the slot
+  ; just written before the look at `waiting`, as a waiter's orders its count before its last look.
+  fence seq_cst
   %nwp = getelementptr i8, ptr %c, i64 512
-  %nw = load atomic i64, ptr %nwp seq_cst, align 8
+  %nw = load atomic i64, ptr %nwp monotonic, align 8
   %any = icmp sgt i64 %nw, 0
   br i1 %any, label %tell, label %out
 tell:
@@ -4517,7 +4549,7 @@ entry:
 define hidden i1 @nz.chq_send(ptr %c, ptr %src) noinline {
 entry:
   %nwp = getelementptr i8, ptr %c, i64 512
-  %nw = load atomic i64, ptr %nwp seq_cst, align 8
+  %nw = load atomic i64, ptr %nwp monotonic, align 8
   %quiet = icmp eq i64 %nw, 0
   br i1 %quiet, label %fast, label %slow
 fast:
@@ -4594,6 +4626,7 @@ full:
   br i1 %norec, label %old, label %park
 park:
   %w0 = atomicrmw add ptr %nwp, i64 1 seq_cst
+  fence seq_cst
   %rv = getelementptr i8, ptr %rec, i64 160
   call void @llvm.memcpy.p0.p0.i64(ptr %rv, ptr %src, i64 %stride, i1 false)
   ; Counted as waiting, one more look: a receiver that went without the lock has either freed a
@@ -4629,6 +4662,7 @@ moved:
 old:
   ; No memory for a record: wait the old way, on the channel's own condition variable.
   %o0 = atomicrmw add ptr %nwp, i64 1 seq_cst
+  fence seq_cst
   %fb0 = load i64, ptr %fbp
   %fb1 = add i64 %fb0, 1
   store i64 %fb1, ptr %fbp
@@ -4658,7 +4692,7 @@ refuse:
 define hidden i1 @nz.chq_recv(ptr %c, ptr %dst) noinline {
 entry:
   %nwp = getelementptr i8, ptr %c, i64 512
-  %nw = load atomic i64, ptr %nwp seq_cst, align 8
+  %nw = load atomic i64, ptr %nwp monotonic, align 8
   %quiet = icmp eq i64 %nw, 0
   br i1 %quiet, label %fast, label %slow
 fast:
@@ -4728,6 +4762,7 @@ wait:
   br i1 %norec, label %old, label %park
 park:
   %rw0 = atomicrmw add ptr %nwp, i64 1 seq_cst
+  fence seq_cst
   ; Counted as waiting, one more look: a sender that went without the lock has either queued a
   ; value this look finds, or will see the count and come for this record.
   %r2 = call i64 @nz.chq_deq(ptr %c, ptr %dst)
@@ -4761,6 +4796,7 @@ given:
 old:
   ; No memory for a record: wait the old way, on the channel's own condition variable.
   %o0 = atomicrmw add ptr %nwp, i64 1 seq_cst
+  fence seq_cst
   %fb0 = load i64, ptr %fbp
   %fb1 = add i64 %fb0, 1
   store i64 %fb1, ptr %fbp
@@ -4784,7 +4820,7 @@ oback:
 define hidden i64 @nz.chq_try(ptr %c, ptr %dst) noinline {
 entry:
   %nwp = getelementptr i8, ptr %c, i64 512
-  %nw = load atomic i64, ptr %nwp seq_cst, align 8
+  %nw = load atomic i64, ptr %nwp monotonic, align 8
   %quiet = icmp eq i64 %nw, 0
   br i1 %quiet, label %fast, label %slow
 fast:
@@ -4838,7 +4874,7 @@ none:
 define hidden i64 @nz.chq_offer(ptr %c, ptr %src) noinline {
 entry:
   %nwp = getelementptr i8, ptr %c, i64 512
-  %nw = load atomic i64, ptr %nwp seq_cst, align 8
+  %nw = load atomic i64, ptr %nwp monotonic, align 8
   %quiet = icmp eq i64 %nw, 0
   br i1 %quiet, label %fast, label %slow
 fast:

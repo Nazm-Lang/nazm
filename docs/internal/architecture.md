@@ -7809,6 +7809,26 @@ modulo the capacity, so `p` and `p + cap` share a slot and the doubled-sequence 
 unchanged; the ring is initialised and a `Chan[T]`'s last release walks it through the same map. The
 memory report still counts one channel per `nz.chq_new`. Runtime ABI 55 → 56.
 
+**Amended (fan-in-and-start-up FS2, 2026-11-29): the channel's atomics, and a back-off.** Fan-in's
+time in the quiet window followed its failed claims (r = 0.97 over 75 runs; up to 5,080,397 failed
+compare-and-swaps for a million values at 16 producers and 10 workers), and every access was
+sequentially consistent. Now: a position is loaded `monotonic` and claimed by a compare-and-swap that
+is `acq_rel` on success and `monotonic` on failure; a slot's sequence is loaded `acquire` and the
+publishing and freeing stores are `release` (a value is read only after the acquire that sees its
+publication, and a slot is refilled only after the acquire that sees it freed, so the doubled-sequence
+argument needs nothing stronger). Sequential consistency stays only where the handshake between
+`waiting` and the ring needs it, as two fences: an operation that went without the lock issues `fence
+seq_cst` after its slot store and before it reads `waiting` (`nz.chq_after_put`, `nz.chq_after_take`),
+and a waiter issues `fence seq_cst` after counting itself in and before its last look. That is the
+store-buffering shape with a fence on each side: if the operation's fence comes first in the single
+order of fences, the waiter's look sees the slot it wrote; otherwise the operation's read of `waiting`
+sees the count. The first look at `waiting` in a send or receive is a hint and `monotonic`; the locked
+paths keep their orderings. A failed claim — or, for a receiver, a position claimed but not yet written
+— backs off before it looks again: 1, 2, 4 … 64 calls of `nz_os_relax` (§7.84's FS4 amendment), doubling
+with each failure within one operation; it never sleeps and holds no lock. After a back-off the
+position is loaded again rather than taken from the failed compare-and-swap, which by then is stale.
+Runtime ABI 56 → 57.
+
 **Amended (supervision, 0.12.0, written before the code): tasks with a handle.** A task started by
 `task_spawn`, `task_spawn_linked` or `task_spawn_trapped` (spec, *Supervision*) has an exit block, and
 its task record one word more, a pointer to it (null for a plain `spawn` task, which pays those 8 bytes
@@ -9829,7 +9849,7 @@ generated `rtext.nz`.
   under a spin lock, and the functions are `noinline`. Chunks are never given back to C. Under a heap
   limit the pair is `malloc`/`free` renamed to the counted heap, so the limit and `N0406` are
   unchanged; elsewhere it is C's.
-- **The runtime ABI revision of the toolchain is 56** (`rb_abi_revision`; 52 the allocator's, 53 the scheduler's trace, fan-in-and-start-up FS0, 54 supervision's SV1, §7.122, 55 start-up's inbox, fan-in-and-start-up FS4, 56 the channel's cache lines, FS1, §7.84), the seed's 51.
+- **The runtime ABI revision of the toolchain is 57** (`rb_abi_revision`; 52 the allocator's, 53 the scheduler's trace, fan-in-and-start-up FS0, 54 supervision's SV1, §7.122, 55 start-up's inbox, fan-in-and-start-up FS4, 56 the channel's cache lines, FS1, 57 its atomics and back-off, FS2, §7.84), the seed's 51.
 
 **Evidence.** 2026-11-28, at 55900449 (clean tree): `cargo xtask contained --profile p4t4 selfbuild` (nazm backend) passed in 884.8 s and `cargo xtask contained --profile p4t4 linux-selfbuild` (llvm, `--release`) passed in 1160.5 s: stages 1 = 2 = 3 (9 of 9), Core IR 9/9, corpus 68 agree 0 disagree (with `boxes.nz` and `boxes_tasks.nz`), interpreter 70/70, `nazm-check` byte for byte, the 256 MiB probe stopped with N0406; and `toolchain/selfbuild/boxes.sh` in both: the box programs (a tree, a
 300,000-box chain, boxes of strings and records, in vectors, equality, a 264-byte box, eight tasks

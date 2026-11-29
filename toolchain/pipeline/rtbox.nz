@@ -37,7 +37,12 @@ use "@std/text"
 /// `dequeue` at 256, `enqueue` at 384 and `waiting` at 512, each on a line of its own; the slot map at
 /// 128–159 (`mask`, `lmask`, `ssh`, `lsh`), read through `nz.chq_index`, puts neighbouring positions of a
 /// power-of-two ring of at least 64 on different lines and takes a mask in place of a division.
-pub fn rb_abi_revision() -> Int ! {} { 56 }
+///
+/// 57 is the channel's atomics (fan-in-and-start-up FS2, 2026-11-29): positions loaded monotonic and
+/// claimed acquire-release, slots read acquire and written release, `waiting` read after a `fence
+/// seq_cst` on both sides of the handshake, and a failed claim backing off 1, 2, 4 … 64 calls of
+/// `nz_os_relax` before it looks again.
+pub fn rb_abi_revision() -> Int ! {} { 57 }
 
 /// The box entries LIR may import, as `runtime.nz`'s table spells a row: symbol, then signature.
 pub fn rb_runtime_table() -> Str ! {} {

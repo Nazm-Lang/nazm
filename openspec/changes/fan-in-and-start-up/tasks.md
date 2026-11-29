@@ -29,8 +29,8 @@ pipeline's `tests/run.sh` green.
 
 - [x] 1.1 Header in 640 bytes, `dequeue`, `enqueue` and `waiting` 128 apart and 256 from the start (each on its own line wherever `malloc` puts the block, so no alignment and no second pointer); memory report unchanged
 - [x] 1.2 Slot mapping for power-of-two capacities of at least 64; mask for powers of two, `urem` otherwise
-- [ ] 1.3 Acquire/release on slots, `fence seq_cst` before the `waiting` reads, the argument written into §7.84's amendment
-- [ ] 1.4 `nz.os_relax` per target (`isb` arm64, `pause` x86-64) in the switch unit; back-off from the value a failed compare-and-swap returned
+- [x] 1.3 Acquire/release on slots, `fence seq_cst` before the `waiting` reads, the argument written into §7.84's amendment
+- [x] 1.4 `nz_os_relax` per target (`isb` arm64, `pause` x86-64) in the switch unit (landed with FS4); back-off after a failed claim, the position loaded again after it
 - [ ] 1.5 Mutants: the fence removed; the slot map not a permutation — each killed by the suite
 
 ## FS3 — parking and waking
