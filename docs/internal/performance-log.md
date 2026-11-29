@@ -4689,3 +4689,77 @@ shared line (C1) the consumer's stalls sit on, with the sequentially consistent 
 dropped, since parking (C5) is at most 194 of a million operations and does not follow the time. Not shown, so not
 done: S4's counters, S6's join lock. S3 (the allocation, 13% of `main`'s samples under `--heap-limit`) stays with
 task 4.6's condition, to be measured without the counted heap.
+
+## After the allocator and the fan-in fixes: binary-trees, the moves A/B, start-up and fan-in (quiet window, 2026-11-29)
+
+`small-object-allocator` 4.1 and `fan-in-and-start-up` 5.2. `bench/compare/quiet-window-0-12-0.sh`, all four steps,
+in one window (2026-11-29 11:56–14:13 UTC, load 1.47 at its start, 2.78 at its end, every program begun after the
+script's settle). Apple M1 Pro, 10 processors, 32 GiB, macOS 27.2.1. The `nazm` was the macOS self-build's stage 3 of
+`b9045b19` (`fan-in-fixes`, whose tree is main's `77b71fe1`: runtime ABI 58, the one-block box, the size-class
+allocator, the move pass, `nazm build --no-moves`, FS4, FS1, FS2 and one signal per sleep); every Nazm program built
+`--opt-level 2 --heap-limit 2G` and run through `cargo xtask host-run` (clock read at the child's exit). The other
+languages as `compare.py` and `concurrency_all.sh` always ran them. Median (min–max) in ms unless stated.
+
+**binary-trees, depth 18** (`compare.py --only bintrees --runs 10 --langs Nazm,C,Rust,Go --host-run`):
+
+| | run, median (min–max) | peak RSS |
+| --- | ---: | ---: |
+| Nazm, main `77b71fe1` | **2,289.0** (2,283.8–2,290.1) | **50.1 MiB** |
+| C, clang -O2 | 1,152.2 (1,151.2–1,154.1) | 17.8 MiB |
+| Rust, -C opt-level=3 | 1,317.6 (1,312.9–1,321.2) | 18.0 MiB |
+| Rust, overflow checks on | 1,344.5 (1,343.4–1,350.7) | 18.0 MiB |
+| Go | 871.5 (866.9–878.9) | 40.1 MiB |
+
+Against C: 2.0× the time and 2.8× the memory. The 0.11.0 release on the same harness is not in the table: its one
+run (the same day, 3,701 ms and 98 MiB warm) began at load 3.9, and the retake waited two hours on macOS's own indexing
+without the load falling below 1.5; it is retaken in the next window. The 2026-10-19 figures (1,971.7 ms, 98.3 MiB) were taken with the Rust
+seed's build and hyperfine, not this harness, and are not compared with these.
+
+**The move pass, A/B** (step 1a: one toolchain, `bintrees.nz` built with and without `--no-moves`, run interleaved
+A B A B, one warm-up each, 10 runs each):
+
+| | median (min–max) | peak |
+| --- | ---: | ---: |
+| moves (the default) | 2,290.2 (2,286.8–2,295.2) | 50.1 MiB |
+| `--no-moves` | 2,341.5 (2,338.3–2,347.9) | 50.0 MiB |
+
+The pass is worth 2.2% here, with ranges that do not overlap; the memory is the allocator's, not the pass's. So
+nearly all of binary-trees' gain over 0.11.0 is the one-block box and the size classes.
+
+**Start-up and fan-in, before and after the fixes** (step 2's profile, `NAZM_SCHED_TRACE=1`, one warm-up and five
+runs a cell; *before* is the window of 08:41 UTC the same day on main `19796022`, recorded in the section above):
+
+| | before | after |
+| --- | ---: | ---: |
+| spawn 1,000,000, 1 worker | 260.4 | 267.1 |
+| spawn, 2 workers | 334.2 | 208.2 |
+| spawn, 4 workers | 792.7 | 420.7 (304.6–445.3) |
+| spawn, 10 workers | 1,631.8 | **471.7** (461.8–491.1) |
+| fanin 1,000,000 values, 1 producer, 1 worker | 75.0 | 26.3 |
+| fanin, 8 producers, 1 worker | 75.0 | 33.0 |
+| fanin, 8 producers, 2 workers | 81.9 | 32.6 |
+| fanin, 8 producers, 4 workers | 179.1 | 87.9 (67.0–105.3) |
+| fanin, 8 producers, 10 workers | 350.3 | 195.2 (149.4–273.6) |
+| fanin, 16 producers, 10 workers | 366.5 | 151.3 (121.7–176.2) |
+
+Start-up no longer slows by a factor of six from one worker to ten (3.5× faster at 10); fan-in is 2–3× faster in every
+cell, and the 1-worker cells (where FS2 raised sender parks from about 800 to about 6,300) are faster too, so those
+parks cost nothing measurable. Fan-in at 4 and more workers with 4 or more producers is still bimodal and slower
+than at 1–2 workers: the steals at 10 workers (about 310,000 a million spawns) and the deferred spinner cap (4.2)
+are what is left.
+
+**The concurrency round** (step 3, untraced; hyperfine-style medians ± σ from the script; *before* as above):
+
+| | Nazm before | Nazm after | Go | Rust | Node | Java | C# |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| spawn 1,000,000 | 1,530.8 | **453.7** | 261.7 | 15,743.9 | 170.0 | 592.4 | 481.4 |
+| pingpong 100,000 | 67.0 | 74.6 (min 42.6) | 31.3 | 307.3 | 90.5 | 447.7 | 305.5 |
+| fanin 8 | 353.8 | **137.0** (min 32.6) | 68.0 | 145.7 | 340.8 | 160.9 | 960.1 |
+| idle, bytes a blocked task | 1,214 | 1,214 | 2,744 | | | | |
+| primes 10 | 30.6 | 32.2 | 25.8 | 29.7 | | 72.9 | 67.5 |
+
+Nazm's spawn moves from fifth of nine to third, behind Node and Go and ahead of C#, Java, Python, C, C++ and
+Rust (the OS-thread languages join in batches of 1,000); fan-in from sixth to second, behind Go and ahead of Rust
+(its median; its minimum, 32.6 ms, is below Go's, and its spread, σ 45 ms, is the bimodality above). Ping-pong is
+unchanged within its spread, as no fix touched it. Not claimed: any lead in spawn or fan-in; the 1,000,000-connection
+run (item 1's second half) is still to come, on Linux in Docker.
