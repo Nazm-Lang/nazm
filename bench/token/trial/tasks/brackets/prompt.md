@@ -20,4 +20,4 @@ no
 yes
 ```
 
-The program is run as `{run}`, with input on standard input and output read from standard output. Work only in the current directory. When you are finished, stop. Your program will be judged on inputs you have not seen.
+The program is run as `{run}`, with input on standard input and output read from standard output. Work only in the current directory; the session already starts in it. The shell is limited: each command must start with `{tool}`, `printf` or `echo`, and they may be piped together (`printf 'x\n' | {run}`), but nothing else, including `cd`, `cat` and redirection into files, is allowed. Write and edit files with the file tools. When you are finished, stop. Your program will be judged on inputs you have not seen.
