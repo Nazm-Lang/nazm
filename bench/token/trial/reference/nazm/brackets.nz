@@ -1,0 +1,47 @@
+use "@std/io"
+use "@std/text"
+
+fn opener(c: Int) -> Int ! {} {
+    if c == 40 { 41 } else if c == 91 { 93 } else if c == 123 { 125 } else { 0 }
+}
+
+fn balanced(line: Str) -> Bool ! {} {
+    let stack = ints_new();
+    let mut ok = true;
+    let mut i = 0;
+    while i < str_len(line) && ok {
+        let c = str_byte(line, i);
+        let want = opener(c);
+        if want != 0 {
+            ints_push(stack, want);
+        } else if c == 41 || c == 93 || c == 125 {
+            if ints_len(stack) == 0 {
+                ok = false;
+            } else {
+                let top = ints_get(stack, ints_len(stack) - 1);
+                ints_pop(stack);
+                if top != c {
+                    ok = false;
+                }
+            }
+        }
+        i = i + 1;
+    }
+    ok && ints_len(stack) == 0
+}
+
+fn main(io: IoCap, out: OutCap) {
+    let lines = match io_stdin_lines(io) {
+        Result.Ok(value: v) => v,
+        Result.Err(error: e) => strs_new(),
+    };
+    let mut k = 0;
+    while k < strs_len(lines) {
+        if balanced(strs_get(lines, k)) {
+            println("yes");
+        } else {
+            println("no");
+        }
+        k = k + 1;
+    }
+}

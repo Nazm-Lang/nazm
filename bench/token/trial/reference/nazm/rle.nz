@@ -1,0 +1,26 @@
+use "@std/io"
+use "@std/text"
+
+fn main(io: IoCap, out: OutCap) {
+    let lines = match io_stdin_lines(io) {
+        Result.Ok(value: v) => v,
+        Result.Err(error: e) => strs_new(),
+    };
+    let mut k = 0;
+    while k < strs_len(lines) {
+        let line = strs_get(lines, k);
+        let mut res = "";
+        let n = str_len(line);
+        let mut i = 0;
+        while i < n {
+            let mut j = i;
+            while j < n && str_byte(line, j) == str_byte(line, i) {
+                j = j + 1;
+            }
+            res = str_concat(res, f"{str_slice(line, i, i + 1)}{j - i}");
+            i = j;
+        }
+        println(res);
+        k = k + 1;
+    }
+}

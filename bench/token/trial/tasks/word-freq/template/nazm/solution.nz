@@ -1,0 +1,9 @@
+use "@std/io"
+use "@std/text"
+
+fn main(io: IoCap, out: OutCap) {
+    let input = match io_stdin_read_all(io) {
+        Result.Ok(value: b) => bytes_to_str(b),
+        Result.Err(error: e) => "",
+    };
+}
