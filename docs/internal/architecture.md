@@ -7840,6 +7840,16 @@ the lock free, so the one signal reaches it, and it looks at every queue and its
 a push that then sees the flag clear is found by that look, or by the inbox handshake of the FS4
 amendment if the worker marks itself sleeping again. Runtime ABI 57 → 58.
 
+**Amended (supervision SV2, 2026-11-29): a wait that sees a cancellation.** In a program that
+supervises, the entry sets `@nz.sv_hook` before anything runs, and `nz.cwait` and `nz.ctimedwait` —
+every wait of the pool and of the thread model, the channel's park, the selects, the join, the sleep
+and the reactor's among them — go through it (`nz.sv_wait_hook`, §7.122): a wait of a task asked to
+stop answers -7 instead of parking, or on waking, and its caller leaves as a close or a deadline would
+(a channel's wait record taken off its list, `nz.chq_unpark`). A pool task is woken by the request (its
+record's `nz.task_wake`); a thread of a task waits at most 20 ms at a time and looks again. Every other
+program's waits read one null hook. The pool's scheduling, pinning, stealing and preemption are
+unchanged. Runtime ABI 58 → 59.
+
 **Amended (supervision, 0.12.0, written before the code): tasks with a handle.** A task started by
 `task_spawn`, `task_spawn_linked` or `task_spawn_trapped` (spec, *Supervision*) has an exit block, and
 its task record one word more, a pointer to it (null for a plain `spawn` task, which pays those 8 bytes
@@ -9860,7 +9870,7 @@ generated `rtext.nz`.
   under a spin lock, and the functions are `noinline`. Chunks are never given back to C. Under a heap
   limit the pair is `malloc`/`free` renamed to the counted heap, so the limit and `N0406` are
   unchanged; elsewhere it is C's.
-- **The runtime ABI revision of the toolchain is 58** (`rb_abi_revision`; 52 the allocator's, 53 the scheduler's trace, fan-in-and-start-up FS0, 54 supervision's SV1, §7.122, 55 start-up's inbox, fan-in-and-start-up FS4, 56 the channel's cache lines, FS1, 57 its atomics and back-off, FS2, 58 a sleeping worker woken once, §7.84), the seed's 51.
+- **The runtime ABI revision of the toolchain is 59** (`rb_abi_revision`; 52 the allocator's, 53 the scheduler's trace, fan-in-and-start-up FS0, 54 supervision's SV1, §7.122, 55 start-up's inbox, fan-in-and-start-up FS4, 56 the channel's cache lines, FS1, 57 its atomics and back-off, FS2, 58 a sleeping worker woken once, §7.84, 59 supervision's cancellation and the unwind's deferred blocks, SV2 + SV6, §7.122), the seed's 51.
 
 **Evidence.** 2026-11-28, at 55900449 (clean tree): `cargo xtask contained --profile p4t4 selfbuild` (nazm backend) passed in 884.8 s and `cargo xtask contained --profile p4t4 linux-selfbuild` (llvm, `--release`) passed in 1160.5 s: stages 1 = 2 = 3 (9 of 9), Core IR 9/9, corpus 68 agree 0 disagree (with `boxes.nz` and `boxes_tasks.nz`), interpreter 70/70, `nazm-check` byte for byte, the 256 MiB probe stopped with N0406; and `toolchain/selfbuild/boxes.sh` in both: the box programs (a tree, a
 300,000-box chain, boxes of strings and records, in vectors, equality, a 264-byte box, eight tasks
@@ -9932,3 +9942,35 @@ reports an unobserved handle failure reports a copy, so an exit block always own
 interpreter numbers tasks as the runtime counts ids, `main` 0 and each task in the order started, and
 answers a failure's text as the compiled program writes it (`what at FILE:LINE:COL`).
 
+**As built (SV2 + SV6, 2026-11-29): cancellation and the unwind's deferred blocks.** Runtime ABI
+58 → 59. *The state word*: in the spawn block, not the pool's record, as SV1 placed the id — a program
+that supervises has a 56-byte header, its state at 40 (1 a cancellation asked for, 2 seen or deferred
+blocks running, so no wait is cancelled again, 4 ended) and the task list it is joining at 48; an exit
+block keeps its task's block at 56 while it runs. `task_kill` (`nz.sv_kill`), under `nz.sv_sync`, asks a
+task that has not ended: its bit set, a pool task woken through its record (`nz.task_wake`), and, when
+it is joining, every task of that list asked in turn (`nz.sv_cancel_locked`); a task marks itself ended
+under the same lock (`nz.sv_end`, and `nz.sv_end_plain` for a `spawn` task of such a program), so a
+request never reaches a freed block. *The waits*: every wait is the pool's `nz.cwait` or `nz.ctimedwait`,
+which in such a program call `nz.sv_wait_hook` (§7.84's amendment): a request not yet seen is seen
+before parking or after waking, recorded as the task's failure (`@nz.sv_cancel_text`, a constant) and
+answered -7; the channel's park leaves its list (`nz.chq_unpark`) and its send refuses and its receive
+answers closed, the selects answer their deadline, the sleep ends, the reactor's wait answers a closed
+handle, `task_wait` answers 0, and the generated code checks the failure after every primitive that can
+wait (`sv_waits`, `toolchain/pipeline/ops.nz`). A pool task is woken by the request; a thread of a task
+cannot be, so in such a program it waits at most 20 ms at a time and looks again. A join (`nz.sv_scope_join_to`)
+notes its list on the joining task's block, cancels the list's tasks first when the task was asked to
+stop (a scope left by a cancellation), and, the thread model's `pthread_join` looking at nothing, sees a
+request still unseen at its end. Not observed: a child process's exit (`os_wait` waits in `waitpid`), a
+read of standard input or a file, and a wait in C. *The deferred blocks*: Core IR of a program that
+supervises carries each `defer` as a statement for the failure edge too (`{"op":"defer","id":N,"body":…}`,
+its copies on the normal ways out marked `"deferred":N`; such a program's Core IR units are filed apart,
+`.sv.unit`). Lowering keeps it on the cleanup stack, and a failure edge passing it asks
+`nz.sv_unwinds_defers` — a task started from a start, or one asked to stop — and runs it with the
+failure set aside (`nz.sv_defer_len`, `nz.sv_defer_begin`, which also marks the task unwinding,
+`nz.sv_defer_end`), its own failures going on to the next; a copy on a way out disarms its `defer`, and
+those registered after it, to its region's end, so none runs twice. Both failure conventions and both
+code generators share this: it is MIR's failure edge. The interpreter runs the same blocks frame by
+frame, joining each open scope in its place (`sched.nz`, `unwinding`), and sees a request at its waits
+(a blocked built-in, a join). A failure in a deferred block during the unwind wins; the failure set
+aside is then dropped, so a `fail_with` text set aside so is not freed. *Not built*: `main`'s kill (§5.6)
+needs a link, which is SV3's; a scope left by a failure kills no linked child before SV3 either.

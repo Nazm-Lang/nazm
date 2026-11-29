@@ -23,10 +23,14 @@ suite green on the platforms of `design.md` §14, `cargo xtask check`, `cargo li
 
 ## 2 — SV2 + SV6: cancellation and the unwind's deferred blocks
 
-- [ ] 2.1 The cancel bit and `task_kill`; every wait of `design.md` §5.2 looks at it, on the pool, the thread model and the interpreter; a cancelled wait leaves its list (channel, select, reactor, joiner)
-- [ ] 2.2 The failure edge runs deferred blocks behind `nz.task_unwinds_defers()` (both failure conventions, both code generators); waits during the unwind not cancelled again; a failure during it wins
+- [x] 2.1 The cancel bit and `task_kill`; every wait of `design.md` §5.2 looks at it, on the pool, the thread model and the interpreter; a cancelled wait leaves its list (channel, select, reactor, joiner)
+  - Done 2026-11-29 (architecture §7.122, *As built (SV2 + SV6)*): the bit in the spawn block's state word; every wait through `nz.sv_wait_hook`; a thread of a task looks every 20 ms. Narrowed: a child process's exit (`os_wait`), standard input and file reads, and waits in C are not observed (decisions log, `supervision` 2.1)
+- [x] 2.2 The failure edge runs deferred blocks behind `nz.task_unwinds_defers()` (both failure conventions, both code generators); waits during the unwind not cancelled again; a failure during it wins
+  - Done 2026-11-29: Core IR's `defer` statement in a program that supervises, MIR's failure edge (`defer_on_failure`), the interpreter's frame-by-frame way out (`unwinding`). Open: a `fail_with` text set aside by a deferred block that then fails is not freed
 - [ ] 2.3 Scopes left abnormally (`design.md` §5.4); `main`'s kill (§5.6)
-- [ ] 2.4 Tests: run-time items 3, 4 and 5; mutants for the park's cancel check and the deferred blocks; runtime ABI bump
+  - Done 2026-11-29: a scope left by a cancellation cancels and joins every task it started; one left by a failure joins them as before. Open: `main`'s kill and the linked children's cells of §5.4's table need links (SV3); nothing in SV2 can ask `main` to stop
+- [x] 2.4 Tests: run-time items 3, 4 and 5; mutants for the park's cancel check and the deferred blocks; runtime ABI bump
+  - Done 2026-11-29: the scheduler suite's `sv.cancel_at_every_wait` (item 3), `sv.defers_on_the_way_out` and `sv.no_defer_when_the_program_fails` (item 4), `sv.cancel_reaches_every_descendant` and `sv.failure_joins_plain_children` (item 5); item 5's `main` killed by a link waits for SV3. Runtime ABI 58 → 59. Mutants, applied by hand and run against their case (llvm -O0, pool at 2 workers and threads; the interpreter's against `nazm run --interpret`), each restored after: the channel's park ignoring the -7 (`nz.chq_park`) killed by `sv.cancel_at_every_wait` (the run hangs, status 124 under both); `nz.sv_unwinds_defers` answering false killed by `sv.defers_on_the_way_out`; answering true for every task killed by `sv.no_defer_when_the_program_fails` (the `spawn` task's and `main`'s blocks print); `nz.sv_defer_begin` not setting the failure aside killed by `sv.defers_on_the_way_out` (the cleanup's failure lost); a copy not disarming its `defer` (`lower.nz`) killed by `sv.defers_on_the_way_out` (MIR's validator refuses the build: a value overwritten while owned); the interpreter's waits ignoring the bit (`sees_cancel`) killed by `sv.cancel_at_every_wait` under `--interpret` (status 70, every task waiting); the interpreter's way out skipping deferred blocks killed by `sv.defers_on_the_way_out` under `--interpret`. 7 of 7 killed
 
 ## 3 — SV3 + SV4: links, monitors, delivery
 

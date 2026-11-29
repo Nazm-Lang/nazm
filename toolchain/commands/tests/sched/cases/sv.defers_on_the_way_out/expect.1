@@ -1,0 +1,19 @@
+--- status
+0
+--- stdout
+deep: deferred
+middle: inner
+middle: outer
+failure: kind 2 code [N0400] message [this addition overflows `Int` at prog.nz:8:9]
+cleanup: waited for 42
+kill, a wait in cleanup: kind 3 code [] message []
+cleanup_fails: outer
+kill, a failure in cleanup: kind 2 code [N0418] message [a task failed: cleanup could not finish at prog.nz:35:13]
+copy_fails: returning
+copy_fails: inner, once
+copy_fails: outer, once
+copy: kind 2 code [N0418] message [a task failed: its own copy failed at prog.nz:46:20]
+done
+0
+--- stderr
+nazm-memory: sequences allocated=4 reclaimed=4 live=0 strings allocated=53 reclaimed=53 live=0 channels allocated=3 reclaimed=3 live=0 closures allocated=0 reclaimed=0 live=0

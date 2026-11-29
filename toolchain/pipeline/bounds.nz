@@ -68,7 +68,7 @@ fn bk_stmt_blocks(c: Cir, s: Int, out: Ints) -> Int {
     } else if o == "loop" {
         bk_expr_blocks(c, kid(c, s, "cond"), out)
         ints_push(out, kid(c, s, "body"))
-    } else if o == "block" || o == "scope" {
+    } else if o == "block" || o == "scope" || o == "defer" {
         ints_push(out, kid(c, s, "body"))
     } else if o == "spawn" {
         let xs = kid(c, s, "args")

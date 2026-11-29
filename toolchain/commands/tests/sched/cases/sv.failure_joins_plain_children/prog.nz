@@ -1,0 +1,31 @@
+// supervision item 5: a scope left by a failure, not a cancellation, cancels nothing: its `spawn` task
+// is joined as before (here, released by `main`), and only then does the failed task's deferred block
+// outside the scope run.
+fn waits(gate: Chan[Int]) -> Int {
+    defer { println("plain: deferred, normally") }
+    let got = vec_new[Int]()
+    chan_recv_of(gate, got)
+    println("plain: released, not cancelled, " + int_to_str(vec_get(got, 0)))
+    0
+}
+
+fn fails(gate: Chan[Int], tasks: SpawnCap) -> Int {
+    defer { println("failed: deferred, after its scope") }
+    scope {
+        spawn waits(gate)
+        let big = 9223372036854775807
+        let x = big + 1;
+    }
+    0
+}
+
+fn main(tasks: SpawnCap) -> Int {
+    let gate = chan_new_of[Int](1)
+    scope {
+        let t = task_spawn(tasks, task_start(fails, gate, tasks))
+        chan_send_of(gate, 7)
+        println("failed: kind " + int_to_str(task_wait(t)) + " " + task_exit_code(t));
+    }
+    println("done")
+    0
+}

@@ -1,0 +1,4 @@
+# supervision §14 item 4: deferred blocks on a handle task's failure, cancellation and kill, innermost first; a wait in one not cancelled again; a failure in one wins; a copy that failed runs once
+main prog.nz
+builds llvm0 llvm2 nazm0 nazm2 interp
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1

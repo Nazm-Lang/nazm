@@ -1,0 +1,78 @@
+// supervision item 4: a handle task's way out runs its deferred blocks — on a failure, a cancellation
+// and a kill — innermost first, across frames; a wait inside a deferred block is not cancelled again;
+// a failure inside one wins over the cancellation, and a block whose own copy failed on a normal way
+// out runs only once.
+fn deep(n: Int) -> Int {
+    defer { println("deep: deferred") }
+    let big = 9223372036854775807
+    big + n
+}
+
+fn failing_middle(n: Int) -> Int {
+    defer { println("middle: outer") }
+    if n > 0 {
+        defer { println("middle: inner") }
+        let x = deep(n)
+        println("never " + int_to_str(x))
+    }
+    0
+}
+
+fn cleanup_waits(r: Chan[Int], ack: Chan[Int], never: Chan[Int]) -> Int {
+    defer {
+        let got = vec_new[Int]()
+        chan_recv_of(ack, got)
+        println("cleanup: waited for " + int_to_str(vec_get(got, 0)))
+    }
+    let got = vec_new[Int]()
+    chan_send_of(r, 1)
+    chan_recv_of(never, got)
+    0
+}
+
+fn cleanup_fails(r: Chan[Int], never: Chan[Int]) -> Int {
+    defer { println("cleanup_fails: outer") }
+    defer { fail_with("cleanup could not finish") }
+    chan_send_of(r, 1)
+    let got = vec_new[Int]()
+    chan_recv_of(never, got)
+    0
+}
+
+fn copy_fails(n: Int) -> Int {
+    defer { println("copy_fails: outer, once") }
+    defer {
+        println("copy_fails: inner, once")
+        if n > 0 { fail_with("its own copy failed") }
+    }
+    println("copy_fails: returning")
+    0
+}
+
+fn show(name: Str, t: TaskHandle) -> Int {
+    let k = task_wait(t)
+    println(name + ": kind " + int_to_str(k) + " code [" + task_exit_code(t) + "] message [" + task_exit_message(t) + "]")
+    0
+}
+
+fn main(tasks: SpawnCap) -> Int {
+    let r = chan_new_of[Int](1)
+    let ack = chan_new_of[Int](1)
+    let never = chan_new_of[Int](1)
+    scope {
+        show("failure", task_spawn(tasks, task_start(failing_middle, 1)));
+        let w = task_spawn(tasks, task_start(cleanup_waits, r, ack, never))
+        let got = vec_new[Int]()
+        chan_recv_of(r, got)
+        let k1 = task_kill(w)
+        chan_send_of(ack, 42)
+        show("kill, a wait in cleanup", w);
+        let f = task_spawn(tasks, task_start(cleanup_fails, r, never))
+        chan_recv_of(r, got)
+        let k2 = task_kill(f)
+        show("kill, a failure in cleanup", f);
+        show("copy", task_spawn(tasks, task_start(copy_fails, 1)));
+    }
+    println("done")
+    0
+}

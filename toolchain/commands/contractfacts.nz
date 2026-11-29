@@ -130,7 +130,7 @@ fn cs_stmt(c: Cs, s: Int) -> Int {
         cs_condition(c, cond)
         cs_expr(c, cond, false)
         cs_block(c, ob_kid(c.d, s, "body"), false)
-    } else if o == "block" || o == "scope" {
+    } else if o == "block" || o == "scope" || o == "defer" {
         cs_block(c, ob_kid(c.d, s, "body"), false)
     } else if o == "match" {
         cs_expr(c, ob_kid(c.d, s, "scrutinee"), false)

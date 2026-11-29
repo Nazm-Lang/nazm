@@ -90,3 +90,5 @@ pub const OP_TSTART: Int = 41
 /// Start a task from a `TaskStart` (supervision): `a` the spawn's kind (0 `task_spawn`, 1 linked,
 /// 2 trapped), `b` its operands (the `SpawnCap`, the start, and a trapped spawn's channel).
 pub const OP_TSPAWN: Int = 42
+/// The end of a deferred block run on a failure's way out (supervision, SV6): back to the scheduler.
+pub const OP_DEFEND: Int = 43
