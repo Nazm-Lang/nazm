@@ -42,7 +42,7 @@ Access was by web fetch on 2026-11-29. Nothing was opened through a paywall.
 
 | # | Work | Status |
 | --- | --- | --- |
-| S1 | Andreas Stefik and Susanna Siebert. "An Empirical Investigation into Programming Language Syntax." *ACM Transactions on Computing Education* 13(4), Article 19, November 2013. doi:10.1145/2534973 | **read** (full text, a copy hosted at vidarholen.net/~vidar/An_Empirical_Investigation_into_Programming_Language_Syntax.pdf; its first page is the ACM version) |
+| S1 | Andreas Stefik and Susanna Siebert. "An Empirical Investigation into Programming Language Syntax." *ACM Transactions on Computing Education* 13(4), Article 19, November 2013. doi:10.1145/2534973 | **read** (full text; the ACM version) |
 | S2 | Amjad Altadmri and Neil C. C. Brown. "37 Million Compilations: Investigating Novice Programming Mistakes in Large-Scale Student Data." *SIGCSE '15*, pp. 522-527. doi:10.1145/2676723.2677258 | **read** (publisher PDF from kar.kent.ac.uk/46742) |
 | S3 | Neil C. C. Brown and Amjad Altadmri. "Novice Java Programming Mistakes: Large-Scale Data vs. Educator Beliefs." *ACM Transactions on Computing Education* 17(2), Article 7, 2017. doi:10.1145/2994154 | **read** (author's accepted manuscript from kar.kent.ac.uk/57219; the text says "ACM Journal Name, Vol. 2, No. 3, Article 1, May 2016" in its running header, so page and table numbers differ from the published version) |
 | S4 | Guillaume Marceau, Kathi Fisler and Shriram Krishnamurthi. "Mind Your Language: On Novices' Interactions with Error Messages." *Onward! 2011*, pp. 3-18 | **read** (cs.brown.edu/~sk/Publications/Papers/Published/mfk-mind-lang-novice-inter-error-msg/paper.pdf) |
