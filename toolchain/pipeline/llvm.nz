@@ -167,6 +167,8 @@ struct LlMod {
     unwind: Bool,
     platform: Bool,
     code: Str,
+    /// A pointer's bytes (`Module::pointer`): what a relocation in data takes, 4 on wasm32.
+    pointer: Int,
     s_name: Strs,
     s_link: Strs,
     s_kind: Strs,
@@ -1287,7 +1289,7 @@ fn ll_data(m: LlMod, out: Strs, line: Str) {
         }
         strs_push(parts, "ptr " + ll_sname(strs_get(r_sym, r)))
         strs_push(types, "ptr")
-        at = off + 8
+        at = off + m.pointer
     }
     if at < total {
         let c = total - at
@@ -1304,10 +1306,10 @@ fn ll_data(m: LlMod, out: Strs, line: Str) {
 
 // One unit's LIR text as LLVM IR text. `unwind`: failures unwind (the hosted targets) rather than
 // return a bit; `platform`: the platform's stack probe; `code`: where generated functions go
-// (`plain`, `macho` or `coff`). Err when the text is not LIR.
-pub fn ll_module(text: Str, unwind: Bool, platform: Bool, code: Str) -> Result[Str, Str] ! {} {
+// (`plain`, `macho` or `coff`); `pointer`: a pointer's bytes on the target. Err when the text is not LIR.
+pub fn ll_module(text: Str, unwind: Bool, platform: Bool, code: Str, pointer: Int) -> Result[Str, Str] ! {} {
     let lines = text_split(text, ll_nl())
-    let m = LlMod(unwind: unwind, platform: platform, code: code, s_name: strs_new(), s_link: strs_new(), s_kind: strs_new(),
+    let m = LlMod(unwind: unwind, platform: platform, code: code, pointer: pointer, s_name: strs_new(), s_link: strs_new(), s_kind: strs_new(),
             s_ret: strs_new(), s_conv: strs_new(), s_params: vec_new(), by_name: hashmap_new())
     let mut source = ""
     let datas = strs_new()

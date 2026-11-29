@@ -1407,7 +1407,7 @@ fn primitive_base(fx: Fx, dst: Int, op: Str, elem: Str, args: Vec[Operand]) {
         let a = addr_of(fx, d)
         let base = load(fx, "ptr", a, 0)
         let shifted = add_imm(fx, i, 1)
-        let width = iconst(fx, 8)
+        let width = iconst(fx, fx.lo.p.pointer)
         let off = bin(fx, "mul", shifted, width)
         let slot = ptr_add(fx, base, off)
         let text = load(fx, "ptr", slot, 0)

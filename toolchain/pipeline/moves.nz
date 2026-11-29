@@ -29,7 +29,7 @@ use "@std/text"
 pub fn moves(p: MirProgram, tt: TypeTable) -> MirProgram ! {} {
     let fns: Vec[MirFn] = vec_new()
     for f in p.fns { vec_push(fns, if f.foreign == "" { moves_fn(f, tt) } else { f }) }
-    MirProgram(fns: fns, entry: p.entry, seed_boxes: p.seed_boxes)
+    MirProgram(fns: fns, entry: p.entry, seed_boxes: p.seed_boxes, pointer: p.pointer)
 }
 
 /// The locals the pass may move: owning, not parameters, not a closure's captures, not task lists,

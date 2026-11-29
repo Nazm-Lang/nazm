@@ -19,6 +19,8 @@ for v in PATH LD_LIBRARY_PATH TMPDIR DEVELOPER_DIR SDKROOT MACOSX_DEPLOYMENT_TAR
 done
 extra=()
 if [ -n "${TARGET:-}" ]; then extra=(-target "$TARGET"); fi
+# WASI is compiled with bulk memory (`target_args`, Gate 3).
+if [ "${TARGET:-}" = wasm32-wasip1 ]; then extra=(-target wasm32-wasip1 -mbulk-memory); fi
 case "$(uname -s)" in Linux) [ -z "${TARGET:-}" ] && extra=(-ffunction-sections -fdata-sections) ;; esac
 env -i ${pass[@]+"${pass[@]}"} clang -### -O0 -Wno-override-module -c ${extra[@]+"${extra[@]}"} -o "$DIR/probe.o" "$DIR/probe.ll" 2> "$DIR/probe.report"
 rm -f "$DIR/probe.ll"

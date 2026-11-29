@@ -95,14 +95,18 @@ use "@std/fs"
 use "@std/process"
 
 /// The targets this pipeline lowers for: macOS on Apple silicon and on Intel (run under Rosetta
-/// on an Apple silicon host), and Windows on x86_64 with MinGW (8.8); and Linux on aarch64 and
-/// x86_64 for one purpose only: the contained runner is Linux, and the toolchain builds itself
-/// there (R6, `toolchain/selfbuild/selfbuild.sh`). Linux is still not a supported target
-/// (`docs/user/support.md`); it, WebAssembly, WASI, Android, iOS and the boards are deferred until after
-/// 1.0 by the copyright holder's decision (`openspec/changes/r3-pipeline/design.md`).
+/// on an Apple silicon host), Windows on x86_64 with MinGW (8.8), Linux on aarch64 and x86_64
+/// (`linux-toolchain`), and WebAssembly with WASI, `wasm32-wasip1` (`wasm-toolchain` W1: lowered
+/// and printed; its runtime is W2). `wasm32-unknown-unknown`, Android, iOS and the boards are
+/// deferred (`openspec/changes/r3-pipeline/design.md`, 8.3).
 fn target_supported(t: Str) -> Bool {
     t == "aarch64-apple-darwin" || t == "x86_64-apple-darwin" || t == "x86_64-pc-windows-gnu"
-            || t == "aarch64-unknown-linux-gnu" || t == "x86_64-unknown-linux-gnu"
+            || t == "aarch64-unknown-linux-gnu" || t == "x86_64-unknown-linux-gnu" || t == "wasm32-wasip1"
+}
+
+/// A pointer's bytes on `t` (`DataLayout::of`): 4 on wasm32, 8 on every other target here.
+fn target_pointer(t: Str) -> Int {
+    if text_starts_with(t, "wasm32-") { 4 } else { 8 }
 }
 
 // `main` ends through `exit_with`, so the pipeline's stdout is its document alone: a returned `Int` would be
@@ -126,7 +130,7 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
             target = strs_get(given, from + 1)
             from += 2
             if !target_supported(target) {
-                eprint("pipeline: target `" + target + "` is not ported: only aarch64-apple-darwin, x86_64-apple-darwin and x86_64-pc-windows-gnu are (and Linux, for the self-build), the others deferred until after 1.0\n")
+                eprint("pipeline: target `" + target + "` is not ported: only aarch64-apple-darwin, x86_64-apple-darwin, x86_64-pc-windows-gnu, aarch64-unknown-linux-gnu, x86_64-unknown-linux-gnu and wasm32-wasip1 are\n")
                 return 2
             }
         } else if a == "--llvm" {
@@ -229,7 +233,7 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
     // A native build's rewrite of Core IR (N66), as `nazm build` makes it before MIR.
     if mode == "build" { vectorize(c) }
     let lowered = match lower_program(c) {
-        Ok(p) => if fl.seed_boxes { MirProgram(fns: p.fns, entry: p.entry, seed_boxes: true) } else { p },
+        Ok(p) => MirProgram(fns: p.fns, entry: p.entry, seed_boxes: fl.seed_boxes, pointer: target_pointer(target)),
         Err(e) => {
             eprint("pipeline: " + e + "\n")
             return 1
@@ -264,6 +268,10 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
         return build(io, v, c, tt, p, target, strs_get(args, 2), bytes_arg(strs_get(args, 3)), bytes_arg(strs_get(args, 4)), store, generator, fl)
     }
     if mode == "runtime" {
+        if text_starts_with(target, "wasm32-") {
+            eprint("pipeline: the runtime for `" + target + "` is not ported yet (wasm-toolchain W2)\n")
+            return 2
+        }
         let stack = if strs_len(args) == 4 { bytes_arg(strs_get(args, 2)) } else { -1 }
         let heap = if strs_len(args) == 4 { bytes_arg(strs_get(args, 3)) } else { -1 }
         let units = match runtime_of(c, tt, p, target, stack, heap) {
@@ -442,7 +450,10 @@ fn llvm_files(t: Str) -> HashMap[Int, Str] {
 fn llvm_unit(t: Str, target: Str, single: Bool, renaming: Str, fl: Flags, defs: HashMap[Str, Str]) -> Result[Str, Str] {
     let windows = text_contains(target, "-windows-")
     let code = if text_contains(target, "-apple-") { "macho" } else if windows { "coff" } else { "plain" }
-    match ll_module(t, !windows, windows, code) {
+    // WebAssembly has no unwinder: a failure crosses a call as the failure bit, as on Windows, with
+    // the probes inline and the plain section (`Target::failures`, `probes`, `code`; W1, D2).
+    let wasm = text_starts_with(target, "wasm32-")
+    match ll_module(t, !windows && !wasm, windows, code, target_pointer(target)) {
         Ok(ir) => {
             let mut x = ir
             if fl.debug { x = ld_attach(x, llvm_files(t)) }
@@ -591,6 +602,12 @@ fn build(io: IoCap, v: VouchCap, c: Cir, tt: TypeTable, p: MirProgram, target: S
     let units = runtime_units(needs_of(if fl.llvm { names } else { all }), target, entry_name, roots, calls_c, stack, heap, fl.small_ok && !fl.prebuilt && !fl.lib)
     let mut rt_names = vec_get(units, 0)
     let mut rt_texts = vec_get(units, 1)
+    // WASI's runtime and entry are not ported yet (`wasm-toolchain` W2): the program's units alone,
+    // and `nazm build` refuses the target until W3.
+    if text_starts_with(target, "wasm32-") {
+        rt_names = strs_new()
+        rt_texts = strs_new()
+    }
     // A library has no process entry: C's `main` is the caller's.
     if fl.lib {
         let kept_names = strs_new()

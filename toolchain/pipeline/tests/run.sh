@@ -19,10 +19,13 @@
 #     NAZM=PATH/TO/main/nazm [TARGET=TRIPLE] toolchain/pipeline/tests/run.sh [-v] [-j N] [FILE.nz ...]
 #
 # TARGET (rewrite-in-nazm 4.2, narrowed to macOS and Windows) is `x86_64-apple-darwin`,
-# `aarch64-apple-darwin` or `x86_64-pc-windows-gnu`, passed as `--target` to `nazm lir`, `nazm
-# build` and the pipeline alike; unset, neither is given one and both use their default, the Apple
-# silicon host's. The object cache's probe is made for TARGET (`probe.sh`). Windows is not linked
-# on this host: `nazm build` writes its objects (`--objects`) and its IR beside `-o`.
+# `aarch64-apple-darwin`, `x86_64-pc-windows-gnu` or `wasm32-wasip1` (`wasm-toolchain` W1), passed as
+# `--target` to `nazm lir`, `nazm build` and the pipeline alike; unset, neither is given one and both
+# use their default, the Apple silicon host's. The object cache's probe is made for TARGET
+# (`probe.sh`). Windows and WASI are not linked on this host: `nazm build` writes their objects
+# (`--objects`) and their IR beside `-o`. For WASI the runtime's units are unexecuted until W2, the
+# program's units as LLVM text (`pipeline --llvm build`) are compared with that IR instead, and the
+# object store is not compared (a freestanding build files nothing in it).
 #
 # The inputs: the base set — the brief's (tests/compat/v1, corpus, examples, bench/compare/nazm),
 # the Nazm compiler under compiler/ and this pipeline itself — and the front end's test programs
@@ -151,32 +154,56 @@ one() {
     # `nazm build --emit-ir` wrote beside the program's, by default and with a stack size and a
     # heap limit (`units.py`); an input `nazm build` refuses is counted apart.
     rm -rf "$o".bin*
-    # A target this host does not link (Windows): its objects for its own toolchain, IR beside.
-    if [ "$TARGET" = x86_64-pc-windows-gnu ]; then xflag="--objects $o.bin.objects"; else xflag=""; fi
+    # A target this host does not link (Windows, WASI): its objects for its own toolchain, IR beside.
+    case "$TARGET" in x86_64-pc-windows-gnu|wasm32-wasip1) xflag="--objects $o.bin.objects" ;; *) xflag="" ;; esac
     if NAZM_CACHE_DIR="$OUT/cache" "$NAZM" build $TFLAG $xflag --emit-ir "$f" -o "$o.bin" > /dev/null 2>&1; then
         # Every unit the build compiled, keyed here from its bytes, must be in the store under
         # that key, and the entry written again must be the one found, byte for byte.
         rm -rf "$o.scratch"
-        if sr 300 "$OUT/pipeline" objects "$OUT/cache" "$o.scratch" $TC "$o".bin.*.ll > "$o.objs" 2>&1; then
-            echo "obj agree $(wc -l < "$o.objs" | tr -d ' ')" >> "$r"
-        else
-            echo "obj differ $(grep -v ' hit [0-9a-f]*$' "$o.objs" | head -1 | sed "s|$OUT/cmp/||")" >> "$r"
-        fi
-        rm -rf "$o.scratch"
-        if sr 300 "$OUT/pipeline" $TFLAG $SEED runtime "$o.cir" > "$o.rgot" 2> "$o.rerr"; then
-            v=$(python3 toolchain/pipeline/tests/units.py "$o.rgot" "$o.bin")
-        else
-            v="differ $(head -1 "$o.rerr")"
-        fi
-        if [ "$v" = agree ]; then
-            rm -rf "$o".bin*
-            if NAZM_CACHE_DIR="$OUT/cache" "$NAZM" build $TFLAG $xflag --emit-ir --stack-size 1048576 --heap-limit 268435456 "$f" -o "$o.bin" > /dev/null 2>&1 \
-                && sr 300 "$OUT/pipeline" $TFLAG $SEED runtime "$o.cir" 1048576 268435456 > "$o.rgot" 2> "$o.rerr"; then
-                v=$(python3 toolchain/pipeline/tests/units.py "$o.rgot" "$o.bin")
-                [ "$v" = agree ] || v="$v (with a stack size and a heap limit)"
+        # A freestanding build (WASI) files nothing in the object store: there is nothing to look up.
+        if [ "$TARGET" != wasm32-wasip1 ]; then
+            if sr 300 "$OUT/pipeline" objects "$OUT/cache" "$o.scratch" $TC "$o".bin.*.ll > "$o.objs" 2>&1; then
+                echo "obj agree $(wc -l < "$o.objs" | tr -d ' ')" >> "$r"
+            else
+                echo "obj differ $(grep -v ' hit [0-9a-f]*$' "$o.objs" | head -1 | sed "s|$OUT/cmp/||")" >> "$r"
             fi
         fi
-        echo "rt $v" >> "$r"
+        rm -rf "$o.scratch"
+        # WASI (W1): the program's units as LLVM text against the seed's IR, byte for byte; its
+        # runtime is W2's, so the runtime comparison is unexecuted.
+        if [ "$TARGET" = wasm32-wasip1 ]; then
+            rm -rf "$o.ll"; mkdir -p "$o.ll/rt"
+            if sr 300 "$OUT/pipeline" $TFLAG --llvm --no-moves $SEED build "$o.cir" "$o.ll" - - > /dev/null 2> "$o.llerr"; then
+                v=agree; n=0
+                for u in "$o.ll"/*.ll; do
+                    n=$((n + 1))
+                    want="$o.bin.$(basename "$u")"
+                    if ! cmp -s "$u" "$want"; then v="differ $(basename "$u"): $(cmp "$want" "$u" 2>&1 | head -1 | sed "s/.* differ: //")"; break; fi
+                done
+                [ "$v" = agree ] && [ "$n" -eq 0 ] && v="differ no units"
+                [ "$v" = agree ] && v="agree $n"
+            else
+                v="differ $(head -1 "$o.llerr")"
+            fi
+            echo "llvm $v" >> "$r"
+            echo "rt unexecuted" >> "$r"
+            rm -rf "$o.ll"
+        else
+            if sr 300 "$OUT/pipeline" $TFLAG $SEED runtime "$o.cir" > "$o.rgot" 2> "$o.rerr"; then
+                v=$(python3 toolchain/pipeline/tests/units.py "$o.rgot" "$o.bin")
+            else
+                v="differ $(head -1 "$o.rerr")"
+            fi
+            if [ "$v" = agree ]; then
+                rm -rf "$o".bin*
+                if NAZM_CACHE_DIR="$OUT/cache" "$NAZM" build $TFLAG $xflag --emit-ir --stack-size 1048576 --heap-limit 268435456 "$f" -o "$o.bin" > /dev/null 2>&1 \
+                    && sr 300 "$OUT/pipeline" $TFLAG $SEED runtime "$o.cir" 1048576 268435456 > "$o.rgot" 2> "$o.rerr"; then
+                    v=$(python3 toolchain/pipeline/tests/units.py "$o.rgot" "$o.bin")
+                    [ "$v" = agree ] || v="$v (with a stack size and a heap limit)"
+                fi
+            fi
+            echo "rt $v" >> "$r"
+        fi
         rm -rf "$o".bin*
     else
         echo "rt nobuild" >> "$r"
@@ -218,9 +245,11 @@ summary() {
         k == "doc" { if (v == "agree") fagree++; else { fdiffer++; if (details) print "lir document differ: " $1 } }
         k == "dbg" { if (v == "agree") dagree++; else { ddiffer++; if (details) print "lir ops --debug differ: " $1 ": " rest } }
         k == "obj" { if (v == "agree") { oba++; obu += w[3] } else { obd++; if (details) print "object cache differ: " $1 ": " rest } }
+        k == "llvm" { if (v == "agree") { llagree++; llunits += w[3] } else { lldiffer++; if (details) print "llvm units differ: " $1 ": " rest } }
         k == "rt" {
             if (v == "agree") ragree++
             else if (v == "nobuild") rnobuild++
+            else if (v == "unexecuted") runexec++
             else { rdiffer++; if (details) print "runtime differ: " $1 ": " rest }
         }
         END {
@@ -231,6 +260,8 @@ summary() {
             printf "[%s] lir ops: %d agree, %d differ (%d stops naming an unported construct, %d different text; the whole document: %d agree, %d differ)\n", label, oagree, ostop + owrong, ostop, owrong, fagree, fdiffer
             printf "[%s] lir ops --debug: %d agree, %d differ\n", label, dagree, ddiffer
             printf "[%s] runtime units: %d agree, %d differ (%d inputs with LIR that nazm build refuses)\n", label, ragree, rdiffer, rnobuild
+            if (runexec > 0) printf "[%s] runtime units unexecuted for this target: %d inputs\n", label, runexec
+            if (llagree + lldiffer > 0) printf "[%s] program units as LLVM text: %d inputs agree (%d units), %d differ\n", label, llagree, llunits, lldiffer
             printf "[%s] object cache: %d inputs agree (%d units found under the key computed here), %d differ\n", label, oba, obu, obd
         }' "$OUT/results.$label"
 }
