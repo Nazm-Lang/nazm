@@ -110,6 +110,10 @@ pub fn cr_core(f: Facts) -> Str { cr_core_with(f, cr_functions(f), false) }
 // functions' lines — is in `dir` under its check key is read from there, not lowered; every
 // other one is lowered and its unit written there. `keys` holds each module's check key, "-"
 // where it has none (and is then never filed). Standard error says how many were reused.
+// A module's Core IR depends on whether the program supervises (a `defer` carried for the failure
+// edge, `supervision` SV6), which its check key does not say: such a program's units are filed apart.
+fn co_unit_suffix(c: Ck) -> Str { if ck_supervises(c) { ".sv.unit" } else { ".unit" } }
+
 pub fn cr_core_units(f: Facts, dir: Str, keys: Strs, io: IoCap) -> Str {
     let c = fx_checker(f);
     // Each module's unit, read where it is filed: its lines, and each line's identity.
@@ -127,7 +131,7 @@ pub fn cr_core_units(f: Facts, dir: Str, keys: Strs, io: IoCap) -> Str {
         ints_push(first, strs_len(ids));
         ints_push(next, strs_len(ids));
         let key = strs_get(keys, m);
-        let file = str_concat(str_concat(str_concat(dir, "/"), key), ".unit");
+        let file = str_concat(str_concat(str_concat(dir, "/"), key), co_unit_suffix(c));
         if key != "-" && file_exists(file) {
             ints_push(have, 1);
             reused = reused + 1;
@@ -204,7 +208,7 @@ pub fn cr_core_units(f: Facts, dir: Str, keys: Strs, io: IoCap) -> Str {
                 }
                 k = k + 1;
             }
-            write_file(str_concat(str_concat(str_concat(dir, "/"), key), ".unit"), str_join(unit, ""));
+            write_file(str_concat(str_concat(str_concat(dir, "/"), key), co_unit_suffix(c)), str_join(unit, ""));
             written = written + 1;
         }
         m = m + 1;
@@ -1302,6 +1306,9 @@ fn co_deferred_since(lo: Lo, mark: Int) -> Strs {
         strs_push(o, co_op_first("block"));
         strs_push(o, co_field("body", block));
         strs_push(o, co_field("ends", co_ends(transfers)));
+        // A program that supervises: which `defer` this copy is, so a failure in it or after it on
+        // this way out does not run it, or one registered after it, again (`supervision`, SV6).
+        if ck_supervises(lo.c) { strs_push(o, co_field("deferred", int_to_str(ints_get(bodies, i)))); }
         strs_push(out, co_object(o));
         i = i + 1;
     }
@@ -1313,6 +1320,38 @@ fn co_deferred_since(lo: Lo, mark: Int) -> Strs {
         i = i + 1;
     }
     out
+}
+
+// A `defer` of a program that supervises (`supervision`, SV6): `{"op":"defer","id":N,"body":B,…}`, `B`
+// the body lowered as a statement block, without the defers registered before it (a failure in it goes
+// on to theirs), as each copy `deferred_since` makes is; `N` names it, and each of its copies on a way
+// out says `"deferred":N`.
+fn co_defer_guard(lo: Lo, body: Int, span: Int) -> Str {
+    let saved_b = ints_new();
+    let saved_l = ints_new();
+    let mut i = 0;
+    while i < ints_len(lo.dbody) {
+        ints_push(saved_b, ints_get(lo.dbody, i));
+        ints_push(saved_l, ints_get(lo.dloop, i));
+        i = i + 1;
+    }
+    co_truncate_defers(lo, 0);
+    let block = co_statement_block(lo, body);
+    let transfers = co_last_transfers(lo);
+    co_truncate_defers(lo, 0);
+    i = 0;
+    while i < ints_len(saved_b) {
+        ints_push(lo.dbody, ints_get(saved_b, i));
+        ints_push(lo.dloop, ints_get(saved_l, i));
+        i = i + 1;
+    }
+    let o = strs_new();
+    strs_push(o, co_op_first("defer"));
+    strs_push(o, co_field("id", int_to_str(body)));
+    strs_push(o, co_field("body", block));
+    strs_push(o, co_field("ends", co_ends(false)));
+    strs_push(o, co_field("at", json_str(co_tree_span(lo, span))));
+    co_object(o)
 }
 
 // `leave` — a `break` or `continue`, printed — after the defers registered inside the loops it
@@ -1605,6 +1644,16 @@ fn co_stmt(lo: Lo, s: Int) -> Str {
     }
     // Registered, and run where its block is left (L12): nothing happens here.
     if k == "Defer" {
+        // A program that supervises (`supervision`, SV6) also carries the body for the failure
+        // edge: a `defer` statement, which the lowering runs when the task unwinds its deferred
+        // blocks (a task started from a handle, or a cancelled one).
+        if ck_supervises(lo.c) {
+            let guarded = co_defer_guard(lo, sx_field(t, n, "body"), sx_field(t, n, "span"));
+            ints_push(lo.dbody, sx_field(t, n, "body"));
+            ints_push(lo.dloop, ints_len(lo.targets));
+            co_set_last(lo, 0 - 1, false);
+            return guarded;
+        }
         ints_push(lo.dbody, sx_field(t, n, "body"));
         ints_push(lo.dloop, ints_len(lo.targets));
         let o = strs_new();

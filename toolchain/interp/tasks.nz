@@ -53,10 +53,22 @@ fn empty() -> V {
     V.Str(s: "", obj: 0, start: 0)
 }
 
+/// Ask task `t` to stop (SV2): its cancel bit, once.
+pub fn cancel(h: Heap, t: Int) {
+    let c = ints_get(h.tcan, t)
+    if c % 2 == 0 { ints_set(h.tcan, t, c + 1) }
+}
+
+/// The failure code a seen cancellation is recorded with: never printed, since the task it ends is a
+/// handle task's (whose exit is *cancelled*) or one whose parent is cancelled too.
+pub const CANCELLED: Str = "cancelled"
+
 /// Built-in `op`, one of supervision's, on the top `n` operands.
 pub fn task_builtin(p: Prog, vm: Vm, pc: Int, op: Int, n: Int, io: IoCap) -> V {
     let h = vm.heap
     if op == B_TASK_SELF { return V.Int(v: ints_get(vm.st, ST_SELF)) }
+    // Whether this task has been asked to stop (SV2); nothing is unwound.
+    if op == B_TASK_CANCELLED { return V.Bool(v: ints_get(h.tcan, ints_get(vm.st, ST_SELF)) % 2 == 1) }
     if op == B_FAIL_WITH {
         let message = match vec_get(vm.ops, vec_len(vm.ops) - n) { V.Str(s: s, obj: _, start: _) => s, _ => "" }
         return fail(p, vm, pc, "N0418", "a task failed: " + message, "a task, or `main`, failed on purpose with `fail_with`")
@@ -65,6 +77,12 @@ pub fn task_builtin(p: Prog, vm: Vm, pc: Int, op: Int, n: Int, io: IoCap) -> V {
     let kind = ints_get(h.texit, t)
     if op == B_TASK_ID { return V.Int(v: t) }
     if op == B_TASK_EXIT_BY { return V.Int(v: 0 - 1) }
+    // `task_kill`: a task that has not ended is asked to stop, and sees it at its next wait (`sched.nz`).
+    if op == B_TASK_KILL {
+        if kind != 0 { return V.Bool(v: false) }
+        cancel(h, t)
+        return V.Bool(v: true)
+    }
     if op == B_TASK_WAIT || op == B_TASK_EXIT_KIND {
         if kind == 0 && op == B_TASK_WAIT {
             // Not yet: the task waits, and the call runs again when it resumes.

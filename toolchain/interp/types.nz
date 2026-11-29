@@ -93,6 +93,13 @@ pub struct Prog {
     // is the span ("" when the span is already right) — and its rank, module, start and end.
     refusal: Strs,
     refat: Ints,
+    // A program that supervises (SV6): each `defer` carried for the failure edge, as triples — the
+    // instruction from which it is registered, the end of its block, and its body's first instruction
+    // (its last is `OP_DEFEND`) — and each way out its copy runs on, as triples: from where, to the end
+    // of the block, and the registration of the `defer` it is (no failure there runs it, or one
+    // registered after it, again).
+    defers: Ints,
+    undefers: Ints,
 }
 
 /// The heap: every object a handle names (D4). `kind` 0 is a free entry.
@@ -128,6 +135,9 @@ pub struct Heap {
     texit: Ints,
     tobs: Ints,
     thand: Ints,
+    // Supervision's cancellation (SV2), per task: 1 asked to stop (`task_kill`, or a scope it is in left
+    // by a cancellation), 2 seen — the task unwinding, no wait cancelled again.
+    tcan: Ints,
     tcode: Strs,
     tmsg: Strs,
     terr: Ints,
@@ -150,6 +160,12 @@ pub struct Vm {
     // Open `scope`s: where each one's tasks start in `kids`; and the tasks started, by number.
     scopes: Ints,
     kids: Ints,
+    // Each open `scope`'s frame (its depth) and `OP_SCOPE`'s place (SV6); a failure's way out (`sched.nz`,
+    // `unwinding`): the items still to undo, as triples (frame depth, 0 a scope or 1 a `defer`, the
+    // `defer`'s index), and the frame depths already looked at.
+    sat: Ints,
+    pend: Ints,
+    scanned: Ints,
     // `main`'s value, once it returns.
     res: Vec[V],
 }
@@ -210,7 +226,10 @@ pub const ST_SEEN: Int = 14
 pub const ST_GIVEWAY: Int = 15
 /// The task's number: `main` 0, then each task in the order started (supervision's `task_self`).
 pub const ST_SELF: Int = 16
-pub const ST_SIZE: Int = 17
+// 1 while a deferred block runs on a failure's way out (SV6), the failure set aside in `err` and `errat`
+// at 3..5.
+pub const ST_DEFER: Int = 17
+pub const ST_SIZE: Int = 18
 
 // `Heap.sched`: tasks started and joined, selects and their timeouts (`NAZM_SCHED_REPORT`), and
 // how many tasks are live.

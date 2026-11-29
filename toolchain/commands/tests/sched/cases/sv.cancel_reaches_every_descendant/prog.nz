@@ -1,0 +1,47 @@
+// supervision item 5: a scope left by a cancellation cancels every task it started, plain and handle,
+// and joins them; nested three deep, the cancellation reaches every descendant, each unwinding with its
+// deferred blocks, before the killed task's own deferred block outside its scope runs.
+fn leaf(name: Str, never: Chan[Int]) -> Int {
+    defer { println(name + ": unwound") }
+    let got = vec_new[Int]()
+    chan_recv_of(never, got)
+    println(name + ": never")
+    0
+}
+
+fn middle(never: Chan[Int], tasks: SpawnCap) -> Int {
+    defer { println("middle: unwound") }
+    scope {
+        spawn leaf("plain under middle", never)
+        let h = task_spawn(tasks, task_start(leaf, "handle under middle", never))
+        let got = vec_new[Int]()
+        chan_recv_of(never, got);
+    }
+    0
+}
+
+fn top(r: Chan[Int], never: Chan[Int], tasks: SpawnCap) -> Int {
+    defer { println("top: unwound, after its scope") }
+    scope {
+        spawn middle(never, tasks)
+        let h = task_spawn(tasks, task_start(leaf, "handle under top", never))
+        chan_send_of(r, 1)
+        let got = vec_new[Int]()
+        chan_recv_of(never, got);
+    }
+    0
+}
+
+fn main(tasks: SpawnCap) -> Int {
+    let r = chan_new_of[Int](1)
+    let never = chan_new_of[Int](1)
+    scope {
+        let t = task_spawn(tasks, task_start(top, r, never, tasks))
+        let got = vec_new[Int]()
+        chan_recv_of(r, got)
+        let k = task_kill(t)
+        println("top: kind " + int_to_str(task_wait(t)));
+    }
+    println("done")
+    0
+}

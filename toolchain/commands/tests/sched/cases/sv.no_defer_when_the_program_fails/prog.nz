@@ -1,0 +1,18 @@
+// supervision item 4: a failure that ends the program — a `spawn` task's, reported by `main`'s scope —
+// runs no deferred block, the task's or `main`'s, as before (`docs/user/spec.md`, *`defer`*). The
+// program supervises (it calls `task_self`), so its `defer`s are carried for the failure edge.
+fn plain(n: Int) -> Int {
+    defer { println("plain: never deferred") }
+    let big = 9223372036854775807
+    big + n
+}
+
+fn main(tasks: SpawnCap) -> Int {
+    defer { println("main: never deferred") }
+    println("main is task " + int_to_str(task_self()))
+    scope {
+        spawn plain(1);
+    }
+    println("never")
+    0
+}

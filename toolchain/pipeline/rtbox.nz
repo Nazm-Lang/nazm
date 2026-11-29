@@ -45,7 +45,19 @@ use "@std/text"
 ///
 /// 58 wakes a sleeping worker once (fan-in-and-start-up, 2026-11-29): whoever signals it clears its
 /// sleeping flag under its lock, so the tasks queued for it before it runs again signal nothing more.
-pub fn rb_abi_revision() -> Int ! {} { 58 }
+///
+/// 59 is supervision's cancellation and the unwind's deferred blocks (SV2 + SV6, 2026-11-29): a program
+/// that supervises has spawn blocks of 56 header bytes (its state at 40 — cancel requested 1, unwinding 2,
+/// ended 4 — and the task list it is joining at 48), the exit block holds its task's block at 56, and the
+/// entry calls `nz.sv_init`, which sets `@nz.sv_hook` (the pool's texts) to `nz.sv_wait_hook`: every
+/// `nz.cwait` and `nz.ctimedwait` then answers -7 for a wait that observed a cancellation, recorded as
+/// the failure `@nz.sv_cancel_text`, and a thread of such a task waits at most 20 ms at a time. The
+/// waits leave cleanly on -7 (`nz.chq_unpark`, the selects, the sleep, the reactor's wait, `nz.sv_wait`);
+/// `nz.sv_kill` and `nz.sv_cancelled` are `task_kill` and `task_cancelled`; a cancelled task's scopes
+/// cancel their children (`nz.sv_scope_join_to`); its end is kind 3 (`nz.sv_end`; `nz.sv_end_plain` for a
+/// `spawn` task of such a program); the failure edge's deferred blocks ask `nz.sv_unwinds_defers` and
+/// set the failure aside with `nz.sv_defer_len`, `nz.sv_defer_begin` and `nz.sv_defer_end`.
+pub fn rb_abi_revision() -> Int ! {} { 59 }
 
 /// The box entries LIR may import, as `runtime.nz`'s table spells a row: symbol, then signature.
 pub fn rb_runtime_table() -> Str ! {} {
@@ -273,7 +285,9 @@ pub fn rb_sv_table() -> Str ! {} {
         + "nz.sv_start_new|plain (ptr, ptr, ptr, i64) -> ptr\nnz.sv_start_retain|plain (ptr)\nnz.sv_start_release|plain (ptr)\n"
         + "nz.sv_handle_retain|plain (ptr)\nnz.sv_handle_release|plain (ptr)\nnz.sv_spawn|plain (ptr, ptr, ptr) -> i32\n"
         + "nz.sv_wait|plain (ptr) -> i64\nnz.sv_kind|plain (ptr) -> i64\nnz.sv_id|plain (ptr) -> i64\nnz.sv_self|plain () -> i64\n"
-        + "nz.sv_code_to|plain (ptr, ptr)\nnz.sv_message_to|plain (ptr, ptr)\nnz.sv_fail_with|plain (ptr, i64, ptr, i64, ptr, i64)"
+        + "nz.sv_code_to|plain (ptr, ptr)\nnz.sv_message_to|plain (ptr, ptr)\nnz.sv_fail_with|plain (ptr, i64, ptr, i64, ptr, i64)\n"
+        + "nz.sv_end_plain|plain (ptr)\nnz.sv_kill|plain (ptr) -> bit\nnz.sv_cancelled|plain () -> bit\nnz.sv_unwinds_defers|plain () -> bit\n"
+        + "nz.sv_defer_len|plain () -> i64\nnz.sv_defer_begin|plain () -> i64\nnz.sv_defer_end|plain (i64, i64)"
 }
 
 /// The part each defines: `Supervise`, which a program reaching it needs (`Needs.supervise`).
@@ -292,10 +306,13 @@ pub fn rb_sv_parts() -> Str ! {} {
 /// what reads that block, a failure on purpose, and the scope's join of a program that supervises.
 ///
 /// A start is `{count, trampoline, copier, block, size}`: the block is laid out as a spawn's, with
-/// two header words more (the task's id at 24, its exit block at 32), and is never run itself —
-/// `nz.sv_spawn` runs a copy the copier fills, so one start is spawned any number of times. The exit
-/// block is 64 bytes: `{count, id, kind, message, length, observed, by}`; its count is the handle's
-/// and the task block's, which the scope's join gives back. Kinds: 0 running, 1 normal, 2 failed.
+/// four header words more (the task's id at 24, its exit block at 32, its state at 40, the task list
+/// it is joining at 48), and is never run itself — `nz.sv_spawn` runs a copy the copier fills, so one
+/// start is spawned any number of times. The exit block is 64 bytes: `{count, id, kind, message, length,
+/// observed, by, block}`; its count is the handle's and the task block's, which the scope's join gives
+/// back; `block` is the task's spawn block, which `task_kill` reaches while the task runs. Kinds: 0
+/// running, 1 normal, 2 failed, 3 cancelled. A block's state: 1 a cancellation asked for, 2 unwinding
+/// (a cancellation seen, or deferred blocks running: no wait is cancelled again), 4 ended.
 /// `single`: a program of one thread, whose failure state is not thread-local.
 pub fn rb_sv_unit(single: Bool) -> Str ! {} {
     let tls = if single { "" } else { "thread_local " }
@@ -310,7 +327,11 @@ pub fn rb_sv_unit(single: Bool) -> Str ! {} {
         + "declare i32 @pthread_cond_destroy(ptr)\ndeclare i32 @pthread_mutex_lock(ptr)\ndeclare i32 @pthread_mutex_unlock(ptr)\n"
         + "declare i32 @nz.cwait(ptr, ptr)\ndeclare void @nz.cwake(ptr)\ndeclare i32 @nz.spawn(ptr, ptr, ptr)\ndeclare i32 @nz.join_one(ptr)\n"
         + "declare void @nz.fail(ptr, i64)\ndeclare ptr @nz.str_alloc(i64)\n"
-        + rb_sv_text()
+        + "@nz.sv_hook = external global ptr\n@nz.pool_mode = external global i64\n"
+        + "@nz.sv_cancel_text = hidden constant [21 x i8] c\"nazm: task cancelled\\0A\"\n"
+        + "declare void @nz.pool_park(ptr, ptr, ptr, i64)\ndeclare void @nz.task_wake(ptr)\ndeclare void @nz.timed_nap(ptr, ptr)\n"
+        + "declare i32 @pthread_cond_wait(ptr, ptr)\ndeclare i32 @pthread_cond_timedwait(ptr, ptr, ptr)\ndeclare i32 @nz_os_clock(i32, ptr)\n"
+        + rb_sv_text() + rb_sv_cancel_text()
 }
 
 fn rb_sv_text() -> Str {
@@ -501,6 +522,12 @@ fill:
   store i64 %id, ptr %h24
   %h32 = getelementptr i8, ptr %blk, i64 32
   store ptr %x, ptr %h32
+  %h40 = getelementptr i8, ptr %blk, i64 40
+  store i64 0, ptr %h40
+  %h48 = getelementptr i8, ptr %blk, i64 48
+  store ptr null, ptr %h48
+  %xk = getelementptr i8, ptr %x, i64 56
+  store ptr %blk, ptr %xk
   %cpp = getelementptr i8, ptr %s, i64 16
   %copier = load ptr, ptr %cpp
   %sbp = getelementptr i8, ptr %s, i64 24
@@ -529,6 +556,11 @@ entry:
   %xp = getelementptr i8, ptr %blk, i64 32
   %x = load ptr, ptr %xp
   %failed = load i1, ptr @nz.failed
+  %em0 = load ptr, ptr @nz.errmsg
+  %ascancel = icmp eq ptr %em0, @nz.sv_cancel_text
+  %cancelled = and i1 %failed, %ascancel
+  br i1 %cancelled, label %publish, label %failedq
+failedq:
   br i1 %failed, label %copy, label %publish
 copy:
   %em = load ptr, ptr @nz.errmsg
@@ -553,12 +585,15 @@ drop:
   store ptr null, ptr @nz.errmsg
   br label %publish
 publish:
-  %kind = select i1 %failed, i64 2, i64 1
+  %kf = select i1 %failed, i64 2, i64 1
+  %kind = select i1 %cancelled, i64 3, i64 %kf
   %s = call ptr @nz.sv_sync_get()
   %cv = getelementptr i8, ptr %s, i64 128
   %l = call i32 @pthread_mutex_lock(ptr %s)
   %kp = getelementptr i8, ptr %x, i64 16
   store atomic i64 %kind, ptr %kp release, align 8
+  %stp = getelementptr i8, ptr %blk, i64 40
+  %ended = atomicrmw or ptr %stp, i64 4 acq_rel
   %u = call i32 @pthread_mutex_unlock(ptr %s)
   call void @nz.cwake(ptr %cv)
   ret void
@@ -582,7 +617,12 @@ check:
   br i1 %done, label %unlock, label %sleep
 sleep:
   %w = call i32 @nz.cwait(ptr %cv, ptr %s)
-  br label %check
+  %wc = icmp eq i32 %w, -7
+  br i1 %wc, label %cancelled, label %check
+cancelled:
+  ; A cancellation seen while waiting (SV2): the task's failure is recorded; nothing is observed.
+  %uc = call i32 @pthread_mutex_unlock(ptr %s)
+  ret i64 0
 unlock:
   %u = call i32 @pthread_mutex_unlock(ptr %s)
   br label %seen
@@ -717,24 +757,66 @@ fill:
 ; reported and the first failure by start order taken, where a block with an exit block (a start's task)
 ; reports its task's failure only if nothing observed it — a copy of its text, so the exit block, given
 ; back here, keeps its own.
+;
+; A task joining notes the list on its block, under the lock, so a cancellation asked for meanwhile
+; reaches the tasks it waits for (`nz.sv_cancel_locked`); one asked for already cancels them first
+; (a scope left by a cancellation, SV2). The blocks are read and freed only after the list is off its
+; block again. A cancellation asked for while it joined, and not seen by a wait, is seen at the end.
 define hidden void @nz.sv_scope_join_to(ptr %h, ptr %out) {
 entry:
   %n = load i64, ptr %h
   %dp = getelementptr i8, ptr %h, i64 16
   %data = load ptr, ptr %dp
+  %me = call ptr @nz.sv_cur()
+  %intask = icmp ne ptr %me, null
+  br i1 %intask, label %enter, label %joins
+enter:
+  %s = call ptr @nz.sv_sync_get()
+  %l = call i32 @pthread_mutex_lock(ptr %s)
+  %jp = getelementptr i8, ptr %me, i64 48
+  store ptr %h, ptr %jp
+  %stp = getelementptr i8, ptr %me, i64 40
+  %st = load atomic i64, ptr %stp acquire, align 8
+  %asked = and i64 %st, 1
+  %cancel = icmp ne i64 %asked, 0
+  br i1 %cancel, label %children, label %entered
+children:
+  call void @nz.sv_cancel_list(ptr %h)
+  br label %entered
+entered:
+  %u = call i32 @pthread_mutex_unlock(ptr %s)
+  br label %joins
+joins:
+  %j = phi i64 [ 0, %entry ], [ 0, %entered ], [ %jn, %joinbody ]
+  %jmore = icmp slt i64 %j, %n
+  br i1 %jmore, label %joinbody, label %joined
+joinbody:
+  %jep = getelementptr i64, ptr %data, i64 %j
+  %jraw = load i64, ptr %jep
+  %jblk = inttoptr i64 %jraw to ptr
+  %jtid = load ptr, ptr %jblk
+  %rc = call i32 @nz.join_one(ptr %jtid)
+  %jn = add i64 %j, 1
+  br label %joins
+joined:
+  br i1 %intask, label %leave, label %test
+leave:
+  %s2 = call ptr @nz.sv_sync_get()
+  %l2 = call i32 @pthread_mutex_lock(ptr %s2)
+  %jp2 = getelementptr i8, ptr %me, i64 48
+  store ptr null, ptr %jp2
+  %u2 = call i32 @pthread_mutex_unlock(ptr %s2)
   br label %test
 test:
-  %i = phi i64 [ 0, %entry ], [ %next, %after ]
-  %msg = phi ptr [ null, %entry ], [ %msg2, %after ]
-  %len = phi i64 [ 0, %entry ], [ %len2, %after ]
+  %i = phi i64 [ 0, %joined ], [ 0, %leave ], [ %next, %after ]
+  %msg = phi ptr [ null, %joined ], [ null, %leave ], [ %msg2, %after ]
+  %len = phi i64 [ 0, %joined ], [ 0, %leave ], [ %len2, %after ]
   %more = icmp slt i64 %i, %n
   br i1 %more, label %body, label %done
 body:
   %ep = getelementptr i64, ptr %data, i64 %i
   %raw = load i64, ptr %ep
   %blk = inttoptr i64 %raw to ptr
-  %tid = load ptr, ptr %blk
-  %rc = call i32 @nz.join_one(ptr %tid)
   %emp = getelementptr i8, ptr %blk, i64 8
   %em = load ptr, ptr %emp
   %elp = getelementptr i8, ptr %blk, i64 16
@@ -788,6 +870,312 @@ done:
   store ptr %msg, ptr %out
   %lo = getelementptr i8, ptr %out, i64 8
   store i64 %len, ptr %lo
+  br i1 %intask, label %look, label %fin
+look:
+  %seen = call i1 @nz.sv_observe()
+  br label %fin
+fin:
+  ret void
+}
+"#
+}
+
+/// The `sv` unit's cancellation and the unwind's deferred blocks (SV2 + SV6, runtime ABI 59).
+fn rb_sv_cancel_text() -> Str {
+    r#"
+; Before anything runs, in a program that supervises: the pool's waits become `nz.sv_wait_hook`.
+define hidden void @nz.sv_init() {
+entry:
+  store ptr @nz.sv_wait_hook, ptr @nz.sv_hook
+  ret void
+}
+
+; The running task's block: a pool task's record's, else its thread's (`nz.sv_begin`); null in `main`.
+define hidden ptr @nz.sv_cur() {
+entry:
+  %t = load ptr, ptr @nz.cur_task
+  %pooled = icmp ne ptr %t, null
+  br i1 %pooled, label %task, label %thread
+task:
+  %bp = getelementptr i8, ptr %t, i64 64
+  %tb = load ptr, ptr %bp
+  ret ptr %tb
+thread:
+  %sb = load ptr, ptr @nz.sv_blk
+  ret ptr %sb
+}
+
+; A cancellation asked for and not yet seen is seen here: the task is unwinding from now on (no wait
+; is cancelled again) and its failure is the cancellation's, which the generated code leaves by.
+define hidden i1 @nz.sv_observe() {
+entry:
+  %b = call ptr @nz.sv_cur()
+  %none = icmp eq ptr %b, null
+  br i1 %none, label %no, label %look
+look:
+  %stp = getelementptr i8, ptr %b, i64 40
+  %st = load atomic i64, ptr %stp acquire, align 8
+  %cu = and i64 %st, 3
+  %go = icmp eq i64 %cu, 1
+  br i1 %go, label %seen, label %no
+seen:
+  %o = atomicrmw or ptr %stp, i64 2 acq_rel
+  call void @nz.fail(ptr @nz.sv_cancel_text, i64 21)
+  ret i1 true
+no:
+  ret i1 false
+}
+
+; Every wait of a program that supervises (`nz.cwait`, and `nz.ctimedwait` with a monotonic deadline
+; at `%ts`): -7 when it observed a cancellation, before parking or after waking; otherwise the pool's
+; park or the thread's wait. A thread of a task looks at least every 20 ms, since `nz.sv_kill` wakes no
+; thread; its callers look at their own condition again, as after any wake.
+define hidden i32 @nz.sv_wait_hook(ptr %cv, ptr %m, ptr %ts) noinline {
+entry:
+  %nap = alloca [2 x i64], align 8
+  %lim = alloca [2 x i64], align 8
+  %now = alloca [2 x i64], align 8
+  %seen0 = call i1 @nz.sv_observe()
+  br i1 %seen0, label %cancelled, label %wait
+cancelled:
+  ret i32 -7
+wait:
+  %t = load ptr, ptr @nz.cur_task
+  %pooled = icmp ne ptr %t, null
+  %timed = icmp ne ptr %ts, null
+  br i1 %pooled, label %task, label %thread
+task:
+  br i1 %timed, label %tdeadline, label %tforever
+tforever:
+  call void @nz.pool_park(ptr %t, ptr %cv, ptr %m, i64 0)
+  br label %after
+tdeadline:
+  %s = load i64, ptr %ts
+  %np = getelementptr i8, ptr %ts, i64 8
+  %n = load i64, ptr %np
+  %sn = mul i64 %s, 1000000000
+  %d0 = add i64 %sn, %n
+  %far = icmp sgt i64 %s, 9223372035
+  %d1 = select i1 %far, i64 9223372036854775807, i64 %d0
+  %zero = icmp eq i64 %d1, 0
+  %d = select i1 %zero, i64 1, i64 %d1
+  call void @nz.pool_park(ptr %t, ptr %cv, ptr %m, i64 %d)
+  br label %after
+thread:
+  %b = load ptr, ptr @nz.sv_blk
+  %svtask = icmp ne ptr %b, null
+  br i1 %svtask, label %poll, label %plain
+plain:
+  br i1 %timed, label %ptimed, label %pforever
+pforever:
+  %r0 = call i32 @pthread_cond_wait(ptr %cv, ptr %m)
+  ret i32 %r0
+ptimed:
+  call void @nz.timed_nap(ptr %ts, ptr %nap)
+  %r1 = call i32 @pthread_cond_timedwait(ptr %cv, ptr %m, ptr %nap)
+  ret i32 %r1
+poll:
+  %c0 = call i32 @nz_os_clock(i32 4, ptr %now)
+  %ns = load i64, ptr %now
+  %nnp = getelementptr i8, ptr %now, i64 8
+  %nn = load i64, ptr %nnp
+  %nsn = mul i64 %ns, 1000000000
+  %nowt = add i64 %nsn, %nn
+  %soon = add i64 %nowt, 20000000
+  br i1 %timed, label %pick, label %set
+pick:
+  %s2 = load i64, ptr %ts
+  %np2 = getelementptr i8, ptr %ts, i64 8
+  %n2 = load i64, ptr %np2
+  %far2 = icmp sgt i64 %s2, 9223372035
+  %sn2 = mul i64 %s2, 1000000000
+  %e0 = add i64 %sn2, %n2
+  %e = select i1 %far2, i64 9223372036854775807, i64 %e0
+  %earlier = icmp slt i64 %e, %soon
+  %pk = select i1 %earlier, i64 %e, i64 %soon
+  br label %set
+set:
+  %until = phi i64 [ %soon, %poll ], [ %pk, %pick ]
+  %us = sdiv i64 %until, 1000000000
+  %un = srem i64 %until, 1000000000
+  store i64 %us, ptr %lim
+  %lnp = getelementptr i8, ptr %lim, i64 8
+  store i64 %un, ptr %lnp
+  call void @nz.timed_nap(ptr %lim, ptr %nap)
+  %r2 = call i32 @pthread_cond_timedwait(ptr %cv, ptr %m, ptr %nap)
+  br label %after
+after:
+  %seen1 = call i1 @nz.sv_observe()
+  br i1 %seen1, label %cancelled, label %done
+done:
+  ret i32 0
+}
+
+; Ask block `%blk`'s task to stop, the lock held: its cancel bit set, a pool task woken (a parked one
+; runs and its wait sees the bit), and the tasks of the list it is joining asked too. An ended task is
+; left alone: its block may be gone with its scope's join only after it ended, which needs the lock.
+define hidden void @nz.sv_cancel_locked(ptr %blk) {
+entry:
+  %stp = getelementptr i8, ptr %blk, i64 40
+  %st = load atomic i64, ptr %stp acquire, align 8
+  %e = and i64 %st, 4
+  %ended = icmp ne i64 %e, 0
+  br i1 %ended, label %out, label %ask
+ask:
+  %o = atomicrmw or ptr %stp, i64 1 acq_rel
+  %mode = load atomic i64, ptr @nz.pool_mode acquire, align 8
+  %pool = icmp eq i64 %mode, 2
+  br i1 %pool, label %wake, label %follow
+wake:
+  %t = load ptr, ptr %blk
+  call void @nz.task_wake(ptr %t)
+  br label %follow
+follow:
+  %jp = getelementptr i8, ptr %blk, i64 48
+  %h = load ptr, ptr %jp
+  %none = icmp eq ptr %h, null
+  br i1 %none, label %out, label %list
+list:
+  call void @nz.sv_cancel_list(ptr %h)
+  br label %out
+out:
+  ret void
+}
+
+; Every task of scope list `%h`, asked to stop; the lock held.
+define hidden void @nz.sv_cancel_list(ptr %h) {
+entry:
+  %n = load i64, ptr %h
+  %dp = getelementptr i8, ptr %h, i64 16
+  %data = load ptr, ptr %dp
+  br label %test
+test:
+  %i = phi i64 [ 0, %entry ], [ %next, %body ]
+  %more = icmp slt i64 %i, %n
+  br i1 %more, label %body, label %out
+body:
+  %ep = getelementptr i64, ptr %data, i64 %i
+  %raw = load i64, ptr %ep
+  %blk = inttoptr i64 %raw to ptr
+  call void @nz.sv_cancel_locked(ptr %blk)
+  %next = add i64 %i, 1
+  br label %test
+out:
+  ret void
+}
+
+; `task_kill`: true, and the task asked to stop, if it had not ended; false, and nothing done, if it had.
+define hidden i1 @nz.sv_kill(ptr %x) {
+entry:
+  %s = call ptr @nz.sv_sync_get()
+  %l = call i32 @pthread_mutex_lock(ptr %s)
+  %kp = getelementptr i8, ptr %x, i64 16
+  %k = load atomic i64, ptr %kp acquire, align 8
+  %running = icmp eq i64 %k, 0
+  br i1 %running, label %kill, label %ended
+kill:
+  %bp = getelementptr i8, ptr %x, i64 56
+  %blk = load ptr, ptr %bp
+  call void @nz.sv_cancel_locked(ptr %blk)
+  %u = call i32 @pthread_mutex_unlock(ptr %s)
+  ret i1 true
+ended:
+  %u2 = call i32 @pthread_mutex_unlock(ptr %s)
+  ret i1 false
+}
+
+; `task_cancelled`: whether this task has been asked to stop; nothing is unwound.
+define hidden i1 @nz.sv_cancelled() {
+entry:
+  %b = call ptr @nz.sv_cur()
+  %none = icmp eq ptr %b, null
+  br i1 %none, label %no, label %look
+look:
+  %stp = getelementptr i8, ptr %b, i64 40
+  %st = load atomic i64, ptr %stp acquire, align 8
+  %c = and i64 %st, 1
+  %yes = icmp ne i64 %c, 0
+  ret i1 %yes
+no:
+  ret i1 false
+}
+
+; Whether a failure edge runs the deferred blocks it passes (SV6): in a task started from a start, and
+; in any task asked to stop; never in `main` or a `spawn` task that simply failed, whose failure ends the
+; program.
+define hidden i1 @nz.sv_unwinds_defers() {
+entry:
+  %b = call ptr @nz.sv_cur()
+  %none = icmp eq ptr %b, null
+  br i1 %none, label %no, label %look
+look:
+  %xp = getelementptr i8, ptr %b, i64 32
+  %x = load ptr, ptr %xp
+  %handle = icmp ne ptr %x, null
+  %stp = getelementptr i8, ptr %b, i64 40
+  %st = load atomic i64, ptr %stp acquire, align 8
+  %c = and i64 %st, 1
+  %asked = icmp ne i64 %c, 0
+  %yes = or i1 %handle, %asked
+  ret i1 %yes
+no:
+  ret i1 false
+}
+
+; A deferred block on the failure edge runs with the failure set aside: its length, then its text (as an
+; integer) with the failure cleared and the task unwinding, so its waits are not cancelled again; then
+; restored, unless the block failed itself, whose failure then goes on instead.
+define hidden i64 @nz.sv_defer_len() {
+entry:
+  %n = load i64, ptr @nz.errlen
+  ret i64 %n
+}
+
+define hidden i64 @nz.sv_defer_begin() {
+entry:
+  %m = load ptr, ptr @nz.errmsg
+  store i1 false, ptr @nz.failed
+  store ptr null, ptr @nz.errmsg
+  store i64 0, ptr @nz.errlen
+  %b = call ptr @nz.sv_cur()
+  %none = icmp eq ptr %b, null
+  br i1 %none, label %out, label %mark
+mark:
+  %stp = getelementptr i8, ptr %b, i64 40
+  %o = atomicrmw or ptr %stp, i64 2 acq_rel
+  br label %out
+out:
+  %r = ptrtoint ptr %m to i64
+  ret i64 %r
+}
+
+define hidden void @nz.sv_defer_end(i64 %m, i64 %n) {
+entry:
+  %p = inttoptr i64 %m to ptr
+  call void @nz.fail(ptr %p, i64 %n)
+  ret void
+}
+
+; A `spawn` task of a program that supervises has ended: its failure published as `nz.task_publish`
+; does, and its block marked ended under the lock, so no cancellation reaches for it afterwards.
+define hidden void @nz.sv_end_plain(ptr %blk) {
+entry:
+  %failed = load i1, ptr @nz.failed
+  br i1 %failed, label %publish, label %mark
+publish:
+  %em = load ptr, ptr @nz.errmsg
+  %el = load i64, ptr @nz.errlen
+  %emp = getelementptr i8, ptr %blk, i64 8
+  store ptr %em, ptr %emp
+  %elp = getelementptr i8, ptr %blk, i64 16
+  store i64 %el, ptr %elp
+  br label %mark
+mark:
+  %s = call ptr @nz.sv_sync_get()
+  %l = call i32 @pthread_mutex_lock(ptr %s)
+  %stp = getelementptr i8, ptr %blk, i64 40
+  %o = atomicrmw or ptr %stp, i64 4 acq_rel
+  %u = call i32 @pthread_mutex_unlock(ptr %s)
   ret void
 }
 "#

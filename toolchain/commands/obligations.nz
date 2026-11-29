@@ -195,7 +195,7 @@ fn ob_stmt(c: Cx, s: Int) -> Int {
     } else if op == "loop" {
         ob_expr(c, ob_kid(c.d, s, "cond"))
         ob_block(c, ob_kid(c.d, s, "body"))
-    } else if op == "block" || op == "scope" {
+    } else if op == "block" || op == "scope" || op == "defer" {
         ob_block(c, ob_kid(c.d, s, "body"))
     } else if op == "spawn" {
         let args = ob_kid(c.d, s, "args")

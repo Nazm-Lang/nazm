@@ -328,7 +328,7 @@ pub fn emit_runtime(needs: Needs) -> Str ! {} {
     if n.channels {
         strs_push(out, pool_hooked(if n.seed { rt_seed_core_CHANNEL_RUNTIME() } else { rt_core_CHANNEL_RUNTIME() }))
         strs_push(out, pool_hooked(if n.seed { rt_seed_core_GENERIC_CHANNEL_RUNTIME() } else { rt_core_GENERIC_CHANNEL_RUNTIME() }))
-        strs_push(out, pool_hooked(rt_core_SELECT_RUNTIME()))
+        strs_push(out, pool_hooked(if n.seed { rt_seed_core_SELECT_RUNTIME() } else { rt_core_SELECT_RUNTIME() }))
     }
     if n.strings {
         strs_push(out, rt_core_FOREIGN_STRING_RUNTIME())
@@ -336,12 +336,12 @@ pub fn emit_runtime(needs: Needs) -> Str ! {} {
     }
     if n.foreign || n.files { strs_push(out, "\ndeclare ptr @nz_errno_location()\n") }
     if n.foreign { strs_push(out, rt_core_ERRNO_RUNTIME()) }
-    if n.tasks { strs_push(out, rt_core_SLEEP_RUNTIME()) }
+    if n.tasks { strs_push(out, if n.seed { rt_seed_core_SLEEP_RUNTIME() } else { rt_core_SLEEP_RUNTIME() }) }
     if n.files {
         strs_push(out, rt_files_FILES_RUNTIME())
         strs_push(out, rt_files_FS_RUNTIME())
         if n.net {
-            strs_push(out, rt_net_NET_RUNTIME())
+            strs_push(out, if n.seed { rt_seed_net_NET_RUNTIME() } else { rt_net_NET_RUNTIME() })
             strs_push(out, rt_net_PROCESS_RUNTIME())
         } else {
             strs_push(out, rt_files_NET_STUBS())
@@ -406,6 +406,7 @@ pub fn emit_entry(entry: Str, roots: Int, needs: Needs, args: Str, stack: Int) -
     strs_push(out, "\n")
     let pooled = n.tasks || n.channels
     if pooled { strs_push(out, if n.seed { "declare void @nz.pool_report()\n" } else { "declare void @nz.pool_report()\ndeclare void @nz.trace_init()\n" }) }
+    if n.supervise { strs_push(out, "declare void @nz.sv_init()\n") }
     let hooked = n.io && args != ""
     if hooked { strs_push(out, "declare void " + args + "(i32, ptr, ptr, ptr)\n") }
     if stack >= 0 {
@@ -419,6 +420,8 @@ pub fn emit_entry(entry: Str, roots: Int, needs: Needs, args: Str, stack: Int) -
     // NAZM_SCHED_TRACE (fan-in-and-start-up FS0) is read before anything runs: the counted places
     // read a flag nothing writes afterwards.
     if pooled && !n.seed { strs_push(out, "  call void @nz.trace_init()\n") }
+    // A program that supervises: its waits see a cancellation (SV2), from before any task starts.
+    if n.supervise { strs_push(out, "  call void @nz.sv_init()\n") }
     if pooled && policy(n) == 1 { strs_push(out, "  store i64 1, ptr @nz.pool_policy\n") }
     if hooked {
         strs_push(out, "  call void " + args + "(i32 %argc, ptr %argv, ptr @nz.argc, ptr @nz.argv)\n")

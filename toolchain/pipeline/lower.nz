@@ -58,6 +58,12 @@ struct Fx {
 fn k_owned() -> Int { 0 }
 fn k_scope() -> Int { 1 }
 fn k_loop() -> Int { 2 }
+/// A `defer` carried for the failure edge (`supervision`, SV6): its local is the `defer` statement's
+/// Core IR node.
+fn k_defer() -> Int { 3 }
+/// A way out on which a `defer`'s copy runs: from here to the region's end, no failure runs that
+/// `defer`, or one registered after it, again. Its local is that `defer`'s stack depth.
+fn k_undefer() -> Int { 4 }
 
 fn cur(fx: Fx) -> Int { ints_get(fx.reg, 0) }
 fn set_cur(fx: Fx, b: Int) { ints_set(fx.reg, 0, b) }
@@ -144,14 +150,29 @@ fn scopes_key(fx: Fx) -> Str {
     str_join(parts, ",")
 }
 
-/// The block a failure here goes to: through every open scope's join, innermost first, to the
-/// shared unwind block.
-fn unwind(fx: Fx) -> Int {
+fn shared_unwind(fx: Fx) -> Int {
     let mut shared = ints_get(fx.reg, 1)
     if shared < 0 {
         shared = new_block(fx, origin_unwind())
         ints_set(fx.reg, 1, shared)
     }
+    shared
+}
+
+/// The block a failure here goes to: through every open scope's join, innermost first, to the
+/// shared unwind block — and, in a program that supervises, through each `defer` carried for the
+/// failure edge in its place among them.
+fn unwind(fx: Fx) -> Int {
+    for k in fx.sk {
+        if k == k_defer() {
+            let mut cut = ints_len(fx.sk)
+            for i in 0..ints_len(fx.sk) {
+                if ints_get(fx.sk, i) == k_undefer() && ints_get(fx.sl, i) < cut { cut = ints_get(fx.sl, i) }
+            }
+            return unwind_through(fx, ints_len(fx.sk), cut)
+        }
+    }
+    let shared = shared_unwind(fx)
     if ints_len(fx.scopes) == 0 { return shared }
     let k = scopes_key(fx)
     match hashmap_get(fx.cleanups, k) {
@@ -169,6 +190,91 @@ fn unwind(fx: Fx) -> Int {
     set_term_at(fx, b, Term.Goto(b: shared), "")
     hashmap_set(fx.cleanups, k, b)
     b
+}
+
+/// The failure edge below stack depth `depth` when a `defer` is on the stack: the innermost scope
+/// or `defer` under it undone (a scope joined; a `defer` run if the task unwinds its deferred blocks),
+/// then the rest, each chain made once. A `defer` at depth `cut` or above is not run: its copy on this
+/// way out has run, or is running.
+fn unwind_through(fx: Fx, depth: Int, cut: Int) -> Int {
+    let mut i = depth - 1
+    while i >= 0 && ints_get(fx.sk, i) != k_scope() && (ints_get(fx.sk, i) != k_defer() || i >= cut) { i -= 1 }
+    if i < 0 { return shared_unwind(fx) }
+    let parts = strs_new()
+    for j in 0..i + 1 {
+        let k = ints_get(fx.sk, j)
+        if k == k_scope() || k == k_defer() && j < cut { strs_push(parts, int_to_str(k) + ":" + int_to_str(ints_get(fx.sl, j))) }
+    }
+    let key = "u" + str_join(parts, ",")
+    match hashmap_get(fx.cleanups, key) {
+        Some(b) => { return b },
+        None => { },
+    }
+    let next = unwind_through(fx, i, cut)
+    let mut b = 0 - 1
+    if ints_get(fx.sk, i) == k_scope() {
+        b = new_block(fx, origin_cleanup())
+        let block = vec_get(fx.blocks, b)
+        vec_push(block.stmts, Stmt.ScopeJoin(list: ints_get(fx.sl, i)))
+        strs_push(block.ats, "")
+        set_term_at(fx, b, Term.Goto(b: next), "")
+    } else {
+        b = defer_on_failure(fx, i, next)
+    }
+    hashmap_set(fx.cleanups, key, b)
+    b
+}
+
+/// The `defer` at stack depth `i` on the failure edge, then `next`: if the task unwinds its deferred
+/// blocks (`task_unwinds_defers`), its failure is set aside, the body runs as code under the stack
+/// below it — so a failure in it goes on to `next` and wins — and the failure is restored.
+fn defer_on_failure(fx: Fx, i: Int, next: Int) -> Int {
+    let body = kid(fx.c, ints_get(fx.sl, i), "body")
+    let was = cur(fx)
+    let was_at = strs_get(fx.at, 0)
+    let sk = ints_new()
+    let sl = ints_new()
+    let scopes = ints_new()
+    for k in fx.sk { ints_push(sk, k) }
+    for l in fx.sl { ints_push(sl, l) }
+    for l in fx.scopes { ints_push(scopes, l) }
+    while ints_len(fx.sk) > i {
+        ints_pop(fx.sk)
+        ints_pop(fx.sl)
+    }
+    while ints_len(fx.scopes) > 0 { ints_pop(fx.scopes) }
+    for j in 0..i {
+        if ints_get(fx.sk, j) == k_scope() { ints_push(fx.scopes, ints_get(fx.sl, j)) }
+    }
+    let none: Vec[Operand] = vec_new()
+    let b0 = new_block(fx, origin_cleanup())
+    set_cur(fx, b0)
+    let q = temp(fx, "Bool", "defers")
+    push(fx, Stmt.Assign(dst: q, value: Rvalue.Primitive(op: "task_unwinds_defers", elem: "", args: none), unwind: next))
+    let run = new_block(fx, origin_cleanup())
+    seal(fx, Term.Branch(cond: Operand.Local(l: q), then: run, other: next))
+    set_cur(fx, run)
+    let n = temp(fx, "Int", "errlen")
+    push(fx, Stmt.Assign(dst: n, value: Rvalue.Primitive(op: "task_defer_len", elem: "", args: vec_new()), unwind: next))
+    let m = temp(fx, "Int", "errmsg")
+    push(fx, Stmt.Assign(dst: m, value: Rvalue.Primitive(op: "task_defer_begin", elem: "", args: vec_new()), unwind: next))
+    block_into(fx, body, 0 - 1)
+    if live(fx) {
+        let back: Vec[Operand] = vec_new()
+        vec_push(back, Operand.Local(l: m))
+        vec_push(back, Operand.Local(l: n))
+        let z = temp(fx, "Int", "restored")
+        push(fx, Stmt.Assign(dst: z, value: Rvalue.Primitive(op: "task_defer_end", elem: "", args: back), unwind: next))
+        goto(fx, next)
+    }
+    while ints_len(fx.sk) > 0 { stack_pop(fx) }
+    while ints_len(fx.scopes) > 0 { ints_pop(fx.scopes) }
+    for k in sk { ints_push(fx.sk, k) }
+    for l in sl { ints_push(fx.sl, l) }
+    for l in scopes { ints_push(fx.scopes, l) }
+    set_cur(fx, was)
+    strs_set(fx.at, 0, was_at)
+    b0
 }
 
 /// Fill the shared unwind block once every local is known: drop each managed local.
@@ -423,11 +529,26 @@ fn stmt_here(fx: Fx, s: Int) {
     } else if o == "loop" {
         lower_loop(fx, ival(c, s, "loop"), kid(c, s, "cond"), kid(c, s, "body"))
     } else if o == "block" {
+        // A `defer`'s copy on a way out (a program that supervises): from here on this way out, a
+        // failure runs neither it nor one registered after it.
+        if kid(c, s, "deferred") >= 0 {
+            let id = ival(c, s, "deferred")
+            let mut i = ints_len(fx.sk) - 1
+            while i >= 0 && !(ints_get(fx.sk, i) == k_defer() && ival(c, ints_get(fx.sl, i), "id") == id) { i -= 1 }
+            if i >= 0 {
+                ints_push(fx.sk, k_undefer())
+                ints_push(fx.sl, i)
+            }
+        }
         block_into(fx, kid(c, s, "body"), 0 - 1)
     } else if o == "scope" {
         lower_scope(fx, kid(c, s, "body"))
     } else if o == "spawn" {
         lower_spawn(fx, sval(c, s, "callee"), kid(c, s, "args"))
+    } else if o == "defer" {
+        // Runs on the failure edge only (`unwind`); every normal way out already has its copy.
+        ints_push(fx.sk, k_defer())
+        ints_push(fx.sl, s)
     } else if o == "return" {
         let tmp = temp(fx, fx.ret, "return")
         expr_into(fx, kid(c, s, "value"), tmp)

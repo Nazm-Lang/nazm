@@ -1,0 +1,4 @@
+# supervision §14 item 3: a cancellation seen at every wait, unwinding the task; a computing task stops only when it asks
+main prog.nz
+builds llvm0 llvm2 nazm0 nazm2 interp
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1

@@ -1,0 +1,190 @@
+// supervision item 3: a cancellation is seen at every wait — a receive, a send into a full channel,
+// both selects over channels of one type, a select over channels of different types with and without
+// a deadline, a sleep, `task_wait`, a scope's join, a socket's accept and read — and unwinds the task,
+// its deferred block running; a task that computes is not stopped until it asks `task_cancelled` and
+// then waits; a cancelled send's value is released, never received.
+use "@std/net"
+
+fn at_recv(r: Chan[Int], c: Chan[Int]) -> Int {
+    defer { println("recv: unwound") }
+    chan_send_of(r, 1)
+    let got = vec_new[Int]()
+    chan_recv_of(c, got)
+    println("recv: never")
+    0
+}
+
+fn at_send(r: Chan[Int], c: Chan[Str]) -> Int {
+    defer { println("send: unwound") }
+    chan_send_of(c, "queued " + int_to_str(1))
+    chan_send_of(r, 1)
+    chan_send_of(c, "never received " + int_to_str(2))
+    println("send: never")
+    0
+}
+
+fn at_select(r: Chan[Int], a: Chan[Int], b: Chan[Int]) -> Int {
+    defer { println("select: unwound") }
+    let cs = vec_new[Chan[Int]]()
+    vec_push(cs, a)
+    vec_push(cs, b)
+    chan_send_of(r, 1)
+    let got = vec_new[Int]()
+    let i = chan_select_of(cs, got)
+    println("select: never " + int_to_str(i))
+    0
+}
+
+fn at_select_until(r: Chan[Int], a: Chan[Int], tm: TimeCap) -> Int {
+    defer { println("select_until: unwound") }
+    let cs = vec_new[Chan[Int]]()
+    vec_push(cs, a)
+    chan_send_of(r, 1)
+    let got = vec_new[Int]()
+    let i = chan_select_until(cs, got, 600000)
+    println("select_until: never " + int_to_str(i))
+    0
+}
+
+fn at_sel_wait(r: Chan[Int], a: Chan[Int], b: Chan[Str]) -> Int {
+    defer { println("sel_wait: unwound") }
+    let s = sel_new()
+    let gi = vec_new[Int]()
+    let gs = vec_new[Str]()
+    let x = sel_recv(s, a, gi)
+    let y = sel_recv(s, b, gs)
+    chan_send_of(r, 1)
+    println("sel_wait: never " + int_to_str(sel_wait(s)))
+    0
+}
+
+fn at_sel_wait_until(r: Chan[Int], a: Chan[Int], tm: TimeCap) -> Int {
+    defer { println("sel_wait_until: unwound") }
+    let s = sel_new()
+    let gi = vec_new[Int]()
+    let x = sel_recv(s, a, gi)
+    chan_send_of(r, 1)
+    println("sel_wait_until: never " + int_to_str(sel_wait_until(s, 600000)))
+    0
+}
+
+fn at_sleep(r: Chan[Int], tm: TimeCap) -> Int {
+    defer { println("sleep: unwound") }
+    chan_send_of(r, 1)
+    let z = time_sleep_ms(600000)
+    println("sleep: never")
+    0
+}
+
+fn stuck(c: Chan[Int]) -> Int {
+    defer { println("grandchild: unwound") }
+    let got = vec_new[Int]()
+    chan_recv_of(c, got)
+    0
+}
+
+fn at_task_wait(r: Chan[Int], c: Chan[Int], tasks: SpawnCap) -> Int {
+    defer { println("task_wait: unwound") }
+    scope {
+        let g = task_spawn(tasks, task_start(stuck, c))
+        chan_send_of(r, 1)
+        println("task_wait: never " + int_to_str(task_wait(g)));
+    }
+    0
+}
+
+fn plain_stuck(c: Chan[Int]) -> Int {
+    let got = vec_new[Int]()
+    chan_recv_of(c, got)
+    println("plain grandchild: never")
+    0
+}
+
+fn at_join(r: Chan[Int], c: Chan[Int], tasks: SpawnCap) -> Int {
+    defer { println("join: unwound") }
+    scope {
+        spawn plain_stuck(c)
+        chan_send_of(r, 1);
+    }
+    println("join: never")
+    0
+}
+
+fn at_accept(r: Chan[Int], l: TcpListener) -> Int {
+    defer { println("accept: unwound") }
+    chan_send_of(r, 1)
+    match tcp_accept(l) {
+        Ok(s) => { println("accept: never") },
+        Err(e) => { println("accept: never an error") },
+    }
+    0
+}
+
+fn at_read(r: Chan[Int], s: TcpStream) -> Int {
+    defer { println("read: unwound") }
+    chan_send_of(r, 1)
+    let buf = bytes_new(16)
+    match tcp_read(s, buf) {
+        Ok(n) => { println("read: never " + int_to_str(n)) },
+        Err(e) => { println("read: never an error") },
+    }
+    0
+}
+
+fn computing(r: Chan[Int], tm: TimeCap) -> Int {
+    defer { println("computing: unwound") }
+    chan_send_of(r, 1)
+    let mut n = 0
+    while !task_cancelled() { n += 1 }
+    println("computing: asked to stop")
+    let z = time_sleep_ms(1)
+    println("computing: never")
+    0
+}
+
+fn stop(name: Str, r: Chan[Int], t: TaskHandle) -> Int {
+    let got = vec_new[Int]()
+    chan_recv_of(r, got)
+    let k = task_kill(t)
+    println(name + ": kind " + int_to_str(task_wait(t)))
+    0
+}
+
+fn main(tasks: SpawnCap, tm: TimeCap, net: NetCap) -> Int {
+    let r = chan_new_of[Int](1)
+    let never = chan_new_of[Int](1)
+    let other = chan_new_of[Int](1)
+    let texts = chan_new_of[Str](1)
+    let l = match tcp_listen(net, "127.0.0.1:0") {
+        Ok(l) => l,
+        Err(e) => { println("listen failed"); return 1 },
+    }
+    let addr = tcp_listener_addr(l)
+    scope {
+        stop("recv", r, task_spawn(tasks, task_start(at_recv, r, never)));
+        stop("send", r, task_spawn(tasks, task_start(at_send, r, texts)));
+        let got = vec_new[Str]()
+        let more = chan_recv_of(texts, got)
+        println("still queued: " + vec_get(got, 0) + ", then " + int_to_str(vec_len(got)));
+        stop("select", r, task_spawn(tasks, task_start(at_select, r, never, other)));
+        stop("select_until", r, task_spawn(tasks, task_start(at_select_until, r, never, tm)));
+        stop("sel_wait", r, task_spawn(tasks, task_start(at_sel_wait, r, never, texts)));
+        stop("sel_wait_until", r, task_spawn(tasks, task_start(at_sel_wait_until, r, never, tm)));
+        stop("sleep", r, task_spawn(tasks, task_start(at_sleep, r, tm)));
+        stop("task_wait", r, task_spawn(tasks, task_start(at_task_wait, r, never, tasks)));
+        stop("join", r, task_spawn(tasks, task_start(at_join, r, never, tasks)));
+        stop("accept", r, task_spawn(tasks, task_start(at_accept, r, l)));
+        match tcp_connect(net, addr, 5000) {
+            Ok(c) => {
+                match tcp_accept(l) {
+                    Ok(s) => { stop("read", r, task_spawn(tasks, task_start(at_read, r, s))); },
+                    Err(e) => { println("accept failed"); },
+                }
+            },
+            Err(e) => { println("connect failed"); },
+        }
+        stop("computing", r, task_spawn(tasks, task_start(computing, r, tm)));
+    }
+    println("done")
+    0
+}
