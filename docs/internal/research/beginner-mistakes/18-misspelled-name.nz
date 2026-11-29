@@ -1,0 +1,6 @@
+// Mistake: a misspelled variable name.
+// Source: Python 3.10 "What's new" (the NameError suggestion); error-message literature (Becker et al. 2019, "show solutions or hints").
+fn main() -> Int {
+    let total = 10;
+    totl + 1
+}

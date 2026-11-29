@@ -1,0 +1,9 @@
+// Mistake: believing a copy is independent when two names share one sequence.
+// Source: the aliasing hard idea (Sorva 2013 on notional machines, abstract only; the Rust book, ch. 4, for the contrast: Rust refuses this program).
+fn main() -> Int {
+    let a = ints_new();
+    ints_push(a, 1);
+    let b = a;
+    ints_push(b, 2);
+    ints_len(a)
+}

@@ -1,0 +1,9 @@
+// Mistake: an argument of the wrong type.
+// Source: Blackbox mistake I, the second most frequent in both papers.
+fn add(a: Int, b: Int) -> Int {
+    a + b
+}
+
+fn main() -> Int {
+    add(1, "two")
+}

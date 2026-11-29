@@ -1,0 +1,11 @@
+// Mistake: = where == was meant, inside an if condition.
+// Source: Blackbox mistake A (Altadmri and Brown 2015; Brown and Altadmri 2017).
+fn main() -> Int {
+    let a = 3;
+    let b = 3;
+    if a = b {
+        1
+    } else {
+        0
+    }
+}

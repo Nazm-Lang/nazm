@@ -1,0 +1,11 @@
+// Mistake: building a record and forgetting a field.
+// Source: Blackbox mistake R family (incomplete implementation); Marceau et al. 2011 on messages that name what is missing.
+struct Point {
+    x: Int,
+    y: Int,
+}
+
+fn main() -> Int {
+    let p = Point(x: 1);
+    p.x
+}

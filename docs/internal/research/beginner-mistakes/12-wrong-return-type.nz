@@ -1,0 +1,10 @@
+// Mistake: a value of one type returned or bound where another is declared.
+// Source: Blackbox mistake Q (incompatible types between a method's return and the variable).
+fn name() -> Str {
+    "nazm"
+}
+
+fn main() -> Int {
+    let n: Int = name();
+    n
+}
