@@ -223,7 +223,7 @@ only profile && step "2 fan-in and start-up profile (counters and wall times)" p
 
 # ---- 3. concurrency round ----
 only concurrency && step "3 concurrency round, Nazm through host-run" \
-    env NAZM_HOST_RUN="$XTASK" bash "$HERE/concurrency_all.sh" "$NAZM" "$OUT/concurrency"
+    env NAZM_HOST_RUN="$XTASK" bash "$HERE/concurrency_all.sh" "$NAZM" "$OUT/concurrency" --wait
 
 # ---- 4. the record ----
 if [ "$DRY" = 1 ]; then

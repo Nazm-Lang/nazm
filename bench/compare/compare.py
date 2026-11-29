@@ -539,7 +539,10 @@ def main():
         HOST_RUN = [str(Path(host_xtask).resolve()), "host-run"]
         HOST_REPORT = work / "host-run-report.txt"
     tools = find_tools()
-    env = {k: v for k, v in os.environ.items() if not k.startswith("NAZM_")}
+    # NAZM_* settings are dropped so none changes what is measured, except the four that say where a
+    # Nazm-built `nazm` finds its own programs and library (the self-build's stage3 has no libexec layout).
+    keep = {"NAZM_PIPELINE", "NAZM_NZCG", "NAZM_LIBRARY", "NAZM_LIBEXEC"}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("NAZM_") or k in keep}
     goenv = dict(env, GOCACHE=str(work / "gocache"), GOPATH=str(work / "gopath"),
                  GOTOOLCHAIN="local", GOFLAGS="-mod=mod")
     zigenv = dict(env, ZIG_GLOBAL_CACHE_DIR=str(work / "zig-global"),
