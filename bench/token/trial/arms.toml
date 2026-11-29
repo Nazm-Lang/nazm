@@ -10,7 +10,7 @@ language = "Nazm"
 file = "solution.nz"
 run = ["nazm", "run", "solution.nz"]
 check = ["nazm", "check", "solution.nz"]
-bash_allow = ["nazm *"]
+bash_allow = ["nazm *", "printf *", "echo *"]
 version = ["nazm", "--version"]
 # Nazm is not in a language model's training data the way Python and TypeScript are, so its
 # arm is given the user guide the project publishes. The tokens spent reading it are counted.
@@ -23,7 +23,7 @@ language = "Python"
 file = "solution.py"
 run = ["python3", "solution.py"]
 check = ["python3", "-m", "py_compile", "solution.py"]
-bash_allow = ["python3 *"]
+bash_allow = ["python3 *", "printf *", "echo *"]
 version = ["python3", "--version"]
 
 [[arm]]
@@ -36,5 +36,5 @@ file = "solution.ts"
 # Node 24 runs TypeScript directly by erasing the types, with no compile step.
 run = ["node", "solution.ts"]
 check = ["node", "--no-warnings", "-e", "require('node:module').stripTypeScriptTypes(require('node:fs').readFileSync('solution.ts', 'utf8'))"]
-bash_allow = ["node *"]
+bash_allow = ["node *", "printf *", "echo *"]
 version = ["node", "--version"]

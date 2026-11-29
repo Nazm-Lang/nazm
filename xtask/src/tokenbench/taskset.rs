@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! DIR/arms.toml                      one [[arm]] per language/tooling configuration
-//! DIR/tasks/ID/prompt.md             the task, with {language}, {file} and {run} filled per arm
+//! DIR/tasks/ID/prompt.md             the task, with {language}, {file}, {run} and {tool} (the run command's first word) filled per arm
 //! DIR/tasks/ID/template/ARM/...      the sandbox the agent starts in
 //! DIR/tasks/ID/hidden/N.in, N.out    the cases the agent never sees (stdin, expected stdout)
 //! DIR/reference/ARM/ID.EXT           optional known-good solutions, for `validate` only
@@ -86,7 +86,8 @@ impl TaskSet {
             .prompt
             .replace("{language}", &arm.language)
             .replace("{file}", &arm.file)
-            .replace("{run}", &arm.run.join(" "));
+            .replace("{run}", &arm.run.join(" "))
+            .replace("{tool}", arm.run.first().map(String::as_str).unwrap_or(""));
         if !arm.note.is_empty() {
             text.push('\n');
             text.push_str(&arm.note);
