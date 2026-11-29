@@ -735,12 +735,13 @@ fn the_committed_trial_set_is_well_formed_and_its_references_agree_with_its_case
             eprintln!("SKIPPED {arm}: `{tool}` is not installed here");
             continue;
         };
-        // The TypeScript arm runs `node solution.ts`, which needs Node's type stripping without a
-        // flag: Node 22.18 or later (23.6 or later on the 23 line). An older Node cannot run the
-        // arm at all, so it is skipped and said, as a missing tool is.
+        // The TypeScript arm runs `node --check solution.ts` and `node solution.ts`, which need
+        // Node's type stripping without a flag in both; the trial set is checked on Node 24 (CI's
+        // Node 22 runs .ts but its `--check` refused them). An older Node is skipped and said, as a
+        // missing tool is.
         if arm == "typescript" && !node_strips_types(&version) {
             eprintln!(
-                "SKIPPED {arm}: node {version} cannot run .ts files without a flag (needs 22.18+)"
+                "SKIPPED {arm}: node {version} is older than the Node 24 the trial set is checked on"
             );
             continue;
         }
@@ -758,12 +759,12 @@ fn the_committed_trial_set_is_well_formed_and_its_references_agree_with_its_case
     assert!(ran > 0, "no language tool at all was installed");
 }
 
-/// Whether a `node --version` answer (`v24.13.0`) runs TypeScript without a flag.
+/// Whether a `node --version` answer (`v24.13.0`) is a Node the TypeScript arm is checked on.
 fn node_strips_types(version: &str) -> bool {
-    let mut parts = version
+    version
         .trim_start_matches('v')
         .split('.')
-        .map(|p| p.parse::<u32>().unwrap_or(0));
-    let (major, minor) = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
-    major >= 24 || (major == 23 && minor >= 6) || (major == 22 && minor >= 18)
+        .next()
+        .and_then(|m| m.parse::<u32>().ok())
+        .is_some_and(|major| major >= 24)
 }

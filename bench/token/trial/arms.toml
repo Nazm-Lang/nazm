@@ -28,6 +28,7 @@ version = ["python3", "--version"]
 
 [[arm]]
 id = "typescript"
+# Needs Node 24 or later: `node --check` and `node` run solution.ts by type stripping, no flag.
 language = "TypeScript"
 file = "solution.ts"
 # Node 24 runs TypeScript directly by erasing the types, with no compile step.
