@@ -23,8 +23,8 @@ pub fn vm_new(heap: Heap, max_iterations: Int, max_depth: Int, args: Strs) -> Vm
     ints_set(st, ST_ITER, max_iterations)
     ints_set(st, ST_MAXDEPTH, max_depth)
     Vm(ops: vec_new[V](), slots: vec_new[V](), frames: ints_new(), heap: heap,
-            st: st, err: ["", "", ""], errat: [0 - 1, 0, 0], args: args, scopes: ints_new(),
-            kids: ints_new(), res: vec_new[V]())
+            st: st, err: ["", "", "", "", "", ""], errat: [0 - 1, 0, 0, 0 - 1, 0, 0], args: args, scopes: ints_new(),
+            kids: ints_new(), sat: ints_new(), pend: ints_new(), scanned: ints_new(), res: vec_new[V]())
 }
 
 // What a turn of `exec` ended with.
@@ -36,6 +36,8 @@ pub const X_SPAWN: Int = 5
 pub const X_JOIN: Int = 6
 /// A spawn from a `TaskStart` (supervision), which the scheduler carries out as it does `spawn`.
 pub const X_TSPAWN: Int = 7
+/// A deferred block run on a failure's way out has ended (SV6).
+pub const X_DEFERRED: Int = 8
 
 /// Record a failure at instruction `pc`'s span.
 pub fn fail(p: Prog, vm: Vm, pc: Int, code: Str, message: Str, help: Str) -> V {
@@ -556,7 +558,12 @@ pub fn exec(p: Prog, vm: Vm, caps: Caps) -> Int {
             pc += 1
         } else if op == OP_SCOPE {
             ints_push(vm.scopes, ints_len(vm.kids))
+            ints_push(vm.sat, ints_len(frames) / 4)
+            ints_push(vm.sat, pc)
             pc += 1
+        } else if op == OP_DEFEND {
+            status = X_DEFERRED
+            break
         } else if op == OP_SPAWN {
             status = X_SPAWN
             break
@@ -712,10 +719,8 @@ pub fn exec(p: Prog, vm: Vm, caps: Caps) -> Int {
     ints_set(vm.st, ST_PC, pc)
     ints_set(vm.st, ST_BASE, base)
     ints_set(vm.st, ST_STEPS, steps)
-    if failed(vm) {
-        unwind(vm)
-        return X_FAILED
-    }
+    // A failure leaves the stacks as they are: the scheduler unwinds them (`sched.nz`).
+    if failed(vm) { return X_FAILED }
     status
 }
 

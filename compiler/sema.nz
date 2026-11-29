@@ -693,7 +693,10 @@ fn s_refused() -> Int { 25 }
 // A completion probe's compilation (N26): whether it is one, and the start (plus one) of the callee its hole is in, if the hole is in a call.
 fn s_probe() -> Int { 26 }
 fn s_pcallee() -> Int { 27 }
-fn s_slots() -> Int { 28 }
+// Whether the compilation calls one of supervision's built-ins (`ck_supervises`): 0 not yet looked,
+// 1 no, 2 yes.
+fn s_supervises() -> Int { 28 }
+fn s_slots() -> Int { 29 }
 
 fn prelude(c: Ck) -> Int { gs(c, s_prelude()) }
 
@@ -15593,6 +15596,26 @@ pub fn ck_site_builtin(c: Ck, site: Int) -> Int { ints_get(c.sbuiltin, site) }
 pub fn ck_site_indirect(c: Ck, site: Int) -> Int { ints_get(c.sind, site) }
 
 pub fn ck_builtin_name(c: Ck, b: Int) -> Str { strs_get(c.bname, b) }
+
+// Whether the compilation calls one of supervision's built-ins (`task_…`, `fail_with`; 0.12.0):
+// such a program's Core IR carries each `defer` for the failure edge too (`supervision`, SV6).
+// Looked up once, over every call site.
+pub fn ck_supervises(c: Ck) -> Bool {
+    if gs(c, s_supervises()) == 0 {
+        let mut found = 1;
+        let mut i = 0;
+        while i < ints_len(c.sbuiltin) && found == 1 {
+            let b = ints_get(c.sbuiltin, i);
+            if b >= 0 {
+                let n = strs_get(c.bname, b);
+                if n == "fail_with" || (str_len(n) > 5 && str_slice(n, 0, 5) == "task_") { found = 2; }
+            }
+            i = i + 1;
+        }
+        ss(c, s_supervises(), found);
+    }
+    gs(c, s_supervises()) == 2
+}
 pub fn ck_builtin_generic(c: Ck, b: Int) -> Bool { ints_get(c.bgen, b) > 0 }
 // Its result type, where it is not generic.
 pub fn ck_builtin_ret(c: Ck, b: Int) -> Int { ints_get(c.bret, b) }
