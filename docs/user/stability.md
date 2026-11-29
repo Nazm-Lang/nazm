@@ -287,7 +287,7 @@ output may change in any release.
 | **Debug/internal** | `runtime`, `core-ir`, `mir`, `lir`, `resolve`, `references`, `interface` |
 
 A stable command's options are stable except these, which are experimental: `build --layout`,
-`--runtime`, `--stack-watermark`, `--emit-ir`, `--timings`, `--attest-with`, `--sbom`, and
+`--runtime`, `--stack-watermark`, `--emit-ir`, `--timings`, `--attest-with`, `--sbom`, `--no-moves` (a hidden measurement switch: the MIR move pass off), and
 `--target` for any target other than the host; `run --interpret`, and that `run` compiles with
 Cranelift (R1.5, D11), until R1.5 closes; `--profile` and `--profile-report` on any command, because the restriction profiles' rule sets may grow (the rule that a profile only
 refuses and never changes what an accepted program does is stable). `nazm-mcp` is experimental.
