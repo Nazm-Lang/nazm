@@ -725,12 +725,23 @@ fn the_committed_trial_set_is_well_formed_and_its_references_agree_with_its_case
         ("typescript", "node"),
         ("nazm", "nazm"),
     ] {
-        let present = Command::new(tool)
+        let version = Command::new(tool)
             .arg("--version")
             .output()
-            .is_ok_and(|o| o.status.success());
-        if !present {
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+        let Some(version) = version else {
             eprintln!("SKIPPED {arm}: `{tool}` is not installed here");
+            continue;
+        };
+        // The TypeScript arm runs `node solution.ts`, which needs Node's type stripping without a
+        // flag: Node 22.18 or later (23.6 or later on the 23 line). An older Node cannot run the
+        // arm at all, so it is skipped and said, as a missing tool is.
+        if arm == "typescript" && !node_strips_types(&version) {
+            eprintln!(
+                "SKIPPED {arm}: node {version} cannot run .ts files without a flag (needs 22.18+)"
+            );
             continue;
         }
         let o = Command::new(env!("CARGO_BIN_EXE_xtask"))
@@ -745,4 +756,14 @@ fn the_committed_trial_set_is_well_formed_and_its_references_agree_with_its_case
         ran += 1;
     }
     assert!(ran > 0, "no language tool at all was installed");
+}
+
+/// Whether a `node --version` answer (`v24.13.0`) runs TypeScript without a flag.
+fn node_strips_types(version: &str) -> bool {
+    let mut parts = version
+        .trim_start_matches('v')
+        .split('.')
+        .map(|p| p.parse::<u32>().unwrap_or(0));
+    let (major, minor) = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+    major >= 24 || (major == 23 && minor >= 6) || (major == 22 && minor >= 18)
 }
