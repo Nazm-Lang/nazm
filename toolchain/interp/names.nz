@@ -235,6 +235,22 @@ pub fn builtin_names() -> Strs {
     strs_push(n, "sel_send")
     strs_push(n, "sel_wait")
     strs_push(n, "sel_wait_until")
+    // The toolchain's own, after the seed's (supervision, 0.12.0).
+    strs_push(n, "task_start")
+    strs_push(n, "task_spawn")
+    strs_push(n, "task_spawn_linked")
+    strs_push(n, "task_spawn_trapped")
+    strs_push(n, "task_wait")
+    strs_push(n, "task_kill")
+    strs_push(n, "task_monitor")
+    strs_push(n, "task_id")
+    strs_push(n, "task_self")
+    strs_push(n, "task_cancelled")
+    strs_push(n, "task_exit_kind")
+    strs_push(n, "task_exit_code")
+    strs_push(n, "task_exit_message")
+    strs_push(n, "task_exit_by")
+    strs_push(n, "fail_with")
     n
 }
 
@@ -468,3 +484,18 @@ pub const B_SEL_RECV: Int = 226
 pub const B_SEL_SEND: Int = 227
 pub const B_SEL_WAIT: Int = 228
 pub const B_SEL_WAIT_UNTIL: Int = 229
+pub const B_TASK_START: Int = 230
+pub const B_TASK_SPAWN: Int = 231
+pub const B_TASK_SPAWN_LINKED: Int = 232
+pub const B_TASK_SPAWN_TRAPPED: Int = 233
+pub const B_TASK_WAIT: Int = 234
+pub const B_TASK_KILL: Int = 235
+pub const B_TASK_MONITOR: Int = 236
+pub const B_TASK_ID: Int = 237
+pub const B_TASK_SELF: Int = 238
+pub const B_TASK_CANCELLED: Int = 239
+pub const B_TASK_EXIT_KIND: Int = 240
+pub const B_TASK_EXIT_CODE: Int = 241
+pub const B_TASK_EXIT_MESSAGE: Int = 242
+pub const B_TASK_EXIT_BY: Int = 243
+pub const B_FAIL_WITH: Int = 244

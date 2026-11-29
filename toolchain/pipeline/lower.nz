@@ -1072,6 +1072,38 @@ fn aggregate(fx: Fx, e: Int, dst: Int, is_variant: Bool) {
 fn builtin(fx: Fx, e: Int, dst: Int) {
     let c = fx.c
     let name = sval(c, e, "builtin")
+    // Supervision (0.12.0): a start names its function, which is the MIR function the primitive
+    // carries in `elem`, as a spawn carries its callee; its operands are the arguments after it.
+    // The three spawns carry the scope's task list in `elem`, as `Stmt.Spawn` carries `list`.
+    if name == "task_start" {
+        let es = kid(c, e, "args")
+        let f = at(c, es, 0)
+        if sval(c, f, "op") != "fn_value" {
+            fail(fx, "a `task_start` whose function is not named")
+            return
+        }
+        let target = callee(fx, sval(c, f, "function"), 0 - 1)
+        if target < 0 { return }
+        let rest = ints_new()
+        for i in 1..count(c, es) { ints_push(rest, at(c, es, i)) }
+        let os = operands_of(fx, rest)
+        if !os.ok { return }
+        write(fx, dst, Rvalue.Primitive(op: name, elem: int_to_str(target), args: os.ops))
+        release_all(fx, os.held)
+        return
+    }
+    if name == "task_spawn" || name == "task_spawn_linked" || name == "task_spawn_trapped" {
+        let os = operands(fx, kid(c, e, "args"))
+        if !os.ok { return }
+        if ints_len(fx.scopes) == 0 {
+            fail(fx, "a `" + name + "` outside any `scope`")
+            return
+        }
+        let list = ints_get(fx.scopes, ints_len(fx.scopes) - 1)
+        write(fx, dst, Rvalue.Primitive(op: name, elem: int_to_str(list), args: os.ops))
+        release_all(fx, os.held)
+        return
+    }
     let os = operands(fx, kid(c, e, "args"))
     if !os.ok { return }
     if name == "exit_with" {

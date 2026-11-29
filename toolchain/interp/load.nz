@@ -339,6 +339,11 @@ fn stmt(l: L, s: Int, outer: (Int, Int, Int)) {
     }
 }
 
+/// A spawn built-in's kind (supervision): 0 `task_spawn`, 1 linked, 2 trapped; -1 for any other.
+fn spawn_kind(name: Str) -> Int {
+    if name == "task_spawn" { 0 } else if name == "task_spawn_linked" { 1 } else if name == "task_spawn_trapped" { 2 } else { 0 - 1 }
+}
+
 fn looping(l: L, s: Int, at: (Int, Int, Int)) {
     let id = gi(l, s, "loop")
     while ints_len(l.lreg) <= id {
@@ -598,6 +603,21 @@ fn expr(l: L, e: Int, outer: (Int, Int, Int)) {
             None => { },
         }
         let o = emit(l, OP_CALL, callee(l, key), len(l, args), 0, at)
+    } else if op == "builtin" && gs(l, e, "builtin") == "task_start" {
+        // A start (supervision): its function, named, and its arguments, which it takes.
+        let args = g(l, e, "args")
+        let f = nth(l, args, 0)
+        if gs(l, f, "op") != "fn_value" { defect(l, "a `task_start` whose function is not named") }
+        for i in 1..len(l, args) {
+            expr(l, nth(l, args, i), at)
+        }
+        let o = emit(l, OP_TSTART, callee(l, gs(l, f, "function")), len(l, args) - 1, 0, at)
+    } else if op == "builtin" && spawn_kind(gs(l, e, "builtin")) >= 0 {
+        let args = g(l, e, "args")
+        for i in 0..len(l, args) {
+            expr(l, nth(l, args, i), at)
+        }
+        let o = emit(l, OP_TSPAWN, spawn_kind(gs(l, e, "builtin")), len(l, args), 0, at)
     } else if op == "builtin" {
         let args = g(l, e, "args")
         // When every argument is a constant, a local or a local's projection, nothing between the

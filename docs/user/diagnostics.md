@@ -637,6 +637,28 @@ given a different meaning. Codes are never reused (*What compatibility means*).
 | `N0900` | `COMPILER_DEFECT` | The compiler contradicted itself (N39) |
 <!-- registry:end -->
 
+### Codes of the toolchain written in Nazm
+
+The registry above is the frozen Rust seed's, held to its declarations. The codes the shipped
+toolchain adds after the freeze are listed here, with the same promise: a code is never reused or
+given another meaning.
+
+| Code | Constant | What it reports |
+| --- | --- | --- |
+| `N0417` | `DEADLOCK` | Every task and `main` wait, and nothing — a timer, a socket, a child process, C code — could wake one: each waiter's wait and place (supervision, 0.12.0, `docs/user/spec.md`, *What this model does not promise*; shipped only once its cost is measured at 1% or less) |
+| `N0418` | `TASK_FAILED` | A task, or `main`, failed on purpose: `fail_with(message)`, the message the program's (supervision, 0.12.0, *Supervision*) |
+| `N0638` | `TASK_START_CALLEE` | `task_start`'s first argument is not a named function written by name — a binding, a closure, an expression, a built-in, a foreign, generic or effect-polymorphic function (supervision, 0.12.0, *Supervision*) |
+
+**Applied to supervision (0.12.0).** Three codes appeared, all compatible: `N0638`, a checker refusal
+of a start that does not name its function; `N0418`, the run-time failure `fail_with` makes; and
+`N0417`, the deadlock report, which ships only if its cost is measured at 1% or less. Existing codes
+keep their meanings and are reused where the rule is theirs: `N0320` for a spawn built-in outside a
+`scope`, `N0321` for a start's argument that may not cross into a task, `N0300` for an argument of
+the wrong type (a `Chan[Str]` given where the task ids' `Chan[Int]` goes), `N0303` for the wrong
+number of arguments, `N0304` for `==` on a handle or a start, `N0331` for a module's own type named
+`TaskHandle` or `TaskStart`, `N0369` for a spawn without a `SpawnCap` and `N0370` for
+`TaskHandle()` or `TaskStart()`. No schema moved.
+
 ## Spans are byte offsets
 
 `start` is inclusive, `end` is exclusive, and both count **bytes** from the beginning of

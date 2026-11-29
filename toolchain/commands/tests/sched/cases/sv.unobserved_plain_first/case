@@ -1,0 +1,4 @@
+# supervision §14 item 2: a spawn task's failure first by start order is the one reported
+main prog.nz
+builds llvm0 llvm2 nazm0 nazm2 interp
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1

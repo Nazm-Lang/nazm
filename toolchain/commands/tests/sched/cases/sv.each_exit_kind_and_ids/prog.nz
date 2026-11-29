@@ -1,0 +1,54 @@
+// supervision item 1: each exit kind of SV1 (normal, failed by `fail_with` and by a run-time
+// failure) read by `task_wait` and the `task_exit_*` readers; ids unique, `main` 0, plain tasks too.
+fn fine(out: Chan[Int]) -> Int {
+    chan_send_of(out, task_self())
+    0
+}
+
+fn on_purpose(n: Int) -> Int {
+    if n > 0 { fail_with("asked to fail " + int_to_str(n)) }
+    0
+}
+
+fn overflow(n: Int) -> Int {
+    let big = 9223372036854775807
+    big + n
+}
+
+fn held(gate: Chan[Int]) -> Int {
+    let got = vec_new[Int]()
+    chan_recv_of(gate, got)
+    0
+}
+
+fn show(name: Str, t: TaskHandle) -> Int {
+    let k = task_wait(t)
+    println(name + ": kind " + int_to_str(k) + " code [" + task_exit_code(t) + "] message [" + task_exit_message(t) + "] by " + int_to_str(task_exit_by(t)))
+    0
+}
+
+fn main(tasks: SpawnCap) -> Int {
+    let out = chan_new_of[Int](4)
+    let gate = chan_new_of[Int](1)
+    scope {
+        spawn fine(out)
+        let a = task_spawn(tasks, task_start(fine, out))
+        let b = task_spawn(tasks, task_start(on_purpose, 7))
+        let c = task_spawn(tasks, task_start(overflow, 1))
+        let d = task_spawn(tasks, task_start(held, gate))
+        println("running: kind " + int_to_str(task_exit_kind(d)) + " code [" + task_exit_code(d) + "] message [" + task_exit_message(d) + "]")
+        chan_send_of(gate, 0)
+        show("normal", a);
+        show("fail_with", b);
+        show("overflow", c);
+        show("released", d);
+        let got = vec_new[Int]()
+        chan_recv_of(out, got)
+        chan_recv_of(out, got)
+        let first = vec_get(got, 0)
+        let second = vec_get(got, 1)
+        println("ids: plain and handle tasks " + int_to_str(first + second) + ", handles " + int_to_str(task_id(a)) + " " + int_to_str(task_id(b)) + " " + int_to_str(task_id(c)) + " " + int_to_str(task_id(d)));
+    }
+    println("main " + int_to_str(task_self()))
+    0
+}

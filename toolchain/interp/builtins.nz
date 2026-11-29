@@ -13,6 +13,7 @@ use "numbuiltins.nz"
 use "bytestext.nz"
 use "chans.nz"
 use "osbuiltins.nz"
+use "tasks.nz"
 
 fn arg_v(vm: Vm, n: Int, i: Int) -> V {
     vec_get(vm.ops, vec_len(vm.ops) - n + i)
@@ -298,6 +299,8 @@ pub fn builtin(p: Prog, vm: Vm, pc: Int, id: Int, n: Int, caps: Caps) -> V {
             },
             _ => bug(p, vm, pc, id, "arguments of the wrong shape"),
         }
+    } else if op >= B_TASK_START && op <= B_FAIL_WITH {
+        task_builtin(p, vm, pc, op, n, io)
     } else {
         let name = strs_get(builtin_names(), id)
         fail(p, vm, pc, "N0900", f"the built-in `{name}` is not in this interpreter yet", "")

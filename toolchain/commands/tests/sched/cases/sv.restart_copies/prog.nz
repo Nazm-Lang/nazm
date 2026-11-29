@@ -1,0 +1,29 @@
+// supervision item 9: one start spawned 1,000 times, as a restart is: each task gets fresh copies
+// of the start's arguments — a `Str` counted again, the same channel, a capability — and no value is
+// released twice (the memory report balances).
+fn worker(name: Str, out: Chan[Int], time: TimeCap, k: Int) -> Int {
+    let t = time_now_ms()
+    chan_send_of(out, str_len(name) + k)
+    if k > 2 { fail_with("never") }
+    0
+}
+
+fn main(tasks: SpawnCap, time: TimeCap) -> Int {
+    let out = chan_new_of[Int](4)
+    let name = "worker-" + int_to_str(42)
+    let s = task_start(worker, name, out, time, 1)
+    let mut total = 0
+    let mut i = 0
+    while i < 1000 {
+        scope {
+            let t = task_spawn(tasks, s)
+            let got = vec_new[Int]()
+            chan_recv_of(out, got)
+            total += vec_get(got, 0)
+            if task_wait(t) != 1 { println("not normal") }
+        }
+        i += 1
+    }
+    println("total " + int_to_str(total) + " name " + name)
+    0
+}

@@ -1,0 +1,99 @@
+--- status
+1
+--- stdout
+--- stderr
+error[N0331]: `TaskHandle` is a built-in type and cannot be redefined
+  --> prog.nz:3:8
+  |
+3 | struct TaskHandle { x: Int }
+  |        ^^^^^^^^^^ `TaskHandle` is a built-in type and cannot be redefined
+  = help: built-in type names mean the same thing in every module of every program, so none of them may be shadowed; choose another name
+error[N0638]: `task_start` starts a named function written by name, and this is the binding `f`
+  --> prog.nz:13:24
+   |
+13 |     let a = task_start(f, 1)
+   |                        ^ `task_start` starts a named function written by name, and this is the binding `f`
+   = help: start a named function; pass what it needs as arguments
+error[N0638]: `task_start` starts a named function written by name, and this is a closure
+  --> prog.nz:14:24
+   |
+14 |     let b = task_start(|x: Int| x, 1)
+   |                        ^^^^^^^^^^ `task_start` starts a named function written by name, and this is a closure
+   = help: start a named function; pass what it needs as arguments
+error[N0638]: `task_start` starts a named function written by name, and this is the generic function `generic`
+  --> prog.nz:15:24
+   |
+15 |     let c = task_start(generic, 1)
+   |                        ^^^^^^^ `task_start` starts a named function written by name, and this is the generic function `generic`
+   = help: start a named function; pass what it needs as arguments
+error[N0638]: `task_start` starts a named function written by name, and this is the built-in `str_len`
+  --> prog.nz:16:24
+   |
+16 |     let d = task_start(str_len, "x")
+   |                        ^^^^^^^ `task_start` starts a named function written by name, and this is the built-in `str_len`
+   = help: start a named function; pass what it needs as arguments
+error[N0321]: a `Ints` may not be passed to a task
+  --> prog.nz:17:35
+   |
+17 |     let e = task_start(takes_vec, vec_new[Int]())
+   |                                   ^^^^^^^^^^^^^^ a `Ints` may not be passed to a task
+   = help: a start's arguments are copied into each task it starts, as `spawn`'s are: pass `Int`, `Bool` or `Str` values, a channel, a handle, or a record or enum whose every field may cross
+error[N0303]: `one` takes 1 argument, but 0 were given
+  --> prog.nz:18:13
+   |
+18 |     let g = task_start(one)
+   |             ^^^^^^^^^^^^^^^ `one` takes 1 argument, but 0 were given
+   = at 9:4: defined here
+error[N0300]: argument 1 of `one` is `Int`, but this is `Str`
+  --> prog.nz:19:29
+   |
+19 |     let h = task_start(one, "x")
+   |                             ^^^ argument 1 of `one` is `Int`, but this is `Str`
+error[N0320]: `task_spawn` is only valid inside a `scope`
+  --> prog.nz:20:19
+   |
+20 |     let outside = task_spawn(tasks, task_start(one, 1))
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `task_spawn` is only valid inside a `scope`
+   = help: a task outside a scope would be detached work, and nothing would join it; wrap it in `scope { … }`
+error[N0300]: argument 3 of `task_spawn_trapped` is `Chan[Int]`, but this is `Chan[Str]`
+  --> prog.nz:23:63
+   |
+23 |         let k = task_spawn_trapped(tasks, task_start(one, 1), chan_new_of[Str](1))
+   |                                                               ^^^^^^^^^^^^^^^^^^^ argument 3 of `task_spawn_trapped` is `Chan[Int]`, but this is `Chan[Str]`
+error[N0304]: `==` does not apply to `TaskHandle`
+  --> prog.nz:24:22
+   |
+24 |         let same = t == t
+   |                      ^^ `==` does not apply to `TaskHandle`
+   = at 24:20: this is `TaskHandle`
+   = at 24:25: this is `TaskHandle`
+error[N0370]: `TaskHandle` is a built-in handle, and cannot be constructed
+  --> prog.nz:26:13
+   |
+26 |     let z = TaskHandle()
+   |             ^^^^^^^^^^ `TaskHandle` is a built-in handle, and cannot be constructed
+   = help: a `TaskHandle` is what `task_spawn`, `task_spawn_linked` or `task_spawn_trapped` answers; holding one is the authority over its task
+error[N0370]: `TaskStart` is a built-in handle, and cannot be constructed
+  --> prog.nz:27:13
+   |
+27 |     let y = TaskStart()
+   |             ^^^^^^^^^ `TaskStart` is a built-in handle, and cannot be constructed
+   = help: a `TaskStart` is what `task_start(f, args…)` answers, for a named function `f`
+error[N0303]: `task_spawn_linked` takes 2 arguments, but 1 was given
+  --> prog.nz:32:21
+   |
+32 |     scope { let t = task_spawn_linked(task_start(one, 1)) }
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `task_spawn_linked` takes 2 arguments, but 1 was given
+   = at 1:1: defined here
+error[N0300]: argument 1 of `task_spawn_linked` is `SpawnCap`, but this is `TaskStart`
+  --> prog.nz:32:39
+   |
+32 |     scope { let t = task_spawn_linked(task_start(one, 1)) }
+   |                                       ^^^^^^^^^^^^^^^^^^ argument 1 of `task_spawn_linked` is `SpawnCap`, but this is `TaskStart`
+error[N0369]: the built-in `task_spawn_linked` requires `SpawnCap` authority, and `without_authority` holds no `SpawnCap` here
+  --> prog.nz:32:21
+   |
+32 |     scope { let t = task_spawn_linked(task_start(one, 1)) }
+   |                     ^^^^^^^^^^^^^^^^^ `task_spawn_linked` is authorised by a `SpawnCap`
+   = help: authority is a value: give `without_authority` a `SpawnCap` parameter and have each caller pass one. The only source of one is `main`'s parameters
+nazm: 16 errors

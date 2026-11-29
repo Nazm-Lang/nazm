@@ -1207,6 +1207,9 @@ fn builtin_names() -> Strs {
     strs_push(s, "Int128");
     strs_push(s, "UInt128");
     strs_push(s, "Select");
+    // The toolchain's own (`supervision`, 0.12.0, epoch 92), after the seed's.
+    strs_push(s, "TaskHandle");
+    strs_push(s, "TaskStart");
     s
 }
 
@@ -1765,6 +1768,8 @@ fn shape_ty(c: Ck, s: Str) -> Int {
     if s == "Ints" { return t_ints(); }
     if s == "Strs" { return t_strs(); }
     if is_builtin_name(s) { return builtin_ty(c, s); }
+    // `task_spawn_trapped`'s and `task_monitor`'s channel of task ids (`supervision`).
+    if s == "Chan[Int]" { return chan_of(c, t_int()); }
     0 - 1
 }
 
@@ -7595,6 +7600,14 @@ fn forged(c: Ck, k: Str, at: Int) -> Int {
             cat5("authority comes only from `main`: give it ", cap_article(cap_bit(k)), " `", k, "` parameter, which the runtime supplies, and pass that to what needs it"))
 }
 
+// `TaskHandle()` or `TaskStart()`: a handle comes only from a spawn, a start only from `task_start`
+// (`supervision`; `N0370`, as for a capability).
+fn handle_forged(c: Ck, k: Str, at: Int) -> Int {
+    let mut fix = "a `TaskHandle` is what `task_spawn`, `task_spawn_linked` or `task_spawn_trapped` answers; holding one is the authority over its task";
+    if k == "TaskStart" { fix = "a `TaskStart` is what `task_start(f, args…)` answers, for a named function `f`"; }
+    err(c, "N0370", at, cat3("`", k, "` is a built-in handle, and cannot be constructed"), fix)
+}
+
 fn check_conversion(c: Ck, name: Str, at: Int, has_targs: Bool, targs: Int, args: Ints, span: Int) -> Int {
     let exact = name != "try_convert" && name != "wrap_convert" && name != "saturate_convert";
     let mut to = t_int();
@@ -7714,7 +7727,9 @@ fn check_call(c: Ck, e: Int, expected: Int, unwanted: Bool) -> Int {
         } else {
             if why_invisible(c, callee, cs) == false {
                 // `IoCap()`: the question is where authority comes from (N37).
-                if is_cap_name(callee) { forged(c, callee, cs); } else { err(c, "N0201", cs, cat3("`", callee, "` is not a function"), ""); }
+                if is_cap_name(callee) { forged(c, callee, cs); } else {
+                    if callee == "TaskHandle" || callee == "TaskStart" { handle_forged(c, callee, cs); } else { err(c, "N0201", cs, cat3("`", callee, "` is not a function"), ""); }
+                }
             }
         }
         if gs(c, s_pcallee()) == sps(c, cs) + 1 && qualified == false { called_record(c, callee, cs, targs); }
@@ -7724,6 +7739,16 @@ fn check_call(c: Ck, e: Int, expected: Int, unwanted: Bool) -> Int {
             i = i + 1;
         }
         return or_int(expected);
+    }
+    // `task_start(f, args…)` names its function and takes its arguments, as `spawn` does; the
+    // three spawns start a task, inside a `scope` (`supervision`).
+    if target < 0 - 1 {
+        let bn = strs_get(c.bname, 0 - 2 - target);
+        if bn == "task_start" { return check_task_start(c, cs, span, args, target); }
+        if gs(c, s_scope()) == 0 && (bn == "task_spawn" || bn == "task_spawn_linked" || bn == "task_spawn_trapped") {
+            err(c, "N0320", span, cat3("`", bn, "` is only valid inside a `scope`"),
+                    "a task outside a scope would be detached work, and nothing would join it; wrap it in `scope { … }`");
+        }
     }
     // The callee's signature: its parameters' types, its result, where it is declared (a
     // built-in at no place, 0..0), and whose type parameters they mention.
@@ -7937,6 +7962,105 @@ fn check_spawn(c: Ck, s: Int) -> Int {
         i = i + 1;
     }
     0
+}
+
+// `task_start(f, a…)` (`supervision`, 0.12.0): a recipe for a task — the named function `f` and a
+// copy of each argument — checked exactly as `spawn f(a…)` is, but starting nothing: no `scope`,
+// no `SpawnCap` and no effect of its own. `f` must be a named function written by name (`N0638`);
+// each argument is `f`'s parameter's type (`N0303`, `N0300`) and one that may cross into a task
+// (`N0321`). The function is recorded as a value (Core IR's `fn_value`, which the lowering starts)
+// and as a site of `f`, so what `f` does and needs is the starting function's, as for a `spawn`.
+fn check_task_start(c: Ck, cs: Int, span: Int, args: Ints, target: Int) -> Int {
+    record_site(c, cs, target);
+    let result = builtin_ty(c, "TaskStart");
+    if ints_len(args) == 0 {
+        err(c, "N0303", span, "`task_start` takes the function to start and its arguments, but none were given",
+                "write `task_start(f, a, b)` for the task `spawn f(a, b)` would start");
+        return result;
+    }
+    let a0 = ints_get(args, 0);
+    let a0s = espan(c, a0);
+    let mut what = "";
+    let mut name = "";
+    let mut g = 0 - 1;
+    if kind_of(c, a0) == "Var" {
+        name = fname_of(c, a0, "name");
+        if lookup(c, name) >= 0 {
+            what = cat3("the binding `", name, "`");
+        } else {
+            g = callee_of(c, name);
+            if g == 0 - 1 {
+                let mut sep = 0;
+                while sep + 1 < str_len(name) && str_slice(name, sep, sep + 2) != "::" { sep = sep + 1; }
+                if sep + 1 < str_len(name) { g = qualified_callee(c, str_slice(name, 0, sep), str_slice(name, sep + 2, str_len(name))); }
+            }
+            if g == 0 - 1 { what = cat3("`", name, "`, which is not a function"); }
+            if g < 0 - 1 { what = cat3("the built-in `", name, "`"); }
+            if g >= 0 {
+                if ints_get(c.fnfor, g) == 1 { what = cat3("the foreign function `", name, "`"); }
+                if what == "" && ints_get(c.fntpc, g) > 0 { what = cat3("the generic function `", name, "`"); }
+                if what == "" && polymorphic(c, g) { what = cat3("`", name, "`, polymorphic in its effects"); }
+            }
+        }
+    } else {
+        if kind_of(c, a0) == "Closure" { what = "a closure"; } else { what = "an expression"; }
+    }
+    if what != "" {
+        err(c, "N0638", a0s, cat3("`task_start` starts a named function written by name, and this is ", what, ""),
+                "start a named function; pass what it needs as arguments");
+        let mut i = 1;
+        while i < ints_len(args) {
+            check_expr(c, ints_get(args, i), none());
+            i = i + 1;
+        }
+        return result;
+    }
+    // The function, as a value of its signature: whatever it does is the starting function's to
+    // allow (the site below), so no effect is assumed away here.
+    let params = ints_new();
+    let mut i = 0;
+    while i < ints_get(c.fnpc, g) {
+        ints_push(params, ints_get(c.ptys, ints_get(c.fnpf, g) + i));
+        i = i + 1;
+    }
+    ints_push(c.vfn, g);
+    ints_push(c.vstart, sps(c, a0s));
+    ints_push(c.vend, spe(c, a0s));
+    ints_push(c.vassumed, 15);
+    ints_push(c.vty, fn_ty(c, params, ints_get(c.fnret, g), 15, 0 - 1));
+    record_site(c, a0s, g);
+    let pc = ints_len(params);
+    let given = ints_len(args) - 1;
+    if given != pc {
+        let mut verb = " were given";
+        if given == 1 { verb = " was given"; }
+        err(c, "N0303", span, cat5(cat3("`", name, "` takes "), int_to_str(pc), str_concat(" argument", plural(pc)), ", but ",
+                str_concat(int_to_str(given), verb)), "");
+        sec_at(c, ints_get(c.fnns, g), ints_get(c.fnne, g), "defined here");
+    }
+    i = 1;
+    while i < ints_len(args) {
+        let a = ints_get(args, i);
+        let mut want = none();
+        if i - 1 < pc { want = ints_get(params, i - 1); }
+        let got = value_type(c, a, want);
+        if want >= 0 && assignable(c, got, want) == false {
+            err(c, "N0300", espan(c, a),
+                    cat5(cat3("argument ", int_to_str(i), " of `"), name, "` is `", show(c, want), cat3("`, but this is `", show(c, got), "`")), "");
+        }
+        let why = task_safety(c, got);
+        if why != "" {
+            let shown = show(c, got);
+            let mut message = cat3("a `", shown, "` may not be passed to a task");
+            if derived_path(c, why) != "" {
+                message = cat5(cat3("a `", shown, "` may not be passed to a task: its `"), derived_path(c, why), "` is a `", show(c, derived_type(c, why)), "`");
+            }
+            err(c, "N0321", espan(c, a), message,
+                    "a start's arguments are copied into each task it starts, as `spawn`'s are: pass `Int`, `Bool` or `Str` values, a channel, a handle, or a record or enum whose every field may cross");
+        }
+        i = i + 1;
+    }
+    result
 }
 
 // --- method calls (N78, `check_method_call`) -----------------------------------------------------

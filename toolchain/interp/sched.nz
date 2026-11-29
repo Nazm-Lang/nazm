@@ -47,6 +47,15 @@ fn start_task(p: Prog, tasks: Vec[Vm], state: Ints, parent: Vm, f: Int, n: Int) 
     vec_push(tasks, child)
     ints_push(state, T_RUN)
     ints_push(parent.kids, vec_len(tasks) - 1)
+    // Its number, and how it ends (supervision): unknown until it does.
+    ints_set(child.st, ST_SELF, vec_len(tasks) - 1)
+    let h = parent.heap
+    ints_push(h.texit, 0)
+    ints_push(h.tobs, 0)
+    ints_push(h.thand, 0)
+    strs_push(h.tcode, "")
+    strs_push(h.tmsg, "")
+    for i in 0..3 { ints_push(h.terr, 0) }
     let s = parent.heap.sched
     ints_set(s, SC_SPAWNED, ints_get(s, SC_SPAWNED) + 1)
     ints_set(s, SC_LIVE, ints_get(s, SC_LIVE) + 1)
@@ -54,6 +63,16 @@ fn start_task(p: Prog, tasks: Vec[Vm], state: Ints, parent: Vm, f: Int, n: Int) 
 
 fn ended(vm: Vm, state: Ints, t: Int, s: Int) {
     ints_set(state, t, s)
+    // How it ended, for whoever holds its handle (supervision): normal, or failed with its failure.
+    let h = vm.heap
+    if s == T_DONE {
+        ints_set(h.texit, t, 1)
+    } else {
+        ints_set(h.texit, t, 2)
+        strs_set(h.tcode, t, strs_get(vm.err, 0))
+        strs_set(h.tmsg, t, strs_get(vm.err, 1))
+        for i in 0..3 { ints_set(h.terr, 3 * t + i, ints_get(vm.errat, i)) }
+    }
     let c = vm.heap.sched
     ints_set(c, SC_LIVE, ints_get(c, SC_LIVE) - 1)
     // A task's own value is not anyone's (`task.rs`: `.map(|_| ())`); `main`'s is the run's.
@@ -86,7 +105,10 @@ fn join(tasks: Vec[Vm], state: Ints, t: Int) -> Bool {
     let mut first = 0 - 1
     for i in from..ints_len(vm.kids) {
         let k = ints_get(vm.kids, i)
-        if first < 0 && ints_get(state, k) == T_FAILED { first = k }
+        // A handle task's failure that was observed is contained: it ended that task alone
+        // (supervision); an unobserved one is reported as a `spawn` task's is.
+        let contained = ints_get(vm.heap.thand, k) == 1 && ints_get(vm.heap.tobs, k) == 1
+        if first < 0 && ints_get(state, k) == T_FAILED && !contained { first = k }
     }
     while ints_len(vm.kids) > from { let x = ints_pop(vm.kids) }
     let x = ints_pop(vm.scopes)
@@ -105,6 +127,32 @@ fn join(tasks: Vec[Vm], state: Ints, t: Int) -> Bool {
     unwind(vm)
     failing(vm, state, t)
     true
+}
+
+/// A spawn from a `TaskStart` (supervision): the task runs the start's function on fresh copies of
+/// its arguments, as `spawn` would, and the spawner is given its handle. The operands, the
+/// capability, the start and a trapped spawn's channel, are given up.
+fn spawn_from_start(p: Prog, tasks: Vec[Vm], state: Ints, vm: Vm) {
+    let h = vm.heap
+    let pc = ints_get(vm.st, ST_PC)
+    let n = ints_get(p.b, pc)
+    let taken = vec_new[V]()
+    for i in 0..n { vec_push(taken, vec_pop(vm.ops)) }
+    // Popped last first: the start is the second operand.
+    let start = vec_get(taken, n - 2)
+    let so = match start { V.Ref(obj: o) => o, _ => 0 }
+    let f = ints_get(h.room, so)
+    let held = items(h, so)
+    for x in held {
+        retain(h, x)
+        vec_push(vm.ops, x)
+    }
+    start_task(p, tasks, state, vm, f, vec_len(held))
+    let child = vec_len(tasks) - 1
+    ints_set(h.thand, child, 1)
+    for x in taken { release(h, x) }
+    vec_push(vm.ops, V.Ref(obj: alloc(h, K_TASK, child)))
+    ints_set(vm.st, ST_PC, pc + 1)
 }
 
 /// Run `main`'s task and every task it starts: 0 when `main` returned (its value in `main.res`),
@@ -148,6 +196,10 @@ pub fn run_program(p: Prog, main: Vm, caps: Caps) -> Int {
                 let pc = ints_get(vm.st, ST_PC)
                 start_task(p, tasks, state, vm, ints_get(p.a, pc), ints_get(p.b, pc))
                 ints_set(vm.st, ST_PC, pc + 1)
+                progressed = true
+                stay = true
+            } else if x == X_TSPAWN {
+                spawn_from_start(p, tasks, state, vm)
                 progressed = true
                 stay = true
             } else if x == X_JOIN {

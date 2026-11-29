@@ -1,0 +1,4 @@
+# supervision §14 item 2: unobserved, the handle task's failure ends the program, first by start order
+main prog.nz
+builds llvm0 llvm2 nazm0 nazm2 interp
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1

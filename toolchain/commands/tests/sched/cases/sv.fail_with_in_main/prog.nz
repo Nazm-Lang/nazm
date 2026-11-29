@@ -1,0 +1,7 @@
+// supervision: `fail_with` in `main` ends the program with N0418 and its message, status 2.
+fn main() -> Int {
+    println("before")
+    fail_with("main gave up")
+    println("after")
+    0
+}

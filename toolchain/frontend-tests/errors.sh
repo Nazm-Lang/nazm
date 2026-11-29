@@ -20,7 +20,10 @@ shift 2
 modes=${*:-refs calls provenance effects}
 cd "$root" || exit 2
 list() {
-    find tests/compat/v1 corpus examples compiler/conformance compiler/parity toolchain crates/nazm-cli/tests crates/nazm-cli/templates -name '*.nz' -type f 2> /dev/null
+    # Supervision's scheduler-suite cases (`toolchain/commands/tests/sched/cases/sv.*`) are programs the
+    # frozen seed refuses by design (the toolchain's epoch is 92, the seed's 91): they are held to their own
+    # answers by `sched.sh`, not compared with the seed here.
+    find tests/compat/v1 corpus examples compiler/conformance compiler/parity toolchain crates/nazm-cli/tests crates/nazm-cli/templates -name '*.nz' -type f 2> /dev/null | grep -v '^toolchain/commands/tests/sched/cases/sv\.'
     ls compiler/*.nz
 }
 flat() { echo "$1" | tr '/' '_'; }
