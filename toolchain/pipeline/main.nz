@@ -782,7 +782,7 @@ fn runtime_artifact(io: IoCap, v: VouchCap, target: Str, dir: Str) -> Int ! { io
     let mut text = emit_runtime(all)
     // Windows' C library: MinGW's own `snprintf` and `strtod` (`c_library_for`).
     if target == "x86_64-pc-windows-gnu" { text = text_replace(text_replace(text, "@snprintf(", "@__mingw_snprintf("), "@strtod(", "@__mingw_strtod(") }
-    let switch = emit_switch(t)
+    let switch = emit_switch(t, false)
     let errno = emit_errno(t)
     let units = strs_new()
     let names = strs_new()

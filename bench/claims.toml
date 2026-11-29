@@ -514,3 +514,8 @@ why = "one run of `bench/compare/compare.py --runs 10 --only nbody,bintrees` on 
 heading = "binary-trees after the box and free-list fixes, measured (quiet window, 2026-10-19)"
 status = "dated"
 why = "one run of `bench/compare/compare.py --runs 10 --only bintrees` at 95793836 on this Mac, begun at load 1.82 with no cargo, rustc or nextest running; a record of that date and machine — the script reproduces the method, not these numbers"
+
+[[claim]]
+heading = "Fan-in and start-up before their fixes: counters and call stacks, measured (quiet window, 2026-11-29)"
+status = "dated"
+why = "steps 2 and 3 of `bench/compare/quiet-window-0-12-0.sh` on this Mac (the self-build's stage 3 of 19796022, heap-limited builds through `host-run`, the window begun at load 1.46): the counters, `sample` stacks and wall times of that date and tree — the script reproduces the method, not these numbers"

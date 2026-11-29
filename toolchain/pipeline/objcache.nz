@@ -110,17 +110,16 @@ pub fn runtime_digest_of(seed: Bool) -> Str ! {} {
         strs_push(parts, rb_sv_unit(true))
     }
     for t in text_split("aarch64-darwin aarch64-linux x86_64-darwin x86_64-linux x86_64-windows aarch64-android", " ") {
-        strs_push(parts, emit_switch(t))
+        strs_push(parts, emit_switch(t, seed))
         strs_push(parts, emit_errno(t))
         strs_push(parts, emit_os(t))
         strs_push(parts, emit_stack(t))
         strs_push(parts, emit_init(t))
         strs_push(parts, emit_tls(t))
     }
-    for line in text_lines(rt_inventory_debug()) {
-        // The seed's inventory has none of the scheduler's trace (fan-in-and-start-up FS0).
-        if !(seed && text_starts_with(line, "RuntimeSymbol { symbol: \"nz.trace_")) { strs_push(parts, line) }
-    }
+    // The seed's inventory is the crate's (`rt_seed_inventory_debug`): none of the toolchain's runtime
+    // entries since the freeze (the scheduler's trace, fan-in-and-start-up's functions).
+    for line in text_lines(if seed { rt_seed_inventory_debug() } else { rt_inventory_debug() }) { strs_push(parts, line) }
     blake3_hex(bytes_from_str(str_join(parts, "")))
 }
 

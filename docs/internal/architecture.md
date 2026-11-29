@@ -7765,6 +7765,81 @@ hottest, pay it once per operation beside at least two atomic accesses to a cont
 of task 0.5 confirms it in the quiet window. Runtime ABI 52 → 53 (the toolchain's revision; the
 seed's stays 51).
 
+**Amended (fan-in-and-start-up FS4, 2026-11-29): spawns from outside a worker go to its inbox.**
+The quiet window's profile of a million spawns (`performance-log.md`, *Fan-in and start-up before
+their fixes*) found `main` spending two thirds of its time on the chosen worker's mutex — waiting for
+it against the worker, whose scheduling loop holds it, and against thieves, then handing it back to a
+waiter — and on signals. A spawn from a thread that is not a worker (`main`, or any thread of a
+program that calls C) now picks its worker round robin as before and pushes the task on that worker's
+inbox, a list at offset 576 of the worker record (704 bytes now, so the inbox has a cache line none of
+the record's other fields is on), by one compare-and-swap and without the lock (`nz.pool_inbox`).
+Whoever holds the worker's lock moves the inbox onto the worker's unstarted queue in the order it was
+pushed, behind what is queued already (`nz.pool_drain`): the worker before it takes a task
+(`nz.pool_take`), a thief before it steals (an inbox counts as unstarted tasks when `nz.pool_steal`
+looks). So per-worker first in, first out is unchanged, one worker still runs `main`'s tasks in the
+order `main` spawned them, and a worker's inbox is visible to the monitor (`nz.pool_watch` asks a
+worker holding a task to yield when its inbox is not empty, as when its queues are not). *No lost
+wake:* the pusher's compare-and-swap is followed by `fence seq_cst` and then a look at the worker's
+sleeping flag, and the worker, under its lock, stores the flag, fences and looks at the inbox once more
+before it waits — the store-buffering shape, so either the worker sees the task or the pusher sees the
+flag, and then takes the lock (the worker is in its wait or not yet marked) and signals. A task's own
+spawns still go to its worker under its lock. Also: a spinning worker executes the target's pause
+instruction each round (`nz_os_relax` in the `switch` unit: `isb` on arm64, as Rust's `spin_loop`,
+`pause` on x86-64) and reads the clock every 64 rounds rather than every round, and `nz.pool_timers`
+reads the clock only when the worker has a timed task. The trace adds `spawn_locked` (tasks started by
+taking a worker's lock: a task's own spawns, and a spawn from outside that had to wake a sleeping
+worker) and `spawn_inbox` (spawns pushed on an inbox), eighteen counts a thread. Runtime ABI 54 → 55.
+
+**Amended (fan-in-and-start-up FS1, 2026-11-29): the channel's cache lines.** In the quiet window's
+fan-in (`performance-log.md`, *Fan-in and start-up before their fixes*) the receiving `main` stalled
+on its look at `waiting` (offset 24), which shared a line with `enqueue` (16), written by every
+producer's claim, and with `dequeue` (8). The header is now 640 bytes: the fields above keep their
+offsets in its first 128 bytes and the slot map follows at 128–159, while `dequeue` moves to 256,
+`enqueue` to 384 and `waiting` to 512. Being 128 bytes apart and at least 256 from the start, each of
+the three is on a cache line of its own — 128 bytes on Apple silicon, two 64-byte lines elsewhere —
+and on none of the read-mostly fields' lines, wherever `malloc` put the block, so no alignment or
+second pointer is needed for the free. A position's slot is `nz.chq_index`: its index, `p & mask` for
+a power-of-two capacity (`mask` = cap − 1) and `p mod cap` otherwise (`mask` = −1, the old division),
+mapped as `((i & lmask) << ssh) | (i >> lsh)`. For a power of two of at least 64 whose slot size
+divides 128 (`S` = 128 / slot size slots a line, `L` = cap / S lines) the map sends consecutive
+positions to consecutive lines (`lmask` = L − 1, `ssh` = log₂ S, `lsh` = log₂ L), so neighbouring
+claims by different producers write different lines; otherwise it is the identity (`lmask` = −1,
+`ssh` = 0, `lsh` = 63). Either way it is a permutation of the slots that depends only on the position
+modulo the capacity, so `p` and `p + cap` share a slot and the doubled-sequence argument above is
+unchanged; the ring is initialised and a `Chan[T]`'s last release walks it through the same map. The
+memory report still counts one channel per `nz.chq_new`. Runtime ABI 55 → 56.
+
+**Amended (fan-in-and-start-up FS2, 2026-11-29): the channel's atomics, and a back-off.** Fan-in's
+time in the quiet window followed its failed claims (r = 0.97 over 75 runs; up to 5,080,397 failed
+compare-and-swaps for a million values at 16 producers and 10 workers), and every access was
+sequentially consistent. Now: a position is loaded `monotonic` and claimed by a compare-and-swap that
+is `acq_rel` on success and `monotonic` on failure; a slot's sequence is loaded `acquire` and the
+publishing and freeing stores are `release` (a value is read only after the acquire that sees its
+publication, and a slot is refilled only after the acquire that sees it freed, so the doubled-sequence
+argument needs nothing stronger). Sequential consistency stays only where the handshake between
+`waiting` and the ring needs it, as two fences: an operation that went without the lock issues `fence
+seq_cst` after its slot store and before it reads `waiting` (`nz.chq_after_put`, `nz.chq_after_take`),
+and a waiter issues `fence seq_cst` after counting itself in and before its last look. That is the
+store-buffering shape with a fence on each side: if the operation's fence comes first in the single
+order of fences, the waiter's look sees the slot it wrote; otherwise the operation's read of `waiting`
+sees the count. The first look at `waiting` in a send or receive is a hint and `monotonic`; the locked
+paths keep their orderings. A failed claim — or, for a receiver, a position claimed but not yet written
+— backs off before it looks again: 1, 2, 4 … 64 calls of `nz_os_relax` (§7.84's FS4 amendment), doubling
+with each failure within one operation; it never sleeps and holds no lock. After a back-off the
+position is loaded again rather than taken from the failed compare-and-swap, which by then is stale.
+Runtime ABI 56 → 57.
+
+**Amended (fan-in-and-start-up, 2026-11-29): a sleeping worker is woken once.** After FS2, at one
+worker, the eight senders of fan-in fill the ring and park together several thousand times a run, and
+the receiving `main` refills and wakes them one by one: each `nz.task_wake` found the worker still
+marked sleeping and signalled it again (5,783–6,581 signals for 885–929 sleeps). Whoever signals a
+sleeping worker now clears its sleeping flag in the same step, under the worker's lock
+(`nz.pool_push`; `nz.pool_inbox` looks at the flag again under the lock first), so the tasks queued
+for it before it runs again signal nothing more. The worker is in its wait when the flag is set and
+the lock free, so the one signal reaches it, and it looks at every queue and its inbox when it runs;
+a push that then sees the flag clear is found by that look, or by the inbox handshake of the FS4
+amendment if the worker marks itself sleeping again. Runtime ABI 57 → 58.
+
 **Amended (supervision, 0.12.0, written before the code): tasks with a handle.** A task started by
 `task_spawn`, `task_spawn_linked` or `task_spawn_trapped` (spec, *Supervision*) has an exit block, and
 its task record one word more, a pointer to it (null for a plain `spawn` task, which pays those 8 bytes
@@ -9785,7 +9860,7 @@ generated `rtext.nz`.
   under a spin lock, and the functions are `noinline`. Chunks are never given back to C. Under a heap
   limit the pair is `malloc`/`free` renamed to the counted heap, so the limit and `N0406` are
   unchanged; elsewhere it is C's.
-- **The runtime ABI revision of the toolchain is 54** (`rb_abi_revision`; 52 the allocator's, 53 the scheduler's trace, fan-in-and-start-up FS0, 54 supervision's SV1, §7.122), the seed's 51.
+- **The runtime ABI revision of the toolchain is 58** (`rb_abi_revision`; 52 the allocator's, 53 the scheduler's trace, fan-in-and-start-up FS0, 54 supervision's SV1, §7.122, 55 start-up's inbox, fan-in-and-start-up FS4, 56 the channel's cache lines, FS1, 57 its atomics and back-off, FS2, 58 a sleeping worker woken once, §7.84), the seed's 51.
 
 **Evidence.** 2026-11-28, at 55900449 (clean tree): `cargo xtask contained --profile p4t4 selfbuild` (nazm backend) passed in 884.8 s and `cargo xtask contained --profile p4t4 linux-selfbuild` (llvm, `--release`) passed in 1160.5 s: stages 1 = 2 = 3 (9 of 9), Core IR 9/9, corpus 68 agree 0 disagree (with `boxes.nz` and `boxes_tasks.nz`), interpreter 70/70, `nazm-check` byte for byte, the 256 MiB probe stopped with N0406; and `toolchain/selfbuild/boxes.sh` in both: the box programs (a tree, a
 300,000-box chain, boxes of strings and records, in vectors, equality, a 264-byte box, eight tasks

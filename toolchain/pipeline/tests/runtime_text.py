@@ -212,6 +212,16 @@ OWN = [
     "rt_core_POOL_RUNTIME",
     "rt_core_CHANNEL_RUNTIME",
     "rt_inventory_debug",
+    # fan-in-and-start-up FS4 (runtime ABI 55): spawns from outside a worker queued on the worker's
+    # inbox, without its lock; a spinner's pause instruction (`nz_os_relax`, in the switch unit) and its
+    # clock read every 64 rounds; the timers' clock read only when a timer is set; the trace's
+    # `spawn_locked`.
+    "rt_switch_RELAX_AARCH64",
+    "rt_switch_RELAX_X86_64",
+    # fan-in-and-start-up FS1 (runtime ABI 56): the channel's header in 640 bytes, `dequeue`, `enqueue`
+    # and `waiting` 128 bytes apart and 256 from its start, and the slot map (`nz.chq_index`), which the
+    # generic channel's release walks the ring by.
+    "rt_core_GENERIC_CHANNEL_RUNTIME",
 ]
 
 fresh = [(re.match(r"pub fn ([A-Za-z0-9_]+)\(", f).group(1), f) for f in fns]
@@ -227,8 +237,18 @@ bad = [n for n in OWN if n not in mine]
 if bad:
     sys.exit("runtime_text.py: OWN names functions rtext.nz does not have: " + ", ".join(bad))
 names = {n for n, _ in fresh}
-# The crate's functions in its order, a named one with the file's text; then what the toolchain added.
-parts = [mine[n] if n in OWN else t for n, t in fresh] + [mine[n] for n in OWN if n not in names]
+
+
+def seed_name(n):
+    """The name of the seed's own copy of the crate's function `n` (`rt_core_X` -> `rt_seed_core_X`)."""
+    return "rt_seed_" + n[len("rt_"):]
+
+
+# The crate's functions in its order, a named one with the file's text; then what the toolchain added;
+# then, for each named function the crate has, the crate's text again under `seed_name`, which
+# `rtgen.nz` emits for the comparisons with the seed (`Needs.seed`) and `--check` holds to the crate.
+parts = ([mine[n] if n in OWN else t for n, t in fresh] + [mine[n] for n in OWN if n not in names]
+         + [t.replace("pub fn " + n + "(", "pub fn " + seed_name(n) + "(", 1) for n, t in fresh if n in OWN])
 out = HEADER + "\n".join(t.rstrip("\n") + "\n" for t in parts)
 if len(sys.argv) > 1 and sys.argv[1] == "--check":
     sys.exit(0 if current == out else 1)

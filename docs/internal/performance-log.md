@@ -4599,3 +4599,93 @@ expected output; the other languages' rows agree with *nbody and binary-trees* a
 Against C: 1.7× the time and 5.5× the memory, from 3.3× and 9×. What remains is the box's representation (a header
 block plus a data block where C has one node) and the retain/release pairs of a MIR without moves —
 performance-leadership 8.2, for the optimisation stage after R8. Not claimed: any lead on binary-trees.
+
+## Fan-in and start-up before their fixes: counters and call stacks, measured (quiet window, 2026-11-29)
+
+`fan-in-and-start-up` 0.5 (FS0's profile), the record the fixes FS1–FS4 are chosen by. Step 2 of
+`bench/compare/quiet-window-0-12-0.sh` (the copyright holder's decision H1: the macOS host, heap-limited builds
+through `host-run`) and step 3, the concurrency round, in one window (2026-11-29 08:41–09:32 UTC, load 1.46 at its
+start, 1.35 at its end, every program begun after the script's settle). Apple M1 Pro, 10 processors, 32 GiB,
+macOS 27.2.1. The `nazm` was the macOS self-build's stage 3 of main `19796022` (runtime ABI 54, FS0's trace in it;
+the script's checkout was `8ce39ef8`, which changes no runtime text); `bench/compare/nazm/spawn.nz` and `fanin.nz`
+built `--opt-level 2 --heap-limit 2G`, each run through `cargo xtask host-run` (whose clock is read when the child
+exits since `5e34573f`; the window before that fix, `qw-1`, had a 20 ms polling error and is not used). Every
+profile run had `NAZM_SCHED_TRACE=1`, so its times include the trace's own counting (a thread-local look-up per
+count; `nz.trace_count` and `_tlv_get_addr` are in the fan-in stacks): its times are for comparing the cells with
+one another, and the round's untraced times stand beside other languages. One warm-up and five runs a cell;
+median (min–max) in ms.
+
+**Start-up**, 1,000,000 tasks spawned by `main` in one scope:
+
+| `NAZM_WORKERS` | 1 | 2 | 4 | 10 |
+| --- | ---: | ---: | ---: | ---: |
+| wall, median (min–max) | 260.4 (258.4–289.0) | 334.2 (329.8–340.6) | 792.7 (788.7–809.4) | 1,631.8 (1,600.3–1,667.5) |
+| signals to sleeping workers | 0 | 140–316 | 1,082–1,611 | 60,131–62,036 |
+| steals (tasks stolen) | 0 | 50,136–53,752 (154,584–160,017) | 335,879–339,375 (419,709–423,386) | 509,717–513,221 (520,733–521,963) |
+| spins that found work / went empty | 0 | 164,432–176,956 / 4–6 | 360,805–369,264 / 253–423 | 504,109–511,340 / 43,163–45,730 |
+| workers gone to sleep | 1 | 4–6 | 253–415 | 42,428–44,953 |
+
+It gets slower with every worker added. At 10 workers a steal takes about one task (520,733 stolen in 509,997
+steals): idle workers spin, see a worker's unstarted count above one, lock that worker and take one. The call
+stacks (`sample`, 5,000,000 tasks at the default 10 workers, 2,280 samples a thread at 1 ms) say where the time
+goes. `main`, which spawns every task: 655 samples (29%) waiting for a worker's mutex in `nz.task_start` (577 in
+`__psynch_mutexwait`), 547 (24%) in that mutex's unlock handing it to a waiter (`__psynch_mutexdrop`), 241 (11%)
+signalling a sleeping worker (`pthread_cond_broadcast`), about 300 (13%) in `malloc` (the argument block and the
+task record; under `--heap-limit` the system allocator, not the small-block heap), the rest its own code. A worker
+(the first, typical of the ten): 981 (43%) reading the clock in `nz.pool_spin` (`clock_gettime` →
+`mach_continuous_time`, once a round), about 560 (25%) waiting for a victim's mutex in `nz.pool_steal`, 253 (11%)
+asleep, 84 (4%) relocking itself after a spin, 23 (1%) reading the clock in `nz.pool_timers` with no timer set.
+Over all twelve threads, 40% of the samples are clock reads and 27% are mutex waits. Not in any stack: the four
+process-wide counters per task (S4: `nz.pool_live`, `nz.pool_peak`, `nz.pool_next`, `nz.sched_spawned`) and the
+join lock (S6: `join_wait` is 0 at 2 workers and more, 406–4,913 at one).
+
+**Fan-in**, 1,000,000 values sent by P producer tasks into one channel of capacity 1,024, `main` receiving:
+
+| producers \ `NAZM_WORKERS` | 1 | 2 | 4 | 10 |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 75.0 (74.7–75.3) | 75.2 (74.5–75.4) | 76.1 (75.2–80.5) | 75.2 (74.9–76.4) |
+| 2 | 75.2 (75.0–75.3) | 86.9 (82.4–90.7) | 86.3 (83.6–88.5) | 89.5 (85.1–89.9) |
+| 4 | 75.1 (74.9–75.3) | 84.5 (83.4–87.9) | 246.7 (103.9–250.5) | 261.5 (246.3–265.0) |
+| 8 | 75.0 (74.7–75.2) | 81.9 (77.7–83.3) | 179.1 (170.3–274.8) | 350.3 (186.3–377.5) |
+| 16 | 75.0 (74.9–75.3) | 86.5 (76.6–88.8) | 186.5 (177.2–219.8) | 366.5 (277.8–386.3) |
+
+Failed compare-and-swaps claiming a position (`cas_failed`, a million values each run):
+
+| producers \ `NAZM_WORKERS` | 1 | 2 | 4 | 10 |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 0 | 0 | 0 | 0 |
+| 2 | 0 | 801,793–864,078 | 818,144–865,852 | 820,042–887,850 |
+| 4 | 0 | 403,737–881,818 | 1,458,057–2,370,733 | 2,327,720–2,660,862 |
+| 8 | 0 | 211,820–816,886 | 1,535,330–2,726,800 | 1,680,181–4,889,495 |
+| 16 | 0 | 109,107–858,246 | 1,732,316–2,090,745 | 3,190,662–5,080,397 |
+
+What the counters show. Over the 75 runs at two workers or more, the wall time follows the failed claims (Pearson
+r = 0.97; about 70 ns a failure over a 53 ms floor) and not the parks (r = −0.23): the slow mode of the bimodal
+cells is the one with more failed claims (8 producers at 10 workers: 1,680,181 failures in the 186 ms run,
+4,265,473–4,889,495 in the 350–378 ms ones), so the bimodality is how many producers contend at once, which is C6
+seen through C1 and C2. Parking is rare everywhere: at most 194 parks of senders and receivers together in a run,
+at least 0.996 of each side's million operations without the lock (`send_free`, `recv_free`). With one worker the
+producers take turns and nothing fails: 75 ms whatever the producer count, `main`'s receiving alone. The call
+stacks (8 producers, 10 workers, 48 samples a thread): `main` spent 43 of 48 samples at `nz.chq_after_take` + 4
+and + 8, the sequentially consistent load of `waiting` right after the slot's sequentially consistent freeing
+store; the producers' samples are in `nz.chq_enq`'s claim loop and at `nz.chq_after_put` + 4, the same load after
+the publishing store. `waiting` (offset 24) shares its cache line with `enqueue` (16), which every producer's claim
+writes, and with `dequeue` (8).
+
+**The concurrency round**, the same window, untraced (`bench/compare/concurrency_all.sh`, Nazm through `host-run`):
+
+| program | Nazm | Go | Rust | Node | Java | C# |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `spawn` 1,000,000, ms | 1,530.8 ± 35.7 | 256.5 | 16,262.5 | 170.3 | 598.3 | 477.0 |
+| `pingpong` 100,000, ms | 67.0 ± 22.7 | 31.2 | 309.6 | 90.4 | 458.0 | 307.8 |
+| `fanin` 8, ms | 353.8 ± 61.4 (min 232.7) | 67.2 | 146.9 | 274.1 | 160.0 | 1,032.1 |
+| `idle`, bytes a blocked task | 1,214 | 2,772 | 18,928 | 952 | 1,892 | 335 |
+
+What this orders (`openspec/changes/fan-in-and-start-up/tasks.md`, decisions log 2026-11-29): FS4 first — start-up
+is the larger gap (6.0× Go) and S1 (`main` locking a worker's mutex once per spawn against that worker and the
+thieves) is two thirds of `main`'s samples, S2 (spinners reading the clock every round, stealing one task at a
+time under the victim's lock) most of the workers'; then FS1 and FS2 together — the failed claims (C2) and the
+shared line (C1) the consumer's stalls sit on, with the sequentially consistent accesses (C4) around them; FS3 is
+dropped, since parking (C5) is at most 194 of a million operations and does not follow the time. Not shown, so not
+done: S4's counters, S6's join lock. S3 (the allocation, 13% of `main`'s samples under `--heap-limit`) stays with
+task 4.6's condition, to be measured without the counted heap.
