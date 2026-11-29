@@ -1,0 +1,7 @@
+// Mistake: calling a function for its result and then throwing the result away.
+// Source: Blackbox mistake N.
+fn main() -> Int {
+    let s = "hello";
+    str_len(s);
+    0
+}

@@ -1,0 +1,10 @@
+// Mistake: a semicolon right after the if condition.
+// Source: Blackbox mistake E (not a compile error in Java, and slow to find).
+fn main() -> Int {
+    let a = 3;
+    let mut r = 0;
+    if a == 3; {
+        r = 1;
+    }
+    r
+}

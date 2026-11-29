@@ -1,0 +1,11 @@
+// Mistake: comparing two strings with ==, the Java == versus equals trap.
+// Source: Blackbox mistake B; in Nazm the question is whether == on Str does what a beginner expects.
+fn main() -> Int {
+    let a = "start";
+    let b = str_concat("sta", "rt");
+    if a == b {
+        1
+    } else {
+        0
+    }
+}

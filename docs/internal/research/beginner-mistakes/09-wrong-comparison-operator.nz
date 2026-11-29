@@ -1,0 +1,10 @@
+// Mistake: => where >= was meant.
+// Source: Blackbox mistake L.
+fn main() -> Int {
+    let a = 4;
+    if a => 3 {
+        1
+    } else {
+        0
+    }
+}

@@ -1,0 +1,9 @@
+// Mistake: control reaches the end of a function without a value, because of a stray semicolon.
+// Source: Blackbox mistake O (missing return), the third most frequent in both papers.
+fn double(x: Int) -> Int {
+    x * 2;
+}
+
+fn main() -> Int {
+    double(4)
+}

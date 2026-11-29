@@ -1,0 +1,6 @@
+// Mistake: dividing by a value that turns out to be zero.
+// Source: a common runtime error in every first course; recorded to see how a run-time failure reads.
+fn main() -> Int {
+    let n = 0;
+    10 / n
+}

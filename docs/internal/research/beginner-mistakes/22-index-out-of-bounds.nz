@@ -1,0 +1,8 @@
+// Mistake: reading past the end of a sequence.
+// Source: a first-course runtime error in every language; Qian and Lehman 2017 survey introductory difficulties in general (abstract only).
+fn main() -> Int {
+    let xs = ints_new();
+    ints_push(xs, 10);
+    ints_push(xs, 20);
+    ints_get(xs, 2)
+}

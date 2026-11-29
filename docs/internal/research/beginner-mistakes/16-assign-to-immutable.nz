@@ -1,0 +1,7 @@
+// Mistake: changing a binding that was not declared mutable.
+// Source: the mutation hard idea (Qian and Lehman 2017 survey introductory difficulties in general; no study of this exact mistake was found).
+fn main() -> Int {
+    let count = 0;
+    count = count + 1;
+    count
+}

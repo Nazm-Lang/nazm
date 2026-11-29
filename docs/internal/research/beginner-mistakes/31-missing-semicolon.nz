@@ -1,0 +1,6 @@
+// Mistake: two statements on one line with no semicolon between them.
+// Source: syntax errors lead the Blackbox mistakes (mistake C and its family); a forgotten separator is the classic.
+fn main() -> Int {
+    let a = 1 let b = 2;
+    a + b
+}

@@ -1,0 +1,18 @@
+// Mistake: using a value that may be absent as if it were always present.
+// Source: the absence hard idea (null and undefined: MDN, "Cannot read properties of undefined").
+fn find(xs: Ints, want: Int) -> Option[Int] {
+    let mut i = 0;
+    while i < ints_len(xs) {
+        if ints_get(xs, i) == want {
+            return Option[Int].Some(value: i);
+        }
+        i = i + 1;
+    }
+    Option[Int].None()
+}
+
+fn main() -> Int {
+    let xs = ints_new();
+    ints_push(xs, 7);
+    find(xs, 7) + 1
+}
