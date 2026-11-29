@@ -144,6 +144,9 @@ pub struct MirProgram {
     /// Lower every box as the frozen seed does, a sequence of one (`--seed-boxes`): for the comparison
     /// with the seed only (`tests/run.sh`); a build never sets it (small-object-allocator, task 5.2).
     seed_boxes: Bool,
+    /// A pointer's bytes on the target (`DataLayout::pointer`): 8 on every 64-bit target, 4 on
+    /// wasm32 (`wasm-toolchain` W1). A handle's layout and `argv`'s stride are this wide.
+    pointer: Int,
 }
 
 /// Whether an rvalue can fail, and so whether its statement carries a failure edge.
