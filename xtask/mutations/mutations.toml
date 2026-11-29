@@ -21326,8 +21326,8 @@ killers = [{ package = "xtask", bin = "xtask", name = "host_run::tests::a_host_t
 name = "r6-host-run-deadline"
 why = "a stage past its deadline is left running"
 file = "xtask/src/host_run.rs"
-find = """        if start.elapsed() >= Duration::from_secs(opts.deadline) {"""
-replace = """        if false && start.elapsed() >= Duration::from_secs(opts.deadline) {"""
+find = """    let (status, end) = match rx.recv_timeout(Duration::from_secs(opts.deadline)) {"""
+replace = """    let (status, end) = match rx.recv_timeout(Duration::from_secs(opts.deadline + 3600)) {"""
 killers = [{ package = "xtask", bin = "xtask", name = "host_run::tests::a_stage_past_its_deadline_is_killed_with_its_children" }]
 
 [[mutation]]

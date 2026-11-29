@@ -32,6 +32,10 @@
 # 5 to 8, step 3 about 40 to 60 (its builds of nine languages, 3 rounds of httpd at 10 s each with the
 # load settled between). `--dry-run` prints what would be run and the preflight it would make, and
 # starts nothing.
+#
+# The Nazm-built `nazm` finds its programs through the environment: set NAZM_PIPELINE and NAZM_NZCG to
+# the self-build's stage3/pl and stage3/cg, and NAZM_LIBRARY to the checkout's library/. QW_ONLY, a
+# space-separated subset of `ab bintrees profile concurrency`, runs only those steps (a rerun of one).
 set -uo pipefail
 NAZM_ARG=${1:-}; XTASK_ARG=${2:-}; OUT_ARG=${3:-}; MODE=${4:-}
 if [ -z "$NAZM_ARG" ] || [ -z "$XTASK_ARG" ] || [ -z "$OUT_ARG" ]; then
@@ -120,7 +124,15 @@ hr_once() { # STDERR_FILE CMD... -> echoes "wall peak"
 ab() {
     local d=$OUT/allocator-ab; run mkdir -p "$d"
     run "$NAZM" build --opt-level 2 --heap-limit 2G "$HERE/nazm/bintrees.nz" -o "$d/bintrees-moves" || return 1
-    run "$NAZM" build --opt-level 2 --heap-limit 2G --no-moves "$HERE/nazm/bintrees.nz" -o "$d/bintrees-nomoves" || return 1
+    # `--no-moves` is the pipeline's flag, not `nazm build`'s: the B side is built through a wrapper named
+    # by NAZM_PIPELINE that passes it to the real pipeline (its flags come before the mode).
+    local pl=${NAZM_PIPELINE:-}
+    if [ "$DRY" = 0 ]; then
+        [ -n "$pl" ] && [ -x "$pl" ] || { say "1a: NAZM_PIPELINE must name the toolchain's pipeline (stage3/pl)"; return 1; }
+        mkdir -p "$B"
+        printf '#!/bin/sh\nexec "%s" --no-moves "$@"\n' "$pl" >"$B/pl-no-moves" && chmod +x "$B/pl-no-moves"
+    fi
+    run env NAZM_PIPELINE="$B/pl-no-moves" "$NAZM" build --opt-level 2 --heap-limit 2G "$HERE/nazm/bintrees.nz" -o "$d/bintrees-nomoves" || return 1
     if [ "$DRY" = 1 ]; then
         echo "+ 10 x interleaved: host-run bintrees-moves 18, host-run bintrees-nomoves 18 (after 1 warm-up each) -> $d/ab.tsv"
         return
@@ -147,8 +159,9 @@ for side in ("moves", "nomoves"):
 PYEOF
     cat "$d/ab-summary.txt"
 }
-step "1a allocator A/B, bintrees with and without --no-moves, interleaved" ab
-step "1b bintrees against C, Rust and Go (compare.py)" \
+only() { [ -z "${QW_ONLY:-}" ] || [[ " $QW_ONLY " == *" $1 "* ]]; }
+only ab && step "1a allocator A/B, bintrees with and without --no-moves, interleaved" ab
+only bintrees && step "1b bintrees against C, Rust and Go (compare.py)" \
     python3 "$HERE/compare.py" "$NAZM" "$OUT/compare-bintrees" --only bintrees --runs 10 --langs Nazm,C,Rust,Go --host-run "$XTASK"
 
 # ---- 2. fan-in and start-up profile ----
@@ -206,11 +219,11 @@ for (prog, p, w), t in cells.items():
           f"all: {' '.join(f'{x*1000:.0f}' for x in t)}")
 PYEOF
 }
-step "2 fan-in and start-up profile (counters and wall times)" profile
+only profile && step "2 fan-in and start-up profile (counters and wall times)" profile
 
 # ---- 3. concurrency round ----
-step "3 concurrency round, Nazm through host-run" \
-    env NAZM_HOST_RUN="$XTASK" bash "$HERE/concurrency_all.sh" "$NAZM" "$OUT/concurrency"
+only concurrency && step "3 concurrency round, Nazm through host-run" \
+    env NAZM_HOST_RUN="$XTASK" bash "$HERE/concurrency_all.sh" "$NAZM" "$OUT/concurrency" --wait
 
 # ---- 4. the record ----
 if [ "$DRY" = 1 ]; then
