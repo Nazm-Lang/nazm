@@ -416,7 +416,7 @@ pub fn pf_evaluate(io: IoCap, f: Facts, profiles: Strs, locked: Bool, mir: Str, 
         } else if r == 10 {
             pf_builtin_sites(f, "chan_select_of chan_select_until", "this select's result depends on which channel is ready first", v)
         } else if r == 11 {
-            pf_builtin_sites(f, "chan_send chan_recv chan_send_of chan_recv_of chan_select_of chan_select_until", "this waits for another task or the scheduler", v)
+            pf_builtin_sites(f, "chan_send chan_recv chan_send_of chan_recv_of chan_select_of chan_select_until task_wait", "this waits for another task or the scheduler", v)
         } else if r == 13 {
             if has_contract {
                 for line in unsigned {
