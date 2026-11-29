@@ -1,0 +1,37 @@
+# The arms of the trial (docs/internal/research/evaluation.md §2): the same tasks in three
+# languages, each with the tools a coding agent would reach for and nothing else.
+#
+# Only the language and its file differ. The agent may run the arm's own tools, and nothing
+# else, in a shell; the file tools stay in the sandbox.
+
+[[arm]]
+id = "nazm"
+language = "Nazm"
+file = "solution.nz"
+run = ["nazm", "run", "solution.nz"]
+check = ["nazm", "check", "solution.nz"]
+bash_allow = ["nazm *"]
+version = ["nazm", "--version"]
+# Nazm is not in a language model's training data the way Python and TypeScript are, so its
+# arm is given the user guide the project publishes. The tokens spent reading it are counted.
+context = ["../../../docs/user/guide.md:NAZM_GUIDE.md"]
+note = "Nazm is a new language. A guide to it is in NAZM_GUIDE.md in the current directory. `nazm check solution.nz` type-checks the program and `nazm run solution.nz` runs it."
+
+[[arm]]
+id = "python"
+language = "Python"
+file = "solution.py"
+run = ["python3", "solution.py"]
+check = ["python3", "-m", "py_compile", "solution.py"]
+bash_allow = ["python3 *"]
+version = ["python3", "--version"]
+
+[[arm]]
+id = "typescript"
+language = "TypeScript"
+file = "solution.ts"
+# Node 24 runs TypeScript directly by erasing the types, with no compile step.
+run = ["node", "solution.ts"]
+check = ["node", "--check", "solution.ts"]
+bash_allow = ["node *"]
+version = ["node", "--version"]

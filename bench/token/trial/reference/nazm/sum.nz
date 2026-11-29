@@ -1,0 +1,26 @@
+use "@std/io"
+use "@std/text"
+
+fn main(io: IoCap, out: OutCap) {
+    let input = match io_stdin_read_all(io) {
+        Result.Ok(value: b) => bytes_to_str(b),
+        Result.Err(error: e) => "",
+    };
+    let mut total = 0;
+    let mut start = 0;
+    let n = str_len(input);
+    let mut i = 0;
+    while i <= n {
+        if i == n || text_is_space(str_byte(input, i)) {
+            if i > start {
+                match text_parse_int(str_slice(input, start, i)) {
+                    Result.Ok(value: v) => { total = total + v },
+                    Result.Err(error: e) => { total = total },
+                };
+            }
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    println(f"{total}")
+}
