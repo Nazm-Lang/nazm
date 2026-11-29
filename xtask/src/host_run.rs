@@ -16,7 +16,7 @@
 //! Then it admits at most two stages at once (a kernel lock on one of two files, plus a look for
 //! a contained workload's container; two since 2026-10-22, the copyright holder's decision), runs it in the foreground in its own process group under a deadline
 //! with its output drained and capped, and records its peak resident memory
-//! (`/usr/bin/time -l`; no time is taken from it). A peak more than 256 MiB past the limit, or an
+//! (`/usr/bin/time -l`) and its wall time (the monotonic clock, spawn to reap, in the report line). A peak more than 256 MiB past the limit, or an
 //! `N0406` that did not end the program with status 2, is the rule's **withdrawal condition**: it
 //! is reported by that name, and a marker file makes every later run refuse until a person has
 //! investigated and removed it.
@@ -441,6 +441,7 @@ fn run(args: &[String], host: &Host) -> Result<ExitCode, Refusal> {
     ) + &ran
         .instructions
         .map_or_else(String::new, |n| format!("; instructions retired {n}"))
+        + &format!("; wall {}", wall_text(ran.wall))
         + &if ran.truncated {
             format!(
                 "; OUTPUT TRUNCATED at {} bytes (stdout {} bytes, stderr {} bytes)",
@@ -506,7 +507,14 @@ pub(crate) fn exit_status(code: Option<i32>, timed_out: bool) -> u8 {
     }
 }
 
+/// A stage's wall time as the report line writes it: seconds, microsecond resolution.
+pub(crate) fn wall_text(wall: Duration) -> String {
+    format!("{:.6} s", wall.as_secs_f64())
+}
+
 struct Ran {
+    /// Monotonic clock around the child's whole life (`/usr/bin/time` included), spawn to reap.
+    wall: Duration,
     stdout: Vec<u8>,
     stderr: Vec<u8>,
     stdout_total: u64,
@@ -563,6 +571,7 @@ fn execute(opts: &Options, report: &Path, host: &Host) -> Result<Ran, String> {
         }
         std::thread::sleep(Duration::from_millis(20));
     };
+    let wall = start.elapsed();
     let take = |rx: Option<std::sync::mpsc::Receiver<(Vec<u8>, u64)>>| {
         rx.and_then(|r| r.recv_timeout(Duration::from_secs(5)).ok())
             .unwrap_or_default()
@@ -573,6 +582,7 @@ fn execute(opts: &Options, report: &Path, host: &Host) -> Result<Ran, String> {
     let peak = time_report.as_deref().and_then(parse_peak_rss);
     let instructions = time_report.as_deref().and_then(parse_instructions);
     Ok(Ran {
+        wall,
         truncated: stdout_total > stdout.len() as u64 || stderr_total > stderr.len() as u64,
         stdout,
         stderr,
@@ -659,6 +669,12 @@ mod tests {
         let r = "  1.00 real\n   123456 instructions retired\n  99 maximum resident set size\n";
         assert_eq!(parse_instructions(r), Some(123_456));
         assert_eq!(parse_instructions("no counter here\n"), None);
+    }
+
+    #[test]
+    fn the_wall_time_is_written_in_seconds_with_microseconds() {
+        assert_eq!(wall_text(Duration::from_millis(1234)), "1.234000 s");
+        assert_eq!(wall_text(Duration::from_micros(7)), "0.000007 s");
     }
 
     #[test]
@@ -901,5 +917,29 @@ mod tests {
             .status
             .success();
         assert!(!alive, "the stage's child {pid} outlived its deadline");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_report_line_carries_the_childs_wall_time() {
+        let d = tempfile::tempdir().unwrap();
+        let exe = stage(d.path(), "naps", "4194304", "sleep 0.3\necho ok\n");
+        let report = d.path().join("report.txt");
+        let a = args(&[
+            "--report",
+            report.to_str().unwrap(),
+            "--",
+            exe.to_str().unwrap(),
+        ]);
+        assert!(run(&a, &macos_like(d.path(), 4096)).is_ok());
+        let said = fs::read_to_string(&report).unwrap();
+        let wall: f64 = said
+            .split("; wall ")
+            .nth(1)
+            .and_then(|t| t.split(" s").next())
+            .and_then(|t| t.trim().parse().ok())
+            .unwrap_or_else(|| panic!("no wall time in {said}"));
+        assert!((0.3..5.0).contains(&wall), "wall {wall} in {said}");
+        assert!(said.contains("peak resident 4096 bytes"), "{said}");
     }
 }
