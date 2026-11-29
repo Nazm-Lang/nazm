@@ -1,0 +1,6 @@
+// Mistake: Python-style code: def, a colon, no braces.
+// Source: Stefik and Siebert 2013 (novices carry over syntax); Python 3.10 "What's new" for what Python itself says.
+def double(x):
+    return x * 2
+
+print(double(4))

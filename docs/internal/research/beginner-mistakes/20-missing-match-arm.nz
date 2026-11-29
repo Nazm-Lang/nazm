@@ -1,0 +1,18 @@
+// Mistake: a match that does not cover every variant.
+// Source: error-message literature; the enum and match idea in Rust's and Nazm's guides.
+enum Light {
+    Red,
+    Green,
+    Amber,
+}
+
+fn go(l: Light) -> Int {
+    match l {
+        Light.Red() => 0,
+        Light.Green() => 1,
+    }
+}
+
+fn main() -> Int {
+    go(Light.Amber())
+}

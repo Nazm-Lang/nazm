@@ -1,0 +1,10 @@
+// Mistake: naming a function without calling it.
+// Source: Blackbox mistake J (forgetting the parentheses after a call).
+fn five() -> Int {
+    5
+}
+
+fn main() -> Int {
+    let x = five;
+    x + 1
+}

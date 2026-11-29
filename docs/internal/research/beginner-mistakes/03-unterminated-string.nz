@@ -1,0 +1,5 @@
+// Mistake: a string literal is not closed.
+// Source: Blackbox mistake C (brackets and quotation marks); Python 3.10 "What's new" names this case.
+fn main() {
+    println("Hello, Nazm!)
+}

@@ -1,0 +1,9 @@
+// Mistake: starting a task outside a scope.
+// Source: the concurrency hard idea; Nazm's structured tasks.
+fn work(n: Int) -> Int {
+    n + 1
+}
+
+fn main(spawner: SpawnCap) {
+    spawn work(1);
+}

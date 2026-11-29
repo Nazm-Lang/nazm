@@ -1,0 +1,6 @@
+// Mistake: a keyword used as a variable name.
+// Source: Blackbox mistake H.
+fn main() -> Int {
+    let match = 4;
+    match + 1
+}

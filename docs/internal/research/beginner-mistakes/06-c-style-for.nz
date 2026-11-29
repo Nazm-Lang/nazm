@@ -1,0 +1,9 @@
+// Mistake: a C-style for loop with a counter, a test and i++.
+// Source: Blackbox mistake F (wrong separators in for) and Stefik and Siebert 2013 (loop syntax accuracy).
+fn main() -> Int {
+    let mut t = 0;
+    for (let mut i = 0; i < 6; i++) {
+        t = t + i;
+    }
+    t
+}
