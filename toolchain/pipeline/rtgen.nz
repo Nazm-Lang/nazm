@@ -37,8 +37,8 @@ pub struct Needs {
     /// handle, or fails on purpose.
     supervise: Bool,
     /// The frozen seed's runtime texts, for the comparisons with it (`--seed-boxes`,
-    /// `--seed-runtime`): the toolchain's own changes to `rtext.nz` since the freeze taken out
-    /// (`seed_text`).
+    /// `--seed-runtime`): the crate's own copies `rtext.nz` keeps of the texts the toolchain has
+    /// changed since the freeze (`rt_seed_*`, written by `tests/runtime_text.py`).
     seed: Bool,
 }
 
@@ -273,48 +273,6 @@ fn plain_reference_counts(text: Str) -> Str {
     str_join(out, "\n")
 }
 
-/// Whether `line` is one of the lines the scheduler's trace adds at a counted place (fan-in-and-start-up
-/// FS0): its flag's load and test, its branch, its two labels, its count and its branch on.
-fn trace_line(line: Str) -> Bool {
-    if text_contains(line, " = load i64, ptr @nz.trace_on") { return true }
-    if text_starts_with(line, "  call void @nz.trace_count(") { return true }
-    let tlabel = text_starts_with(line, "t") && str_len(line) > 1 && str_byte(line, 1) >= 48 && str_byte(line, 1) <= 57
-    if tlabel && (text_ends_with(line, ".trace:") || text_ends_with(line, ".go:")) { return true }
-    if text_starts_with(line, "  %t") && text_contains(line, ".is = icmp ne i64 %t") { return true }
-    if text_starts_with(line, "  br i1 %t") && text_contains(line, ".trace, label %t") { return true }
-    text_starts_with(line, "  br label %t") && text_ends_with(line, ".go")
-}
-
-/// `text` (the pool's or the channel's) as the frozen seed has it (`Needs.seed`): the scheduler's
-/// trace (fan-in-and-start-up FS0, runtime ABI 53) taken out — its counted places, a worker's naming
-/// of its counters, the failed claim's own block and the trace's functions — so the comparisons with
-/// the seed still hold every other byte.
-pub fn seed_text(text: Str) -> Str ! {} {
-    let mut t = text
-    match text_find(t, "; --- FS0: the scheduler's trace") {
-        Some(i) => {
-            let rest = str_slice(t, i, str_len(t))
-            match text_find(rest, "define hidden void @nz.trace_report() noinline {") {
-                Some(j) => {
-                    let after = str_slice(rest, j, str_len(rest))
-                    match text_find(after, "\n}\n") {
-                        Some(k) => { t = str_slice(t, 0, i) + str_slice(after, k + 3, str_len(after)) },
-                        None => {},
-                    }
-                },
-                None => {},
-            }
-        },
-        None => {},
-    }
-    t = text_replace(t, "  %tron = load i64, ptr @nz.trace_on\n  %trace = icmp ne i64 %tron, 0\n  br i1 %trace, label %named, label %look\nnamed:\n  ; Under NAZM_SCHED_TRACE (FS0): this worker's counters, by its index.\n  %tip = getelementptr i8, ptr %w, i64 288\n  %ti = load i64, ptr %tip\n  %tb = call ptr @nz.trace_block(i64 %ti)\n  br label %look\n", "  br label %look\n")
-    let out = strs_new()
-    for line in text_split(t, "\n") {
-        if !trace_line(line) { strs_push(out, line) }
-    }
-    text_replace(str_join(out, "\n"), "label %lost\nlost:\n  br label %look\n", "label %look\n")
-}
-
 /// The program's runtime, defined once for the whole executable (`emit_runtime`).
 pub fn emit_runtime(needs: Needs) -> Str ! {} {
     let n = settled(needs)
@@ -358,15 +316,17 @@ pub fn emit_runtime(needs: Needs) -> Str ! {} {
         let restore = if n.stack { "  %slp = getelementptr i8, ptr %t, i64 104\n  %sl = load i64, ptr %slp\n  store i64 %sl, ptr @nz.stack_limit" } else { "" }
         let save = if n.stack { "  %sl = load i64, ptr @nz.stack_limit\n  %slp = getelementptr i8, ptr %t, i64 104\n  store i64 %sl, ptr %slp\n  store i64 0, ptr @nz.stack_limit" } else { "" }
         let set = if n.stack { "  %quarter = lshr i64 %size, 2\n  %lo = getelementptr i8, ptr %base, i64 %pg\n  %loi = ptrtoint ptr %lo to i64\n  %lim = add i64 %loi, %quarter\n  %limp = getelementptr i8, ptr %t, i64 104\n  store i64 %lim, ptr %limp" } else { "" }
-        let pool = text_replace(text_replace(text_replace(rt_core_POOL_RUNTIME(), "{RESTORE_LIMIT}", restore), "{SAVE_LIMIT}", save), "{SET_LIMIT}", set)
-        strs_push(out, if n.seed { seed_text(pool) } else { pool })
+        // The seed's texts for the comparisons with it (`Needs.seed`): `rtext.nz` keeps the crate's own
+        // copy of every text the toolchain has changed since the freeze (`runtime_text.py`'s `OWN`).
+        let base = if n.seed { rt_seed_core_POOL_RUNTIME() } else { rt_core_POOL_RUNTIME() }
+        strs_push(out, text_replace(text_replace(text_replace(base, "{RESTORE_LIMIT}", restore), "{SAVE_LIMIT}", save), "{SET_LIMIT}", set))
     }
     if n.tasks {
         strs_push(out, if pooled { pool_hooked(rt_core_TASK_RUNTIME()) } else { rt_core_TASK_RUNTIME() })
         strs_push(out, rt_core_SCHED_RUNTIME())
     }
     if n.channels {
-        strs_push(out, if n.seed { seed_text(pool_hooked(rt_core_CHANNEL_RUNTIME())) } else { pool_hooked(rt_core_CHANNEL_RUNTIME()) })
+        strs_push(out, pool_hooked(if n.seed { rt_seed_core_CHANNEL_RUNTIME() } else { rt_core_CHANNEL_RUNTIME() }))
         strs_push(out, pool_hooked(rt_core_GENERIC_CHANNEL_RUNTIME()))
         strs_push(out, pool_hooked(rt_core_SELECT_RUNTIME()))
     }

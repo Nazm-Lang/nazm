@@ -16473,3 +16473,2571 @@ pub fn rt_abi_revision() -> Int ! {} { 51 }
 pub fn rt_target_note() -> Str ! {} {
     r#"verified on aarch64-apple-darwin with Apple clang; other targets are unverified rather than unsupported"#
 }
+
+pub fn rt_seed_core_POOL_RUNTIME() -> Str ! {} {
+    r#"
+@nz.pool_mode = hidden global i64 0
+@nz.pool_workers = hidden global ptr null
+@nz.pool_count = hidden global i64 0
+@nz.pool_next = hidden global i64 0
+@nz.pool_stack = hidden global i64 0
+@nz.pool_page = hidden global i64 0
+@nz.pool_live = hidden global i64 0
+@nz.pool_peak = hidden global i64 0
+@nz.pool_wait = hidden global ptr null
+@nz.pool_buckets = hidden global ptr null
+@nz.pool_join = hidden global ptr null
+@nz.pool_joiners = hidden global i64 0
+@nz.pool_mon = hidden global i64 0
+@nz.cur_task = hidden thread_local global ptr null
+@.pool.env.sched = private unnamed_addr constant [15 x i8] c"NAZM_SCHEDULER\00"
+@.pool.env.workers = private unnamed_addr constant [13 x i8] c"NAZM_WORKERS\00"
+@.pool.env.stack = private unnamed_addr constant [16 x i8] c"NAZM_TASK_STACK\00"
+@.pool.word = private unnamed_addr constant [5 x i8] c"pool\00"
+@.pool.threads = private unnamed_addr constant [8 x i8] c"threads\00"
+; The program's policy (N106, §7.107): 2 the pool, 1 a thread per task. The platform entry of a
+; program that calls C stores 1 before `main` runs; a library, which has no entry, keeps the pool.
+@nz.pool_policy = hidden global i64 2
+@.pool.fmt = private unnamed_addr constant [46 x i8] c"nazm-pool: workers=%lld peak=%lld stack=%lld\0A\00"
+@.pool.nomem = private unnamed_addr constant [69 x i8] c"nazm: out of memory: the frames of a parked task could not be saved\0A\00"
+
+declare void @nz_ctx_switch(ptr, ptr)
+declare ptr @nz_ctx_prepare(ptr, ptr)
+declare i64 @nz.os_cpus()
+declare void @nz.os_preempt_init(ptr)
+declare void @nz.os_preempt(ptr)
+
+; The scheduler this process runs (N83, §7.84; the default N106's, §7.107): 1 one OS thread per
+; task, 2 the pool, 4 a pool that could not start or a NAZM_SCHEDULER that names neither — no
+; task starts. Decided once, at the first question; 3 while deciding.
+define hidden i64 @nz.pool_mode_get() noinline {
+entry:
+  br label %top
+top:
+  %m = load atomic i64, ptr @nz.pool_mode acquire, align 8
+  %settled = icmp eq i64 %m, 0
+  br i1 %settled, label %decide, label %known
+known:
+  %deciding = icmp eq i64 %m, 3
+  br i1 %deciding, label %spin, label %done
+done:
+  ret i64 %m
+spin:
+  br label %top
+decide:
+  %pair = cmpxchg ptr @nz.pool_mode, i64 0, i64 3 acq_rel acquire
+  %won = extractvalue {i64, i1} %pair, 1
+  br i1 %won, label %ask, label %top
+ask:
+  %v = call ptr @getenv(ptr @.pool.env.sched)
+  %unset = icmp eq ptr %v, null
+  br i1 %unset, label %policy, label %len
+policy:
+  ; Unset: the program's policy.
+  %pol = load i64, ptr @nz.pool_policy
+  %onthreads = icmp eq i64 %pol, 1
+  br i1 %onthreads, label %threads, label %start
+len:
+  %n = call i64 @strlen(ptr %v)
+  %four = icmp eq i64 %n, 4
+  br i1 %four, label %cmp, label %seven
+cmp:
+  %c = call i32 @memcmp(ptr %v, ptr @.pool.word, i64 4)
+  %is = icmp eq i32 %c, 0
+  br i1 %is, label %start, label %refused
+seven:
+  %sev = icmp eq i64 %n, 7
+  br i1 %sev, label %cmpt, label %refused
+cmpt:
+  %ct = call i32 @memcmp(ptr %v, ptr @.pool.threads, i64 7)
+  %ist = icmp eq i32 %ct, 0
+  br i1 %ist, label %threads, label %refused
+refused:
+  store atomic i64 4, ptr @nz.pool_mode release, align 8
+  ret i64 4
+threads:
+  store atomic i64 1, ptr @nz.pool_mode release, align 8
+  ret i64 1
+start:
+  %ok = call i1 @nz.pool_start()
+  %mode = select i1 %ok, i64 2, i64 4
+  store atomic i64 %mode, ptr @nz.pool_mode release, align 8
+  ret i64 %mode
+}
+
+; A positive count from the environment variable at `%v`, or `%dflt`.
+define hidden i64 @nz.pool_env(ptr %name, i64 %dflt) {
+entry:
+  %v = call ptr @getenv(ptr %name)
+  %unset = icmp eq ptr %v, null
+  br i1 %unset, label %default, label %parse
+parse:
+  %n = call i64 @atoll(ptr %v)
+  %pos = icmp sgt i64 %n, 0
+  br i1 %pos, label %have, label %default
+have:
+  ret i64 %n
+default:
+  ret i64 %dflt
+}
+
+; The waiter table's locks (6.4): 64 mutexes, 128 bytes apart, bucket `b`'s at `b mod 64`; or null.
+define hidden ptr @nz.pool_locks() {
+entry:
+  %ls = call ptr @malloc(i64 8192)
+  %oom = icmp eq ptr %ls, null
+  br i1 %oom, label %none, label %loop
+none:
+  ret ptr null
+loop:
+  %i = phi i64 [ 0, %entry ], [ %inext, %body ]
+  %more = icmp slt i64 %i, 64
+  br i1 %more, label %body, label %done
+body:
+  %off = mul i64 %i, 128
+  %m = getelementptr i8, ptr %ls, i64 %off
+  %mi = call i32 @pthread_mutex_init(ptr %m, ptr null)
+  %inext = add i64 %i, 1
+  br label %loop
+done:
+  ret ptr %ls
+}
+
+; The lock of the bucket a condition variable hashes to (6.4).
+define hidden ptr @nz.pool_lock_of(ptr %cv) noinline {
+entry:
+  %a = ptrtoint ptr %cv to i64
+  %h = lshr i64 %a, 4
+  %i = and i64 %h, 63
+  %off = mul i64 %i, 128
+  %wl = load ptr, ptr @nz.pool_wait
+  %m = getelementptr i8, ptr %wl, i64 %off
+  ret ptr %m
+}
+
+; A mutex at 0 and a condition variable at 128, in 256 bytes, or null.
+define hidden ptr @nz.pool_sync() {
+entry:
+  %s = call ptr @malloc(i64 256)
+  %oom = icmp eq ptr %s, null
+  br i1 %oom, label %none, label %init
+none:
+  ret ptr null
+init:
+  %mi = call i32 @pthread_mutex_init(ptr %s, ptr null)
+  %cv = getelementptr i8, ptr %s, i64 128
+  %ci = call i32 @pthread_cond_init(ptr %cv, ptr null)
+  ret ptr %s
+}
+
+; Start the pool: its waiter table, its join lock, and its workers. False if any of it could not be
+; made; the workers already started then wait for tasks that never come.
+define hidden i1 @nz.pool_start() noinline {
+entry:
+  %attr = alloca [128 x i8], align 16
+  %pg = call i64 @nz_os_page_size()
+  store i64 %pg, ptr @nz.pool_page
+  ; One worker per processor online unless NAZM_WORKERS says otherwise; four where the system will
+  ; not say (performance leadership, 2026-10-15: four on ten processors left six idle).
+  %cpus = call i64 @nz.os_cpus()
+  %known = icmp sgt i64 %cpus, 0
+  %dflt = select i1 %known, i64 %cpus, i64 4
+  %wanted = call i64 @nz.pool_env(ptr @.pool.env.workers, i64 %dflt)
+  %big = icmp sgt i64 %wanted, 64
+  %count = select i1 %big, i64 64, i64 %wanted
+  %sbp = load i64, ptr @nz.stack_bytes
+  %sbpset = icmp ne i64 %sbp, 0
+  %sbpsize = select i1 %sbpset, i64 %sbp, i64 262144
+  %asked = call i64 @nz.pool_env(ptr @.pool.env.stack, i64 %sbpsize)
+  %min = mul i64 %pg, 4
+  %small = icmp slt i64 %asked, %min
+  %raw = select i1 %small, i64 %min, i64 %asked
+  %pm1 = sub i64 %pg, 1
+  %up = add i64 %raw, %pm1
+  %pages = udiv i64 %up, %pg
+  %stack = mul i64 %pages, %pg
+  store i64 %stack, ptr @nz.pool_stack
+  %wl = call ptr @nz.pool_locks()
+  %bk = call ptr @malloc(i64 2048)
+  %js = call ptr @nz.pool_sync()
+  %wsz = mul i64 %count, 8
+  %arr = call ptr @malloc(i64 %wsz)
+  %n1 = icmp eq ptr %wl, null
+  %n2 = icmp eq ptr %bk, null
+  %n3 = icmp eq ptr %js, null
+  %n4 = icmp eq ptr %arr, null
+  %o1 = or i1 %n1, %n2
+  %o2 = or i1 %n3, %n4
+  %any = or i1 %o1, %o2
+  br i1 %any, label %fail, label %tables
+fail:
+  ret i1 false
+tables:
+  call void @llvm.memset.p0.i64(ptr %bk, i8 0, i64 2048, i1 false)
+  store ptr %wl, ptr @nz.pool_wait
+  store ptr %bk, ptr @nz.pool_buckets
+  store ptr %js, ptr @nz.pool_join
+  br label %make
+make:
+  %i = phi i64 [ 0, %tables ], [ %inext, %made ]
+  %more = icmp slt i64 %i, %count
+  br i1 %more, label %one, label %publish
+one:
+  %w = call ptr @malloc(i64 448)
+  %wnull = icmp eq ptr %w, null
+  br i1 %wnull, label %fail, label %winit
+winit:
+  call void @llvm.memset.p0.i64(ptr %w, i8 0, i64 448, i1 false)
+  %wmi = call i32 @pthread_mutex_init(ptr %w, ptr null)
+  %wcv = getelementptr i8, ptr %w, i64 128
+  %wci = call i32 @pthread_cond_init(ptr %wcv, ptr null)
+  %ip = getelementptr i8, ptr %w, i64 288
+  store i64 %i, ptr %ip
+  ; The worker's run stack (performance leadership 6.2): every task of this worker runs on it, at
+  ; the same addresses, from the platform's stack unit — page-aligned, its lowest page a guard.
+  %rtotal = add i64 %stack, %pg
+  %run = call ptr @nz_os_stack_alloc(i64 %rtotal, i64 %pg)
+  %norun = icmp eq ptr %run, null
+  br i1 %norun, label %fail, label %runstack
+runstack:
+  %rbp = getelementptr i8, ptr %w, i64 320
+  store ptr %run, ptr %rbp
+  %rtp = getelementptr i8, ptr %w, i64 328
+  store i64 %rtotal, ptr %rtp
+  %slot = getelementptr ptr, ptr %arr, i64 %i
+  store ptr %w, ptr %slot
+  br label %made
+made:
+  %inext = add i64 %i, 1
+  br label %make
+publish:
+  store ptr %arr, ptr @nz.pool_workers
+  store i64 %count, ptr @nz.pool_count
+  br label %spawnw
+spawnw:
+  %j = phi i64 [ 0, %publish ], [ %jnext, %started ]
+  %jmore = icmp slt i64 %j, %count
+  br i1 %jmore, label %thread, label %ok
+thread:
+  %wp = getelementptr ptr, ptr %arr, i64 %j
+  %ww = load ptr, ptr %wp
+  %th = getelementptr i8, ptr %ww, i64 296
+  %ai = call i32 @pthread_attr_init(ptr %attr)
+  %as = call i32 @pthread_attr_setstacksize(ptr %attr, i64 1048576)
+  %rc = call i32 @pthread_create(ptr %th, ptr %attr, ptr @nz.worker_main, ptr %ww)
+  %ad = call i32 @pthread_attr_destroy(ptr %attr)
+  %bad = icmp ne i32 %rc, 0
+  br i1 %bad, label %fail, label %started
+started:
+  %jnext = add i64 %j, 1
+  br label %spawnw
+ok:
+  ; Preemption (6.3): with more than one worker, a monitor interrupts a task that has held its
+  ; worker for a time slice while others wait. One worker keeps its order: no monitor.
+  %several = icmp sgt i64 %count, 1
+  br i1 %several, label %monitor, label %done
+monitor:
+  call void @nz.os_preempt_init(ptr @nz.pool_preempt)
+  %mai = call i32 @pthread_attr_init(ptr %attr)
+  %mas = call i32 @pthread_attr_setstacksize(ptr %attr, i64 1048576)
+  %mrc = call i32 @pthread_create(ptr @nz.pool_mon, ptr %attr, ptr @nz.pool_monitor, ptr null)
+  %mad = call i32 @pthread_attr_destroy(ptr %attr)
+  br label %done
+done:
+  ret i1 true
+}
+
+; The monitor (6.3): every 10 ms, look at the workers.
+define hidden ptr @nz.pool_monitor(ptr %arg) noinline {
+entry:
+  %ts = alloca [2 x i64], align 8
+  %nap = alloca [2 x i64], align 8
+  %s = call ptr @nz.pool_sync()
+  %none = icmp eq ptr %s, null
+  br i1 %none, label %quit, label %start
+quit:
+  ret ptr null
+start:
+  %l = call i32 @pthread_mutex_lock(ptr %s)
+  %cv = getelementptr i8, ptr %s, i64 128
+  %tsn = getelementptr i8, ptr %ts, i64 8
+  br label %tick
+tick:
+  %now = call i64 @nz.pool_now()
+  %due = add i64 %now, 10000000
+  %sec = sdiv i64 %due, 1000000000
+  %ns = srem i64 %due, 1000000000
+  store i64 %sec, ptr %ts
+  store i64 %ns, ptr %tsn
+  call void @nz.timed_nap(ptr %ts, ptr %nap)
+  %w = call i32 @pthread_cond_timedwait(ptr %cv, ptr %s, ptr %nap)
+  call void @nz.pool_watch()
+  br label %tick
+}
+
+; A worker that has run one task since the last look (its switch count unmoved, a task in) while
+; others wait in its queues is asked to yield, and its thread interrupted (`nz.os_preempt`: a
+; signal, or on Windows a suspend and a redirected return), which yields only where the thread
+; is in generated code.
+define hidden void @nz.pool_watch() noinline {
+entry:
+  %count = load i64, ptr @nz.pool_count
+  %arr = load ptr, ptr @nz.pool_workers
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %inext, %keep ]
+  %more = icmp slt i64 %i, %count
+  br i1 %more, label %body, label %done
+body:
+  %wp = getelementptr ptr, ptr %arr, i64 %i
+  %w = load ptr, ptr %wp
+  %runp = getelementptr i8, ptr %w, i64 408
+  %run = load atomic i64, ptr %runp monotonic, align 8
+  %cntp = getelementptr i8, ptr %w, i64 392
+  %cnt = load atomic i64, ptr %cntp monotonic, align 8
+  %lastp = getelementptr i8, ptr %w, i64 400
+  %last = load i64, ptr %lastp
+  store i64 %cnt, ptr %lastp
+  %same = icmp eq i64 %cnt, %last
+  %running = icmp ne i64 %run, 0
+  %stuck = and i1 %same, %running
+  br i1 %stuck, label %check, label %keep
+check:
+  %rp = getelementptr i8, ptr %w, i64 256
+  %r = load atomic ptr, ptr %rp monotonic, align 8
+  %fp = getelementptr i8, ptr %w, i64 352
+  %f = load atomic ptr, ptr %fp monotonic, align 8
+  %rq = icmp ne ptr %r, null
+  %fq = icmp ne ptr %f, null
+  %queued = or i1 %rq, %fq
+  br i1 %queued, label %ask, label %keep
+ask:
+  %askp = getelementptr i8, ptr %w, i64 416
+  store atomic i64 1, ptr %askp monotonic, align 8
+  %thp = getelementptr i8, ptr %w, i64 296
+  call void @nz.os_preempt(ptr %thp)
+  br label %keep
+keep:
+  %inext = add i64 %i, 1
+  br label %loop
+done:
+  ret void
+}
+
+; The interrupt's yield (6.3), on a worker's thread interrupted in generated code: a task whose
+; worker was asked to give it up yields it, as a select that does not wait does. A request that
+; finds another task in (the asked one parked or ended first) was cleared when that one came in.
+define hidden void @nz.pool_preempt() noinline {
+entry:
+  %t = load ptr, ptr @nz.cur_task
+  %none = icmp eq ptr %t, null
+  br i1 %none, label %out, label %failing
+failing:
+  ; Not while a failure unwinds: the exception in flight is this thread's, and another task's
+  ; failure would take it.
+  %f = load i1, ptr @nz.failed
+  br i1 %f, label %out, label %mine
+mine:
+  %wp = getelementptr i8, ptr %t, i64 40
+  %w = load ptr, ptr %wp
+  %flagp = getelementptr i8, ptr %w, i64 416
+  %old = atomicrmw xchg ptr %flagp, i64 0 monotonic
+  %asked = icmp ne i64 %old, 0
+  br i1 %asked, label %yield, label %out
+yield:
+  call void @nz.task_yield()
+  br label %out
+out:
+  ret void
+}
+
+; Queue a runnable task at its worker's tail, the lock held (6.3): a task that has never run on the
+; worker's unstarted queue, which other workers may steal from; one that has, on its resumed queue,
+; since its frames are on this worker's run stack. The worker is signalled only when it sleeps: a
+; worker that is running or spinning finds the task itself.
+define hidden void @nz.pool_push(ptr %w, ptr %t) {
+entry:
+  %np = getelementptr i8, ptr %t, i64 48
+  store ptr null, ptr %np
+  ; Its place in this worker's order: the two queues are taken from oldest first.
+  %sqp = getelementptr i8, ptr %w, i64 384
+  %sq = load i64, ptr %sqp
+  %sq1 = add i64 %sq, 1
+  store i64 %sq1, ptr %sqp
+  %tqp = getelementptr i8, ptr %t, i64 168
+  store i64 %sq, ptr %tqp
+  %stp = getelementptr i8, ptr %t, i64 160
+  %started = load i64, ptr %stp
+  %fresh = icmp eq i64 %started, 0
+  %hoff = select i1 %fresh, i64 352, i64 256
+  %toff = select i1 %fresh, i64 360, i64 264
+  %hp = getelementptr i8, ptr %w, i64 %hoff
+  %tp = getelementptr i8, ptr %w, i64 %toff
+  %tail = load ptr, ptr %tp
+  %empty = icmp eq ptr %tail, null
+  br i1 %empty, label %first, label %append
+first:
+  store atomic ptr %t, ptr %hp monotonic, align 8
+  br label %linked
+append:
+  %tn = getelementptr i8, ptr %tail, i64 48
+  store ptr %t, ptr %tn
+  br label %linked
+linked:
+  store ptr %t, ptr %tp
+  br i1 %fresh, label %count, label %wake
+count:
+  %cp = getelementptr i8, ptr %w, i64 368
+  %c = load atomic i64, ptr %cp monotonic, align 8
+  %c1 = add i64 %c, 1
+  store atomic i64 %c1, ptr %cp monotonic, align 8
+  br label %wake
+wake:
+  %slp = getelementptr i8, ptr %w, i64 376
+  %sl = load i64, ptr %slp
+  %asleep = icmp ne i64 %sl, 0
+  br i1 %asleep, label %signal, label %out
+signal:
+  %cv = getelementptr i8, ptr %w, i64 128
+  %b = call i32 @pthread_cond_broadcast(ptr %cv)
+  br label %out
+out:
+  ret void
+}
+
+; The next task this worker runs, its lock held, or null: the head of its two queues queued first,
+; so its runnable tasks still run first in, first out (§7.84).
+define hidden ptr @nz.pool_take(ptr %w) {
+entry:
+  %rp = getelementptr i8, ptr %w, i64 256
+  %r = load atomic ptr, ptr %rp monotonic, align 8
+  %fp = getelementptr i8, ptr %w, i64 352
+  %f = load atomic ptr, ptr %fp monotonic, align 8
+  %rnone = icmp eq ptr %r, null
+  %fnone = icmp eq ptr %f, null
+  %both = and i1 %rnone, %fnone
+  br i1 %both, label %none, label %order
+none:
+  ret ptr null
+order:
+  %either = or i1 %rnone, %fnone
+  br i1 %either, label %pick, label %compare
+compare:
+  %rqp = getelementptr i8, ptr %r, i64 168
+  %rq = load i64, ptr %rqp
+  %fqp = getelementptr i8, ptr %f, i64 168
+  %fq = load i64, ptr %fqp
+  %older = icmp ult i64 %fq, %rq
+  br label %pick
+pick:
+  %usef = phi i1 [ %rnone, %order ], [ %older, %compare ]
+  %hp = select i1 %usef, ptr %fp, ptr %rp
+  %h = select i1 %usef, ptr %f, ptr %r
+  %toff = select i1 %usef, i64 360, i64 264
+  %np = getelementptr i8, ptr %h, i64 48
+  %n = load ptr, ptr %np
+  store atomic ptr %n, ptr %hp monotonic, align 8
+  store ptr null, ptr %np
+  %last = icmp eq ptr %n, null
+  br i1 %last, label %cleartail, label %counted
+cleartail:
+  %tp = getelementptr i8, ptr %w, i64 %toff
+  store ptr null, ptr %tp
+  br label %counted
+counted:
+  br i1 %usef, label %fewer, label %out
+fewer:
+  %cp = getelementptr i8, ptr %w, i64 368
+  %c = load atomic i64, ptr %cp monotonic, align 8
+  %c1 = sub i64 %c, 1
+  store atomic i64 %c1, ptr %cp monotonic, align 8
+  br label %out
+out:
+  ret ptr %h
+}
+
+; With nothing of its own to run, take half (at most 64) of the first other worker's unstarted tasks
+; that has any, looking from the next worker on. Entered and left with this worker's lock held, but
+; never holding two workers' locks at once. True when tasks were taken.
+define hidden i1 @nz.pool_steal(ptr %w) noinline {
+entry:
+  %count = load i64, ptr @nz.pool_count
+  %solo = icmp sle i64 %count, 1
+  br i1 %solo, label %nothing, label %let
+nothing:
+  ret i1 false
+let:
+  %u0 = call i32 @pthread_mutex_unlock(ptr %w)
+  %ip = getelementptr i8, ptr %w, i64 288
+  %me = load i64, ptr %ip
+  %arr = load ptr, ptr @nz.pool_workers
+  br label %scan
+scan:
+  %i = phi i64 [ 1, %let ], [ %inext, %pass ], [ %inext, %gone ]
+  %more = icmp slt i64 %i, %count
+  br i1 %more, label %probe, label %empty
+empty:
+  %l0 = call i32 @pthread_mutex_lock(ptr %w)
+  ret i1 false
+probe:
+  %inext = add i64 %i, 1
+  %vi0 = add i64 %me, %i
+  %vi = urem i64 %vi0, %count
+  %vp = getelementptr ptr, ptr %arr, i64 %vi
+  %v = load ptr, ptr %vp
+  %vcp = getelementptr i8, ptr %v, i64 368
+  %seen = load atomic i64, ptr %vcp monotonic, align 8
+  %has = icmp sgt i64 %seen, 0
+  br i1 %has, label %lockv, label %pass
+pass:
+  br label %scan
+lockv:
+  %lv = call i32 @pthread_mutex_lock(ptr %v)
+  %c = load atomic i64, ptr %vcp monotonic, align 8
+  %still = icmp sgt i64 %c, 0
+  br i1 %still, label %cut, label %gone
+gone:
+  %uv0 = call i32 @pthread_mutex_unlock(ptr %v)
+  br label %scan
+cut:
+  %c1 = add i64 %c, 1
+  %half = udiv i64 %c1, 2
+  %big = icmp sgt i64 %half, 64
+  %want = select i1 %big, i64 64, i64 %half
+  %vhp = getelementptr i8, ptr %v, i64 352
+  %first = load atomic ptr, ptr %vhp monotonic, align 8
+  br label %walk
+walk:
+  %t = phi ptr [ %first, %cut ], [ %tnext, %step ]
+  %k = phi i64 [ 1, %cut ], [ %knext, %step ]
+  %tw = getelementptr i8, ptr %t, i64 40
+  store ptr %w, ptr %tw
+  %tnp = getelementptr i8, ptr %t, i64 48
+  %tnext = load ptr, ptr %tnp
+  %enough = icmp sge i64 %k, %want
+  %atend = icmp eq ptr %tnext, null
+  %stop = or i1 %enough, %atend
+  %knext = add i64 %k, 1
+  br i1 %stop, label %detach, label %step
+step:
+  br label %walk
+detach:
+  store atomic ptr %tnext, ptr %vhp monotonic, align 8
+  store ptr null, ptr %tnp
+  br i1 %atend, label %vclear, label %vcount
+vclear:
+  %vtp = getelementptr i8, ptr %v, i64 360
+  store ptr null, ptr %vtp
+  br label %vcount
+vcount:
+  %left = sub i64 %c, %k
+  store atomic i64 %left, ptr %vcp monotonic, align 8
+  %uv = call i32 @pthread_mutex_unlock(ptr %v)
+  %l1 = call i32 @pthread_mutex_lock(ptr %w)
+  %whp = getelementptr i8, ptr %w, i64 352
+  %wtp = getelementptr i8, ptr %w, i64 360
+  %wtail = load ptr, ptr %wtp
+  %wempty = icmp eq ptr %wtail, null
+  br i1 %wempty, label %own, label %join
+own:
+  store atomic ptr %first, ptr %whp monotonic, align 8
+  br label %joined
+join:
+  %wtn = getelementptr i8, ptr %wtail, i64 48
+  store ptr %first, ptr %wtn
+  br label %joined
+joined:
+  store ptr %t, ptr %wtp
+  %wcp = getelementptr i8, ptr %w, i64 368
+  %wc = load atomic i64, ptr %wcp monotonic, align 8
+  %wc1 = add i64 %wc, %k
+  store atomic i64 %wc1, ptr %wcp monotonic, align 8
+  ret i1 true
+}
+
+; Before sleeping, look for work for up to 50 microseconds without the lock (6.3): a task queued for
+; this worker, or unstarted tasks on another. Entered and left with the lock held; true when there
+; may be something to run. Not with one worker, whose program has no one else to wait for.
+define hidden i1 @nz.pool_spin(ptr %w) noinline {
+entry:
+  %count = load i64, ptr @nz.pool_count
+  %solo = icmp sle i64 %count, 1
+  br i1 %solo, label %no, label %let
+no:
+  ret i1 false
+let:
+  %u0 = call i32 @pthread_mutex_unlock(ptr %w)
+  %start = call i64 @nz.pool_now()
+  %rp = getelementptr i8, ptr %w, i64 256
+  %fp = getelementptr i8, ptr %w, i64 352
+  %arr = load ptr, ptr @nz.pool_workers
+  br label %round
+round:
+  %n = phi i64 [ 0, %let ], [ %nnext, %clock ]
+  %r = load atomic ptr, ptr %rp monotonic, align 8
+  %f = load atomic ptr, ptr %fp monotonic, align 8
+  %rs = icmp ne ptr %r, null
+  %fs = icmp ne ptr %f, null
+  %mine = or i1 %rs, %fs
+  br i1 %mine, label %found, label %others
+others:
+  br label %scan
+scan:
+  %i = phi i64 [ 0, %others ], [ %inext, %next ]
+  %more = icmp slt i64 %i, %count
+  br i1 %more, label %probe, label %clock
+probe:
+  %vp = getelementptr ptr, ptr %arr, i64 %i
+  %v = load ptr, ptr %vp
+  %vcp = getelementptr i8, ptr %v, i64 368
+  %c = load atomic i64, ptr %vcp monotonic, align 8
+  %has = icmp sgt i64 %c, 1
+  %inext = add i64 %i, 1
+  br i1 %has, label %found, label %next
+next:
+  br label %scan
+clock:
+  %nnext = add i64 %n, 1
+  %now = call i64 @nz.pool_now()
+  %spent = sub i64 %now, %start
+  %over = icmp sgt i64 %spent, 50000
+  br i1 %over, label %give, label %round
+give:
+  %l1 = call i32 @pthread_mutex_lock(ptr %w)
+  ret i1 false
+found:
+  %l2 = call i32 @pthread_mutex_lock(ptr %w)
+  ret i1 true
+}
+
+; The monotonic clock in nanoseconds, which every deadline is on (Q1-M-12).
+define hidden i64 @nz.pool_now() {
+entry:
+  %ts = alloca [2 x i64], align 8
+  %r = call i32 @nz_os_clock(i32 4, ptr %ts)
+  %s = load i64, ptr %ts
+  %np = getelementptr i8, ptr %ts, i64 8
+  %n = load i64, ptr %np
+  %sn = mul i64 %s, 1000000000
+  %t = add i64 %sn, %n
+  ret i64 %t
+}
+
+; Every parked task on this worker whose deadline has passed is queued again; entries for tasks no
+; longer parked with a deadline leave the list. The worker's lock is held. Writes the soonest
+; remaining deadline into `%ts` and says whether there is one.
+define hidden i1 @nz.pool_timers(ptr %w, ptr %ts) noinline {
+entry:
+  %now = call i64 @nz.pool_now()
+  %headp = getelementptr i8, ptr %w, i64 280
+  %first = load ptr, ptr %headp
+  store ptr null, ptr %headp
+  br label %walk
+walk:
+  %t = phi ptr [ %first, %entry ], [ %next, %keep ], [ %next, %drop ]
+  %soon = phi i64 [ 0, %entry ], [ %soon2, %keep ], [ %soon, %drop ]
+  %atend = icmp eq ptr %t, null
+  br i1 %atend, label %finish, label %look
+look:
+  %nxp = getelementptr i8, ptr %t, i64 136
+  %next = load ptr, ptr %nxp
+  %stp = getelementptr i8, ptr %t, i64 24
+  %st = load i64, ptr %stp
+  %dp = getelementptr i8, ptr %t, i64 112
+  %d = load i64, ptr %dp
+  %parked = icmp eq i64 %st, 3
+  %timed = icmp ne i64 %d, 0
+  %live = and i1 %parked, %timed
+  br i1 %live, label %due, label %drop
+due:
+  %passed = icmp sle i64 %d, %now
+  br i1 %passed, label %fire, label %keep
+fire:
+  store i64 0, ptr %dp
+  store i64 0, ptr %stp
+  call void @nz.pool_push(ptr %w, ptr %t)
+  br label %drop
+drop:
+  %inp = getelementptr i8, ptr %t, i64 144
+  store i64 0, ptr %inp
+  store ptr null, ptr %nxp
+  br label %walk
+keep:
+  %h = load ptr, ptr %headp
+  store ptr %h, ptr %nxp
+  store ptr %t, ptr %headp
+  %none = icmp eq i64 %soon, 0
+  %earlier = icmp slt i64 %d, %soon
+  %take = or i1 %none, %earlier
+  %soon2 = select i1 %take, i64 %d, i64 %soon
+  br label %walk
+finish:
+  %have = icmp ne i64 %soon, 0
+  br i1 %have, label %fill, label %out
+fill:
+  %sec = sdiv i64 %soon, 1000000000
+  %nsec = srem i64 %soon, 1000000000
+  store i64 %sec, ptr %ts
+  %tn = getelementptr i8, ptr %ts, i64 8
+  store i64 %nsec, ptr %tn
+  br label %out
+out:
+  ret i1 %have
+}
+
+; Into a task: it becomes this thread's current task, with its own failure state and stack limit.
+define hidden void @nz.task_enter(ptr %t) noinline {
+entry:
+  store ptr %t, ptr @nz.cur_task
+  %fp = getelementptr i8, ptr %t, i64 80
+  %f = load i64, ptr %fp
+  %fb = trunc i64 %f to i1
+  store i1 %fb, ptr @nz.failed
+  %mp = getelementptr i8, ptr %t, i64 88
+  %m = load ptr, ptr %mp
+  store ptr %m, ptr @nz.errmsg
+  %lp = getelementptr i8, ptr %t, i64 96
+  %l = load i64, ptr %lp
+  store i64 %l, ptr @nz.errlen
+{RESTORE_LIMIT}
+  ret void
+}
+
+; Out of a task: its failure state and stack limit are saved into it, and the worker's are clean.
+define hidden void @nz.task_leave(ptr %t) noinline {
+entry:
+  %fb = load i1, ptr @nz.failed
+  %f = zext i1 %fb to i64
+  %fp = getelementptr i8, ptr %t, i64 80
+  store i64 %f, ptr %fp
+  %m = load ptr, ptr @nz.errmsg
+  %mp = getelementptr i8, ptr %t, i64 88
+  store ptr %m, ptr %mp
+  %l = load i64, ptr @nz.errlen
+  %lp = getelementptr i8, ptr %t, i64 96
+  store i64 %l, ptr %lp
+{SAVE_LIMIT}
+  store i1 false, ptr @nz.failed
+  store ptr null, ptr @nz.errmsg
+  store i64 0, ptr @nz.errlen
+  store ptr null, ptr @nz.cur_task
+  ret void
+}
+
+; A worker: run its tasks first in, first out, each until it parks, yields or ends; with none, steal
+; unstarted ones, spin a little, then sleep (6.3).
+define hidden ptr @nz.worker_main(ptr %w) noinline {
+entry:
+  %ts = alloca [2 x i64], align 8
+  %nap = alloca [2 x i64], align 8
+  %l0 = call i32 @pthread_mutex_lock(ptr %w)
+  br label %look
+look:
+  %timed = call i1 @nz.pool_timers(ptr %w, ptr %ts)
+  %h = call ptr @nz.pool_take(ptr %w)
+  %empty = icmp eq ptr %h, null
+  br i1 %empty, label %idle, label %go
+idle:
+  %stole = call i1 @nz.pool_steal(ptr %w)
+  br i1 %stole, label %look, label %spin
+spin:
+  %maybe = call i1 @nz.pool_spin(ptr %w)
+  br i1 %maybe, label %look, label %recheck
+recheck:
+  ; Under the lock again: a task queued while it spun is seen here, and one queued after this
+  ; finds the worker marked sleeping and signals it.
+  %h2 = call ptr @nz.pool_take(ptr %w)
+  %none = icmp eq ptr %h2, null
+  br i1 %none, label %sleep, label %back
+back:
+  call void @nz.pool_push(ptr %w, ptr %h2)
+  br label %look
+sleep:
+  %slp = getelementptr i8, ptr %w, i64 376
+  store i64 1, ptr %slp
+  %cv = getelementptr i8, ptr %w, i64 128
+  br i1 %timed, label %tw, label %fw
+tw:
+  ; The soonest deadline is monotonic; the wait measures the wall clock (Q1-M-12).
+  call void @nz.timed_nap(ptr %ts, ptr %nap)
+  %a = call i32 @pthread_cond_timedwait(ptr %cv, ptr %w, ptr %nap)
+  store i64 0, ptr %slp
+  br label %look
+fw:
+  %b = call i32 @pthread_cond_wait(ptr %cv, ptr %w)
+  store i64 0, ptr %slp
+  br label %look
+go:
+  %sp = getelementptr i8, ptr %h, i64 24
+  store i64 1, ptr %sp
+  %u = call i32 @pthread_mutex_unlock(ptr %w)
+  %placed = call i1 @nz.task_place(ptr %w, ptr %h)
+  br i1 %placed, label %enter, label %nomem
+nomem:
+  ; The frames in place could not be saved, so neither task can run: the program ends, as it
+  ; does when a thread cannot be had for `main`.
+  %nm = call i64 @write(i32 2, ptr @.pool.nomem, i64 68)
+  call void @exit(i32 2)
+  unreachable
+enter:
+  call void @nz.task_enter(ptr %h)
+  ; What the monitor reads (6.3): a switch count, a task in, and no request left from the last.
+  %askp = getelementptr i8, ptr %w, i64 416
+  store atomic i64 0, ptr %askp monotonic, align 8
+  %cntp = getelementptr i8, ptr %w, i64 392
+  %cnt = load atomic i64, ptr %cntp monotonic, align 8
+  %cnt1 = add i64 %cnt, 1
+  store atomic i64 %cnt1, ptr %cntp monotonic, align 8
+  %runp = getelementptr i8, ptr %w, i64 408
+  store atomic i64 1, ptr %runp monotonic, align 8
+  %wsp = getelementptr i8, ptr %w, i64 272
+  %tsp = load ptr, ptr %h
+  call void @nz_ctx_switch(ptr %wsp, ptr %tsp)
+  store atomic i64 0, ptr %runp monotonic, align 8
+  call void @nz.task_leave(ptr %h)
+  %st = load i64, ptr %sp
+  %ended = icmp eq i64 %st, 4
+  br i1 %ended, label %finish, label %relock
+relock:
+  %l2 = call i32 @pthread_mutex_lock(ptr %w)
+  %parking = icmp eq i64 %st, 2
+  br i1 %parking, label %park, label %yielded
+park:
+  %wk = getelementptr i8, ptr %h, i64 32
+  %woken = load i64, ptr %wk
+  %was = icmp ne i64 %woken, 0
+  br i1 %was, label %requeue, label %rest
+requeue:
+  store i64 0, ptr %wk
+  store i64 0, ptr %sp
+  call void @nz.pool_push(ptr %w, ptr %h)
+  br label %look
+rest:
+  store i64 3, ptr %sp
+  %dp = getelementptr i8, ptr %h, i64 112
+  %d = load i64, ptr %dp
+  %inp = getelementptr i8, ptr %h, i64 144
+  %in = load i64, ptr %inp
+  %hasd = icmp ne i64 %d, 0
+  %notin = icmp eq i64 %in, 0
+  %add = and i1 %hasd, %notin
+  br i1 %add, label %addtimer, label %look
+addtimer:
+  store i64 1, ptr %inp
+  %th = getelementptr i8, ptr %w, i64 280
+  %old = load ptr, ptr %th
+  %tnx = getelementptr i8, ptr %h, i64 136
+  store ptr %old, ptr %tnx
+  store ptr %h, ptr %th
+  br label %look
+yielded:
+  store i64 0, ptr %sp
+  call void @nz.pool_push(ptr %w, ptr %h)
+  br label %look
+finish:
+  ; Its frames on the run stack are dead and its saved copy goes; then it is marked done, last:
+  ; a joiner may free its record at once.
+  %ownp = getelementptr i8, ptr %w, i64 336
+  store ptr null, ptr %ownp
+  %bufp = getelementptr i8, ptr %h, i64 8
+  %buf = load ptr, ptr %bufp
+  call void @free(ptr %buf)
+  store ptr null, ptr %bufp
+  ; Done, then a wake only when a joiner waits (6.3): a joiner counts itself before it looks, so
+  ; one that looked too early is counted by the time this reads the count.
+  %donep = getelementptr i8, ptr %h, i64 72
+  store atomic i64 1, ptr %donep seq_cst, align 8
+  %joiners = load atomic i64, ptr @nz.pool_joiners seq_cst, align 8
+  %waits = icmp sgt i64 %joiners, 0
+  br i1 %waits, label %tell, label %told
+tell:
+  %js = load ptr, ptr @nz.pool_join
+  %jl = call i32 @pthread_mutex_lock(ptr %js)
+  %jcv = getelementptr i8, ptr %js, i64 128
+  call void @nz.cwake(ptr %jcv)
+  %ju = call i32 @pthread_mutex_unlock(ptr %js)
+  br label %told
+told:
+  %l3 = call i32 @pthread_mutex_lock(ptr %w)
+  br label %look
+}
+
+; Start a task on the pool: a record, a worker by round robin, and its place in the argument block's
+; head, where a thread's handle goes otherwise. No stack: the task will run on its worker's (6.2).
+; 0, or 1 when no record could be had.
+define hidden i32 @nz.task_start(ptr %fn, ptr %blk) noinline {
+entry:
+  %t = call ptr @malloc(i64 192)
+  %tnull = icmp eq ptr %t, null
+  br i1 %tnull, label %nothread, label %zero
+nothread:
+  ret i32 1
+zero:
+  call void @llvm.memset.p0.i64(ptr %t, i8 0, i64 192, i1 false)
+  %fp = getelementptr i8, ptr %t, i64 56
+  store ptr %fn, ptr %fp
+  %blp = getelementptr i8, ptr %t, i64 64
+  store ptr %blk, ptr %blp
+  ; A task's own tasks start on its worker, which other workers steal from (6.3); `main`'s go
+  ; round robin.
+  %cur = load ptr, ptr @nz.cur_task
+  %intask = icmp ne ptr %cur, null
+  br i1 %intask, label %local, label %rr
+local:
+  %cwp = getelementptr i8, ptr %cur, i64 40
+  %cw = load ptr, ptr %cwp
+  br label %placed
+rr:
+  %k = atomicrmw add ptr @nz.pool_next, i64 1 monotonic
+  %count = load i64, ptr @nz.pool_count
+  %idx = urem i64 %k, %count
+  %arr = load ptr, ptr @nz.pool_workers
+  %wp = getelementptr ptr, ptr %arr, i64 %idx
+  %rw = load ptr, ptr %wp
+  br label %placed
+placed:
+  %w = phi ptr [ %cw, %local ], [ %rw, %rr ]
+  %wfield = getelementptr i8, ptr %t, i64 40
+  store ptr %w, ptr %wfield
+  store ptr %t, ptr %blk
+  %live = atomicrmw add ptr @nz.pool_live, i64 1 monotonic
+  %now = add i64 %live, 1
+  %pk = atomicrmw max ptr @nz.pool_peak, i64 %now monotonic
+  %l = call i32 @pthread_mutex_lock(ptr %w)
+  call void @nz.pool_push(ptr %w, ptr %t)
+  %u = call i32 @pthread_mutex_unlock(ptr %w)
+  ret i32 0
+}
+
+; Put a task's frames on its worker's run stack (6.2), on the worker's own thread, its lock not held.
+; The task whose frames are there already costs nothing. Otherwise the frames in place, from that
+; task's saved stack pointer to the top, are copied into a buffer it owns, and this task's copy is
+; put back at the same addresses — or, on its first run, its first frame is laid out at the top and
+; its stack limit set from the run stack. False when the frames in place could not be saved.
+define hidden i1 @nz.task_place(ptr %w, ptr %t) noinline {
+entry:
+  %ownp = getelementptr i8, ptr %w, i64 336
+  %own = load ptr, ptr %ownp
+  %here = icmp eq ptr %own, %t
+  br i1 %here, label %done, label %swap
+swap:
+  %rbp = getelementptr i8, ptr %w, i64 320
+  %base = load ptr, ptr %rbp
+  %rtp = getelementptr i8, ptr %w, i64 328
+  %total = load i64, ptr %rtp
+  %top = getelementptr i8, ptr %base, i64 %total
+  %topi = ptrtoint ptr %top to i64
+  %vacant = icmp eq ptr %own, null
+  br i1 %vacant, label %bring, label %save
+save:
+  %osp = load ptr, ptr %own
+  %ospi = ptrtoint ptr %osp to i64
+  %n = sub i64 %topi, %ospi
+  %obufp = getelementptr i8, ptr %own, i64 8
+  %ocapp = getelementptr i8, ptr %own, i64 16
+  %ocap = load i64, ptr %ocapp
+  %fits = icmp ule i64 %n, %ocap
+  br i1 %fits, label %copyout, label %grow
+grow:
+  %old = load ptr, ptr %obufp
+  %nb = call ptr @realloc(ptr %old, i64 %n)
+  %oom = icmp eq ptr %nb, null
+  br i1 %oom, label %nomem, label %grown
+nomem:
+  ret i1 false
+grown:
+  store ptr %nb, ptr %obufp
+  store i64 %n, ptr %ocapp
+  br label %copyout
+copyout:
+  %obuf = load ptr, ptr %obufp
+  call void @llvm.memcpy.p0.p0.i64(ptr %obuf, ptr %osp, i64 %n, i1 false)
+  %olenp = getelementptr i8, ptr %own, i64 152
+  store i64 %n, ptr %olenp
+  br label %bring
+bring:
+  %startedp = getelementptr i8, ptr %t, i64 160
+  %started = load i64, ptr %startedp
+  %fresh = icmp eq i64 %started, 0
+  br i1 %fresh, label %first, label %restore
+first:
+  %sp = call ptr @nz_ctx_prepare(ptr %top, ptr %t)
+  store ptr %sp, ptr %t
+  store i64 1, ptr %startedp
+  %pg = load i64, ptr @nz.pool_page
+  %size = load i64, ptr @nz.pool_stack
+{SET_LIMIT}
+  br label %placed
+restore:
+  %tsp = load ptr, ptr %t
+  %tbufp = getelementptr i8, ptr %t, i64 8
+  %tbuf = load ptr, ptr %tbufp
+  %tlenp = getelementptr i8, ptr %t, i64 152
+  %tlen = load i64, ptr %tlenp
+  call void @llvm.memcpy.p0.p0.i64(ptr %tsp, ptr %tbuf, i64 %tlen, i1 false)
+  br label %placed
+placed:
+  store ptr %t, ptr %ownp
+  br label %done
+done:
+  ret i1 true
+}
+
+; What the entry stub calls, on the task's own stack: the task's start routine, then the end.
+define hidden void @nz_task_main(ptr %t) noinline {
+entry:
+  %fp = getelementptr i8, ptr %t, i64 56
+  %fn = load ptr, ptr %fp
+  %bp = getelementptr i8, ptr %t, i64 64
+  %blk = load ptr, ptr %bp
+  %r = call ptr %fn(ptr %blk)
+  %live = atomicrmw sub ptr @nz.pool_live, i64 1 monotonic
+  %wp = getelementptr i8, ptr %t, i64 40
+  %w = load ptr, ptr %wp
+  %l = call i32 @pthread_mutex_lock(ptr %w)
+  %sp = getelementptr i8, ptr %t, i64 24
+  store i64 4, ptr %sp
+  %u = call i32 @pthread_mutex_unlock(ptr %w)
+  %wsp = getelementptr i8, ptr %w, i64 272
+  %back = load ptr, ptr %wsp
+  call void @nz_ctx_switch(ptr %t, ptr %back)
+  unreachable
+}
+
+; Back to the worker, the task's state already set under its worker's lock.
+define hidden void @nz.task_suspend(ptr %t) {
+entry:
+  %wp = getelementptr i8, ptr %t, i64 40
+  %w = load ptr, ptr %wp
+  %wsp = getelementptr i8, ptr %w, i64 272
+  %back = load ptr, ptr %wsp
+  call void @nz_ctx_switch(ptr %t, ptr %back)
+  ret void
+}
+
+; Make a parked task runnable, or note that it was woken while still running or parking.
+define hidden void @nz.task_wake(ptr %t) noinline {
+entry:
+  %wp = getelementptr i8, ptr %t, i64 40
+  %w = load ptr, ptr %wp
+  %l = call i32 @pthread_mutex_lock(ptr %w)
+  %sp = getelementptr i8, ptr %t, i64 24
+  %st = load i64, ptr %sp
+  %parked = icmp eq i64 %st, 3
+  br i1 %parked, label %run, label %busy
+run:
+  %dp = getelementptr i8, ptr %t, i64 112
+  store i64 0, ptr %dp
+  store i64 0, ptr %sp
+  call void @nz.pool_push(ptr %w, ptr %t)
+  br label %out
+busy:
+  %running = icmp eq i64 %st, 1
+  %parking = icmp eq i64 %st, 2
+  %either = or i1 %running, %parking
+  br i1 %either, label %note, label %out
+note:
+  %wk = getelementptr i8, ptr %t, i64 32
+  store i64 1, ptr %wk
+  br label %out
+out:
+  %u = call i32 @pthread_mutex_unlock(ptr %w)
+  ret void
+}
+
+define hidden ptr @nz.pool_bucket(ptr %cv) noinline {
+entry:
+  %a = ptrtoint ptr %cv to i64
+  %h = lshr i64 %a, 4
+  %i = and i64 %h, 255
+  %bk = load ptr, ptr @nz.pool_buckets
+  %slot = getelementptr ptr, ptr %bk, i64 %i
+  ret ptr %slot
+}
+
+; Take `%t` off the waiters of whatever it waits on, if it is still on them.
+define hidden void @nz.pool_unwait(ptr %t) noinline {
+entry:
+  ; On no list: nothing to lock (6.4). A waker clears this under the bucket's lock, after
+  ; unlinking the task, so null means off the list; otherwise the bucket is the one it names.
+  %cvp = getelementptr i8, ptr %t, i64 128
+  %cv0 = load atomic ptr, ptr %cvp monotonic, align 8
+  %off = icmp eq ptr %cv0, null
+  br i1 %off, label %quiet, label %lock
+quiet:
+  ret void
+lock:
+  %wl = call ptr @nz.pool_lock_of(ptr %cv0)
+  %l = call i32 @pthread_mutex_lock(ptr %wl)
+  %cv = load atomic ptr, ptr %cvp monotonic, align 8
+  %none = icmp eq ptr %cv, null
+  br i1 %none, label %out, label %find
+find:
+  %slot = call ptr @nz.pool_bucket(ptr %cv)
+  br label %walk
+walk:
+  %link = phi ptr [ %slot, %find ], [ %nlink, %next ]
+  %cur = load ptr, ptr %link
+  %end = icmp eq ptr %cur, null
+  br i1 %end, label %clear, label %test
+test:
+  %hit = icmp eq ptr %cur, %t
+  %nlink = getelementptr i8, ptr %cur, i64 120
+  br i1 %hit, label %unlink, label %next
+next:
+  br label %walk
+unlink:
+  %after = load ptr, ptr %nlink
+  store atomic ptr %after, ptr %link monotonic, align 8
+  br label %clear
+clear:
+  store atomic ptr null, ptr %cvp monotonic, align 8
+  %np = getelementptr i8, ptr %t, i64 120
+  store ptr null, ptr %np
+  br label %out
+out:
+  %u = call i32 @pthread_mutex_unlock(ptr %wl)
+  ret void
+}
+
+; Wait on a condition variable, its mutex held. On a pool task the task parks and its worker runs
+; others; anywhere else the thread waits. Either way the mutex is held again on return, and the
+; caller looks at its condition again, as with any condition variable.
+define hidden i32 @nz.cwait(ptr %cv, ptr %m) noinline {
+entry:
+  %t = load ptr, ptr @nz.cur_task
+  %isthread = icmp eq ptr %t, null
+  br i1 %isthread, label %thread, label %task
+thread:
+  %r = call i32 @pthread_cond_wait(ptr %cv, ptr %m)
+  ret i32 %r
+task:
+  call void @nz.pool_park(ptr %t, ptr %cv, ptr %m, i64 0)
+  ret i32 0
+}
+
+; As `nz.cwait`, giving up at the **monotonic** time `%ts` (Q1-M-12): a task parks until the pool's
+; monotonic clock passes it; a thread naps on the wall clock `pthread_cond_timedwait` measures, at
+; most 100 ms at a time, and its caller looks again — every caller loops on its own deadline check.
+define hidden i32 @nz.ctimedwait(ptr %cv, ptr %m, ptr %ts) noinline {
+entry:
+  %nap = alloca [2 x i64], align 8
+  %t = load ptr, ptr @nz.cur_task
+  %isthread = icmp eq ptr %t, null
+  br i1 %isthread, label %thread, label %task
+thread:
+  call void @nz.timed_nap(ptr %ts, ptr %nap)
+  %r = call i32 @pthread_cond_timedwait(ptr %cv, ptr %m, ptr %nap)
+  ret i32 %r
+task:
+  %s = load i64, ptr %ts
+  %np = getelementptr i8, ptr %ts, i64 8
+  %n = load i64, ptr %np
+  ; Past i64's nanoseconds the deadline is "never", not a wrapped time in the past that wakes
+  ; the task at once and forever (Q1-M-11): seconds above 9223372035 saturate.
+  %sn = mul i64 %s, 1000000000
+  %d0 = add i64 %sn, %n
+  %far = icmp sgt i64 %s, 9223372035
+  %d1 = select i1 %far, i64 9223372036854775807, i64 %d0
+  %zero = icmp eq i64 %d1, 0
+  %d = select i1 %zero, i64 1, i64 %d1
+  call void @nz.pool_park(ptr %t, ptr %cv, ptr %m, i64 %d)
+  ret i32 0
+}
+
+; A monotonic deadline as the wall-clock time `pthread_cond_timedwait` measures (Q1-M-12): the wall
+; clock now, plus what is left of the deadline, at most 100 ms. A wall clock stepped forward ends a
+; nap early and the caller, looking again on the monotonic clock, naps once more; one stepped back
+; costs at most the 100 ms. Never a deadline on the wall clock itself.
+define hidden void @nz.timed_nap(ptr %deadline, ptr %nap) {
+entry:
+  %mono = alloca [2 x i64], align 8
+  %r0 = call i32 @nz_os_clock(i32 4, ptr %mono)
+  %ms = load i64, ptr %mono
+  %mnp = getelementptr i8, ptr %mono, i64 8
+  %mn = load i64, ptr %mnp
+  %msn = mul i64 %ms, 1000000000
+  %now = add i64 %msn, %mn
+  %ds = load i64, ptr %deadline
+  %dnp = getelementptr i8, ptr %deadline, i64 8
+  %dn = load i64, ptr %dnp
+  ; Past i64's nanoseconds the deadline is "never" (as `nz.ctimedwait`'s task path saturates).
+  %far = icmp sgt i64 %ds, 9223372035
+  %dsn = mul i64 %ds, 1000000000
+  %d0 = add i64 %dsn, %dn
+  %d = select i1 %far, i64 9223372036854775807, i64 %d0
+  %left0 = sub i64 %d, %now
+  %past = icmp slt i64 %left0, 0
+  %left = select i1 %past, i64 0, i64 %left0
+  %long = icmp sgt i64 %left, 100000000
+  %step = select i1 %long, i64 100000000, i64 %left
+  %r1 = call i32 @nz_os_clock(i32 0, ptr %nap)
+  %ws = load i64, ptr %nap
+  %wnp = getelementptr i8, ptr %nap, i64 8
+  %wn = load i64, ptr %wnp
+  %wn1 = add i64 %wn, %step
+  %carry = sdiv i64 %wn1, 1000000000
+  %wn2 = srem i64 %wn1, 1000000000
+  %ws1 = add i64 %ws, %carry
+  store i64 %ws1, ptr %nap
+  store i64 %wn2, ptr %wnp
+  ret void
+}
+
+; Register as a waiter on `%cv`, mark the task parking under its worker's lock, let go of `%m`,
+; and switch to the worker; on resuming, take `%m` again and leave the waiters if still there.
+; The order makes a wake-up between the caller's last look and the switch impossible to lose: a
+; waker needs `%m` to change anything, and finds the task registered and parking.
+define hidden void @nz.pool_park(ptr %t, ptr %cv, ptr %m, i64 %deadline) noinline {
+entry:
+  %wl = call ptr @nz.pool_lock_of(ptr %cv)
+  %l = call i32 @pthread_mutex_lock(ptr %wl)
+  %slot = call ptr @nz.pool_bucket(ptr %cv)
+  %head = load ptr, ptr %slot
+  %np = getelementptr i8, ptr %t, i64 120
+  store ptr %head, ptr %np
+  %cvp = getelementptr i8, ptr %t, i64 128
+  store atomic ptr %cv, ptr %cvp monotonic, align 8
+  store atomic ptr %t, ptr %slot monotonic, align 8
+  %u = call i32 @pthread_mutex_unlock(ptr %wl)
+  %wp = getelementptr i8, ptr %t, i64 40
+  %w = load ptr, ptr %wp
+  %wlk = call i32 @pthread_mutex_lock(ptr %w)
+  %dp = getelementptr i8, ptr %t, i64 112
+  store i64 %deadline, ptr %dp
+  %sp = getelementptr i8, ptr %t, i64 24
+  store i64 2, ptr %sp
+  %wu = call i32 @pthread_mutex_unlock(ptr %w)
+  %mu = call i32 @pthread_mutex_unlock(ptr %m)
+  call void @nz.task_suspend(ptr %t)
+  call void @nz.pool_unwait(ptr %t)
+  %ml = call i32 @pthread_mutex_lock(ptr %m)
+  ret void
+}
+
+; Wake every waiter on a condition variable: threads, by the variable, and pool tasks registered
+; on it.
+define hidden void @nz.cwake(ptr %cv) noinline {
+entry:
+  %b = call i32 @pthread_cond_broadcast(ptr %cv)
+  %mode = load atomic i64, ptr @nz.pool_mode acquire, align 8
+  %pool = icmp eq i64 %mode, 2
+  br i1 %pool, label %tasks, label %out
+tasks:
+  ; An empty bucket has no task waiting on `%cv` (6.4): a waiter registers under the lock its
+  ; caller holds while it looks at its condition, and a waker changes that condition under the
+  ; same lock before it wakes, so a registration this wake must see is already visible.
+  %slot = call ptr @nz.pool_bucket(ptr %cv)
+  %first = load atomic ptr, ptr %slot monotonic, align 8
+  %vacant = icmp eq ptr %first, null
+  br i1 %vacant, label %out, label %lockit
+lockit:
+  %wl = call ptr @nz.pool_lock_of(ptr %cv)
+  %l = call i32 @pthread_mutex_lock(ptr %wl)
+  br label %walk
+walk:
+  %link = phi ptr [ %slot, %lockit ], [ %nlink, %skip ], [ %link, %woke ]
+  %cur = load ptr, ptr %link
+  %end = icmp eq ptr %cur, null
+  br i1 %end, label %done, label %test
+test:
+  %cvp = getelementptr i8, ptr %cur, i64 128
+  %on = load ptr, ptr %cvp
+  %mine = icmp eq ptr %on, %cv
+  %nlink = getelementptr i8, ptr %cur, i64 120
+  br i1 %mine, label %take, label %skip
+skip:
+  br label %walk
+take:
+  %after = load ptr, ptr %nlink
+  store atomic ptr %after, ptr %link monotonic, align 8
+  store ptr null, ptr %nlink
+  store atomic ptr null, ptr %cvp monotonic, align 8
+  call void @nz.task_wake(ptr %cur)
+  br label %woke
+woke:
+  br label %walk
+done:
+  %u = call i32 @pthread_mutex_unlock(ptr %wl)
+  br label %out
+out:
+  ret void
+}
+
+; A pool task that looked and did not wait lets the rest of its worker's tasks run first.
+define hidden void @nz.task_yield() noinline {
+entry:
+  %t = load ptr, ptr @nz.cur_task
+  %none = icmp eq ptr %t, null
+  br i1 %none, label %out, label %yield
+yield:
+  %wp = getelementptr i8, ptr %t, i64 40
+  %w = load ptr, ptr %wp
+  %l = call i32 @pthread_mutex_lock(ptr %w)
+  %sp = getelementptr i8, ptr %t, i64 24
+  store i64 5, ptr %sp
+  %u = call i32 @pthread_mutex_unlock(ptr %w)
+  call void @nz.task_suspend(ptr %t)
+  br label %out
+out:
+  ret void
+}
+
+; With the schedule report asked for, the pool's line: its workers, the most tasks alive at once,
+; and each task's stack — only where the pool ran.
+define hidden void @nz.pool_report() noinline {
+entry:
+  %buf = alloca [128 x i8], align 8
+  %mode = load atomic i64, ptr @nz.pool_mode acquire, align 8
+  %pool = icmp eq i64 %mode, 2
+  br i1 %pool, label %say, label %out
+say:
+  %w = load i64, ptr @nz.pool_count
+  %p = load i64, ptr @nz.pool_peak
+  %s = load i64, ptr @nz.pool_stack
+  %n = call i32 (ptr, i64, ptr, ...) @snprintf(ptr %buf, i64 128, ptr @.pool.fmt, i64 %w, i64 %p, i64 %s)
+  %len = sext i32 %n to i64
+  %wr = call i64 @write(i32 2, ptr %buf, i64 %len)
+  br label %out
+out:
+  ret void
+}
+
+; Wait for one task to end: its thread joined, or its pool record marked done and freed.
+define hidden i32 @nz.join_one(ptr %tid) noinline {
+entry:
+  %mode = load atomic i64, ptr @nz.pool_mode acquire, align 8
+  %pool = icmp eq i64 %mode, 2
+  br i1 %pool, label %wait, label %thread
+thread:
+  %rc = call i32 @pthread_join(ptr %tid, ptr null)
+  ret i32 %rc
+wait:
+  ; Already done: no lock (6.3).
+  %dp = getelementptr i8, ptr %tid, i64 72
+  %d0 = load atomic i64, ptr %dp acquire, align 8
+  %early = icmp ne i64 %d0, 0
+  br i1 %early, label %freed, label %count
+count:
+  %in = atomicrmw add ptr @nz.pool_joiners, i64 1 seq_cst
+  %js = load ptr, ptr @nz.pool_join
+  %jcv = getelementptr i8, ptr %js, i64 128
+  %l = call i32 @pthread_mutex_lock(ptr %js)
+  br label %check
+check:
+  %d = load atomic i64, ptr %dp seq_cst, align 8
+  %done = icmp ne i64 %d, 0
+  br i1 %done, label %free, label %sleep
+sleep:
+  %w = call i32 @nz.cwait(ptr %jcv, ptr %js)
+  br label %check
+free:
+  %u = call i32 @pthread_mutex_unlock(ptr %js)
+  %out = atomicrmw sub ptr @nz.pool_joiners, i64 1 seq_cst
+  br label %freed
+freed:
+  call void @free(ptr %tid)
+  ret i32 0
+}
+"#
+}
+
+pub fn rt_seed_core_CHANNEL_RUNTIME() -> Str ! {} {
+    r#"
+; A channel (6.4): `{ i64 cap, i64 dequeue, i64 enqueue, i64 waiting, ptr ring, ptr mutex, ptr cond,
+; i64 rc, i64 stride, ptr release, ptr receivers, ptr receivers_tail, ptr senders, ptr senders_tail,
+; ptr spares, i64 old }`, 128 bytes, the same for an `Int` channel (stride 8, no release) and a
+; `Chan[T]`. The ring is `cap` slots of `{ i64 sequence, value }`, the value rounded up to 8 bytes:
+; a bounded queue taken without a lock — a sender claims enqueue position `p` when its slot's
+; sequence is `2p` (free) and publishes the value as `2p + 1`, a receiver claims dequeue position
+; `p` when the sequence is `2p + 1` and frees the slot for the lap after as `2(p + cap)`; doubled, so
+; a slot free for `p` and one published at `p - 1` differ even with one slot. Bit 62 of the enqueue position is
+; the close, so a send and a close are ordered by one compare-and-swap. The mutex is for parking
+; alone: `waiting` counts the tasks parked or about to park, and an operation goes without the lock
+; only while it is zero; a waiter counts itself before it looks once more, and an operation that went
+; without the lock looks at the count after, so one of the two always sees the other. A waiter is
+; counted out by whoever takes its record off a list, under the mutex, not when it runs again: a woken
+; task may wait long for its worker, and while it is counted every operation would take the lock.
+define hidden ptr @nz.chq_new(i64 %cap, i64 %stride, ptr %release) {
+entry:
+  %c = call ptr @malloc(i64 128)
+  %bad = icmp eq ptr %c, null
+  br i1 %bad, label %fail, label %ring
+fail:
+  ret ptr null
+; A channel is four allocations, and a failure part-way through must not leave the earlier
+; ones behind. One label per stage, each freeing exactly what has been taken by then —
+; which is `docs/user/spec.md`'s failure law applied to the runtime's own storage, not only to
+; the program's.
+freec:
+  call void @free(ptr %c)
+  ret ptr null
+freed:
+  call void @free(ptr %d)
+  call void @free(ptr %c)
+  ret ptr null
+freem:
+  call void @free(ptr %m)
+  call void @free(ptr %d)
+  call void @free(ptr %c)
+  ret ptr null
+ring:
+  ; Checked: a capacity large enough to overflow this product would allocate a ring
+  ; smaller than the channel then believes it has.
+  %s7 = add i64 %stride, 7
+  %s8 = and i64 %s7, -8
+  %ss = add i64 %s8, 8
+  %r = call {i64, i1} @llvm.umul.with.overflow.i64(i64 %cap, i64 %ss)
+  %over = extractvalue {i64, i1} %r, 1
+  br i1 %over, label %freec, label %ask
+ask:
+  %bytes = extractvalue {i64, i1} %r, 0
+  %d = call ptr @malloc(i64 %bytes)
+  %badd = icmp eq ptr %d, null
+  br i1 %badd, label %freec, label %lock
+lock:
+  ; Sized generously on purpose: pthread_mutex_t and pthread_cond_t are opaque and
+  ; differently sized on every platform, and there is no header to ask from here.
+  ; Over-allocating is what makes this portable without a size to get wrong.
+  %m = call ptr @malloc(i64 128)
+  %badm = icmp eq ptr %m, null
+  br i1 %badm, label %freed, label %cond
+cond:
+  %v = call ptr @malloc(i64 128)
+  %badv = icmp eq ptr %v, null
+  br i1 %badv, label %freem, label %init
+init:
+  %mi = call i32 @pthread_mutex_init(ptr %m, ptr null)
+  %vi = call i32 @pthread_cond_init(ptr %v, ptr null)
+  store i64 %cap, ptr %c
+  %dqp = getelementptr i8, ptr %c, i64 8
+  store i64 0, ptr %dqp
+  %eqp = getelementptr i8, ptr %c, i64 16
+  store i64 0, ptr %eqp
+  %nwp = getelementptr i8, ptr %c, i64 24
+  store i64 0, ptr %nwp
+  %datap = getelementptr i8, ptr %c, i64 32
+  store ptr %d, ptr %datap
+  %mp = getelementptr i8, ptr %c, i64 40
+  store ptr %m, ptr %mp
+  %vp = getelementptr i8, ptr %c, i64 48
+  store ptr %v, ptr %vp
+  ; Born with one reference, held by the expression that created it.
+  %rcp = getelementptr i8, ptr %c, i64 56
+  store i64 1, ptr %rcp
+  %stp = getelementptr i8, ptr %c, i64 64
+  store i64 %stride, ptr %stp
+  %relp = getelementptr i8, ptr %c, i64 72
+  store ptr %release, ptr %relp
+  ; No receiver and no sender parked, no spare wait record, nobody waiting on `%v`.
+  %rqp = getelementptr i8, ptr %c, i64 80
+  store ptr null, ptr %rqp
+  %rqtp = getelementptr i8, ptr %c, i64 88
+  store ptr null, ptr %rqtp
+  %sqp = getelementptr i8, ptr %c, i64 96
+  store ptr null, ptr %sqp
+  %sqtp = getelementptr i8, ptr %c, i64 104
+  store ptr null, ptr %sqtp
+  %spp = getelementptr i8, ptr %c, i64 112
+  store ptr null, ptr %spp
+  %fbp = getelementptr i8, ptr %c, i64 120
+  store i64 0, ptr %fbp
+  br label %seqs
+seqs:
+  ; Slot `i` is free for position `i`: its sequence `2i`.
+  %i = phi i64 [ 0, %init ], [ %inext, %seq ]
+  %more = icmp ult i64 %i, %cap
+  br i1 %more, label %seq, label %made
+seq:
+  %soff = mul i64 %i, %ss
+  %sl = getelementptr i8, ptr %d, i64 %soff
+  %i2 = shl i64 %i, 1
+  store i64 %i2, ptr %sl
+  %inext = add i64 %i, 1
+  br label %seqs
+made:
+  %n = atomicrmw add ptr @nz.chan_allocated, i64 1 monotonic
+  ret ptr %c
+}
+
+; The whole of a channel goes at once, its count already at nothing: its spare wait records, the
+; condition variable, the mutex, the ring and the header. Destroying the primitives is not optional
+; — `pthread_mutex_destroy` releases what the platform allocated behind an opaque handle. None is in
+; use: nothing holds a reference, so nobody sends, receives, closes or waits.
+define hidden void @nz.chq_free(ptr %c) {
+entry:
+  %spp = getelementptr i8, ptr %c, i64 112
+  %sp0 = load ptr, ptr %spp
+  br label %spares
+spares:
+  %sp = phi ptr [ %sp0, %entry ], [ %spn, %spare ]
+  %nomore = icmp eq ptr %sp, null
+  br i1 %nomore, label %whole, label %spare
+spare:
+  %spn = load ptr, ptr %sp
+  %spcv = getelementptr i8, ptr %sp, i64 32
+  %spd = call i32 @pthread_cond_destroy(ptr %spcv)
+  call void @free(ptr %sp)
+  br label %spares
+whole:
+  %vp = getelementptr i8, ptr %c, i64 48
+  %v = load ptr, ptr %vp
+  %dv = call i32 @pthread_cond_destroy(ptr %v)
+  call void @free(ptr %v)
+  %mp = getelementptr i8, ptr %c, i64 40
+  %m = load ptr, ptr %mp
+  %dm = call i32 @pthread_mutex_destroy(ptr %m)
+  call void @free(ptr %m)
+  %datap = getelementptr i8, ptr %c, i64 32
+  %data = load ptr, ptr %datap
+  call void @free(ptr %data)
+  call void @free(ptr %c)
+  %n = atomicrmw add ptr @nz.chan_reclaimed, i64 1 monotonic
+  ret void
+}
+
+; One value in at the tail, without a lock: 0 queued, 1 full, 2 closed.
+define hidden i64 @nz.chq_enq(ptr %c, ptr %src) noinline {
+entry:
+  %cap = load i64, ptr %c
+  %eqp = getelementptr i8, ptr %c, i64 16
+  %datap = getelementptr i8, ptr %c, i64 32
+  %data = load ptr, ptr %datap
+  %stp = getelementptr i8, ptr %c, i64 64
+  %stride = load i64, ptr %stp
+  %s7 = add i64 %stride, 7
+  %s8 = and i64 %s7, -8
+  %ss = add i64 %s8, 8
+  br label %look
+look:
+  %e = load atomic i64, ptr %eqp seq_cst, align 8
+  %shutbit = and i64 %e, 4611686018427387904
+  %refused = icmp ne i64 %shutbit, 0
+  br i1 %refused, label %closed, label %probe
+closed:
+  ret i64 2
+probe:
+  %idx = urem i64 %e, %cap
+  %off = mul i64 %idx, %ss
+  %slot = getelementptr i8, ptr %data, i64 %off
+  %seq = load atomic i64, ptr %slot seq_cst, align 8
+  %e2 = shl i64 %e, 1
+  %free = icmp eq i64 %seq, %e2
+  br i1 %free, label %claim, label %other
+claim:
+  %e1 = add i64 %e, 1
+  %pair = cmpxchg ptr %eqp, i64 %e, i64 %e1 seq_cst seq_cst
+  %won = extractvalue {i64, i1} %pair, 1
+  br i1 %won, label %fill, label %look
+fill:
+  %val = getelementptr i8, ptr %slot, i64 8
+  call void @llvm.memcpy.p0.p0.i64(ptr %val, ptr %src, i64 %stride, i1 false)
+  %pub = or i64 %e2, 1
+  store atomic i64 %pub, ptr %slot seq_cst, align 8
+  ret i64 0
+other:
+  ; The slot still holds the value of the lap before: full. Otherwise another sender moved on.
+  %full = icmp slt i64 %seq, %e2
+  br i1 %full, label %nope, label %look
+nope:
+  ret i64 1
+}
+
+; One value out at the head, without a lock: 0 taken into `%dst`, 1 empty, 2 closed and drained. A
+; position claimed by a sender still writing is waited for, never reported empty.
+define hidden i64 @nz.chq_deq(ptr %c, ptr %dst) noinline {
+entry:
+  %cap = load i64, ptr %c
+  %dqp = getelementptr i8, ptr %c, i64 8
+  %eqp = getelementptr i8, ptr %c, i64 16
+  %datap = getelementptr i8, ptr %c, i64 32
+  %data = load ptr, ptr %datap
+  %stp = getelementptr i8, ptr %c, i64 64
+  %stride = load i64, ptr %stp
+  %s7 = add i64 %stride, 7
+  %s8 = and i64 %s7, -8
+  %ss = add i64 %s8, 8
+  br label %look
+look:
+  %d = load atomic i64, ptr %dqp seq_cst, align 8
+  %idx = urem i64 %d, %cap
+  %off = mul i64 %idx, %ss
+  %slot = getelementptr i8, ptr %data, i64 %off
+  %seq = load atomic i64, ptr %slot seq_cst, align 8
+  %d2 = shl i64 %d, 1
+  %want = or i64 %d2, 1
+  %ready = icmp eq i64 %seq, %want
+  br i1 %ready, label %claim, label %other
+claim:
+  %d1 = add i64 %d, 1
+  %pair = cmpxchg ptr %dqp, i64 %d, i64 %d1 seq_cst seq_cst
+  %won = extractvalue {i64, i1} %pair, 1
+  br i1 %won, label %take, label %look
+take:
+  %out = getelementptr i8, ptr %slot, i64 8
+  call void @llvm.memcpy.p0.p0.i64(ptr %dst, ptr %out, i64 %stride, i1 false)
+  %next = add i64 %d, %cap
+  %lap = shl i64 %next, 1
+  store atomic i64 %lap, ptr %slot seq_cst, align 8
+  ret i64 0
+other:
+  %behind = icmp slt i64 %seq, %want
+  br i1 %behind, label %unwritten, label %look
+unwritten:
+  %e = load atomic i64, ptr %eqp seq_cst, align 8
+  %ev = and i64 %e, 4611686018427387903
+  %none = icmp eq i64 %ev, %d
+  br i1 %none, label %nothing, label %look
+nothing:
+  %shutbit = and i64 %e, 4611686018427387904
+  %isshut = icmp ne i64 %shutbit, 0
+  %why = select i1 %isshut, i64 2, i64 1
+  ret i64 %why
+}
+
+; A wait record, for a sender or receiver that must block: `{ ptr next, pad, i64 state, pad,
+; cond, value }`, the condition variable at 32 and the value at 160; state 0 waiting, 1 done (a
+; value handed over), 3 look again. One of the channel's spares, or a new one, or null when there is
+; no memory for one; the channel's mutex held. A record lives on the heap, never on the waiter's
+; stack: a parked pool task's frames are copied out and its stack's addresses reused while it waits.
+define hidden ptr @nz.chq_record(ptr %c) noinline {
+entry:
+  %spp = getelementptr i8, ptr %c, i64 112
+  %sp = load ptr, ptr %spp
+  %have = icmp ne ptr %sp, null
+  br i1 %have, label %reuse, label %fresh
+reuse:
+  %spn = load ptr, ptr %sp
+  store ptr %spn, ptr %spp
+  ret ptr %sp
+fresh:
+  %stp = getelementptr i8, ptr %c, i64 64
+  %stride = load i64, ptr %stp
+  %size = add i64 %stride, 160
+  %rec = call ptr @malloc(i64 %size)
+  %nomem = icmp eq ptr %rec, null
+  br i1 %nomem, label %none, label %made
+none:
+  ret ptr null
+made:
+  %rcv = getelementptr i8, ptr %rec, i64 32
+  %ri = call i32 @pthread_cond_init(ptr %rcv, ptr null)
+  ret ptr %rec
+}
+
+; A record back to the channel's spares; the mutex held.
+define hidden void @nz.chq_spare(ptr %c, ptr %rec) noinline {
+entry:
+  %spp = getelementptr i8, ptr %c, i64 112
+  %sp = load ptr, ptr %spp
+  store ptr %sp, ptr %rec
+  store ptr %rec, ptr %spp
+  ret void
+}
+
+; Park on `%rec` at the tail of the list at `%qp` (its tail at `%qtp`), the mutex held, until a
+; waker sets its state; the record goes back to the spares, still readable while the mutex is held,
+; and the state is the result. First in, first out: a waker takes the head.
+define hidden i64 @nz.chq_park(ptr %c, ptr %m, ptr %rec, ptr %qp, ptr %qtp) noinline {
+entry:
+  store ptr null, ptr %rec
+  %rsp = getelementptr i8, ptr %rec, i64 16
+  store i64 0, ptr %rsp
+  %tail = load ptr, ptr %qtp
+  %first = icmp eq ptr %tail, null
+  br i1 %first, label %head, label %link
+head:
+  store ptr %rec, ptr %qp
+  br label %queued
+link:
+  store ptr %rec, ptr %tail
+  br label %queued
+queued:
+  store ptr %rec, ptr %qtp
+  %rcv = getelementptr i8, ptr %rec, i64 32
+  br label %look
+look:
+  %st = load i64, ptr %rsp
+  %waiting = icmp eq i64 %st, 0
+  br i1 %waiting, label %sleep, label %woken
+sleep:
+  %w = call i32 @pthread_cond_wait(ptr %rcv, ptr %m)
+  br label %look
+woken:
+  call void @nz.chq_spare(ptr %c, ptr %rec)
+  ret i64 %st
+}
+
+; The head of the list at `%qp` (its tail at `%qtp`), taken off it and counted out of `waiting`;
+; the list is not empty.
+define hidden ptr @nz.chq_take(ptr %c, ptr %qp, ptr %qtp) noinline {
+entry:
+  %nwp = getelementptr i8, ptr %c, i64 24
+  %nw = atomicrmw sub ptr %nwp, i64 1 seq_cst
+  %rec = load ptr, ptr %qp
+  %next = load ptr, ptr %rec
+  store ptr %next, ptr %qp
+  %last = icmp eq ptr %next, null
+  br i1 %last, label %emptied, label %out
+emptied:
+  store ptr null, ptr %qtp
+  br label %out
+out:
+  ret ptr %rec
+}
+
+; A record taken off its list given its state, and its waiter woken alone.
+define hidden void @nz.chq_wake(ptr %rec, i64 %st) noinline {
+entry:
+  %rsp = getelementptr i8, ptr %rec, i64 16
+  store i64 %st, ptr %rsp
+  %rcv = getelementptr i8, ptr %rec, i64 32
+  %b = call i32 @pthread_cond_broadcast(ptr %rcv)
+  ret void
+}
+
+; Wake whoever waits the old way — without memory for a record — if anyone does; the mutex held.
+define hidden void @nz.chq_tell_old(ptr %c) noinline {
+entry:
+  %fbp = getelementptr i8, ptr %c, i64 120
+  %fb = load i64, ptr %fbp
+  %any = icmp sgt i64 %fb, 0
+  br i1 %any, label %tell, label %quiet
+tell:
+  %vp = getelementptr i8, ptr %c, i64 48
+  %cv = load ptr, ptr %vp
+  %b = call i32 @pthread_cond_broadcast(ptr %cv)
+  br label %quiet
+quiet:
+  ret void
+}
+
+; A value went in: the receiver parked longest looks again; the mutex held.
+define hidden void @nz.chq_rouse(ptr %c) noinline {
+entry:
+  %rqp = getelementptr i8, ptr %c, i64 80
+  %rqtp = getelementptr i8, ptr %c, i64 88
+  %rq = load ptr, ptr %rqp
+  %parked = icmp ne ptr %rq, null
+  br i1 %parked, label %wake, label %old
+wake:
+  %rrec = call ptr @nz.chq_take(ptr %c, ptr %rqp, ptr %rqtp)
+  call void @nz.chq_wake(ptr %rrec, i64 3)
+  br label %old
+old:
+  call void @nz.chq_tell_old(ptr %c)
+  ret void
+}
+
+; A slot came free: the value of the sender parked longest goes in at the tail, and it is told so —
+; or, should another sender have taken the slot, told to look again; the mutex held.
+define hidden void @nz.chq_refill(ptr %c) noinline {
+entry:
+  %sqp = getelementptr i8, ptr %c, i64 96
+  %sqtp = getelementptr i8, ptr %c, i64 104
+  %sq = load ptr, ptr %sqp
+  %parked = icmp ne ptr %sq, null
+  br i1 %parked, label %move, label %old
+move:
+  %srec = call ptr @nz.chq_take(ptr %c, ptr %sqp, ptr %sqtp)
+  %sv = getelementptr i8, ptr %srec, i64 160
+  %put = call i64 @nz.chq_enq(ptr %c, ptr %sv)
+  %queued = icmp eq i64 %put, 0
+  %st = select i1 %queued, i64 1, i64 3
+  call void @nz.chq_wake(ptr %srec, i64 %st)
+  br i1 %queued, label %rouse, label %old
+rouse:
+  call void @nz.chq_rouse(ptr %c)
+  ret void
+old:
+  call void @nz.chq_tell_old(ptr %c)
+  ret void
+}
+
+; After a value went in without the lock: anyone parked is told, under it.
+define hidden void @nz.chq_after_put(ptr %c) noinline {
+entry:
+  %nwp = getelementptr i8, ptr %c, i64 24
+  %nw = load atomic i64, ptr %nwp seq_cst, align 8
+  %any = icmp sgt i64 %nw, 0
+  br i1 %any, label %tell, label %out
+tell:
+  %mp = getelementptr i8, ptr %c, i64 40
+  %m = load ptr, ptr %mp
+  %l = call i32 @pthread_mutex_lock(ptr %m)
+  call void @nz.chq_rouse(ptr %c)
+  %u = call i32 @pthread_mutex_unlock(ptr %m)
+  br label %out
+out:
+  ret void
+}
+
+; After a value came out without the lock: a parked sender's value takes the slot, under it.
+define hidden void @nz.chq_after_take(ptr %c) noinline {
+entry:
+  %nwp = getelementptr i8, ptr %c, i64 24
+  %nw = load atomic i64, ptr %nwp seq_cst, align 8
+  %any = icmp sgt i64 %nw, 0
+  br i1 %any, label %tell, label %out
+tell:
+  %mp = getelementptr i8, ptr %c, i64 40
+  %m = load ptr, ptr %mp
+  %l = call i32 @pthread_mutex_lock(ptr %m)
+  call void @nz.chq_refill(ptr %c)
+  %u = call i32 @pthread_mutex_unlock(ptr %m)
+  br label %out
+out:
+  ret void
+}
+
+; Whether the ring is empty, nothing claimed in it either.
+define hidden i1 @nz.chq_empty(ptr %c) noinline {
+entry:
+  %dqp = getelementptr i8, ptr %c, i64 8
+  %eqp = getelementptr i8, ptr %c, i64 16
+  %e = load atomic i64, ptr %eqp seq_cst, align 8
+  %ev = and i64 %e, 4611686018427387903
+  %d = load atomic i64, ptr %dqp seq_cst, align 8
+  %empty = icmp eq i64 %ev, %d
+  ret i1 %empty
+}
+
+; Send one value from `%src`, blocking while full: true when queued or handed to a receiver, false
+; when closed — the value then not sent. Without the lock while nobody waits; otherwise under it,
+; to the receiver parked longest when the ring is empty, else at the tail, else parked on a wait
+; record of its own until a receiver moves its value into the ring (1) or it should look again (3).
+define hidden i1 @nz.chq_send(ptr %c, ptr %src) noinline {
+entry:
+  %nwp = getelementptr i8, ptr %c, i64 24
+  %nw = load atomic i64, ptr %nwp seq_cst, align 8
+  %quiet = icmp eq i64 %nw, 0
+  br i1 %quiet, label %fast, label %slow
+fast:
+  %r0 = call i64 @nz.chq_enq(ptr %c, ptr %src)
+  switch i64 %r0, label %slow [ i64 0, label %fsent
+                                i64 2, label %fshut ]
+fsent:
+  call void @nz.chq_after_put(ptr %c)
+  ret i1 true
+fshut:
+  ret i1 false
+slow:
+  %mp = getelementptr i8, ptr %c, i64 40
+  %m = load ptr, ptr %mp
+  %vp = getelementptr i8, ptr %c, i64 48
+  %cv = load ptr, ptr %vp
+  %eqp = getelementptr i8, ptr %c, i64 16
+  %rqp = getelementptr i8, ptr %c, i64 80
+  %rqtp = getelementptr i8, ptr %c, i64 88
+  %sqp = getelementptr i8, ptr %c, i64 96
+  %sqtp = getelementptr i8, ptr %c, i64 104
+  %fbp = getelementptr i8, ptr %c, i64 120
+  %stp = getelementptr i8, ptr %c, i64 64
+  %stride = load i64, ptr %stp
+  %l = call i32 @pthread_mutex_lock(ptr %m)
+  br label %check
+check:
+  ; Closed is tested first and on every pass, so a channel closed while this sender
+  ; waited refuses rather than queueing into something nobody will drain.
+  %e = load atomic i64, ptr %eqp seq_cst, align 8
+  %shutbit = and i64 %e, 4611686018427387904
+  %isclosed = icmp ne i64 %shutbit, 0
+  br i1 %isclosed, label %refuse, label %receiver
+receiver:
+  %rq = load ptr, ptr %rqp
+  %parked = icmp ne ptr %rq, null
+  br i1 %parked, label %emptyq, label %put
+emptyq:
+  %empty = call i1 @nz.chq_empty(ptr %c)
+  br i1 %empty, label %hand, label %put
+hand:
+  ; A receiver parked on an empty ring: the value goes straight to the one parked longest.
+  %hrec = call ptr @nz.chq_take(ptr %c, ptr %rqp, ptr %rqtp)
+  %hv = getelementptr i8, ptr %hrec, i64 160
+  call void @llvm.memcpy.p0.p0.i64(ptr %hv, ptr %src, i64 %stride, i1 false)
+  call void @nz.chq_wake(ptr %hrec, i64 1)
+  %u3 = call i32 @pthread_mutex_unlock(ptr %m)
+  ret i1 true
+put:
+  %r1 = call i64 @nz.chq_enq(ptr %c, ptr %src)
+  switch i64 %r1, label %full [ i64 0, label %queued
+                                i64 2, label %refuse ]
+queued:
+  call void @nz.chq_rouse(ptr %c)
+  %u4 = call i32 @pthread_mutex_unlock(ptr %m)
+  ret i1 true
+full:
+  %rec = call ptr @nz.chq_record(ptr %c)
+  %norec = icmp eq ptr %rec, null
+  br i1 %norec, label %old, label %park
+park:
+  %w0 = atomicrmw add ptr %nwp, i64 1 seq_cst
+  %rv = getelementptr i8, ptr %rec, i64 160
+  call void @llvm.memcpy.p0.p0.i64(ptr %rv, ptr %src, i64 %stride, i1 false)
+  ; Counted as waiting, one more look: a receiver that went without the lock has either freed a
+  ; slot this look finds, or will see the count and come for this record.
+  %r2 = call i64 @nz.chq_enq(ptr %c, ptr %src)
+  switch i64 %r2, label %sleep [ i64 0, label %late
+                                 i64 2, label %lateshut ]
+late:
+  %w1 = atomicrmw sub ptr %nwp, i64 1 seq_cst
+  call void @nz.chq_spare(ptr %c, ptr %rec)
+  call void @nz.chq_rouse(ptr %c)
+  %u5 = call i32 @pthread_mutex_unlock(ptr %m)
+  ret i1 true
+lateshut:
+  %w2 = atomicrmw sub ptr %nwp, i64 1 seq_cst
+  call void @nz.chq_spare(ptr %c, ptr %rec)
+  br label %refuse
+sleep:
+  ; Back with its record off the list and counted out by whoever took it.
+  %st = call i64 @nz.chq_park(ptr %c, ptr %m, ptr %rec, ptr %sqp, ptr %sqtp)
+  %sent = icmp eq i64 %st, 1
+  br i1 %sent, label %moved, label %check
+moved:
+  %u6 = call i32 @pthread_mutex_unlock(ptr %m)
+  ret i1 true
+old:
+  ; No memory for a record: wait the old way, on the channel's own condition variable.
+  %o0 = atomicrmw add ptr %nwp, i64 1 seq_cst
+  %fb0 = load i64, ptr %fbp
+  %fb1 = add i64 %fb0, 1
+  store i64 %fb1, ptr %fbp
+  %r3 = call i64 @nz.chq_enq(ptr %c, ptr %src)
+  %oput = icmp eq i64 %r3, 1
+  br i1 %oput, label %owait, label %oback
+owait:
+  %ow = call i32 @pthread_cond_wait(ptr %cv, ptr %m)
+  br label %oback
+oback:
+  %fb2 = load i64, ptr %fbp
+  %fb3 = sub i64 %fb2, 1
+  store i64 %fb3, ptr %fbp
+  %o1 = atomicrmw sub ptr %nwp, i64 1 seq_cst
+  %odone = icmp eq i64 %r3, 0
+  br i1 %odone, label %queued, label %check
+refuse:
+  %u1 = call i32 @pthread_mutex_unlock(ptr %m)
+  ret i1 false
+}
+
+; Receive one value into `%dst`, blocking while empty: true when taken, false once the channel is
+; closed and drained. A queued value wins over the close flag, which is what makes closing end a
+; channel rather than discard what is in it. Without the lock while nobody waits; otherwise under
+; it, the slot freed taken at once by the sender parked longest, or parked on a wait record of its
+; own until a sender hands it a value (1) or it should look again (3).
+define hidden i1 @nz.chq_recv(ptr %c, ptr %dst) noinline {
+entry:
+  %nwp = getelementptr i8, ptr %c, i64 24
+  %nw = load atomic i64, ptr %nwp seq_cst, align 8
+  %quiet = icmp eq i64 %nw, 0
+  br i1 %quiet, label %fast, label %slow
+fast:
+  %r0 = call i64 @nz.chq_deq(ptr %c, ptr %dst)
+  switch i64 %r0, label %slow [ i64 0, label %ftaken
+                                i64 2, label %fdrained ]
+ftaken:
+  call void @nz.chq_after_take(ptr %c)
+  ret i1 true
+fdrained:
+  ret i1 false
+slow:
+  %mp = getelementptr i8, ptr %c, i64 40
+  %m = load ptr, ptr %mp
+  %vp = getelementptr i8, ptr %c, i64 48
+  %cv = load ptr, ptr %vp
+  %rqp = getelementptr i8, ptr %c, i64 80
+  %rqtp = getelementptr i8, ptr %c, i64 88
+  %sqp = getelementptr i8, ptr %c, i64 96
+  %sqtp = getelementptr i8, ptr %c, i64 104
+  %fbp = getelementptr i8, ptr %c, i64 120
+  %stp = getelementptr i8, ptr %c, i64 64
+  %stride = load i64, ptr %stp
+  %l = call i32 @pthread_mutex_lock(ptr %m)
+  br label %check
+check:
+  %r1 = call i64 @nz.chq_deq(ptr %c, ptr %dst)
+  switch i64 %r1, label %empty [ i64 0, label %taken
+                                 i64 2, label %drained ]
+taken:
+  call void @nz.chq_refill(ptr %c)
+  %u2 = call i32 @pthread_mutex_unlock(ptr %m)
+  ret i1 true
+drained:
+  %u1 = call i32 @pthread_mutex_unlock(ptr %m)
+  ret i1 false
+empty:
+  ; A sender parked on an empty ring — a moment's state — hands its value over directly.
+  %sq = load ptr, ptr %sqp
+  %sparked = icmp ne ptr %sq, null
+  br i1 %sparked, label %direct, label %wait
+direct:
+  %drec = call ptr @nz.chq_take(ptr %c, ptr %sqp, ptr %sqtp)
+  %dv = getelementptr i8, ptr %drec, i64 160
+  call void @llvm.memcpy.p0.p0.i64(ptr %dst, ptr %dv, i64 %stride, i1 false)
+  call void @nz.chq_wake(ptr %drec, i64 1)
+  call void @nz.chq_tell_old(ptr %c)
+  %u3 = call i32 @pthread_mutex_unlock(ptr %m)
+  ret i1 true
+wait:
+  %rec = call ptr @nz.chq_record(ptr %c)
+  %norec = icmp eq ptr %rec, null
+  br i1 %norec, label %old, label %park
+park:
+  %rw0 = atomicrmw add ptr %nwp, i64 1 seq_cst
+  ; Counted as waiting, one more look: a sender that went without the lock has either queued a
+  ; value this look finds, or will see the count and come for this record.
+  %r2 = call i64 @nz.chq_deq(ptr %c, ptr %dst)
+  switch i64 %r2, label %sleep [ i64 0, label %late
+                                 i64 2, label %lateend ]
+late:
+  %w1 = atomicrmw sub ptr %nwp, i64 1 seq_cst
+  call void @nz.chq_spare(ptr %c, ptr %rec)
+  br label %taken
+lateend:
+  %w2 = atomicrmw sub ptr %nwp, i64 1 seq_cst
+  call void @nz.chq_spare(ptr %c, ptr %rec)
+  br label %drained
+sleep:
+  ; Back with its record off the list and counted out by whoever took it.
+  %st = call i64 @nz.chq_park(ptr %c, ptr %m, ptr %rec, ptr %rqp, ptr %rqtp)
+  %handed = icmp eq i64 %st, 1
+  br i1 %handed, label %given, label %check
+given:
+  %gv = getelementptr i8, ptr %rec, i64 160
+  call void @llvm.memcpy.p0.p0.i64(ptr %dst, ptr %gv, i64 %stride, i1 false)
+  %u4 = call i32 @pthread_mutex_unlock(ptr %m)
+  ret i1 true
+old:
+  ; No memory for a record: wait the old way, on the channel's own condition variable.
+  %o0 = atomicrmw add ptr %nwp, i64 1 seq_cst
+  %fb0 = load i64, ptr %fbp
+  %fb1 = add i64 %fb0, 1
+  store i64 %fb1, ptr %fbp
+  %r3 = call i64 @nz.chq_deq(ptr %c, ptr %dst)
+  %oempty = icmp eq i64 %r3, 1
+  br i1 %oempty, label %owait, label %oback
+owait:
+  %ow = call i32 @pthread_cond_wait(ptr %cv, ptr %m)
+  br label %oback
+oback:
+  %fb2 = load i64, ptr %fbp
+  %fb3 = sub i64 %fb2, 1
+  store i64 %fb3, ptr %fbp
+  %o1 = atomicrmw sub ptr %nwp, i64 1 seq_cst
+  switch i64 %r3, label %check [ i64 0, label %taken
+                                 i64 2, label %drained ]
+}
+
+; One look without waiting (a select's): 1 a value taken into `%dst`, 2 closed and drained, 0
+; neither.
+define hidden i64 @nz.chq_try(ptr %c, ptr %dst) noinline {
+entry:
+  %nwp = getelementptr i8, ptr %c, i64 24
+  %nw = load atomic i64, ptr %nwp seq_cst, align 8
+  %quiet = icmp eq i64 %nw, 0
+  br i1 %quiet, label %fast, label %slow
+fast:
+  %r0 = call i64 @nz.chq_deq(ptr %c, ptr %dst)
+  switch i64 %r0, label %fnone [ i64 0, label %ftaken
+                                 i64 2, label %fdrained ]
+ftaken:
+  call void @nz.chq_after_take(ptr %c)
+  ret i64 1
+fdrained:
+  ret i64 2
+fnone:
+  ret i64 0
+slow:
+  %mp = getelementptr i8, ptr %c, i64 40
+  %m = load ptr, ptr %mp
+  %sqp = getelementptr i8, ptr %c, i64 96
+  %sqtp = getelementptr i8, ptr %c, i64 104
+  %stp = getelementptr i8, ptr %c, i64 64
+  %stride = load i64, ptr %stp
+  %l = call i32 @pthread_mutex_lock(ptr %m)
+  %r1 = call i64 @nz.chq_deq(ptr %c, ptr %dst)
+  switch i64 %r1, label %empty [ i64 0, label %taken
+                                 i64 2, label %drained ]
+taken:
+  call void @nz.chq_refill(ptr %c)
+  %u2 = call i32 @pthread_mutex_unlock(ptr %m)
+  ret i64 1
+drained:
+  %u1 = call i32 @pthread_mutex_unlock(ptr %m)
+  ret i64 2
+empty:
+  %sq = load ptr, ptr %sqp
+  %sparked = icmp ne ptr %sq, null
+  br i1 %sparked, label %direct, label %none
+direct:
+  %drec = call ptr @nz.chq_take(ptr %c, ptr %sqp, ptr %sqtp)
+  %dv = getelementptr i8, ptr %drec, i64 160
+  call void @llvm.memcpy.p0.p0.i64(ptr %dst, ptr %dv, i64 %stride, i1 false)
+  call void @nz.chq_wake(ptr %drec, i64 1)
+  call void @nz.chq_tell_old(ptr %c)
+  %u3 = call i32 @pthread_mutex_unlock(ptr %m)
+  ret i64 1
+none:
+  %u4 = call i32 @pthread_mutex_unlock(ptr %m)
+  ret i64 0
+}
+
+; One offer without waiting (a select's): 1 the value at `%src` queued or handed to a parked
+; receiver, 2 closed, 0 full.
+define hidden i64 @nz.chq_offer(ptr %c, ptr %src) noinline {
+entry:
+  %nwp = getelementptr i8, ptr %c, i64 24
+  %nw = load atomic i64, ptr %nwp seq_cst, align 8
+  %quiet = icmp eq i64 %nw, 0
+  br i1 %quiet, label %fast, label %slow
+fast:
+  %r0 = call i64 @nz.chq_enq(ptr %c, ptr %src)
+  switch i64 %r0, label %ffull [ i64 0, label %fsent
+                                 i64 2, label %fshut ]
+fsent:
+  call void @nz.chq_after_put(ptr %c)
+  ret i64 1
+fshut:
+  ret i64 2
+ffull:
+  ret i64 0
+slow:
+  %mp = getelementptr i8, ptr %c, i64 40
+  %m = load ptr, ptr %mp
+  %eqp = getelementptr i8, ptr %c, i64 16
+  %rqp = getelementptr i8, ptr %c, i64 80
+  %rqtp = getelementptr i8, ptr %c, i64 88
+  %stp = getelementptr i8, ptr %c, i64 64
+  %stride = load i64, ptr %stp
+  %l = call i32 @pthread_mutex_lock(ptr %m)
+  %e = load atomic i64, ptr %eqp seq_cst, align 8
+  %shutbit = and i64 %e, 4611686018427387904
+  %isclosed = icmp ne i64 %shutbit, 0
+  br i1 %isclosed, label %shut, label %receiver
+shut:
+  %u1 = call i32 @pthread_mutex_unlock(ptr %m)
+  ret i64 2
+receiver:
+  %rq = load ptr, ptr %rqp
+  %parked = icmp ne ptr %rq, null
+  br i1 %parked, label %emptyq, label %put
+emptyq:
+  %empty = call i1 @nz.chq_empty(ptr %c)
+  br i1 %empty, label %hand, label %put
+hand:
+  %hrec = call ptr @nz.chq_take(ptr %c, ptr %rqp, ptr %rqtp)
+  %ohv = getelementptr i8, ptr %hrec, i64 160
+  call void @llvm.memcpy.p0.p0.i64(ptr %ohv, ptr %src, i64 %stride, i1 false)
+  call void @nz.chq_wake(ptr %hrec, i64 1)
+  %u2 = call i32 @pthread_mutex_unlock(ptr %m)
+  ret i64 1
+put:
+  %r1 = call i64 @nz.chq_enq(ptr %c, ptr %src)
+  switch i64 %r1, label %full [ i64 0, label %queued
+                                i64 2, label %shut ]
+queued:
+  call void @nz.chq_rouse(ptr %c)
+  %u3 = call i32 @pthread_mutex_unlock(ptr %m)
+  ret i64 1
+full:
+  %u4 = call i32 @pthread_mutex_unlock(ptr %m)
+  ret i64 0
+}
+
+; Close: the close bit set on the enqueue position — every later claim refused — and then, under the
+; lock, every parked receiver and sender told to look again, in the order they came: a receiver
+; then takes what is left or finds the channel drained, a sender finds it closed.
+define hidden void @nz.chq_close(ptr %c) noinline {
+entry:
+  %eqp = getelementptr i8, ptr %c, i64 16
+  %was = atomicrmw or ptr %eqp, i64 4611686018427387904 seq_cst
+  %mp = getelementptr i8, ptr %c, i64 40
+  %m = load ptr, ptr %mp
+  %vp = getelementptr i8, ptr %c, i64 48
+  %cv = load ptr, ptr %vp
+  %rqp = getelementptr i8, ptr %c, i64 80
+  %rqtp = getelementptr i8, ptr %c, i64 88
+  %sqp = getelementptr i8, ptr %c, i64 96
+  %sqtp = getelementptr i8, ptr %c, i64 104
+  %l = call i32 @pthread_mutex_lock(ptr %m)
+  br label %receivers
+receivers:
+  %rq = load ptr, ptr %rqp
+  %rnone = icmp eq ptr %rq, null
+  br i1 %rnone, label %senders, label %rend
+rend:
+  %rrec = call ptr @nz.chq_take(ptr %c, ptr %rqp, ptr %rqtp)
+  call void @nz.chq_wake(ptr %rrec, i64 3)
+  br label %receivers
+senders:
+  %sq = load ptr, ptr %sqp
+  %snone = icmp eq ptr %sq, null
+  br i1 %snone, label %rest, label %send
+send:
+  %srec = call ptr @nz.chq_take(ptr %c, ptr %sqp, ptr %sqtp)
+  call void @nz.chq_wake(ptr %srec, i64 3)
+  br label %senders
+rest:
+  %b = call i32 @pthread_cond_broadcast(ptr %cv)
+  %u = call i32 @pthread_mutex_unlock(ptr %m)
+  ret void
+}
+
+; ---------- the `Int` channel ----------
+
+define hidden ptr @nz.chan_new(i64 %cap) {
+entry:
+  %c = call ptr @nz.chq_new(i64 %cap, i64 8, ptr null)
+  ret ptr %c
+}
+
+define hidden void @nz.chan_retain(ptr %c) {
+entry:
+  %none = icmp eq ptr %c, null
+  br i1 %none, label %done, label %bump
+bump:
+  %rcp = getelementptr i8, ptr %c, i64 56
+  %old = atomicrmw add ptr %rcp, i64 1 monotonic
+  br label %done
+done:
+  ret void
+}
+
+define hidden void @nz.chan_release(ptr %c) {
+entry:
+  %none = icmp eq ptr %c, null
+  br i1 %none, label %done, label %drop
+drop:
+  %rcp = getelementptr i8, ptr %c, i64 56
+  %old = atomicrmw sub ptr %rcp, i64 1 release
+  %last = icmp eq i64 %old, 1
+  br i1 %last, label %destroy, label %done
+destroy:
+  fence acquire
+  call void @nz.chq_free(ptr %c)
+  br label %done
+done:
+  ret void
+}
+
+define hidden i1 @nz.chan_send(ptr %c, i64 %v) noinline {
+entry:
+  %slot = alloca i64, align 8
+  store i64 %v, ptr %slot
+  %ok = call i1 @nz.chq_send(ptr %c, ptr %slot)
+  ret i1 %ok
+}
+
+define hidden i1 @nz.chan_recv(ptr %c, ptr %seq, ptr %msg, i64 %mn) noinline {
+entry:
+  %slot = alloca i64, align 8
+  %got = call i1 @nz.chq_recv(ptr %c, ptr %slot)
+  br i1 %got, label %grow, label %ended
+ended:
+  ret i1 false
+grow:
+  %val = load i64, ptr %slot
+  ; The push happens after the receive. Growing a sequence may call `realloc`, and holding
+  ; a channel's mutex across an allocation would make every other task on it wait for the
+  ; allocator.
+  %grown = call ptr @nz.arr_grow(ptr %seq, i64 8)
+  %oom = icmp eq ptr %grown, null
+  br i1 %oom, label %nomem, label %push
+nomem:
+  ; Records and returns, like every other failure. `false` is the stand-in `chan_recv`
+  ; hands back while unwinding; the caller checks the flag before it reads it.
+  call void @nz.fail(ptr %msg, i64 %mn)
+  ret i1 false
+push:
+  %sn = load i64, ptr %seq
+  %sslot = getelementptr i64, ptr %grown, i64 %sn
+  store i64 %val, ptr %sslot
+  %sn1 = add i64 %sn, 1
+  store i64 %sn1, ptr %seq
+  ret i1 true
+}
+
+define hidden void @nz.chan_close(ptr %c) noinline {
+entry:
+  call void @nz.chq_close(ptr %c)
+  ret void
+}
+"#
+}
+
+pub fn rt_seed_inventory_debug() -> Str ! {} {
+    r#"RuntimeSymbol { symbol: "nz.fail", ret: "void", params: ["ptr", "i64"], attrs: "", declared: true, part: Base, responsibility: "record this thread's first failure", ownership: "takes a static message; owns nothing", effect: "", failure: Records, safety: Any }
+RuntimeSymbol { symbol: "nz.report", ret: "void", params: [], attrs: "noreturn", declared: true, part: Base, responsibility: "write the thread's failure to stderr and exit 2", ownership: "none", effect: "", failure: Ends, safety: Entry }
+RuntimeSymbol { symbol: "nz.stack_check", ret: "i32", params: [], attrs: "", declared: true, part: Base, responsibility: "whether this thread's stack is past its limit, the limit set on the thread's first check (N49)", ownership: "none", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.stack_check_frame", ret: "i32", params: ["i64"], attrs: "", declared: true, part: Base, responsibility: "whether this thread's stack is past its limit or a frame of that many bytes would cross it (Q1-A1-01)", ownership: "none", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.closure_new", ret: "ptr", params: ["i64", "ptr", "ptr"], attrs: "", declared: true, part: Closures, responsibility: "a closure object with its code and release function (N50)", ownership: "one reference, owned by the caller; the caller stores the captures", effect: "", failure: Null, safety: Any }
+RuntimeSymbol { symbol: "nz.closure_retain", ret: "void", params: ["ptr"], attrs: "", declared: true, part: Closures, responsibility: "one more reference to a closure object", ownership: "adds a reference, atomically; null is a no-op", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.closure_release", ret: "void", params: ["ptr"], attrs: "", declared: true, part: Closures, responsibility: "one reference fewer; the last releases the captures and frees it", ownership: "takes a reference, atomically; null is a no-op", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.str_join", ret: "{ptr, i64, ptr}", params: ["ptr", "ptr", "i64"], attrs: "", declared: true, part: Join, responsibility: "join a sequence of strings with a separator, allocating once", ownership: "borrows both; the result is owned by the caller", effect: "", failure: Null, safety: Any }
+RuntimeSymbol { symbol: "nz.file_exists", ret: "i1", params: ["ptr", "i64"], attrs: "", declared: true, part: Io, responsibility: "whether a path names a readable file", ownership: "borrows the path", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.read_file", ret: "{ptr, i64, ptr}", params: ["ptr", "i64"], attrs: "", declared: true, part: Io, responsibility: "a file's contents as a string", ownership: "borrows the path; the result is owned by the caller, or null when unreadable", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.write_file", ret: "i64", params: ["ptr", "i64", "ptr", "i64"], attrs: "", declared: true, part: Io, responsibility: "write a string to a file, truncating", ownership: "borrows both; returns the byte count or a negative status", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.arr_new", ret: "ptr", params: [], attrs: "", declared: true, part: Sequences, responsibility: "an empty internal list, not counted as a program sequence", ownership: "one reference, owned by the caller", effect: "", failure: Null, safety: Any }
+RuntimeSymbol { symbol: "nz.arr_grow", ret: "ptr", params: ["ptr", "i64"], attrs: "", declared: true, part: Sequences, responsibility: "room for one more element of this size", ownership: "borrows the sequence; returns its data pointer", effect: "", failure: Null, safety: Owner }
+RuntimeSymbol { symbol: "nz.ints_sum", ret: "i64", params: ["ptr", "i64", "ptr"], attrs: "", declared: true, part: Sequences, responsibility: "the ordered checked sum of an `Ints` onto a start, vectorised where every partial sum is provably in range (N66)", ownership: "borrows the sequence; writes the overflow flag", effect: "", failure: Never, safety: Owner }
+RuntimeSymbol { symbol: "nz.soa_grow", ret: "ptr", params: ["ptr", "i64"], attrs: "", declared: true, part: Sequences, responsibility: "room for one more element of a `Vec` laid out one array per field (N68)", ownership: "borrows the vector; returns its data pointer", effect: "", failure: Null, safety: Owner }
+RuntimeSymbol { symbol: "nz.arr_retain", ret: "void", params: ["ptr"], attrs: "", declared: true, part: Sequences, responsibility: "one more reference to a sequence header", ownership: "adds a reference", effect: "", failure: Never, safety: Owner }
+RuntimeSymbol { symbol: "nz.arr_release", ret: "i1", params: ["ptr"], attrs: "", declared: true, part: Sequences, responsibility: "one reference fewer to an internal list; frees it on the last", ownership: "takes a reference; true when it was the last", effect: "", failure: Never, safety: Owner }
+RuntimeSymbol { symbol: "nz.seq_new", ret: "ptr", params: [], attrs: "", declared: true, part: Sequences, responsibility: "an empty program sequence, counted", ownership: "one reference, owned by the caller", effect: "", failure: Null, safety: Any }
+RuntimeSymbol { symbol: "nz.seq_release", ret: "void", params: ["ptr"], attrs: "", declared: true, part: Sequences, responsibility: "release a sequence whose elements own nothing", ownership: "takes a reference; null is a no-op", effect: "", failure: Never, safety: Owner }
+RuntimeSymbol { symbol: "nz.strs_release", ret: "void", params: ["ptr"], attrs: "", declared: true, part: Sequences, responsibility: "release a sequence of strings, and each string on the last reference", ownership: "takes a reference; null is a no-op", effect: "", failure: Never, safety: Owner }
+RuntimeSymbol { symbol: "nz.str_alloc", ret: "ptr", params: ["i64"], attrs: "", declared: true, part: Strings, responsibility: "a string backing with this many bytes after its 16-byte header", ownership: "one reference, owned by the caller", effect: "", failure: Null, safety: Any }
+RuntimeSymbol { symbol: "nz.str_retain", ret: "void", params: ["ptr"], attrs: "", declared: true, part: Strings, responsibility: "one more reference to a backing", ownership: "adds a reference, atomically; null is a no-op", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.str_release", ret: "void", params: ["ptr"], attrs: "", declared: true, part: Strings, responsibility: "one reference fewer; the last frees it", ownership: "takes a reference, atomically; null is a no-op", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.atomic_cell", ret: "ptr", params: ["i64"], attrs: "", declared: true, part: Strings, responsibility: "an atomic's cell holding a value, not counted as a string", ownership: "one reference, owned by the caller", effect: "", failure: Null, safety: Any }
+RuntimeSymbol { symbol: "nz.spawn", ret: "i32", params: ["ptr", "ptr", "ptr"], attrs: "", declared: true, part: Tasks, responsibility: "start a thread for a task and record it in its scope's list, record first", ownership: "takes the argument block; 0, -1 out of memory, >0 no thread", effect: "spawn", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.scope_join", ret: "{ptr, i64}", params: ["ptr"], attrs: "", declared: true, part: Tasks, responsibility: "join every task in a list and hand back the first failure", ownership: "frees the list and each task's block", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.chan_new", ret: "ptr", params: ["i64"], attrs: "", declared: true, part: Channels, responsibility: "a bounded channel", ownership: "one reference, owned by the caller", effect: "", failure: Null, safety: Any }
+RuntimeSymbol { symbol: "nz.chan_send", ret: "i1", params: ["ptr", "i64"], attrs: "noinline", declared: true, part: Channels, responsibility: "send, blocking while full", ownership: "borrows the channel; false when closed", effect: "", failure: Status, safety: Locked }
+RuntimeSymbol { symbol: "nz.chan_recv", ret: "i1", params: ["ptr", "ptr", "ptr", "i64"], attrs: "noinline", declared: true, part: Channels, responsibility: "receive into a sequence, blocking while empty", ownership: "borrows the channel and the sequence; false once closed and drained; records the call site's message only when the sequence cannot grow", effect: "", failure: Records, safety: Locked }
+RuntimeSymbol { symbol: "nz.chan_close", ret: "void", params: ["ptr"], attrs: "noinline", declared: true, part: Channels, responsibility: "close a channel, waking every waiter", ownership: "borrows the channel", effect: "", failure: Never, safety: Locked }
+RuntimeSymbol { symbol: "nz.chan_retain", ret: "void", params: ["ptr"], attrs: "", declared: true, part: Channels, responsibility: "one more reference to a channel", ownership: "adds a reference, atomically", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.chan_release", ret: "void", params: ["ptr"], attrs: "", declared: true, part: Channels, responsibility: "one reference fewer; the last frees the channel", ownership: "takes a reference, atomically", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.chanv_new", ret: "ptr", params: ["i64", "i64", "ptr"], attrs: "", declared: true, part: Channels, responsibility: "a bounded generic channel (N53)", ownership: "one reference, owned by the caller", effect: "", failure: Null, safety: Any }
+RuntimeSymbol { symbol: "nz.chanv_send", ret: "i1", params: ["ptr", "ptr"], attrs: "noinline", declared: true, part: Channels, responsibility: "send a slot, blocking while full", ownership: "borrows the channel; takes the slot's reference when it returns true", effect: "", failure: Status, safety: Locked }
+RuntimeSymbol { symbol: "nz.chanv_recv", ret: "i1", params: ["ptr", "ptr"], attrs: "noinline", declared: true, part: Channels, responsibility: "receive a slot, blocking while empty", ownership: "borrows the channel; hands the slot's reference to the caller when it returns true", effect: "", failure: Status, safety: Locked }
+RuntimeSymbol { symbol: "nz.chanv_release", ret: "void", params: ["ptr"], attrs: "", declared: true, part: Channels, responsibility: "one reference fewer; the last releases the queued slots and frees the channel", ownership: "takes a reference, atomically", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.atomic_load", ret: "i64", params: ["ptr"], attrs: "", declared: true, part: Base, responsibility: "a sequentially consistent load of an atomic's cell (Gate 3)", ownership: "borrows the cell", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.atomic_store", ret: "void", params: ["ptr", "i64"], attrs: "", declared: true, part: Base, responsibility: "a sequentially consistent store to an atomic's cell (Gate 3)", ownership: "borrows the cell", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.atomic_swap", ret: "i64", params: ["ptr", "i64"], attrs: "", declared: true, part: Base, responsibility: "a sequentially consistent exchange of an atomic's cell (Gate 3)", ownership: "borrows the cell; the value before", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.atomic_cas", ret: "i1", params: ["ptr", "i64", "i64"], attrs: "", declared: true, part: Base, responsibility: "a sequentially consistent compare-and-swap of an atomic's cell (Gate 3)", ownership: "borrows the cell; whether it stored", effect: "", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.mmio_read32", ret: "i64", params: ["i64"], attrs: "", declared: true, part: Base, responsibility: "a volatile 32-bit read of a device register (N62); reached only in a freestanding image", ownership: "none", effect: "", failure: Never, safety: Owner }
+RuntimeSymbol { symbol: "nz.mmio_write32", ret: "i64", params: ["i64", "i64"], attrs: "", declared: true, part: Base, responsibility: "a volatile 32-bit write of a device register (N62); reached only in a freestanding image", ownership: "none", effect: "", failure: Never, safety: Owner }
+RuntimeSymbol { symbol: "nz.mmio_read8", ret: "i64", params: ["i64"], attrs: "", declared: true, part: Base, responsibility: "a volatile 8-bit read of a device register (N86); reached only in a freestanding image", ownership: "none", effect: "", failure: Never, safety: Owner }
+RuntimeSymbol { symbol: "nz.mmio_write8", ret: "i64", params: ["i64", "i64"], attrs: "", declared: true, part: Base, responsibility: "a volatile 8-bit write of a device register (N86); reached only in a freestanding image", ownership: "none", effect: "", failure: Never, safety: Owner }
+RuntimeSymbol { symbol: "nz.mmio_read16", ret: "i64", params: ["i64"], attrs: "", declared: true, part: Base, responsibility: "a volatile 16-bit read of a device register (N86); reached only in a freestanding image", ownership: "none", effect: "", failure: Never, safety: Owner }
+RuntimeSymbol { symbol: "nz.mmio_write16", ret: "i64", params: ["i64", "i64"], attrs: "", declared: true, part: Base, responsibility: "a volatile 16-bit write of a device register (N86); reached only in a freestanding image", ownership: "none", effect: "", failure: Never, safety: Owner }
+RuntimeSymbol { symbol: "nz.mmio_read64", ret: "i64", params: ["i64"], attrs: "", declared: true, part: Base, responsibility: "a volatile 64-bit read of a device register (Gate 3); reached only in a freestanding image", ownership: "none", effect: "", failure: Never, safety: Owner }
+RuntimeSymbol { symbol: "nz.mmio_write64", ret: "i64", params: ["i64", "i64"], attrs: "", declared: true, part: Base, responsibility: "a volatile 64-bit write of a device register (Gate 3); reached only in a freestanding image", ownership: "none", effect: "", failure: Never, safety: Owner }
+RuntimeSymbol { symbol: "nz.watchdog_feed", ret: "i64", params: [], attrs: "", declared: true, part: Base, responsibility: "re-arms the board's watchdog to what its scheduler armed (Gate 3); reached only in a freestanding image whose board has one", ownership: "none", effect: "", failure: Never, safety: Owner }
+RuntimeSymbol { symbol: "nz.cstr_has_nul", ret: "i1", params: ["ptr", "i64"], attrs: "", declared: true, part: Strings, responsibility: "whether a Str argument to C holds a NUL byte (N55)", ownership: "borrows the bytes", effect: "", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.cstr_borrow", ret: "ptr", params: ["ptr", "i64"], attrs: "", declared: true, part: Strings, responsibility: "a Str argument as a C string, for one foreign call (N55)", ownership: "borrows the bytes; the copy is the caller's to free", effect: "", failure: Null, safety: Any }
+RuntimeSymbol { symbol: "nz.cstr_len", ret: "i64", params: ["ptr"], attrs: "", declared: true, part: Strings, responsibility: "the length of a C string a foreign function returned (N85)", ownership: "borrows the C string", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.errno_save", ret: "void", params: [], attrs: "", declared: true, part: Foreign, responsibility: "save this thread's errno as a foreign call returns (N85)", ownership: "none", effect: "", failure: Never, safety: Owner }
+RuntimeSymbol { symbol: "nz.errno_last", ret: "i64", params: [], attrs: "", declared: true, part: Foreign, responsibility: "the errno the last foreign call on this thread left (N85)", ownership: "none", effect: "", failure: Never, safety: Owner }
+RuntimeSymbol { symbol: "nz.chanv_close", ret: "void", params: ["ptr"], attrs: "noinline", declared: true, part: Channels, responsibility: "close a generic channel and wake every select (N54)", ownership: "borrows the channel", effect: "", failure: Never, safety: Locked }
+RuntimeSymbol { symbol: "nz.chanv_select", ret: "i64", params: ["ptr", "ptr", "i64", "i64"], attrs: "noinline", declared: true, part: Channels, responsibility: "wait for the lowest-indexed ready channel, or a deadline (N54)", ownership: "borrows the channels; hands one slot's reference to the caller when it returns an index", effect: "", failure: Status, safety: Locked }
+RuntimeSymbol { symbol: "nz.sel_new", ret: "ptr", params: [], attrs: "noinline", declared: true, part: Channels, responsibility: "a select with no cases (6.4)", ownership: "one reference, owned by the caller", effect: "", failure: Null, safety: Any }
+RuntimeSymbol { symbol: "nz.sel_retain", ret: "void", params: ["ptr"], attrs: "", declared: true, part: Channels, responsibility: "one more reference to a select (6.4)", ownership: "adds a reference; a select never crosses into a task", effect: "", failure: Never, safety: Owner }
+RuntimeSymbol { symbol: "nz.sel_release", ret: "void", params: ["ptr"], attrs: "noinline", declared: true, part: Channels, responsibility: "one reference fewer; the last releases the cases' channels, vectors and unsent values (6.4)", ownership: "takes a reference", effect: "", failure: Never, safety: Owner }
+RuntimeSymbol { symbol: "nz.sel_recv", ret: "i64", params: ["ptr", "ptr", "ptr"], attrs: "noinline", declared: true, part: Channels, responsibility: "add a receive case (6.4)", ownership: "borrows the select; the select takes a reference to the channel and the vector", effect: "", failure: Status, safety: Owner }
+RuntimeSymbol { symbol: "nz.sel_send", ret: "i64", params: ["ptr", "ptr", "ptr"], attrs: "noinline", declared: true, part: Channels, responsibility: "add a send case holding a slot (6.4)", ownership: "borrows the select; takes the slot's reference unless it returns i64::MIN", effect: "", failure: Status, safety: Owner }
+RuntimeSymbol { symbol: "nz.sel_wait", ret: "i64", params: ["ptr", "i64", "i64"], attrs: "noinline", declared: true, part: Channels, responsibility: "perform the lowest ready case of a select, or wait, or a deadline (6.4)", ownership: "borrows the select; a received value goes onto its case's vector, a sent one is the channel's", effect: "", failure: Status, safety: Locked }
+RuntimeSymbol { symbol: "nz.time_now_ms", ret: "i64", params: [], attrs: "", declared: true, part: Channels, responsibility: "a monotonic clock in milliseconds (N54)", ownership: "none", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.time_now_ns", ret: "i64", params: [], attrs: "", declared: false, part: Channels, responsibility: "the same monotonic clock in nanoseconds (Gate 2)", ownership: "none", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.time_wall_ns", ret: "i64", params: [], attrs: "", declared: false, part: Channels, responsibility: "the wall clock in nanoseconds since the Unix epoch (Gate 2)", ownership: "none", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.time_sleep_ms", ret: "i64", params: ["i64"], attrs: "noinline", declared: false, part: Tasks, responsibility: "wait, parked on the pool, for milliseconds (Gate 2)", ownership: "none", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.sched_note_spawn", ret: "void", params: [], attrs: "", declared: true, part: Tasks, responsibility: "count a started task (N54)", ownership: "none", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.sched_note_join", ret: "void", params: ["ptr"], attrs: "", declared: true, part: Tasks, responsibility: "count a scope's tasks as joined (N54)", ownership: "borrows the task list", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.sel_sync_get", ret: "ptr", params: [], attrs: "noinline", declared: false, part: Channels, responsibility: "the select lock and condition variable, made on first use", ownership: "the process owns it", effect: "", failure: Null, safety: Any }
+RuntimeSymbol { symbol: "nz.sel_signal", ret: "void", params: [], attrs: "noinline", declared: false, part: Channels, responsibility: "advance the select event count and wake any select", ownership: "none", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.chanv_try", ret: "i64", params: ["ptr", "ptr"], attrs: "noinline", declared: false, part: Channels, responsibility: "one look at a channel without waiting", ownership: "borrows the channel; hands the slot's reference over when it returns 1", effect: "", failure: Never, safety: Locked }
+RuntimeSymbol { symbol: "nz.chq_new", ret: "ptr", params: ["i64", "i64", "ptr"], attrs: "", declared: false, part: Channels, responsibility: "a channel of slots of this stride, an `Int` channel's or a `Chan[T]`'s (6.4)", ownership: "one reference, owned by the caller", effect: "", failure: Null, safety: Any }
+RuntimeSymbol { symbol: "nz.chq_free", ret: "void", params: ["ptr"], attrs: "", declared: false, part: Channels, responsibility: "free a channel whose last reference went (6.4)", ownership: "takes the channel", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.chq_enq", ret: "i64", params: ["ptr", "ptr"], attrs: "noinline", declared: false, part: Channels, responsibility: "one value in at the tail without a lock: 0 queued, 1 full, 2 closed (6.4)", ownership: "takes the slot's reference when it returns 0", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.chq_deq", ret: "i64", params: ["ptr", "ptr"], attrs: "noinline", declared: false, part: Channels, responsibility: "one value out at the head without a lock: 0 taken, 1 empty, 2 closed and drained (6.4)", ownership: "hands the slot's reference over when it returns 0", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.chq_record", ret: "ptr", params: ["ptr"], attrs: "noinline", declared: false, part: Channels, responsibility: "a wait record, its value at 160: a spare, or a new one (6.4)", ownership: "the channel owns it; null when there is no memory", effect: "", failure: Null, safety: Locked }
+RuntimeSymbol { symbol: "nz.chq_spare", ret: "void", params: ["ptr", "ptr"], attrs: "noinline", declared: false, part: Channels, responsibility: "a wait record back to the channel's spares (6.4)", ownership: "the channel owns it", effect: "", failure: Never, safety: Locked }
+RuntimeSymbol { symbol: "nz.chq_park", ret: "i64", params: ["ptr", "ptr", "ptr", "ptr", "ptr"], attrs: "noinline", declared: false, part: Channels, responsibility: "park on a wait record at the tail of a channel's list until a waker sets its state (6.4)", ownership: "the record goes back to the channel's spares; the mutex is held again on return", effect: "", failure: Never, safety: Locked }
+RuntimeSymbol { symbol: "nz.chq_take", ret: "ptr", params: ["ptr", "ptr", "ptr"], attrs: "noinline", declared: false, part: Channels, responsibility: "the head of a channel's wait list, taken off it and counted out of its waiters (6.4)", ownership: "the record stays the channel's", effect: "", failure: Never, safety: Locked }
+RuntimeSymbol { symbol: "nz.chq_wake", ret: "void", params: ["ptr", "i64"], attrs: "noinline", declared: false, part: Channels, responsibility: "give a wait record its state and wake its waiter alone (6.4)", ownership: "none", effect: "", failure: Never, safety: Locked }
+RuntimeSymbol { symbol: "nz.chq_tell_old", ret: "void", params: ["ptr"], attrs: "noinline", declared: false, part: Channels, responsibility: "wake whoever waits on a channel's own condition variable, if anyone does (6.4)", ownership: "none", effect: "", failure: Never, safety: Locked }
+RuntimeSymbol { symbol: "nz.chq_rouse", ret: "void", params: ["ptr"], attrs: "noinline", declared: false, part: Channels, responsibility: "after a value went in: the receiver parked longest looks again (6.4)", ownership: "none", effect: "", failure: Never, safety: Locked }
+RuntimeSymbol { symbol: "nz.chq_refill", ret: "void", params: ["ptr"], attrs: "noinline", declared: false, part: Channels, responsibility: "after a slot came free: the sender parked longest's value goes in (6.4)", ownership: "moves the parked sender's reference into the ring", effect: "", failure: Never, safety: Locked }
+RuntimeSymbol { symbol: "nz.chq_after_put", ret: "void", params: ["ptr"], attrs: "noinline", declared: false, part: Channels, responsibility: "after a value went in without the lock: tell anyone parked, under it (6.4)", ownership: "none", effect: "", failure: Never, safety: Locked }
+RuntimeSymbol { symbol: "nz.chq_after_take", ret: "void", params: ["ptr"], attrs: "noinline", declared: false, part: Channels, responsibility: "after a value came out without the lock: a parked sender's value in, under it (6.4)", ownership: "none", effect: "", failure: Never, safety: Locked }
+RuntimeSymbol { symbol: "nz.chq_empty", ret: "i1", params: ["ptr"], attrs: "noinline", declared: false, part: Channels, responsibility: "whether a channel's ring is empty, nothing claimed in it (6.4)", ownership: "none", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.chq_send", ret: "i1", params: ["ptr", "ptr"], attrs: "noinline", declared: false, part: Channels, responsibility: "send a slot: without a lock while nobody waits, else to a parked receiver, the ring or a wait of its own (6.4)", ownership: "takes the slot's reference when it returns true", effect: "", failure: Status, safety: Locked }
+RuntimeSymbol { symbol: "nz.chq_recv", ret: "i1", params: ["ptr", "ptr"], attrs: "noinline", declared: false, part: Channels, responsibility: "receive a slot: without a lock while nobody waits, else from the ring, a parked sender or a wait of its own (6.4)", ownership: "hands the slot's reference over when it returns true", effect: "", failure: Status, safety: Locked }
+RuntimeSymbol { symbol: "nz.chq_try", ret: "i64", params: ["ptr", "ptr"], attrs: "noinline", declared: false, part: Channels, responsibility: "one look at a channel without waiting (6.4)", ownership: "hands the slot's reference over when it returns 1", effect: "", failure: Never, safety: Locked }
+RuntimeSymbol { symbol: "nz.chq_offer", ret: "i64", params: ["ptr", "ptr"], attrs: "noinline", declared: false, part: Channels, responsibility: "one offer to a channel without waiting (6.4)", ownership: "takes the slot's reference when it returns 1", effect: "", failure: Never, safety: Locked }
+RuntimeSymbol { symbol: "nz.chq_close", ret: "void", params: ["ptr"], attrs: "noinline", declared: false, part: Channels, responsibility: "close a channel: the close bit, then every parked waiter told to look again (6.4)", ownership: "borrows the channel", effect: "", failure: Never, safety: Locked }
+RuntimeSymbol { symbol: "nz.chanv_offer", ret: "i64", params: ["ptr", "ptr"], attrs: "noinline", declared: false, part: Channels, responsibility: "one offer of a slot to a channel without waiting (6.4)", ownership: "borrows the channel; takes the slot's reference when it returns 1", effect: "", failure: Never, safety: Locked }
+RuntimeSymbol { symbol: "nz.sel_case", ret: "ptr", params: ["ptr"], attrs: "noinline", declared: false, part: Channels, responsibility: "room for one more case in a select (6.4)", ownership: "the select owns it; null when there is no memory", effect: "", failure: Null, safety: Owner }
+RuntimeSymbol { symbol: "nz.failed_now", ret: "i32", params: [], attrs: "", declared: false, part: Base, responsibility: "whether this thread has failed, for a second backend", ownership: "none", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.pool_mode_get", ret: "i64", params: [], attrs: "noinline", declared: false, part: Tasks, responsibility: "which scheduler this process runs, decided once from NAZM_SCHEDULER and the program's policy (N83, N106)", ownership: "none", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.pool_env", ret: "i64", params: ["ptr", "i64"], attrs: "", declared: false, part: Tasks, responsibility: "a positive count from an environment variable, or a default (N83)", ownership: "borrows the name", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.pool_sync", ret: "ptr", params: [], attrs: "", declared: false, part: Tasks, responsibility: "a mutex and a condition variable in one allocation (N83)", ownership: "the process owns it", effect: "", failure: Null, safety: Any }
+RuntimeSymbol { symbol: "nz.pool_start", ret: "i1", params: [], attrs: "noinline", declared: false, part: Tasks, responsibility: "start the pool's tables and workers (N83)", ownership: "the process owns them", effect: "", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.pool_push", ret: "void", params: ["ptr", "ptr"], attrs: "", declared: false, part: Tasks, responsibility: "queue a runnable task on its worker, unstarted or resumed, and signal the worker if it sleeps (N83, 6.3)", ownership: "the worker's queue holds the task", effect: "", failure: Never, safety: Locked }
+RuntimeSymbol { symbol: "nz.pool_take", ret: "ptr", params: ["ptr"], attrs: "", declared: false, part: Tasks, responsibility: "the next task a worker runs: the older head of its resumed and unstarted queues (6.3)", ownership: "the worker runs the task", effect: "", failure: Never, safety: Locked }
+RuntimeSymbol { symbol: "nz.pool_steal", ret: "i1", params: ["ptr"], attrs: "noinline", declared: false, part: Tasks, responsibility: "move half of another worker's unstarted tasks, at most 64, to this one (6.3)", ownership: "the tasks move to this worker", effect: "", failure: Never, safety: Locked }
+RuntimeSymbol { symbol: "nz.pool_spin", ret: "i1", params: ["ptr"], attrs: "noinline", declared: false, part: Tasks, responsibility: "look for work for up to 50 microseconds before a worker sleeps (6.3)", ownership: "none", effect: "", failure: Never, safety: Locked }
+RuntimeSymbol { symbol: "nz.pool_monitor", ret: "ptr", params: ["ptr"], attrs: "noinline", declared: false, part: Tasks, responsibility: "the preemption monitor: look at the workers every 10 ms (6.3)", ownership: "none", effect: "", failure: Never, safety: Owner }
+RuntimeSymbol { symbol: "nz.pool_watch", ret: "void", params: [], attrs: "noinline", declared: false, part: Tasks, responsibility: "ask a worker whose task has held it for a time slice, while others wait, to yield (6.3)", ownership: "none", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.pool_preempt", ret: "void", params: [], attrs: "noinline", declared: false, part: Tasks, responsibility: "the pool's preemption hook: yield the worker if it was asked to (6.3)", ownership: "none", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.pool_now", ret: "i64", params: [], attrs: "", declared: false, part: Tasks, responsibility: "the monotonic clock in nanoseconds, which every deadline is on (N83, Q1-M-12)", ownership: "none", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.pool_timers", ret: "i1", params: ["ptr", "ptr"], attrs: "noinline", declared: false, part: Tasks, responsibility: "queue the worker's parked tasks whose deadline passed; the soonest left (N83)", ownership: "none", effect: "", failure: Never, safety: Locked }
+RuntimeSymbol { symbol: "nz.task_enter", ret: "void", params: ["ptr"], attrs: "noinline", declared: false, part: Tasks, responsibility: "make a task this thread's, with its own failure state and stack limit (N83)", ownership: "borrows the task", effect: "", failure: Never, safety: Owner }
+RuntimeSymbol { symbol: "nz.task_leave", ret: "void", params: ["ptr"], attrs: "noinline", declared: false, part: Tasks, responsibility: "save a task's failure state and stack limit and clear the thread's (N83)", ownership: "borrows the task", effect: "", failure: Never, safety: Owner }
+RuntimeSymbol { symbol: "nz.worker_main", ret: "ptr", params: ["ptr"], attrs: "noinline", declared: false, part: Tasks, responsibility: "a pool worker: run its tasks first in, first out, on its run stack (N83, 6.2)", ownership: "the worker owns its run stack and its tasks' saved frames", effect: "", failure: Never, safety: Owner }
+RuntimeSymbol { symbol: "nz.task_start", ret: "i32", params: ["ptr", "ptr"], attrs: "noinline", declared: false, part: Tasks, responsibility: "start a task on the pool: a record, no stack (N83, 6.2)", ownership: "takes the argument block; 0, or 1 when no record could be had", effect: "", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.task_place", ret: "i1", params: ["ptr", "ptr"], attrs: "noinline", declared: false, part: Tasks, responsibility: "put a task's frames on its worker's run stack, saving those of the task in place (6.2)", ownership: "the worker's tasks own their saved frames; false when they could not be saved", effect: "", failure: Status, safety: Owner }
+RuntimeSymbol { symbol: "nz_task_main", ret: "void", params: ["ptr"], attrs: "noinline", declared: false, part: Tasks, responsibility: "a task's body on its own stack, then its end (N83)", ownership: "borrows the task", effect: "", failure: Never, safety: Owner }
+RuntimeSymbol { symbol: "nz.task_suspend", ret: "void", params: ["ptr"], attrs: "", declared: false, part: Tasks, responsibility: "switch from a task back to its worker (N83)", ownership: "none", effect: "", failure: Never, safety: Owner }
+RuntimeSymbol { symbol: "nz.task_wake", ret: "void", params: ["ptr"], attrs: "noinline", declared: false, part: Tasks, responsibility: "make a parked task runnable, or note the wake (N83)", ownership: "none", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.pool_bucket", ret: "ptr", params: ["ptr"], attrs: "noinline", declared: false, part: Tasks, responsibility: "the waiter list a condition variable hashes to (N83)", ownership: "none", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.pool_locks", ret: "ptr", params: [], attrs: "", declared: false, part: Tasks, responsibility: "the waiter table's 64 locks (6.4)", ownership: "the process owns them", effect: "", failure: Null, safety: Any }
+RuntimeSymbol { symbol: "nz.pool_lock_of", ret: "ptr", params: ["ptr"], attrs: "noinline", declared: false, part: Tasks, responsibility: "the lock of the bucket a condition variable hashes to (6.4)", ownership: "none", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.pool_unwait", ret: "void", params: ["ptr"], attrs: "noinline", declared: false, part: Tasks, responsibility: "take a task off the waiters it is still on (N83)", ownership: "none", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.cwait", ret: "i32", params: ["ptr", "ptr"], attrs: "noinline", declared: false, part: Tasks, responsibility: "wait on a condition variable: park a pool task, block a thread (N83)", ownership: "the mutex is held again on return", effect: "", failure: Never, safety: Locked }
+RuntimeSymbol { symbol: "nz.ctimedwait", ret: "i32", params: ["ptr", "ptr", "ptr"], attrs: "noinline", declared: false, part: Tasks, responsibility: "as nz.cwait, until a monotonic time; a thread naps at most 100 ms on the wall clock and its caller looks again (N83, Q1-M-12)", ownership: "the mutex is held again on return", effect: "", failure: Never, safety: Locked }
+RuntimeSymbol { symbol: "nz.timed_nap", ret: "void", params: ["ptr", "ptr"], attrs: "", declared: false, part: Tasks, responsibility: "a monotonic deadline as the wall-clock time a timed wait measures, at most 100 ms ahead (Q1-M-12)", ownership: "writes the second timespec", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.pool_park", ret: "void", params: ["ptr", "ptr", "ptr", "i64"], attrs: "noinline", declared: false, part: Tasks, responsibility: "register a task as a waiter, park it and give its worker back (N83)", ownership: "releases and retakes the mutex", effect: "", failure: Never, safety: Locked }
+RuntimeSymbol { symbol: "nz.cwake", ret: "void", params: ["ptr"], attrs: "noinline", declared: false, part: Tasks, responsibility: "wake every thread and pool task waiting on a condition variable (N83)", ownership: "none", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.task_yield", ret: "void", params: [], attrs: "noinline", declared: false, part: Tasks, responsibility: "let a pool task's worker run its other tasks first (N83)", ownership: "none", effect: "", failure: Never, safety: Owner }
+RuntimeSymbol { symbol: "nz.pool_report", ret: "void", params: [], attrs: "noinline", declared: false, part: Tasks, responsibility: "the pool's line of the schedule report, where it ran (N83)", ownership: "none", effect: "", failure: Never, safety: Entry }
+RuntimeSymbol { symbol: "nz.join_one", ret: "i32", params: ["ptr"], attrs: "noinline", declared: false, part: Tasks, responsibility: "wait for one task to end, its thread joined or its record freed (N83)", ownership: "frees the pool task's record", effect: "", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.format_int", ret: "i64", params: ["ptr", "i64"], attrs: "", declared: false, part: Base, responsibility: "an Int's decimal digits into a 21-byte buffer", ownership: "writes into the caller's buffer", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.vec_release", ret: "void", params: ["ptr", "ptr", "i64", "ptr"], attrs: "", declared: false, part: Sequences, responsibility: "release a sequence, each element with its type's release at its stride, through a queue rather than recursion (R1a)", ownership: "takes a reference; null is a no-op; the queue is null outside a release", effect: "", failure: Never, safety: Owner }
+RuntimeSymbol { symbol: "nz.vec_free", ret: "void", params: ["ptr", "ptr", "i64", "ptr"], attrs: "noinline nounwind", declared: false, part: Sequences, responsibility: "what follows a sequence's last reference: queue it, or empty it and every sequence queued while it is emptied (binary-trees, 2026-10-19)", ownership: "takes the sequence, whose count `nz.vec_release` has taken to zero", effect: "", failure: Never, safety: Owner }
+RuntimeSymbol { symbol: "nz.vec_drain", ret: "void", params: ["ptr", "ptr", "i64", "ptr"], attrs: "", declared: false, part: Sequences, responsibility: "empty a dead sequence: each element's release, given the queue, then its storage (R1a)", ownership: "takes the sequence's last reference", effect: "", failure: Never, safety: Owner }
+RuntimeSymbol { symbol: "nz.vec_enqueue", ret: "i1", params: ["ptr", "ptr", "ptr", "i64"], attrs: "", declared: false, part: Sequences, responsibility: "queue a dead sequence on the release in progress; false when the queue cannot grow (R1a)", ownership: "takes the sequence's last reference when it answers true", effect: "", failure: Never, safety: Owner }
+RuntimeSymbol { symbol: "nz.read_file_to", ret: "void", params: ["ptr", "ptr", "i64"], attrs: "", declared: false, part: Io, responsibility: "`nz.read_file`, written through a pointer", ownership: "as `nz.read_file`", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.str_join_to", ret: "void", params: ["ptr", "ptr", "ptr", "i64"], attrs: "", declared: false, part: Join, responsibility: "`nz.str_join`, written through a pointer", ownership: "as `nz.str_join`", effect: "", failure: Null, safety: Any }
+RuntimeSymbol { symbol: "nz.scope_join_to", ret: "void", params: ["ptr", "ptr"], attrs: "", declared: false, part: Tasks, responsibility: "`nz.scope_join`, written through a pointer", ownership: "as `nz.scope_join`", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.task_publish", ret: "void", params: ["ptr"], attrs: "", declared: false, part: Tasks, responsibility: "copy this thread's failure into its task block", ownership: "borrows the block", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.cstr", ret: "ptr", params: ["ptr", "i64"], attrs: "", declared: false, part: Io, responsibility: "a NUL-terminated copy of a path, for the C library", ownership: "the copy is owned by the caller, who frees it", effect: "", failure: Null, safety: Any }
+RuntimeSymbol { symbol: "nz.os_acquire", ret: "void", params: [], attrs: "noinline", declared: false, part: Files, responsibility: "take the handle table's spin lock (Gate 2)", ownership: "none", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.os_release", ret: "void", params: [], attrs: "", declared: false, part: Files, responsibility: "give the handle table's spin lock back", ownership: "none", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.os_errno", ret: "i64", params: [], attrs: "", declared: false, part: Files, responsibility: "-errno, read after a failed system call", ownership: "none", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.os_slot", ret: "ptr", params: ["i64"], attrs: "", declared: false, part: Files, responsibility: "a descriptor's slot, the table grown to hold it", ownership: "the lock is held", effect: "", failure: Null, safety: Locked }
+RuntimeSymbol { symbol: "nz.os_register", ret: "i64", params: ["i64", "i64", "ptr"], attrs: "", declared: false, part: Files, responsibility: "a new generation's handle for a descriptor", ownership: "the lock is held", effect: "", failure: Status, safety: Locked }
+RuntimeSymbol { symbol: "nz.os_live", ret: "ptr", params: ["i64"], attrs: "", declared: false, part: Files, responsibility: "the live slot a handle names", ownership: "the lock is held", effect: "", failure: Null, safety: Locked }
+RuntimeSymbol { symbol: "nz.os_pin", ret: "i64", params: ["i64"], attrs: "noinline", declared: false, part: Files, responsibility: "pin a live handle: its kind, or its status", ownership: "takes the lock", effect: "", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_unpin", ret: "void", params: ["i64"], attrs: "noinline", declared: false, part: Files, responsibility: "unpin a handle; the last unpin of one closed meanwhile closes it", ownership: "takes the lock", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.os_shut", ret: "i64", params: ["i64", "i64", "ptr"], attrs: "", declared: false, part: Files, responsibility: "close a descriptor or a directory", ownership: "owns what it closes", effect: "", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_adopt", ret: "i64", params: ["i32", "i64", "ptr"], attrs: "noinline", declared: false, part: Files, responsibility: "a handle for a descriptor just opened, closing it if the table cannot grow", ownership: "takes the descriptor", effect: "", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_open_read", ret: "i64", params: ["ptr", "i64"], attrs: "", declared: false, part: Files, responsibility: "open a file to read (Gate 2)", ownership: "borrows the path", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_open_write", ret: "i64", params: ["ptr", "i64", "i64"], attrs: "", declared: false, part: Files, responsibility: "open a file to write, by mode (Gate 2)", ownership: "borrows the path", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_dir_open", ret: "i64", params: ["ptr", "i64"], attrs: "", declared: false, part: Files, responsibility: "open a directory to list (Gate 2)", ownership: "borrows the path", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_stdin", ret: "i64", params: [], attrs: "noinline", declared: false, part: Files, responsibility: "standard input's handle (Gate 2)", ownership: "none", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_std_stream", ret: "i64", params: ["i64"], attrs: "noinline", declared: false, part: Files, responsibility: "standard output's or errors' handle (R1d)", ownership: "none", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_status", ret: "i64", params: ["i64"], attrs: "", declared: false, part: Files, responsibility: "whether a handle is live (Gate 2)", ownership: "none", effect: "", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_read", ret: "i64", params: ["i64", "ptr", "i64"], attrs: "", declared: false, part: Files, responsibility: "read into a buffer (Gate 2)", ownership: "writes the caller's buffer", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.heap_reserve", ret: "void", params: ["i64"], attrs: "", declared: false, part: Heap, responsibility: "count bytes as live, or end the process past the heap limit (R1d, D5)", ownership: "none", effect: "", failure: Ends, safety: Any }
+RuntimeSymbol { symbol: "nz.heap_malloc", ret: "ptr", params: ["i64"], attrs: "", declared: false, part: Heap, responsibility: "C's `malloc`, counted against the heap limit (R1d, D5)", ownership: "memory the caller owns, or null", effect: "", failure: Null, safety: Any }
+RuntimeSymbol { symbol: "nz.heap_free", ret: "void", params: ["ptr"], attrs: "", declared: false, part: Heap, responsibility: "C's `free` of a counted block (R1d, D5)", ownership: "takes the memory; null is a no-op", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.heap_realloc", ret: "ptr", params: ["ptr", "i64"], attrs: "", declared: false, part: Heap, responsibility: "C's `realloc` of a counted block, its growth counted first (R1d, D5)", ownership: "takes the memory and returns memory the caller owns, or null with it unchanged", effect: "", failure: Null, safety: Any }
+RuntimeSymbol { symbol: "nz.small_malloc", ret: "ptr", params: ["i64"], attrs: "noinline", declared: false, part: Heap, responsibility: "C's `malloc`, a block of up to 512 bytes from this thread's list of its size class (R1.5 3.1)", ownership: "memory the caller owns, or null", effect: "", failure: Null, safety: Any }
+RuntimeSymbol { symbol: "nz.small_free", ret: "void", params: ["ptr"], attrs: "noinline", declared: false, part: Heap, responsibility: "C's `free` of a small-block heap's block, kept on this thread's list while it is short (R1.5 3.1)", ownership: "takes the memory; null is a no-op", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.small_realloc", ret: "ptr", params: ["ptr", "i64"], attrs: "noinline", declared: false, part: Heap, responsibility: "C's `realloc` of a small-block heap's block (R1.5 3.1)", ownership: "takes the memory and returns memory the caller owns, or null with it unchanged", effect: "", failure: Null, safety: Any }
+RuntimeSymbol { symbol: "nz.os_read_line", ret: "i64", params: ["i64", "ptr", "i64"], attrs: "", declared: false, part: Files, responsibility: "read a line of standard input into a buffer (R1d, P3)", ownership: "writes the caller's buffer", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_in_acquire", ret: "void", params: [], attrs: "noinline", declared: false, part: Files, responsibility: "take standard input's spin lock (R1d, P3)", ownership: "none", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.os_in_release", ret: "void", params: [], attrs: "", declared: false, part: Files, responsibility: "give standard input's spin lock back (R1d, P3)", ownership: "none", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.os_in_read", ret: "i64", params: ["ptr", "i64"], attrs: "", declared: false, part: Files, responsibility: "read standard input, its buffer first (R1d, P3)", ownership: "writes the caller's buffer; takes standard input's lock", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_in_line", ret: "i64", params: ["ptr", "i64"], attrs: "", declared: false, part: Files, responsibility: "read standard input to its next newline, keeping what follows (R1d, P3)", ownership: "writes the caller's buffer; makes standard input's buffer, which the process owns; takes standard input's lock", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_write", ret: "i64", params: ["i64", "ptr", "i64"], attrs: "", declared: false, part: Files, responsibility: "write bytes (Gate 2)", ownership: "borrows the bytes", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_seek", ret: "i64", params: ["i64", "i64", "i64"], attrs: "", declared: false, part: Files, responsibility: "move a file's position (Gate 2)", ownership: "none", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_sync", ret: "i64", params: ["i64"], attrs: "", declared: false, part: Files, responsibility: "a file's data on storage (Gate 2)", ownership: "none", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_close", ret: "i64", params: ["i64"], attrs: "noinline", declared: false, part: Files, responsibility: "close a handle (Gate 2)", ownership: "none", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_dir_next", ret: "i64", params: ["i64", "ptr", "i64"], attrs: "noinline", declared: false, part: Files, responsibility: "a directory's next entry (Gate 2)", ownership: "writes the caller's buffer", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_stat", ret: "i64", params: ["ptr", "i64", "ptr"], attrs: "", declared: false, part: Files, responsibility: "a path's size, kind, time and permissions (Gate 2)", ownership: "borrows the path; writes the caller's 32 bytes", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_path_op", ret: "i64", params: ["ptr", "i64", "i64"], attrs: "", declared: false, part: Files, responsibility: "make or remove a directory, or remove a file (Gate 2)", ownership: "borrows the path", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_rename", ret: "i64", params: ["ptr", "i64", "ptr", "i64"], attrs: "", declared: false, part: Files, responsibility: "rename a path (Gate 2)", ownership: "borrows both paths", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_family", ret: "i64", params: [], attrs: "", declared: false, part: Files, responsibility: "the target's family of error numbers (Gate 2)", ownership: "none", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.os_error_text", ret: "i64", params: ["i64", "ptr", "i64"], attrs: "", declared: false, part: Files, responsibility: "the system's message for a status (Gate 2)", ownership: "writes the caller's buffer", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.net_recv", ret: "i64", params: ["i64", "ptr", "i64"], attrs: "", declared: false, part: Net, responsibility: "a read from a connected socket, waiting at most its deadline (Gate 2)", ownership: "writes the caller's buffer", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.net_send", ret: "i64", params: ["i64", "ptr", "i64"], attrs: "", declared: false, part: Net, responsibility: "a write to a connected socket, waiting at most its deadline (Gate 2)", ownership: "borrows the bytes", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.net_wake", ret: "void", params: ["ptr"], attrs: "noinline", declared: false, part: Net, responsibility: "wake every task waiting on a wait record (Gate 2)", ownership: "takes the record's lock", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.net_now", ret: "i64", params: [], attrs: "", declared: false, part: Net, responsibility: "the monotonic clock in nanoseconds, which a socket's deadline is on (Gate 2, Q1-M-12)", ownership: "none", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.net_start", ret: "void", params: [], attrs: "noinline", declared: false, part: Net, responsibility: "start the reactor, once (Gate 2)", ownership: "none", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.net_reactor", ret: "ptr", params: ["ptr"], attrs: "", declared: false, part: Net, responsibility: "the reactor thread: wait for events and wake their handles (Gate 2)", ownership: "none", effect: "", failure: Never, safety: Entry }
+RuntimeSymbol { symbol: "nz.net_event", ret: "void", params: ["i64"], attrs: "noinline", declared: false, part: Net, responsibility: "wake an event's handle if it is still that generation's (Gate 2)", ownership: "takes the table's lock, then the record's", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.net_waitrec", ret: "ptr", params: ["i64"], attrs: "noinline", declared: false, part: Net, responsibility: "a live handle's wait record, made the first time (Gate 2)", ownership: "takes the table's lock", effect: "", failure: Null, safety: Any }
+RuntimeSymbol { symbol: "nz.net_closing", ret: "i1", params: ["i64"], attrs: "noinline", declared: false, part: Net, responsibility: "whether a handle is no longer live (Gate 2)", ownership: "takes the table's lock", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.net_deadline", ret: "i64", params: ["i64"], attrs: "noinline", declared: false, part: Net, responsibility: "when a wait on a handle gives up (Gate 2)", ownership: "takes the table's lock", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.net_wait", ret: "i64", params: ["i64", "i64", "i64"], attrs: "noinline", declared: false, part: Net, responsibility: "wait until a socket may be ready, its deadline passes or it closes (Gate 2)", ownership: "takes the record's lock", effect: "", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.net_would_block", ret: "i1", params: [], attrs: "", declared: false, part: Net, responsibility: "whether the failure just reported would block (Gate 2)", ownership: "none", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.net_parse", ret: "i64", params: ["ptr", "i64", "ptr"], attrs: "", declared: false, part: Net, responsibility: "HOST:PORT into a socket address (Gate 2)", ownership: "borrows the text; writes the caller's 128 bytes", effect: "", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_tcp_listen", ret: "i64", params: ["ptr", "i64"], attrs: "", declared: false, part: Net, responsibility: "listen on an address (Gate 2)", ownership: "borrows the address", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_tcp_accept", ret: "i64", params: ["i64"], attrs: "", declared: false, part: Net, responsibility: "accept a connection (Gate 2)", ownership: "none", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_tcp_connect", ret: "i64", params: ["ptr", "i64", "i64"], attrs: "", declared: false, part: Net, responsibility: "connect to an address (Gate 2)", ownership: "borrows the address", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_udp_bind", ret: "i64", params: ["ptr", "i64"], attrs: "", declared: false, part: Net, responsibility: "bind a datagram socket (Gate 2)", ownership: "borrows the address", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_udp_send_to", ret: "i64", params: ["i64", "ptr", "i64", "ptr", "i64"], attrs: "", declared: false, part: Net, responsibility: "send a datagram (Gate 2)", ownership: "borrows the bytes and the address", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_udp_recv_from", ret: "i64", params: ["i64", "ptr", "i64", "ptr", "i64"], attrs: "", declared: false, part: Net, responsibility: "receive a datagram and its sender (Gate 2)", ownership: "writes the caller's buffers", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_set_timeout", ret: "i64", params: ["i64", "i64"], attrs: "noinline", declared: false, part: Net, responsibility: "a handle's deadline (Gate 2)", ownership: "none", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_shutdown", ret: "i64", params: ["i64", "i64"], attrs: "", declared: false, part: Net, responsibility: "shut a connection's reading or writing (Gate 2)", ownership: "none", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_net_addr", ret: "i64", params: ["i64", "i64", "ptr", "i64"], attrs: "", declared: false, part: Net, responsibility: "a socket's own or peer's address (Gate 2)", ownership: "writes the caller's buffer", effect: "io", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.os_resolve", ret: "i64", params: ["ptr", "i64", "i64", "ptr", "i64"], attrs: "", declared: false, part: Net, responsibility: "resolve a name (Gate 2)", ownership: "borrows the name; writes the caller's buffer", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_tls_client_config", ret: "i64", params: ["ptr", "i64", "ptr", "i64"], attrs: "", declared: false, part: Tls, responsibility: "a client's TLS configuration: the platform's trust store or the named anchors (C1)", ownership: "borrows both; the engine keeps copies", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_tls_server_config", ret: "i64", params: ["ptr", "i64", "ptr", "i64", "ptr", "i64"], attrs: "", declared: false, part: Tls, responsibility: "a server's TLS configuration: its chain and key, PEM (C1)", ownership: "borrows all three; the engine keeps copies", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_tls_connect", ret: "i64", params: ["i64", "ptr", "i64"], attrs: "", declared: false, part: Tls, responsibility: "a client session verifying a host (C1)", ownership: "borrows the host; holds the configuration's slot while it copies from it", effect: "io", failure: Status, safety: Locked }
+RuntimeSymbol { symbol: "nz.os_tls_accept", ret: "i64", params: ["i64"], attrs: "", declared: false, part: Tls, responsibility: "a server session (C1)", ownership: "holds the configuration's slot while it copies from it", effect: "io", failure: Status, safety: Locked }
+RuntimeSymbol { symbol: "nz.os_tls_handshake", ret: "i64", params: ["i64"], attrs: "", declared: false, part: Tls, responsibility: "one step of the handshake over what has been pushed (C1)", ownership: "holds the session's slot", effect: "io", failure: Status, safety: Locked }
+RuntimeSymbol { symbol: "nz.os_tls_push", ret: "i64", params: ["i64", "ptr", "i64"], attrs: "", declared: false, part: Tls, responsibility: "ciphertext received, into the engine (C1)", ownership: "borrows the bytes; the engine copies them", effect: "io", failure: Status, safety: Locked }
+RuntimeSymbol { symbol: "nz.os_tls_pull", ret: "i64", params: ["i64", "ptr", "i64"], attrs: "", declared: false, part: Tls, responsibility: "ciphertext the engine wants sent (C1)", ownership: "writes the caller's buffer", effect: "io", failure: Never, safety: Locked }
+RuntimeSymbol { symbol: "nz.os_tls_read", ret: "i64", params: ["i64", "ptr", "i64"], attrs: "", declared: false, part: Tls, responsibility: "plaintext from what has been pushed (C1)", ownership: "writes the caller's buffer", effect: "io", failure: Status, safety: Locked }
+RuntimeSymbol { symbol: "nz.os_tls_write", ret: "i64", params: ["i64", "ptr", "i64"], attrs: "", declared: false, part: Tls, responsibility: "plaintext into the engine, to be pulled as ciphertext (C1)", ownership: "borrows the bytes; the engine copies them", effect: "io", failure: Status, safety: Locked }
+RuntimeSymbol { symbol: "nz.os_tls_close", ret: "i64", params: ["i64", "ptr", "i64"], attrs: "", declared: false, part: Tls, responsibility: "end a session or a configuration (C1)", ownership: "writes the caller's buffer; frees the engine's objects", effect: "io", failure: Status, safety: Locked }
+RuntimeSymbol { symbol: "nz.os_tls_info", ret: "i64", params: ["i64", "i64", "ptr", "i64"], attrs: "", declared: false, part: Tls, responsibility: "the ALPN name, version, peer or last failure of a session (C1)", ownership: "writes the caller's buffer", effect: "io", failure: Status, safety: Locked }
+RuntimeSymbol { symbol: "nz.tls_table", ret: "ptr", params: [], attrs: "noinline", declared: false, part: Tls, responsibility: "the session table, made zeroed on first use (C1)", ownership: "none", effect: "", failure: Null, safety: Any }
+RuntimeSymbol { symbol: "nz.tls_put", ret: "i64", params: ["ptr", "i64"], attrs: "", declared: false, part: Tls, responsibility: "a free slot for an engine object: its id, or -24 when the table is full (C1)", ownership: "takes the object into the slot", effect: "", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.tls_slot", ret: "ptr", params: ["i64"], attrs: "", declared: false, part: Tls, responsibility: "an id's slot, or null for an id no slot has (C1)", ownership: "none", effect: "", failure: Null, safety: Any }
+RuntimeSymbol { symbol: "nz.tls_hold", ret: "ptr", params: ["ptr", "i64", "i64"], attrs: "noinline", declared: false, part: Tls, responsibility: "hold a slot for a live id of a kind: its object, or null with nothing held (C1)", ownership: "takes the slot's hold", effect: "", failure: Null, safety: Locked }
+RuntimeSymbol { symbol: "nz.tls_let_go", ret: "void", params: ["ptr"], attrs: "", declared: false, part: Tls, responsibility: "let a held slot go (C1)", ownership: "releases the slot's hold", effect: "", failure: Never, safety: Locked }
+RuntimeSymbol { symbol: "nz.tls_configure", ret: "i64", params: ["i64", "ptr", "i64", "ptr", "i64", "ptr", "i64"], attrs: "", declared: false, part: Tls, responsibility: "a configuration from the engine, in a slot (C1)", ownership: "borrows the buffers", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.tls_open", ret: "i64", params: ["i64", "i64", "ptr", "i64"], attrs: "", declared: false, part: Tls, responsibility: "a session from a configuration, in a slot (C1)", ownership: "holds the configuration's slot while the engine copies from it", effect: "io", failure: Status, safety: Locked }
+RuntimeSymbol { symbol: "nz.tls_call", ret: "i64", params: ["i64", "i64", "ptr", "i64", "i64"], attrs: "", declared: false, part: Tls, responsibility: "one engine call on a session, its slot held (C1)", ownership: "holds the session's slot", effect: "io", failure: Status, safety: Locked }
+RuntimeSymbol { symbol: "nz.os_env_split", ret: "i64", params: ["ptr"], attrs: "", declared: false, part: Files, responsibility: "where an environment entry's name ends, or -1 (Gate 2)", ownership: "borrows the entry", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.os_env_nth", ret: "ptr", params: ["i64", "ptr"], attrs: "", declared: false, part: Files, responsibility: "the nth entry of the environment, or the count (Gate 2)", ownership: "none", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.os_env_count", ret: "i64", params: [], attrs: "", declared: false, part: Files, responsibility: "how many entries the environment has (Gate 2)", ownership: "none", effect: "io", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.os_random_bytes", ret: "i64", params: ["ptr", "i64"], attrs: "", declared: false, part: Files, responsibility: "the system's entropy into a buffer (Gate 2)", ownership: "writes the caller's buffer", effect: "", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_env_at", ret: "ptr", params: ["i64", "ptr"], attrs: "", declared: false, part: Files, responsibility: "an entry of the environment (Gate 2)", ownership: "returns a pointer into the environment", effect: "io", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.os_env_find", ret: "ptr", params: ["ptr", "i64", "ptr"], attrs: "", declared: false, part: Files, responsibility: "a variable's value (Gate 2)", ownership: "returns a pointer into the environment", effect: "io", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.net_pipe_write", ret: "i64", params: ["i64", "ptr", "i64"], attrs: "", declared: false, part: Net, responsibility: "a write to a pipe, waiting at most its deadline (Gate 2)", ownership: "borrows the bytes", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_spawn", ret: "i64", params: ["ptr", "i64", "ptr"], attrs: "", declared: false, part: Net, responsibility: "run a program with three pipes (Gate 2)", ownership: "borrows the program and the arguments", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_child", ret: "ptr", params: ["i64"], attrs: "noinline", declared: false, part: Net, responsibility: "a child's record, pinned (Gate 2)", ownership: "pins the handle", effect: "", failure: Null, safety: Any }
+RuntimeSymbol { symbol: "nz.os_child_pipe", ret: "i64", params: ["i64", "i64"], attrs: "", declared: false, part: Net, responsibility: "a child's pipe (Gate 2)", ownership: "none", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_wait", ret: "i64", params: ["i64"], attrs: "", declared: false, part: Net, responsibility: "wait for a child's exit (Gate 2)", ownership: "none", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_kill", ret: "i64", params: ["i64"], attrs: "", declared: false, part: Net, responsibility: "kill a child (Gate 2)", ownership: "none", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_spawn_in", ret: "i64", params: ["ptr", "i64", "ptr", "ptr", "i64", "ptr", "i64"], attrs: "", declared: false, part: Net, responsibility: "run a program in a directory with an environment, by flags (R1d)", ownership: "borrows the program, the arguments, the directory and the environment", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_has_byte", ret: "i1", params: ["ptr", "i64", "i8"], attrs: "", declared: false, part: Net, responsibility: "whether bytes hold a given byte (R1d)", ownership: "borrows the bytes", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.os_beside", ret: "ptr", params: ["ptr", "ptr", "i64", "ptr"], attrs: "", declared: false, part: Net, responsibility: "a relative program made absolute beside a canonical directory (R1d)", ownership: "borrows both; the path is the caller's", effect: "", failure: Null, safety: Any }
+RuntimeSymbol { symbol: "nz.os_env_order", ret: "i64", params: ["ptr", "ptr"], attrs: "", declared: false, part: Net, responsibility: "two environment entries by name (R1d)", ownership: "borrows both", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.os_envp", ret: "ptr", params: ["ptr", "ptr"], attrs: "", declared: false, part: Net, responsibility: "a child's environment, checked and ordered by name (R1d)", ownership: "borrows the strings; the array and its strings are the caller's", effect: "", failure: Null, safety: Any }
+RuntimeSymbol { symbol: "nz.os_env_unshift", ret: "void", params: ["ptr", "i64", "i64"], attrs: "", declared: false, part: Net, responsibility: "an insertion's shift undone (R1d)", ownership: "writes the array", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.os_envp_free", ret: "void", params: ["ptr"], attrs: "", declared: false, part: Net, responsibility: "free a child's environment array and its strings (R1d)", ownership: "owns what it frees", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.os_start", ret: "i64", params: ["ptr", "i64", "ptr", "ptr", "ptr", "i64"], attrs: "", declared: false, part: Net, responsibility: "start a program, its pipes and its record (Gate 2, R1d)", ownership: "borrows the program, the arguments, the directory and the environment", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_try_wait", ret: "i64", params: ["i64"], attrs: "", declared: false, part: Net, responsibility: "a child's exit if it has ended (R1d)", ownership: "none", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_wait_until", ret: "i64", params: ["i64", "i64"], attrs: "", declared: false, part: Net, responsibility: "a child's exit if it ends before a deadline (R1d)", ownership: "none", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_mono_ms", ret: "i64", params: [], attrs: "", declared: false, part: Net, responsibility: "the monotonic clock in milliseconds (R1d)", ownership: "none", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.os_wait_for", ret: "i64", params: ["i64", "i64", "i64"], attrs: "", declared: false, part: Net, responsibility: "wait for a child: until it ends, not at all, or until a deadline (R1d)", ownership: "pins the handle", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_child_pid", ret: "i64", params: ["i64"], attrs: "", declared: false, part: Net, responsibility: "a child's process id (R1d)", ownership: "none", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_child_rusage", ret: "i64", params: ["i64"], attrs: "", declared: false, part: Net, responsibility: "a waited child's peak resident memory (R1d)", ownership: "none", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_pid", ret: "i64", params: [], attrs: "", declared: false, part: Net, responsibility: "this process's id (R1d)", ownership: "none", effect: "io", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.os_kill_group", ret: "i64", params: ["i64", "i64"], attrs: "", declared: false, part: Net, responsibility: "a signal to a process group (R1d)", ownership: "none", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_lstat", ret: "i64", params: ["ptr", "i64", "ptr"], attrs: "", declared: false, part: Files, responsibility: "a path's own size, kind, time, permissions, device and inode (R1d)", ownership: "borrows the path; writes the caller's 48 bytes", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_chmod", ret: "i64", params: ["ptr", "i64", "i64"], attrs: "", declared: false, part: Files, responsibility: "a path's permission bits (R1d)", ownership: "borrows the path", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_realpath", ret: "i64", params: ["ptr", "i64", "ptr", "i64"], attrs: "", declared: false, part: Files, responsibility: "a path's canonical form (R1d)", ownership: "borrows the path; writes the caller's buffer", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_mkdtemp", ret: "i64", params: ["ptr", "i64", "ptr", "i64"], attrs: "", declared: false, part: Files, responsibility: "a new private directory (R1d)", ownership: "borrows the parent; writes the caller's buffer", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_file_lock", ret: "i64", params: ["i64", "i1", "i64"], attrs: "", declared: false, part: Files, responsibility: "an advisory whole-file lock, waited for or tried (R1d)", ownership: "none", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_file_unlock", ret: "i64", params: ["i64"], attrs: "", declared: false, part: Files, responsibility: "let a file's lock go (R1d)", ownership: "none", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_flock_handle", ret: "i64", params: ["i64", "i32", "i1"], attrs: "", declared: false, part: Files, responsibility: "a lock operation on a pinned file (R1d)", ownership: "pins the handle", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.format_float", ret: "i64", params: ["ptr", "double", "i1"], attrs: "", declared: false, part: Numbers, responsibility: "a float's shortest round-trip text, by ECMAScript's layout (Gate 2)", ownership: "writes into the caller's buffer", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.format_fixed", ret: "i64", params: ["ptr", "double", "i64"], attrs: "", declared: false, part: Numbers, responsibility: "a float with exactly so many decimals, C's `%.*f` (R1a, L4)", ownership: "writes into the caller's buffer", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.fmt_layout", ret: "i64", params: ["ptr", "ptr", "i64", "i64"], attrs: "", declared: false, part: Numbers, responsibility: "lay out a float's digits and exponent by ECMAScript's rule (Gate 2)", ownership: "writes into the caller's buffer", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.format_u64", ret: "i64", params: ["ptr", "i64"], attrs: "", declared: false, part: Numbers, responsibility: "a UInt64's decimal digits into a 21-byte buffer (Gate 2)", ownership: "writes into the caller's buffer", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.float_parses", ret: "i1", params: ["ptr", "i64"], attrs: "", declared: false, part: Numbers, responsibility: "whether bytes are a floating-point number as `float_parses` reads one (Gate 2)", ownership: "borrows the bytes", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.digits_from", ret: "i64", params: ["ptr", "i64", "i64"], attrs: "", declared: false, part: Numbers, responsibility: "the index after a run of decimal digits (Gate 2)", ownership: "borrows the bytes", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.float_parse", ret: "double", params: ["ptr", "i64"], attrs: "", declared: false, part: Numbers, responsibility: "the Float64 bytes write, or NaN (Gate 2)", ownership: "borrows the bytes", effect: "", failure: Null, safety: Any }
+RuntimeSymbol { symbol: "nz.i128_divrem", ret: "void", params: ["ptr", "ptr", "ptr", "i64"], attrs: "", declared: false, part: Wide, responsibility: "a 128-bit quotient or remainder, the divisor already checked (R1b, L13b)", ownership: "reads two values, writes the caller's", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.i128_mul", ret: "i32", params: ["ptr", "ptr", "ptr", "i64"], attrs: "", declared: false, part: Wide, responsibility: "a 128-bit product, wrapped, and whether it overflowed (R1b, L13b)", ownership: "reads two values, writes the caller's", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.i128_to_f64", ret: "double", params: ["ptr", "i64"], attrs: "", declared: false, part: Wide, responsibility: "a 128-bit value as the nearest Float64 (R1b, L13b)", ownership: "reads the value", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.i128_to_f32", ret: "float", params: ["ptr", "i64"], attrs: "", declared: false, part: Wide, responsibility: "a 128-bit value as the nearest Float32 (R1b, L13b)", ownership: "reads the value", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.f64_to_i128", ret: "void", params: ["ptr", "double", "i64"], attrs: "", declared: false, part: Wide, responsibility: "a Float64 truncated to 128 bits, saturating (R1b, L13b)", ownership: "writes the caller's", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.format_i128", ret: "i64", params: ["ptr", "ptr", "i64"], attrs: "", declared: false, part: Wide, responsibility: "a 128-bit value's decimal digits into a 48-byte buffer (R1b, L13b)", ownership: "reads the value, writes into the caller's buffer", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.utf8_valid", ret: "i1", params: ["ptr", "i64"], attrs: "", declared: false, part: Strings, responsibility: "whether bytes are UTF-8: shortest forms, no surrogates, at most U+10FFFF (Gate 2)", ownership: "borrows the bytes", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.utf8_count", ret: "i64", params: ["ptr", "i64"], attrs: "", declared: false, part: Strings, responsibility: "the scalar values UTF-8 bytes encode (Gate 2)", ownership: "borrows the bytes", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.utf8_decode", ret: "i64", params: ["ptr", "i64", "i64"], attrs: "", declared: false, part: Strings, responsibility: "the scalar value UTF-8 bytes hold at a boundary (Gate 2)", ownership: "borrows the bytes", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.utf8_encode", ret: "i64", params: ["ptr", "i64"], attrs: "", declared: false, part: Strings, responsibility: "a scalar value's UTF-8, into a 4-byte buffer (Gate 2)", ownership: "writes into the caller's buffer", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.mem_zero", ret: "void", params: ["ptr", "i64"], attrs: "", declared: false, part: Strings, responsibility: "zero a buffer's bytes (Gate 2)", ownership: "writes into the caller's buffer", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.mem_move", ret: "void", params: ["ptr", "ptr", "i64"], attrs: "", declared: false, part: Strings, responsibility: "copy bytes that may overlap (Gate 2)", ownership: "writes into the destination, borrows the source", effect: "", failure: Never, safety: Any }
+"#
+}

@@ -227,8 +227,18 @@ bad = [n for n in OWN if n not in mine]
 if bad:
     sys.exit("runtime_text.py: OWN names functions rtext.nz does not have: " + ", ".join(bad))
 names = {n for n, _ in fresh}
-# The crate's functions in its order, a named one with the file's text; then what the toolchain added.
-parts = [mine[n] if n in OWN else t for n, t in fresh] + [mine[n] for n in OWN if n not in names]
+
+
+def seed_name(n):
+    """The name of the seed's own copy of the crate's function `n` (`rt_core_X` -> `rt_seed_core_X`)."""
+    return "rt_seed_" + n[len("rt_"):]
+
+
+# The crate's functions in its order, a named one with the file's text; then what the toolchain added;
+# then, for each named function the crate has, the crate's text again under `seed_name`, which
+# `rtgen.nz` emits for the comparisons with the seed (`Needs.seed`) and `--check` holds to the crate.
+parts = ([mine[n] if n in OWN else t for n, t in fresh] + [mine[n] for n in OWN if n not in names]
+         + [t.replace("pub fn " + n + "(", "pub fn " + seed_name(n) + "(", 1) for n, t in fresh if n in OWN])
 out = HEADER + "\n".join(t.rstrip("\n") + "\n" for t in parts)
 if len(sys.argv) > 1 and sys.argv[1] == "--check":
     sys.exit(0 if current == out else 1)
