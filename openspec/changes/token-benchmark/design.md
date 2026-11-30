@@ -48,15 +48,19 @@ Comparability, in the protocol's terms (§4):
   languages. A reference solution exists in every arm and every one passes the hidden cases
   (`validate`), so a case that only one language could pass is found before any run.
 - **Equal starting point.** Each arm's stub is the same thing in its language: a file that reads all
-  of standard input into a variable and does nothing else (Nazm's carries `main`'s capability
-  parameters, because they are how a Nazm program reads input).
+  of standard input into a variable and does nothing else (Nazm's carries `main`'s `io: IoCap`,
+  because that is how a Nazm program reads input; since 2026-11-30 in the spelling the quick
+  reference teaches, `bytes_to_str(io_stdin_read_all(io).unwrap_or(bytes_new(0)))`).
 - **Equal budgets.** The same turn budget and wall-clock timeout for every arm, and the same model,
   effort and tool access; they are written to `run.json` and a resume must match.
 - **Arms differ only where the protocol allows.** The language, its tools (`check`, `run`) and, for
   Nazm, a context file: Nazm is not in a model's training data as Python and TypeScript are, so its
-  arm is given the published guide (`docs/user/guide.md`, ~75 KB) in the sandbox, and the tokens
-  spent reading it are counted. This is the arm's honest cost, not a hidden advantage; it is the
-  first thing the holder may want to change (a shorter guide, or none).
+  arm is given a published page in the sandbox, and the tokens spent reading it are counted. This is
+  the arm's honest cost, not a hidden advantage. The first full trial gave it the whole guide
+  (`docs/user/guide.md`, ~75 KB); since 2026-11-30 it is the one-page quick reference
+  (`docs/user/quick-reference.md`, ~7 KB), with the guide and the specification reachable through
+  `nazm docs` (*What the first full trial spent*, below). Whatever the arm is given must be a page
+  the project publishes to every user.
 - **Interleaved.** Within a repeat block each task runs in every arm, and the arms' order rotates from
   task to task, so a slow hour or a tightening limit does not land on one arm.
 
@@ -144,11 +148,62 @@ trial when there are fewer than thirty entries per arm, applies no decision rule
 results are for this model, version, tasks and configuration only. It says nothing about any other
 vendor's models.
 
+## What the first full trial spent (2026-11-30), and what changed
+
+The full trial (5 tasks x 3 arms, Sonnet 5.5 at medium effort, Claude Code 2.1.332, Homebrew `nazm`
+0.11.0; `~/nazm-token-trial-full`) accepted 5 of 5 in every arm. Nazm spent 44,344 fresh tokens per
+accepted solution, median 12 turns; Python 2,520 and TypeScript 2,506, 3 turns.
+
+**No transcript exists.** The driver ran with `--output-format json` and `--no-session-persistence`,
+so each `raw/` file is the result object alone and Claude Code wrote no session file (the
+`~/.claude/projects/*-nazm-token-trial-full-sandboxes-*` directories are empty). The table below
+is read from what is left: each result's usage and its closing text, the solutions, the stub, the
+guide, and the diagnostics reproduced against the same `nazm` 0.11.0. Token counts of documents
+are estimates at ~3.7 bytes a token, not a tokenizer's.
+
+| Where | Evidence | Size |
+| --- | --- | --- |
+| Context every arm pays | Python and TypeScript end at 7.7-8.2K tokens of context after 3 turns | ~6.2K tokens, the same in all arms |
+| Reading the guide | `NAZM_GUIDE.md` is 74,532 bytes, two-thirds of it (lines 507-2089) the syntax reference generated from the grammar; the Read tool adds line numbers | ~20K tokens per entry, about half of what Nazm adds |
+| Everything else Nazm adds | Nazm ends at 45.9-49.0K tokens of context (cache creation 39.7-43.2K) | ~20K tokens per entry: probes, failed runs, rewrites, lookups |
+| Standard input | The guide never mentions standard input (no `stdin`, `io_stdin_read_all` or `io_stdin_lines`) and teaches `read_file("in.txt")`. 4 of 5 results say `read_file("/dev/stdin")` was refused (`N0407`) and they fell back to `os_stdin()` + `os_read` in chunk loops; all 5 dropped the stub's working `io_stdin_read_all` | 1-2 turns and a rewrite per entry |
+| API names | The guide names `@std/hashmap` and `@std/sort` but lists no functions; word-freq "didn't find their APIs in the guide" and hand-wrote two merge sorts (191 lines) | the largest output, 4,336 tokens |
+| Low-level code | Solutions are 42-191 lines of byte loops (`bytes_get`, `i = i + 1`) against ~10 lines of Python; the language has `for line in …`, `s.split(" ")`, `m[k] += 1`, `println(f"…")`, none of it shown together in the guide | output 2.4-4.3K tokens per entry against 0.3-0.8K |
+| Diagnostics | Reproduced: `N0201` "`X` is not a function" with no help for `io_stdin_read_all` without its `use`, `str_split`, `parse_int`, `len`, `read_line`; `v.sort_by(…)` on a `List[Str]` gives `N0605` and four follow-on errors, one suggesting `\|a: Int\|` | a failed `nazm check` round each |
+| `read_file` on a pipe | `nz.read_file` measures the file with `fseek`/`ftell`, which a pipe refuses; the runtime is the frozen seed's (`crates/nazm-runtime/src/core.rs`), and the interpreter's `read_file` calls the same runtime, failing at `toolchain/interp/builtins.nz:283` instead of the program's line | not fixable without the seed |
+
+What changed, biggest cause first:
+
+1. **`docs/user/quick-reference.md`**, a published page (in `SUMMARY.md`, linked from the guide):
+   a whole program, standard input, output, control flow, strings, lists, maps, `Option` and
+   `Result`, records and enums, names from other languages, and the refusals a newcomer meets. Every
+   example was run on `nazm` 0.11.0, compiled and interpreted. The Nazm arm's context is this page
+   instead of the guide (`arms.toml`), and its note points at `nazm docs` for the rest.
+2. **The stub** reads standard input in the page's spelling, so what the agent sees first is what
+   the page teaches.
+3. **`N0201`'s help** (`compiler/sema.nz`, `unknown_fn_help`): a function of a standard module not
+   imported names the `use` it needs; a name other languages use (`len`, `str`, `int`, `input`,
+   `read_line`, `sorted`, `puts`, …) gets Nazm's spelling; a near name that exists is offered
+   (`str_split` → `text_split`, `parse_int` → `text_parse_int`). Only the help changes, never the code
+   or the message. It reaches users with the next toolchain, not the installed 0.11.0.
+4. **`diagnostics.md`** says that `N0407` from `read_file("/dev/stdin")` means standard input is read
+   with `@std/io`.
+5. **The driver keeps a transcript**: `--output-format stream-json --verbose`, the whole stream saved
+   as `raw/KEY.N.jsonl`, so the next trial can be read turn by turn. When a run fails, the tools'
+   output in the stream is not searched for limit words (a file saying "rate limit" is not a limit).
+
+Not changed: `read_file("/dev/stdin")` itself (it needs the seed's runtime, or a codegen lowering
+that would make `read_file` two implementations), and no new standard-input function, since
+`io_stdin_lines` and `io_stdin_read_all` already exist and were only undocumented.
+
 ## Not decided here, and the risks
 
 - **Is `--max-turns` honoured by this Claude Code?** `claude --help` (2.1.332) does not list it, but
   the flag is accepted. The driver passes it and also counts a result's `num_turns` and `error_max_turns`
   subtype against the budget, so a flag that did nothing is caught after the fact, not before.
+- **`stream-json` with `--verbose`** is checked against `claude --help` only; the next trial's first
+  entry (`--limit 1`) is its real check, as it was for the first flags. A stream's last result line
+  is read exactly as the single object was.
 - **The exact flags have not been run against the real `claude`** (this session shares the same
   subscription and the task forbids it). They are checked against `claude --help` only. The first
   entry of the trial (`--limit 1`) is also the check; the holder should read its `raw/` output and
