@@ -13,9 +13,13 @@ check = ["nazm", "check", "solution.nz"]
 bash_allow = ["nazm *", "printf *", "echo *"]
 version = ["nazm", "--version"]
 # Nazm is not in a language model's training data the way Python and TypeScript are, so its
-# arm is given the user guide the project publishes. The tokens spent reading it are counted.
-context = ["../../../docs/user/guide.md:NAZM_GUIDE.md"]
-note = "Nazm is a new language. A guide to it is in NAZM_GUIDE.md in the current directory. `nazm check solution.nz` type-checks the program and `nazm run solution.nz` runs it."
+# arm is given a page the project publishes: since 2026-11-30 the one-page quick reference, not the
+# whole guide (the first full trial spent ~20,000 of its ~41,000 fresh tokens per entry reading the
+# guide; `openspec/changes/token-benchmark/design.md`, *What the first full trial spent*). The
+# guide and the specification stay reachable offline through `nazm docs`. The tokens spent
+# reading either are counted.
+context = ["../../../docs/user/quick-reference.md:NAZM_QUICK_REFERENCE.md"]
+note = "Nazm is a new language. A one-page quick reference to it is in NAZM_QUICK_REFERENCE.md in the current directory; `nazm docs --index` lists the full guide and specification by section, and `nazm docs --section ID` prints one. `nazm check solution.nz` type-checks the program and `nazm run solution.nz` runs it."
 
 [[arm]]
 id = "python"
