@@ -115,8 +115,8 @@ fn main() {
     }
     counts["c"] = 7
     println(f"{counts.at_or("a", 0)} {counts.has("z")} {counts.len()}")
-    for e in counts.sort_by(|a, b| a.1 > b.1 || (a.1 == b.1 && a.0 < b.0)) {
-        println(f"{e.0} {e.1}")        // c 7, b 2, a 1
+    for e in counts.sort_by(|a, b| a.0 < b.0) {
+        println(f"{e.0} {e.1}")        // a 1, b 2, c 7
     }
 }
 ```
