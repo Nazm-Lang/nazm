@@ -23,9 +23,11 @@
 # `--target` to `nazm lir`, `nazm build` and the pipeline alike; unset, neither is given one and both
 # use their default, the Apple silicon host's. The object cache's probe is made for TARGET
 # (`probe.sh`). Windows and WASI are not linked on this host: `nazm build` writes their objects
-# (`--objects`) and their IR beside `-o`. For WASI the runtime's units are unexecuted until W2, the
-# program's units as LLVM text (`pipeline --llvm build`) are compared with that IR instead, and the
-# object store is not compared (a freestanding build files nothing in it).
+# (`--objects`) and their IR beside `-o`. For WASI the program's units as LLVM text (`pipeline --llvm
+# build`) are compared with that IR too, the runtime's units (W2) by default only (WASI takes no stack
+# size or heap limit), and the object store is not compared (a freestanding build files nothing in it).
+# The toolchain's own WASI runtime, which defines `nz.stack_limit` where the seed's did not
+# (`wasm-toolchain` D3), is held to `tests/expected.txt` (`runtime-wasi`).
 #
 # The inputs: the base set — the brief's (tests/compat/v1, corpus, examples, bench/compare/nazm),
 # the Nazm compiler under compiler/ and this pipeline itself — and the front end's test programs
@@ -169,8 +171,8 @@ one() {
             fi
         fi
         rm -rf "$o.scratch"
-        # WASI (W1): the program's units as LLVM text against the seed's IR, byte for byte; its
-        # runtime is W2's, so the runtime comparison is unexecuted.
+        # WASI: the program's units as LLVM text against the seed's IR, byte for byte (W1), and the
+        # runtime's units (W2).
         if [ "$TARGET" = wasm32-wasip1 ]; then
             rm -rf "$o.ll"; mkdir -p "$o.ll/rt"
             if sr 300 "$OUT/pipeline" $TFLAG --llvm --no-moves $SEED build "$o.cir" "$o.ll" - - > /dev/null 2> "$o.llerr"; then
@@ -186,8 +188,13 @@ one() {
                 v="differ $(head -1 "$o.llerr")"
             fi
             echo "llvm $v" >> "$r"
-            echo "rt unexecuted" >> "$r"
             rm -rf "$o.ll"
+            if sr 300 "$OUT/pipeline" $TFLAG $SEED runtime "$o.cir" > "$o.rgot" 2> "$o.rerr"; then
+                v=$(python3 toolchain/pipeline/tests/units.py "$o.rgot" "$o.bin")
+            else
+                v="differ $(head -1 "$o.rerr")"
+            fi
+            echo "rt $v" >> "$r"
         else
             if sr 300 "$OUT/pipeline" $TFLAG $SEED runtime "$o.cir" > "$o.rgot" 2> "$o.rerr"; then
                 v=$(python3 toolchain/pipeline/tests/units.py "$o.rgot" "$o.bin")
@@ -249,7 +256,6 @@ summary() {
         k == "rt" {
             if (v == "agree") ragree++
             else if (v == "nobuild") rnobuild++
-            else if (v == "unexecuted") runexec++
             else { rdiffer++; if (details) print "runtime differ: " $1 ": " rest }
         }
         END {
@@ -260,7 +266,6 @@ summary() {
             printf "[%s] lir ops: %d agree, %d differ (%d stops naming an unported construct, %d different text; the whole document: %d agree, %d differ)\n", label, oagree, ostop + owrong, ostop, owrong, fagree, fdiffer
             printf "[%s] lir ops --debug: %d agree, %d differ\n", label, dagree, ddiffer
             printf "[%s] runtime units: %d agree, %d differ (%d inputs with LIR that nazm build refuses)\n", label, ragree, rdiffer, rnobuild
-            if (runexec > 0) printf "[%s] runtime units unexecuted for this target: %d inputs\n", label, runexec
             if (llagree + lldiffer > 0) printf "[%s] program units as LLVM text: %d inputs agree (%d units), %d differ\n", label, llagree, llunits, lldiffer
             printf "[%s] object cache: %d inputs agree (%d units found under the key computed here), %d differ\n", label, oba, obu, obd
         }' "$OUT/results.$label"
@@ -300,19 +305,22 @@ EOF
 then echo "store reader: 9 of 9 cases read as expected (each break refused, by the check Rust makes first)"; else echo "store reader: differs from the expected"; cat "$OUT/entry-check"; fi
 
 # What is the toolchain's own (the header): its runtime identity, and each box program's LIR text and
-# runtime units, by default and with a stack size and a heap limit, as SHA-256 digests of the
-# pipeline's output (`tests/expected.txt`, for the host's default target only).
+# runtime units, by default, with a stack size and a heap limit, and for WASI, as SHA-256 digests of
+# the pipeline's output (`tests/expected.txt`, for the host's default target only).
 EXPECTED=toolchain/pipeline/tests/expected.txt
 : > "$OUT/expected.got"
 echo "runtime-abi $(sr 300 "$OUT/pipeline" runtime-abi)" >> "$OUT/expected.got"
 for f in toolchain/codegen/tests/programs/boxes.nz toolchain/codegen/tests/programs/boxes_tasks.nz bench/compare/nazm/bintrees.nz; do
     o="$OUT/cmp/own_$(basename "$f" .nz)"
     "$NAZM" core-ir --json --with-sources "$f" > "$o.cir" 2> /dev/null
-    for kind in ops runtime runtime-limited; do
+    for kind in ops runtime runtime-limited runtime-wasi; do
         case $kind in
             ops) sr 300 "$OUT/pipeline" ops "$o.cir" > "$o.$kind" 2>&1 ;;
             runtime) sr 300 "$OUT/pipeline" runtime "$o.cir" > "$o.$kind" 2>&1 ;;
             runtime-limited) sr 300 "$OUT/pipeline" runtime "$o.cir" 1048576 268435456 > "$o.$kind" 2>&1 ;;
+            # WASI's units (`wasm-toolchain` W2): the box unit, and the stack check that defines
+            # `nz.stack_limit` (D3), are the toolchain's.
+            runtime-wasi) sr 300 "$OUT/pipeline" --target wasm32-wasip1 runtime "$o.cir" > "$o.$kind" 2>&1 ;;
         esac
         st=$?
         if [ "$st" -ne 0 ]; then v="status $st: $(head -c 200 "$o.$kind" | tr '\n' ' ')"

@@ -108,7 +108,12 @@ with it, links with `wasm-ld`, runs under `node --no-warnings wasi.mjs`, network
   the evidence is a run (W4), not agreement.
 - Node 20's `node:wasi` is marked experimental; the seed's reference host suppresses the warning.
 
-## Questions for the holder
+## Questions for the holder (answered 2026-11-30)
+
+The holder took every recommendation on 2026-11-30: WASI only (1); tasks and channels stay
+refused (2); `lld-19` and `nodejs` join the contained image (3); Node's `node:wasi` is the only
+runner (4); `nazm build` links a `.wasm` and `nazm run` runs it once W4 passes (5); the toolchain's
+WASI runtime defines `nz.stack_limit` (6). The questions as asked:
 
 1. Scope: `wasm32-wasip1` only (0.12.0 tasks 1.2), or `wasm32-unknown-unknown` too (the plan's A1
    and `r3-pipeline` 8.3 name both)? Recommended: WASI only for 0.12.0; the freestanding module is a

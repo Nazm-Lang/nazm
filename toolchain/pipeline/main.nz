@@ -96,8 +96,8 @@ use "@std/process"
 
 /// The targets this pipeline lowers for: macOS on Apple silicon and on Intel (run under Rosetta
 /// on an Apple silicon host), Windows on x86_64 with MinGW (8.8), Linux on aarch64 and x86_64
-/// (`linux-toolchain`), and WebAssembly with WASI, `wasm32-wasip1` (`wasm-toolchain` W1: lowered
-/// and printed; its runtime is W2). `wasm32-unknown-unknown`, Android, iOS and the boards are
+/// (`linux-toolchain`), and WebAssembly with WASI, `wasm32-wasip1` (`wasm-toolchain`: lowered and
+/// printed, W1; its runtime and entry, W2). `wasm32-unknown-unknown`, Android, iOS and the boards are
 /// deferred (`openspec/changes/r3-pipeline/design.md`, 8.3).
 fn target_supported(t: Str) -> Bool {
     t == "aarch64-apple-darwin" || t == "x86_64-apple-darwin" || t == "x86_64-pc-windows-gnu"
@@ -268,10 +268,6 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
         return build(io, v, c, tt, p, target, strs_get(args, 2), bytes_arg(strs_get(args, 3)), bytes_arg(strs_get(args, 4)), store, generator, fl)
     }
     if mode == "runtime" {
-        if text_starts_with(target, "wasm32-") {
-            eprint("pipeline: the runtime for `" + target + "` is not ported yet (wasm-toolchain W2)\n")
-            return 2
-        }
         let stack = if strs_len(args) == 4 { bytes_arg(strs_get(args, 2)) } else { -1 }
         let heap = if strs_len(args) == 4 { bytes_arg(strs_get(args, 3)) } else { -1 }
         let units = match runtime_of(c, tt, p, target, stack, heap) {
@@ -602,12 +598,6 @@ fn build(io: IoCap, v: VouchCap, c: Cir, tt: TypeTable, p: MirProgram, target: S
     let units = runtime_units(needs_of(if fl.llvm { names } else { all }), target, entry_name, roots, calls_c, stack, heap, fl.small_ok && !fl.prebuilt && !fl.lib)
     let mut rt_names = vec_get(units, 0)
     let mut rt_texts = vec_get(units, 1)
-    // WASI's runtime and entry are not ported yet (`wasm-toolchain` W2): the program's units alone,
-    // and `nazm build` refuses the target until W3.
-    if text_starts_with(target, "wasm32-") {
-        rt_names = strs_new()
-        rt_texts = strs_new()
-    }
     // A library has no process entry: C's `main` is the caller's.
     if fl.lib {
         let kept_names = strs_new()
@@ -643,12 +633,16 @@ fn build(io: IoCap, v: VouchCap, c: Cir, tt: TypeTable, p: MirProgram, target: S
     let plan = strs_new()
     let mut k = 0
     let defs = lp_definitions()
+    // WASI's units and runtime, held to what its runtime defines (`wasm-toolchain` W2).
+    let wasi = target == "wasm32-wasip1"
+    let wasi_texts = strs_new()
     for t in texts {
         let name = vec_get(plans, k).artefact
         if fl.llvm {
             // The LLVM backend: each unit's text, as clang compiles it.
             match llvm_unit(t, target, single, renaming, fl, defs) {
                 Ok(ir) => {
+                    if wasi { strs_push(wasi_texts, ir) }
                     if write_file(str_vouch(dir + "/" + name + ".ll"), ir) < 0 {
                         eprint("pipeline: cannot write " + dir + "/" + name + ".ll" + nl())
                         return 1
@@ -682,6 +676,23 @@ fn build(io: IoCap, v: VouchCap, c: Cir, tt: TypeTable, p: MirProgram, target: S
         if !hit { strs_push(lir, text) }
         k += 1
     }
+    // What WASI preview 1 has not got (`freestanding_refusals`): a program reaching tasks, channels, the
+    // network, a process or C's library, refused by name in the seed's words before the driver writes anything.
+    if wasi {
+        for i in 0..strs_len(rt_names) {
+            if strs_get(rt_names, i) != "entry" { strs_push(wasi_texts, strs_get(rt_texts, i)) }
+        }
+        let foreign_syms = strs_new()
+        for f in p.fns {
+            if f.foreign != "" { strs_push(foreign_syms, f.foreign) }
+        }
+        let unhosted = wasi_unhosted(wasi_texts, foreign_syms)
+        if unhosted != "" {
+            eprint("nazm: `" + target + "` is WASI preview 1, one thread and no sockets, and this program reaches what it has not got: " + unhosted
+                    + "; a WASI module has a heap, standard streams, arguments, clocks and files beneath its preopened directory — no tasks, channels, network or C" + nl())
+            return 3
+        }
+    }
     if write_file(str_vouch(dir + "/lir.txt"), str_join(lir, "")) < 0 {
         eprint("pipeline: cannot write " + dir + "/lir.txt" + nl())
         return 1
@@ -701,6 +712,16 @@ fn build(io: IoCap, v: VouchCap, c: Cir, tt: TypeTable, p: MirProgram, target: S
             return 1
         }
         strs_push(plan, "runtime " + name)
+    }
+    // WASI's link and reference host (`wasi::LINK`, `wasi::HOST`), which the driver writes beside the objects,
+    // and the shadow stack the link reserves, which the stack bound is held to.
+    if wasi {
+        if write_file(str_vouch(dir + "/wasi.mjs"), rt_wasi_HOST()) < 0 {
+            eprint("pipeline: cannot write " + dir + "/wasi.mjs" + nl())
+            return 1
+        }
+        strs_push(plan, "libraries none; " + rt_wasi_LINK())
+        strs_push(plan, "stack " + int_to_str(rt_wasi_stack()))
     }
     strs_push(plan, "one-thread " + yes(single))
     strs_push(plan, "calls-c " + yes(calls_c))

@@ -15254,6 +15254,86 @@ pub fn ck_fn_foreign(c: Ck, i: Int) -> Str {
     if ints_get(c.fnfor, i) == 0 { return ""; }
     fname_of(c, unwrap(c, ints_get(c.fnnode, i), "foreign"), "symbol")
 }
+// A C pointer on a target whose pointers are 32 bits (`narrow_pointer_refusal`, Q1-A1-05; `wasm-toolchain` W3):
+// a C pointer crosses as a 64-bit word, so the first foreign declaration, in the checker's order, that takes a
+// handle, a function pointer or a C struct holding a handle, or returns a handle or a C string, is refused by
+// the build. Its function and what it would do (`take a C handle`, ...), or [] for none.
+pub fn ck_narrow_pointer(c: Ck) -> Strs {
+    let out = strs_new();
+    let mut i = 0;
+    while i < strs_len(c.fnname) {
+        if ints_get(c.fnfor, i) != 0 {
+            let what = narrow_crossing(c, i);
+            if str_len(what) > 0 {
+                strs_push(out, int_to_str(i));
+                strs_push(out, what);
+                return out;
+            }
+        }
+        i = i + 1;
+    }
+    out
+}
+
+// What foreign declaration `i` passes as a C pointer, its parameters first (`foreign_param`), then its result
+// (`foreign_result`); "" for nothing.
+fn narrow_crossing(c: Ck, i: Int) -> Str {
+    let pf = ints_get(c.fnpf, i);
+    let mut k = 0;
+    while k < ints_get(c.fnpc, i) {
+        let t = ints_get(c.ptys, pf + k);
+        if t >= 0 && is_record(c, t) {
+            let r = ints_get(c.rrepr, ta(c, t));
+            if r == 1 { return "take a C handle"; }
+            if r == 2 && holds_handle(c, t) { return "take a C struct holding a handle"; }
+        }
+        if is_fn(c, t) && foreign_param_ok(c, t) { return "take a C function pointer"; }
+        k = k + 1;
+    }
+    let ret = ints_get(c.fnret, i);
+    if is_opaque(c, ret) { return "return a C handle"; }
+    if ret == t_str() { return "return a C string"; }
+    if ret >= 0 && prelude_enum(c, ret, "Option") && targc(c, ret) == 1 {
+        let inner = targ(c, ret, 0);
+        if inner == t_str() { return "return a C string"; }
+        if is_opaque(c, inner) { return "return a C handle"; }
+    }
+    ""
+}
+
+// Whether a C-layout record holds an opaque handle at any depth of its C-layout fields.
+fn holds_handle(c: Ck, t: Int) -> Bool {
+    let work = ints_new();
+    let seen = ints_new();
+    ints_push(work, t);
+    let mut k = 0;
+    while k < ints_len(work) {
+        let u = ints_get(work, k);
+        k = k + 1;
+        if u >= 0 && is_record(c, u) {
+            let d = ta(c, u);
+            let mut met = false;
+            let mut j = 0;
+            while j < ints_len(seen) {
+                if ints_get(seen, j) == d { met = true; }
+                j = j + 1;
+            }
+            if met == false {
+                ints_push(seen, d);
+                let r = ints_get(c.rrepr, d);
+                if r == 1 { return true; }
+                if r == 2 {
+                    let mut f = 0;
+                    while f < ints_get(c.rfc, d) {
+                        ints_push(work, ints_get(c.fty, ints_get(c.rff, d) + f));
+                        f = f + 1;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
 pub fn ck_fn_export(c: Ck, i: Int) -> Str {
     if ints_get(c.fnexp, i) == 0 { return ""; }
     fname_of(c, unwrap(c, ints_get(c.fnnode, i), "export"), "symbol")

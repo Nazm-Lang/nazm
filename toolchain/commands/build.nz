@@ -23,7 +23,10 @@
 // before it starts (the counted heap linked, one heap limit of at most 2 GiB), the stages run one
 // at a time, and each one's peak is held to `host-run`'s withdrawal conditions (design S4.2).
 //
-// What this port does not carry — Cranelift, the targets the cut-over removes (Linux, WebAssembly, WASI,
+// WASI (`wasm-toolchain` W3) is built as objects (`--objects DIR`): the units, `link.txt` for `wasm-ld`, the
+// reference host `wasi.mjs` and the stack bound `bounds.json` (`stackbound.nz`), as the Rust build writes them.
+//
+// What this port does not carry — Cranelift, the targets the cut-over removes (WebAssembly without WASI,
 // Android, iOS and the boards: the copyright holder's decision), a manifest's `heap-limit`, a
 // restriction profile — it says so on standard error and exits 6 before writing anything (R5's
 // convention); where the Rust build refuses a target, its refusal is word for word. With and without
@@ -36,9 +39,11 @@ use "../../compiler/diag.nz"
 use "../../compiler/package.nz"
 use "../../compiler/facts.nz"
 use "../../compiler/facts-core.nz"
+use "../../compiler/sema.nz"
 use "front.nz"
 use "util.nz"
 use "buildcli.nz"
+use "stackbound.nz"
 use "cli.nz"
 use "summary.nz"
 use "stagerun.nz"
@@ -328,8 +333,15 @@ fn bd_preflight(io: IoCap, proc: ProcessCap, sp: SpawnCap, o: Opts) -> Str {
     if o.backend == "cranelift" {
         bd_refuse(io, o, "`nazm build --backend cranelift` (Cranelift is not ported: `rewrite-in-nazm` decision 3; the backends are `llvm`, the default, and `nazm`)")
     }
+    // WASI (`wasm-toolchain` W3): built as objects for its own link (`--objects DIR`), its runtime generated
+    // with each build, never a runtime artifact.
+    if t == "wasm32-wasip1" {
+        if !o.has_objects { bd_refuse(io, o, "`wasm32-wasip1` without `--objects DIR` (a WASI module is built as objects for `wasm-ld`)") }
+        if o.has_runtime { bd_refuse(io, o, "`--runtime` for `wasm32-wasip1` (a WASI module's runtime is generated with each build)") }
+        return t
+    }
     if !bd_carried(io, t) {
-        bd_refuse(io, o, "the target `" + t + "` (Nazm builds for " + bd_carried_list() + "; WebAssembly, WASI, Android, iOS and the boards are not built after the cut-over)")
+        bd_refuse(io, o, "the target `" + t + "` (Nazm builds for " + bd_carried_list() + " and, as objects, wasm32-wasip1; WebAssembly without WASI, Android, iOS and the boards are not built after the cut-over)")
     }
     t
 }
@@ -799,6 +811,27 @@ fn bd_front(io: IoCap, proc: ProcessCap, sp: SpawnCap, o: Opts, packages: Packag
     }
     let doc = fx_core_document_with_sources(f)
     if doc == "" { bd_refuse(io, o, "a program whose Core IR the front end does not carry") }
+    // A C pointer crosses as a 64-bit word (N85), C's pointer only where pointers are 64 bits: on wasm32 a
+    // foreign declaration that would pass one is refused by name (`N0381`, `narrow_pointer_refusal`), after a
+    // device register (`bd_started`) as the Rust build's lowering asks them.
+    if ut_starts(target, "wasm32-") && bd_machine_only(doc) == "" {
+        let found = ck_narrow_pointer(fx_checker(f))
+        if strs_len(found) == 2 {
+            let i = text_parse_count(strs_get(found, 0))
+            let c = fx_checker(f)
+            let why = "`" + ck_fn_name(c, i) + "` cannot " + strs_get(found, 1) + " in a build for `" + target + "`: a C pointer crosses as 64 bits, and this target's pointers are 32"
+            let k = dg_len(d)
+            dg_error(d, "N0381", ck_fn_name_start(c, i), ck_fn_name_end(c, i), why, why,
+                    "on a 32-bit target only `Int`, `Bool` and C-layout records of them cross to C; build a program that uses C handles, C strings or callbacks for a 64-bit target")
+            let which = ints_new()
+            ints_push(which, k)
+            if o.summary { bd_summary_facts(io, o, f, which, "rejected", 1, true) }
+            let shown = strs_new()
+            bd_emit(f, names, which, o.json, shown)
+            eprint(str_join(shown, ""))
+            bd_fail(io, o, "nazm: 1 error", 1)
+        }
+    }
     // The project's object store (`derived::objects`): `NAZM_CACHE_DIR`, or the source root's `.nazm`.
     let named = os_env_get("NAZM_CACHE_DIR")
     let store = if named != "" { named } else { pk_root_path(root) + "/.nazm" }
@@ -964,12 +997,14 @@ fn bd_cross(target: Str, host: Str) -> Str {
     ""
 }
 
-// `-target T` for a target that is not the host's.
+// `-target T` for a target that is not the host's (`target_args`); WASI's with bulk memory, so LLVM's copies are
+// instructions and never calls to the runtime's `memcpy`, whose length is the runtime's 64 bits.
 fn bd_target_args(cross: Str, out: Strs) -> Int {
     if cross != "" {
         strs_push(out, "-target")
         strs_push(out, cross)
     }
+    if cross == "wasm32-wasip1" { strs_push(out, "-mbulk-memory") }
     0
 }
 
@@ -1200,12 +1235,14 @@ fn bd_in(xs: Strs, s: Str) -> Bool {
 // project shares, which go to the user cache. `tally` counts: compiled, reused, rejected, stored, and of those the generic
 // instances' compiled and reused.
 fn bd_llvm_objects(io: IoCap, o: Opts, proc: ProcessCap, sp: SpawnCap, pipeline: Str, pipeline_limit: Int, work: Str, names: Strs, shared: Strs,
-        store: Str, opt: Int, target: Str, cross: Str, whole: Bool, env: Strs, tally: Ints) -> Int {
+        store: Str, opt: Int, target: Str, cross: Str, whole: Bool, env: Strs, tally: Ints, frames: SbFrames) -> Int {
     let mut tool = ""
     let mut config = ""
     let mut usable = false
     // The driver is asked what it is and what it would do, unless the build reuses nothing (`Backend::discover_whole`).
-    if !o.no_cache {
+    // Nor does a WASI build: its stack bound reads the frame sizes clang reports while compiling, which a reused
+    // object would not report.
+    if !o.no_cache && target != "wasm32-wasip1" {
         let probe = work + "/probe.ll"
         write_file(probe, "")
         let a = strs_new()
@@ -1267,6 +1304,7 @@ fn bd_llvm_objects(io: IoCap, o: Opts, proc: ProcessCap, sp: SpawnCap, pipeline:
         }
         let r = bd_compile(io, proc, sp, opt, target, cross, whole, work + "/" + name + ".ll", work + "/" + name + ".o", env)
         if !r.started || r.status != 0 { bd_report_clang(io, o, r, work + "/" + name + ".ll", work, true) }
+        if target == "wasm32-wasip1" { sb_frames(r.err, frames) }
         ints_set(tally, 0, ints_get(tally, 0) + 1)
         if instance { ints_set(tally, 4, ints_get(tally, 4) + 1) }
         strs_push(made, name)
@@ -1340,8 +1378,13 @@ fn runtime_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, c: Cli) -> Int {
         if p != own { rt_refuse(io, "`" + target + "` links the `" + own + "` runtime, not `" + p + "`", 5) }
         profile = p
     }
+    // A WASI module's runtime (`wasm-toolchain` W3, 3.3) is generated with each build from what the program reaches;
+    // the Rust build's artifact for it is the runtime of WebAssembly without WASI, which this toolchain does not build.
+    if target == "wasm32-wasip1" {
+        bd_refuse(io, o, "`nazm runtime build` for `wasm32-wasip1` (a WASI module's runtime is generated with each build, from what the program reaches)")
+    }
     if profile != "hosted" || !bd_carried(io, target) {
-        bd_refuse(io, o, "`nazm runtime build` for `" + target + "` (Nazm builds the runtime for " + bd_carried_list() + "; WebAssembly, WASI, Android, iOS and the boards are not built after the cut-over)")
+        bd_refuse(io, o, "`nazm runtime build` for `" + target + "` (Nazm builds the runtime for " + bd_carried_list() + "; WebAssembly, Android, iOS and the boards are not built after the cut-over)")
     }
     let why = strs_new()
     if !ut_make_dirs(io, out, why) { rt_refuse(io, "cannot create " + out + ": " + str_join(why, ""), 4) }
@@ -1569,6 +1612,12 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
         eprint(if o.json { str_join(shown, "") } else { pr.err })
         bd_fail(io, o, "nazm: " + int_to_str(n) + " error" + ut_plural(n), 1)
     }
+    // What WASI preview 1 has not got (`wasm-toolchain` W2): the pipeline's refusal, in the Rust build's words, before
+    // anything is written; under `--summary-json` the summary alone.
+    if pr.started && pr.status == 3 && ut_starts(pr.err, "nazm: `" + target + "` is WASI preview 1") {
+        bd_remove(io, work)
+        bd_end(io, o, "refused", true, ut_trim_end(pr.err), 1)
+    }
     if !pr.started || pr.status != 0 {
         bd_remove(io, work)
         let said = if pr.started { ut_trim_end(pr.err) } else { "it did not start: " + pr.err }
@@ -1687,7 +1736,8 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
     for i in 0..strs_len(runtime) {
         if strs_get(runtime, i) != "entry" { strs_push(shared, strs_get(runtime, i)) }
     }
-    bd_llvm_objects(io, o, proc, sp, pipeline, pipeline_limit, work, llvm_names, shared, store, o.opt, target, cross, whole, env, tally)
+    let frames = sb_frames_new()
+    bd_llvm_objects(io, o, proc, sp, pipeline, pipeline_limit, work, llvm_names, shared, store, o.opt, target, cross, whole, env, tally, frames)
     let mut compiled = ints_get(tally, 0)
     let mut compiled_instances = ints_get(tally, 4)
     let mut reused = ints_get(tally, 1)
@@ -1735,7 +1785,8 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
             }
             strs_push(listed, to)
         }
-        let mut libs = if bd_os(target) == "linux" { "-lpthread -lm" } else if bd_os(target) == "windows" {
+        let wasi = target == "wasm32-wasip1"
+        let mut libs = if wasi { strs_get(bd_plan(plan, "libraries"), 0) } else if bd_os(target) == "linux" { "-lpthread -lm" } else if bd_os(target) == "windows" {
             "-static -pthread -lws2_32 -lbcrypt -Wl,--stack,8388608 -Wl,--no-insert-timestamp"
         } else { "" }
         let mut has_tls = false
@@ -1749,6 +1800,18 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
         if write_file(ut_join(o.objects, "link.txt"), text) < 0 {
             bd_remove(io, work)
             bd_fail(io, o, "nazm: cannot write " + o.objects, 4)
+        }
+        // A WASI module (`wasm-toolchain` W3): its reference host, and its stack bound from `_start` over every
+        // unit's text and the frames clang reported (`bounds.json`, `nazm.bounds/1`).
+        if wasi {
+            let texts = strs_new()
+            for i in 0..strs_len(ir_names) { strs_push(texts, read_file(work + "/" + strs_get(ir_names, i) + ".ll")) }
+            let reserved = text_parse_count(strs_get(bd_plan(plan, "stack"), 0))
+            let bounds = sb_report(target, "_start", frames, sb_calls(texts), reserved)
+            if !bd_copy(io, work + "/wasi.mjs", ut_join(o.objects, "wasi.mjs")) || write_file(ut_join(o.objects, "bounds.json"), bounds) < 0 {
+                bd_remove(io, work)
+                bd_fail(io, o, "nazm: cannot write " + o.objects, 4)
+            }
         }
         bd_remove(io, work)
         if o.report {
@@ -2028,6 +2091,8 @@ fn bd_compile(io: IoCap, proc: ProcessCap, sp: SpawnCap, opt: Int, target: Str, 
         strs_push(a, "-fdata-sections")
     }
     if whole { strs_push(a, "-flto=thin") }
+    // A WASI module's stack bound reads the frame sizes clang reports while it compiles (`compile_reporting_frames`).
+    if target == "wasm32-wasip1" { strs_push(a, "-Rpass-analysis=^prolog-?epilog$") }
     strs_push(a, "-o")
     strs_push(a, obj)
     strs_push(a, ll)
