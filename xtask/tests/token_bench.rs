@@ -4,7 +4,10 @@
 //! script stands in for it, prints recorded-shaped JSON, and writes down how it was called. Each
 //! scenario names what the n-th call does. The task set is a one-task, one-arm set whose
 //! "language" is `sh`, so no compiler or interpreter beyond the shell is needed.
+//!
+//! Unix only: the stand-in is a shell script made executable by its mode bits.
 
+#![cfg(unix)]
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,

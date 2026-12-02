@@ -40,9 +40,20 @@ fn openssl() -> Option<PathBuf> {
     }
     places.into_iter().find(|p| {
         Command::new(p).arg("version").output().is_ok_and(|o| {
-            o.status.success() && String::from_utf8_lossy(&o.stdout).starts_with("OpenSSL 3")
+            o.status.success() && openssl_3_or_later(&String::from_utf8_lossy(&o.stdout))
         })
     })
+}
+
+/// Whether `openssl version` names OpenSSL 3 or later (MSYS2 ships 4.x since 2026-11): the
+/// command line makes the certificates only, and `req`, `ca` and `x509` read the same there.
+/// LibreSSL, macOS's own, says "LibreSSL" and is refused.
+fn openssl_3_or_later(version: &str) -> bool {
+    version
+        .strip_prefix("OpenSSL ")
+        .and_then(|v| v.split('.').next())
+        .and_then(|major| major.parse::<u32>().ok())
+        .is_some_and(|major| major >= 3)
 }
 
 const CA_CONFIG: &str = "[ca]\ndefault_ca = d\n[d]\ndir = .\ndatabase = index.txt\n\
@@ -286,13 +297,13 @@ fn compiled_agree(dir: &Path, src: &str, expected: &str) {
 }
 
 /// A directory with the certificates, or `None` (skipped, by `common::skip_without`) on a host
-/// without OpenSSL 3's command line.
+/// without OpenSSL 3 or later's command line.
 fn with_certificates() -> Option<tempfile::TempDir> {
     let d = tempfile::tempdir().unwrap();
     let made = certificates(d.path());
     if common::skip_without(
         made,
-        "OpenSSL 3's `openssl` command makes the test certificates",
+        "OpenSSL 3 or later's `openssl` command makes the test certificates",
     ) {
         return None;
     }
@@ -861,13 +872,13 @@ const WINDOWS_DRIVER_SAYS: &str =
 /// keeps a server's key in the user's key storage, which needs a loaded user profile: GitHub's
 /// `windows-latest` runner has one; a key-only OpenSSH logon (`win-dell`) has not
 /// (`NCryptOpenKey`: `NTE_BAD_KEYSET`). CI runs it by name (`.github/workflows/ci.yml`,
-/// `windows-tls`), with clang, MinGW-w64's gcc and OpenSSL 3 on `PATH`.
+/// `windows-tls`), with clang, MinGW-w64's gcc and OpenSSL 3 or later on `PATH`.
 #[cfg(windows)]
 #[test]
-#[ignore = "needs a Windows host with a loaded user profile, clang, MinGW-w64's gcc and OpenSSL 3"]
+#[ignore = "needs a Windows host with a loaded user profile, clang, MinGW-w64's gcc and OpenSSL 3 or later"]
 fn the_windows_engine_runs_on_this_windows_host() {
     assert!(tool_answers(MINGW_GCC), "{MINGW_GCC} is not on PATH");
-    let d = with_certificates().expect("OpenSSL 3's `openssl` on PATH");
+    let d = with_certificates().expect("OpenSSL 3 or later's `openssl` on PATH");
     let objects = engine_objects(
         d.path(),
         "x86_64-pc-windows-gnu",
