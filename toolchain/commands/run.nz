@@ -51,6 +51,8 @@ pub fn run_cli() -> Cli {
     cli_hidden(c, harness)
     cli_list(c, "", "features", "NAMES", ",", "Features of the root package to enable beyond its `default`, comma-separated (Gate 2, §22); each package's "
             + "`@cfg(feature = …)` sees its own", "")
+    cli_option(c, "", "target", "TRIPLE", false, "", false, "Run the program built for this target: the host's, or `wasm32-wasip1`, linked with `wasm-ld` and run under `wasmtime` when it is "
+            + "on `PATH`, else under `node` with the reference host (`wasm-toolchain` W5). Any other target is refused", "")
     c
 }
 
@@ -80,6 +82,11 @@ pub fn run_command(io: IoCap, out: OutCap, time: TimeCap, net: NetCap, proc: Pro
     let packages = bd_prepare(io, o, entry)
     if strs_len(entry) > 0 { o.file = strs_get(entry, 0) }
     let harness = if cli_present(c, 8) { hs_require(io, cli_value(c, 8)) } else { strs_new() }
+    if cli_present(c, 3) && cli_present(c, 10) {
+        eprint("nazm: `--target` chooses what a program is built for; `--interpret` builds nothing, so it takes none" + nl())
+        exit_with(5)
+        return 0
+    }
     if cli_present(c, 3) {
         let max_iterations = ru_int(cli_value(c, 4))
         let max_depth = ru_int(cli_value(c, 5))
@@ -91,6 +98,19 @@ pub fn run_command(io: IoCap, out: OutCap, time: TimeCap, net: NetCap, proc: Pro
     // in the temporary directory, which is removed on every path out.
     o.run = true
     o.backend = "nazm"
+    if cli_present(c, 10) {
+        let t = cli_value(c, 10)
+        if t == "wasm32-wasip1" {
+            // A WASI module is the LLVM backend's, linked by `wasm-ld` and run by a runner (`build.nz`).
+            o.has_target = true
+            o.target = t
+            o.backend = "llvm"
+        } else if !bd_run_host_target(t) {
+            eprint("nazm: `nazm run --target " + t + "`: a program is run for this host or for `wasm32-wasip1`; build `" + t + "` with `nazm build --target " + t + "`" + nl())
+            exit_with(5)
+            return 0
+        }
+    }
     o.run_args = cli_values(c, 1)
     o.has_harness = cli_present(c, 8)
     o.harness = cli_value(c, 8)
