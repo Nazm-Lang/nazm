@@ -17,7 +17,7 @@
 - [x] 3.1 `bd_carried` admits `wasm32-wasip1` for `--objects`; clang `-target wasm32-wasip1 -mbulk-memory`; no dead-strip flags, no libraries; `link.txt` and `wasi.mjs` as the seed writes them
 - [x] 3.2 `N0381` for a C pointer on a 32-bit target; `--backend nazm`, `--release`, `--stack-size`, `--heap-limit` refused with the seed's words (`--backend nazm`: the seed's sentence, the toolchain's list; decisions-log 2026-11-30)
 - [x] 3.3 `nazm runtime build --profile wasm` decided (ported or refused by name): refused by name (decisions-log 2026-11-30)
-- [ ] 3.4 Evidence: `toolchain/commands/tests/build.sh` WASI lines agree with the seed; the contained self-build carries them
+- [x] 3.4 Evidence: `toolchain/commands/tests/build.sh` WASI lines agree with the seed; the contained self-build carries them — 2026-12-02: `BUILD_MODES="wasi wasi-O2 wasi-debug" BUILD_ARGS=1 build.sh` over the 125 default inputs: 321 agree, 0 differ, 0 refused, 54 the toolchain's own (48 a runtime defining `nz.stack_limit` and agreeing in every other file, 6 a box unit); the args part 149 agree, 9 refused by name, 18 differ, the same 18 as at 732dac12 before this change (the frozen seed's runtime ABI 51 against the toolchain's 59, and the box unit), the six WASI lines among the agreeing. `cargo xtask contained --profile p4t4 linux-selfbuild` at afe3598c (tree clean): passed, stages 1 to 3 byte-identical, and L1's driver `linux-build: 10 passed, 0 failed`, its `wasm` line built by stage 3 (WebAssembly objects, `link.txt` naming `wasm-ld`, `wasi.mjs`, `bounds.json`)
 
 ## W4 — linked and run, contained (needs the holder's image decision)
 
