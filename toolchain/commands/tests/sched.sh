@@ -2,7 +2,7 @@
 # The scheduler suite for the shipped runtime (`openspec/changes/fan-in-and-start-up/`, tasks 0.2 and
 # 0.3; design §7).
 #
-#     cargo xtask contained sched                      (the only way to run it)
+#     cargo xtask contained sched [CASE...]            (the only way to run it)
 #     toolchain/commands/tests/sched.sh OUT [CASE...]  (inside the contained runner)
 #
 # The 75 scheduler tests of `crates/nazm-cli/tests/` (`scheduler.rs`, `scheduler_pool.rs`,

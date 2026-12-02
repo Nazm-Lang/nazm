@@ -152,17 +152,20 @@ pub(crate) fn run_contained(args: &[String]) -> ExitCode {
         // (`toolchain/commands/tests/sched.sh`): the 75 scheduler tests' programs and design §7's,
         // built by the seed and by the Nazm toolchain's `nazm` (stage 0, which the script builds),
         // run under every scheduler and worker count; the profile's job count is its cases at once.
+        // Cases named after it (`sched sv.links_each_row …`) run alone, as `sched.sh CASE…` runs them.
         Some("sched") => {
             bounds.deadline = Duration::from_secs(3 * 3600);
-            if let Some(a) = args.get(1) {
-                eprintln!("contained: sched takes nothing after it, not {a:?}");
+            let cases = args.get(1..).unwrap_or_default();
+            if let Some(a) = cases.iter().find(|a| !sched_case_name(a)) {
+                eprintln!("contained: sched takes case names after it (letters, digits, `.`, `_`, `-`), not {a:?}");
                 return ExitCode::FAILURE;
             }
+            let named: String = cases.iter().map(|a| format!(" {a}")).collect();
             (
                 "sched",
                 shell(&format!(
                     "cargo build --locked -p nazm-cli --jobs {j} \
-                     && SCHED_JOBS={j} bash toolchain/commands/tests/sched.sh /work/sched"
+                     && SCHED_JOBS={j} bash toolchain/commands/tests/sched.sh /work/sched{named}"
                 )),
             )
         }
@@ -1088,6 +1091,15 @@ fn collect_journal(repo: &std::path::Path, stdout: &str) {
 
 /// `sh -c`, not `sh -lc`: a login shell re-reads `/etc/profile` and drops the image's
 /// PATH, which is where the pinned toolchain lives.
+/// Whether `a` may name a case of the scheduler suite (`toolchain/commands/tests/sched/cases/`): a
+/// directory name of letters, digits, `.`, `_` and `-`, which a shell takes as one word unquoted.
+fn sched_case_name(a: &str) -> bool {
+    !a.is_empty()
+        && !a.starts_with(['.', '-'])
+        && a.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
 fn shell(cmd: &str) -> Vec<String> {
     vec![
         "sh".to_owned(),
@@ -1245,6 +1257,16 @@ fn contained_probe(repo: &std::path::Path, print_argv: bool) -> ExitCode {
 mod tests {
     use super::*;
     use crate::contained::ExecutionProfile;
+
+    /// A case named after `sched` reaches the script unquoted, so only a plain directory name passes.
+    #[test]
+    fn a_sched_case_is_a_plain_directory_name() {
+        assert!(sched_case_name("sv.links_each_row"));
+        assert!(sched_case_name("scheduler_pool.a-b_c.1"));
+        for bad in ["", "-x", ".hidden", "a b", "a;b", "a/b", "$(x)", "a*"] {
+            assert!(!sched_case_name(bad), "{bad:?}");
+        }
+    }
 
     #[test]
     fn only_the_calibrated_workloads_leave_p1() {
