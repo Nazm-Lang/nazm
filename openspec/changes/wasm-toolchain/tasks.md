@@ -7,16 +7,16 @@
 
 ## W2 — the WASI runtime in the toolchain
 
-- [ ] 2.1 `runtime_text.py` reads `wasi.rs` and `wasm.rs`; `rtext.nz` regenerated; the hosted texts and the runtime digest unchanged
-- [ ] 2.2 `rtgen.nz`: the WASI runtime (`emit_runtime`, `emit_entry`), with `nz.stack_limit` defined (D3)
-- [ ] 2.3 The refusals of what WASI preview 1 has not got, in the seed's words (tasks, channels, networking, C, processes)
-- [ ] 2.4 Evidence: `units.py` against the seed's units for programs without a stack check; `expected.txt` for the toolchain's own
+- [x] 2.1 `runtime_text.py` reads `wasi.rs` and `wasm.rs`; `rtext.nz` regenerated; the hosted texts and the runtime digest unchanged
+- [x] 2.2 `rtgen.nz`: the WASI runtime (`emit_runtime`, `emit_entry`), with `nz.stack_limit` defined (D3)
+- [x] 2.3 The refusals of what WASI preview 1 has not got, in the seed's words (tasks, channels, networking, C, processes)
+- [x] 2.4 Evidence: `units.py` against the seed's units for programs without a stack check; `expected.txt` for the toolchain's own — 2026-12-02, `NAZM=target/debug/nazm TARGET=wasm32-wasip1 toolchain/pipeline/tests/run.sh` over the full set: runtime units 858 agree, 0 differ (222 inputs with LIR that `nazm build` refuses for WASI), program units as LLVM text 858 agree (1609 units), MIR 1552, tables, ops, document and `--debug` 1080 agree, 0 differ, the runtime digest agrees (unchanged). The default run (no `TARGET`): runtime units 1054 and object cache 1054 agree, 0 differ, and `tests/expected.txt` 13 of 13 agree, with the three `runtime-wasi` lines (the box unit and the stack check defining `nz.stack_limit`, D3) the toolchain's own
 
 ## W3 — the driver builds WASI objects
 
-- [ ] 3.1 `bd_carried` admits `wasm32-wasip1` for `--objects`; clang `-target wasm32-wasip1 -mbulk-memory`; no dead-strip flags, no libraries; `link.txt` and `wasi.mjs` as the seed writes them
-- [ ] 3.2 `N0381` for a C pointer on a 32-bit target; `--backend nazm`, `--release`, `--stack-size`, `--heap-limit` refused with the seed's words
-- [ ] 3.3 `nazm runtime build --profile wasm` decided (ported or refused by name)
+- [x] 3.1 `bd_carried` admits `wasm32-wasip1` for `--objects`; clang `-target wasm32-wasip1 -mbulk-memory`; no dead-strip flags, no libraries; `link.txt` and `wasi.mjs` as the seed writes them
+- [x] 3.2 `N0381` for a C pointer on a 32-bit target; `--backend nazm`, `--release`, `--stack-size`, `--heap-limit` refused with the seed's words (`--backend nazm`: the seed's sentence, the toolchain's list; decisions-log 2026-11-30)
+- [x] 3.3 `nazm runtime build --profile wasm` decided (ported or refused by name): refused by name (decisions-log 2026-11-30)
 - [ ] 3.4 Evidence: `toolchain/commands/tests/build.sh` WASI lines agree with the seed; the contained self-build carries them
 
 ## W4 — linked and run, contained (needs the holder's image decision)
