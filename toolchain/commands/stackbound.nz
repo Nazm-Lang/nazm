@@ -1,0 +1,209 @@
+// A freestanding image's stack bound (`crates/nazm-cli/src/stack.rs`, N63, `docs/internal/architecture.md`
+// §7.65), for a WASI module's `bounds.json` (`wasm-toolchain` W3): the code generator's frame size for every
+// function of the image, summed along the deepest path of its call graph from the root.
+//
+// Both facts are read from what was generated: the frames from clang's prologue/epilogue remarks while it
+// compiles each unit (`sb_frames`), the calls from the LLVM text it compiled (`sb_calls`). The bound is that
+// build's; another optimisation level is another bound.
+
+use "@std/hashmap"
+use "@std/text"
+
+/// The frame sizes clang reported, by function, in the order first reported (`frames`).
+pub struct SbFrames {
+    names: Strs,
+    bytes: HashMap[Str, Int],
+}
+
+pub fn sb_frames_new() -> SbFrames {
+    SbFrames(names: strs_new(), bytes: hashmap_new())
+}
+
+/// What each defined function calls (`calls`): by name, `?` for a call through a value.
+pub struct SbCalls {
+    edges: HashMap[Str, Strs],
+}
+
+fn sb_symbol(s: Str) -> Str {
+    let mut i = 0
+    while i < str_len(s) {
+        let b = str_byte(s, i)
+        let alnum = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+        if !(alnum || b == 46 || b == 95 || b == 36 || b == 45) { break }
+        i += 1
+    }
+    str_slice(s, 0, i)
+}
+
+/// The frame sizes in clang's standard error `err`, each `N stack bytes in function 'NAME'`, added to `into`.
+pub fn sb_frames(err: Str, into: SbFrames) -> Int {
+    let mark = " stack bytes in function '"
+    for line in text_lines(err) {
+        match text_find(line, mark) {
+            Some(at) => {
+                let head = str_slice(line, 0, at)
+                let rest = str_slice(line, at + str_len(mark), str_len(line))
+                let name = match text_find(rest, "'") { Some(q) => str_slice(rest, 0, q), None => rest }
+                let mut sp = str_len(head)
+                while sp > 0 && str_byte(head, sp - 1) != 32 { sp -= 1 }
+                match text_parse_int(str_slice(head, sp, str_len(head))) {
+                    Ok(n) => {
+                        if n >= 0 {
+                            if !hashmap_has(into.bytes, name) { strs_push(into.names, name) }
+                            hashmap_set(into.bytes, name, n)
+                        }
+                    },
+                    Err(_) => { },
+                }
+            },
+            None => { },
+        }
+    }
+    0
+}
+
+/// What each function `texts` define calls (`calls`): a callee by name, or `?` for a call through a value.
+/// Inline assembly and LLVM's intrinsics are not calls into a frame, and a comment is not code.
+pub fn sb_calls(texts: Strs) -> SbCalls {
+    let edges: HashMap[Str, Strs] = hashmap_new()
+    for text in texts {
+        let mut current = ""
+        let mut inside = false
+        for line in text_lines(text) {
+            if text_starts_with(line, "define ") {
+                inside = false
+                match text_find(line, "@") {
+                    Some(i) => {
+                        current = sb_symbol(str_slice(line, i + 1, str_len(line)))
+                        inside = true
+                        if !hashmap_has(edges, current) { hashmap_set(edges, current, strs_new()) }
+                    },
+                    None => { },
+                }
+                continue
+            }
+            if text_starts_with(line, "}") {
+                inside = false
+                continue
+            }
+            if !inside { continue }
+            if text_starts_with(text_trim_start(line), ";") { continue }
+            let at = match text_find(line, "call ") { Some(i) => i, None => { continue } }
+            let after = str_slice(line, at + 5, str_len(line))
+            if text_contains(after, " asm ") || text_starts_with(after, "asm ") { continue }
+            let mut edge = "?"
+            match text_find(after, "(") {
+                Some(open) => {
+                    let head = str_slice(after, 0, open)
+                    let mut sp = str_len(head)
+                    while sp > 0 && str_byte(head, sp - 1) != 32 { sp -= 1 }
+                    let callee = str_slice(head, sp, str_len(head))
+                    if text_starts_with(callee, "@") {
+                        let name = sb_symbol(str_slice(callee, 1, str_len(callee)))
+                        if text_starts_with(name, "llvm.") { continue }
+                        edge = name
+                    }
+                },
+                None => { },
+            }
+            match hashmap_get(edges, current) {
+                Some(v) => strs_push(v, edge),
+                None => { },
+            }
+        }
+    }
+    SbCalls(edges: edges)
+}
+
+/// One function's deepest path: its bytes and the path, or why there is none (`why` not `""`).
+struct SbPath {
+    bytes: Int,
+    path: Strs,
+    why: Str,
+}
+
+fn sb_deepest(f: Str, frames: SbFrames, calls: SbCalls, memo: HashMap[Str, SbPath], on_path: Strs) -> SbPath {
+    match hashmap_get(memo, f) {
+        Some(r) => { return r },
+        None => { },
+    }
+    // A WebAssembly host import (N64) runs on the host's stack, not the module's shadow stack.
+    if text_starts_with(f, "nz.host_") {
+        let p = strs_new()
+        strs_push(p, f)
+        return SbPath(bytes: 0, path: p, why: "")
+    }
+    for g in on_path {
+        if g == f { return SbPath(bytes: 0, path: strs_new(), why: "`" + f + "` is in a call cycle") }
+    }
+    let callees = match hashmap_get(calls.edges, f) {
+        Some(c) => c,
+        None => { return SbPath(bytes: 0, path: strs_new(), why: "`" + f + "` is not defined in the image") },
+    }
+    // A function the text defines but the code generator reported no frame for was inlined into every
+    // caller and removed: its frame is part of theirs, and what it calls they now call.
+    let own = match hashmap_get(frames.bytes, f) { Some(n) => n, None => 0 }
+    strs_push(on_path, f)
+    let mut best_bytes = 0
+    let mut best_path = strs_new()
+    for c in callees {
+        if c == "?" { return SbPath(bytes: 0, path: strs_new(), why: "`" + f + "` calls through a value, whose target is not known") }
+        let r = sb_deepest(c, frames, calls, memo, on_path)
+        if r.why != "" { return r }
+        if r.bytes > best_bytes || strs_len(best_path) == 0 {
+            best_bytes = r.bytes
+            best_path = r.path
+        }
+    }
+    let gone = strs_pop(on_path)
+    let path = strs_new()
+    strs_push(path, f)
+    for p in best_path { strs_push(path, p) }
+    let r = SbPath(bytes: own + best_bytes, path: path, why: "")
+    hashmap_set(memo, f, r)
+    r
+}
+
+fn sb_before(a: Str, b: Str) -> Bool {
+    let n = if str_len(a) < str_len(b) { str_len(a) } else { str_len(b) }
+    for i in 0..n {
+        if str_byte(a, i) != str_byte(b, i) { return str_byte(a, i) < str_byte(b, i) }
+    }
+    str_len(a) < str_len(b)
+}
+
+/// `nazm.bounds/1` (`report`): one line of canonical JSON — the stack bound from `root` or why there is none,
+/// every frame, and what is not bounded, each number labelled with its kind.
+pub fn sb_report(triple: Str, root: Str, frames: SbFrames, calls: SbCalls, reserved: Int) -> Str {
+    let b = sb_deepest(root, frames, calls, hashmap_new(), strs_new())
+    let stack = if b.why == "" {
+        let quoted = strs_new()
+        for p in b.path { strs_push(quoted, "\"" + p + "\"") }
+        "{\"kind\":\"static bound\",\"bytes\":" + int_to_str(b.bytes) + ",\"path\":[" + str_join(quoted, ",") + "],\"reserved\":"
+                + int_to_str(reserved) + ",\"within\":" + (if b.bytes <= reserved { "true" } else { "false" }) + "}"
+    } else {
+        "{\"kind\":\"unknown\",\"bytes\":null,\"reason\":\"" + text_replace(text_replace(b.why, "\\", "\\\\"), "\"", "\\\"") + "\",\"reserved\":"
+                + int_to_str(reserved) + "}"
+    }
+    // Every frame, by name in byte order.
+    let names = strs_new()
+    for n in frames.names { strs_push(names, n) }
+    let count = strs_len(names)
+    for i in 1..count {
+        let mut j = i
+        while j > 0 && sb_before(strs_get(names, j), strs_get(names, j - 1)) {
+            let t = strs_get(names, j)
+            strs_set(names, j, strs_get(names, j - 1))
+            strs_set(names, j - 1, t)
+            j -= 1
+        }
+    }
+    let shown = strs_new()
+    for n in names {
+        let bytes = match hashmap_get(frames.bytes, n) { Some(v) => v, None => 0 }
+        strs_push(shown, "\"" + n + "\":" + int_to_str(bytes))
+    }
+    "{\"schema\":\"nazm.bounds/1\",\"target\":\"" + triple + "\",\"stack\":" + stack + ",\"frames\":{" + str_join(shown, ",") + "},"
+            + "\"heap_bytes\":{\"kind\":\"static bound\",\"bytes\":0},\"wcet\":{\"kind\":\"unknown\",\"cycles\":null},"
+            + "\"note\":\"the stack bound is the code generator's frame sizes summed along the image's deepest call path, for this build; a measurement is not a bound, and no execution time is bounded\"}\n"
+}
