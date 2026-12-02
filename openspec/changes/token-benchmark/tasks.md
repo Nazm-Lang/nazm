@@ -35,7 +35,7 @@
 - [x] 6.3 The Nazm arm's context is the quick reference, its note points at `nazm docs`; the Nazm stub uses the page's spelling; `validate` 15 of 15
 - [x] 6.4 `N0201`'s help names the `use` a standard function needs, Nazm's spelling of another language's name, or a near name (`compiler/sema.nz`)
 - [x] 6.5 The driver keeps each session's stream (`stream-json --verbose`, `raw/KEY.N.jsonl`); a failed run's tool output is not read as a limit; tests for both
-- [ ] 6.6 The trial again, the holder's to start (the same pins, `--limit 1` first to check the stream flags), into a new `--out`
+- [x] 6.6 The trial again, the holder's to start (the same pins, `--limit 1` first to check the stream flags), into a new `--out` (2026-12-02, `~/nazm-token-trial-4`: 15 of 15 accepted; Nazm 44,344 → 6,915 fresh tokens and 12.0 → 4.2 turns per solution, Python and TypeScript unchanged; every Nazm session read, wrote once and ran without an error; design.md, *The second trial*)
 - [ ] 6.7 `read_file` on a pipe or other non-regular file: needs the seed's runtime (`nz.read_file`) or a decision to lower `read_file` in the toolchain's own code; the interpreter reports the failure at its own source line (`toolchain/interp/builtins.nz:283`) rather than the program's
 - [ ] 6.8 `x.sort_by(…)` on an `Ints` or `Strs` resolves to `ints_sort_by`/`strs_sort_by`, which do not exist (`N0605`), though they are `Vec[Int]` and `Vec[Str]`; trying the `vec_` prefix too is a language change (spec, *Methods and indexes by name*) for its own change
 
