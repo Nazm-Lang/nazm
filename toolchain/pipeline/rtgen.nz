@@ -549,9 +549,9 @@ pub fn emit_stack(t: Str) -> Str ! {} {
     // Preemption (6.3, runtime ABI 44): the signal context's program counter at 272 on arm64, 144
     // on x86-64; nothing yet on Linux and Android.
     let preempt = if t == "aarch64-darwin" {
-        text_replace(rt_platform_DARWIN_PREEMPT(), "{PC}", "272")
+        text_replace(text_replace(rt_platform_DARWIN_PREEMPT(), "{PC}", "272"), "{TRANSLATED}", "")
     } else if t == "x86_64-darwin" {
-        text_replace(rt_platform_DARWIN_PREEMPT(), "{PC}", "144")
+        text_replace(text_replace(rt_platform_DARWIN_PREEMPT(), "{PC}", "144"), "{TRANSLATED}", rt_platform_DARWIN_TRANSLATED())
     } else {
         rt_platform_NO_PREEMPT()
     }
