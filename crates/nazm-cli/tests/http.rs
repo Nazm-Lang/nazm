@@ -552,11 +552,21 @@ fn a_server_and_a_client_talk_over_loopback_alike_everywhere() {
              0\n\
          }}\n"
     ));
+    // The system's sentence for a refused connection: Windows's C runtime `strerror` has none for
+    // Linux's number, which every tier there answers alike (`nz_os_error_text`, the interpreter's
+    // `crt_strerror`).
+    let refused = if cfg!(windows) {
+        "Unknown error"
+    } else {
+        "Connection refused"
+    };
     agrees_networked(
         &src,
-        "200 GET world \n200 POST x payload\n404 not found\n\n405 method not allowed\n\n\
-         ERR 127.0.0.1:1: Connection refused (ConnectionRefused)\n200 GET one \n200 POST two 2\n200 \n200 GET four \n\
-         8 requests on 5\ndrained\n0",
+        &format!(
+            "200 GET world \n200 POST x payload\n404 not found\n\n405 method not allowed\n\n\
+             ERR 127.0.0.1:1: {refused} (ConnectionRefused)\n200 GET one \n200 POST two 2\n200 \n200 GET four \n\
+             8 requests on 5\ndrained\n0"
+        ),
     );
 }
 
