@@ -1688,6 +1688,13 @@ its Debug Probe and an ESP32-C3-DevKitM-1; probe-rs on the Mac host; Float64 ref
   unreachable, so `emit_tls` does not give it to Windows yet and `N0830` stands; the ignored
   `the_windows_engine_runs_on_a_windows_host` is the run that lifts it. No runtime contract moved:
   no ABI or epoch bump.
+- **Bound (2026-12-02).** The engine ran on the Windows host `shanta` (Windows 11, as SYSTEM: a
+  server's key needs a loaded profile's key storage), and `emit_tls` gives `x86_64-pc-windows-gnu`
+  the unit; `N0830` is lifted there in the seed and the toolchain. The run's two findings are fixed in
+  the unit: a server key is held to its certificate (`BadKey` otherwise), and a server sharing no ALPN
+  name with the client accepts the ClientHello again without its names. An SChannel client judges
+  the chain once its handshake has ended, so a server it refuses has finished its own handshake.
+  Still no ABI or epoch bump (`docs/internal/decisions-log.md`, 2026-12-02).
 ## Decisions during C4 (2026-10-16, delegated)
 
 C4 is what a long-running service needs besides its protocol. Every piece is a library but the

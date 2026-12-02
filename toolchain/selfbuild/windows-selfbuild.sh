@@ -374,7 +374,8 @@ for w in "$out"/want/*.out; do
     if [ ! -f "$g" ]; then diff_n=$((diff_n + 1)); echo "MISSING $label" >> "$out/differences.txt"; continue; fi
     ws=$(cat "$w.status"); gs=$(tr -d '\r\n ' < "$g.status")
     case $label in *.build | *.run) export NORM_EXE=1 ;; *) unset NORM_EXE ;; esac
-    # TLS on Windows is refused by decision (N0830, docs/user/support.md): counted apart, by name.
+    # TLS on Windows was refused (N0830) until C1b lifted it (2026-12-02); a stage built before then
+    # still refuses it: counted apart, by name.
     if [ "$gs" = 1 ] && grep -q '^error\[N0830\]: TLS has no binding for `x86_64-pc-windows-gnu`' "$out/got/got/$label.err"; then
         tlsref=$((tlsref + 1)); echo "refused-by-decision $label (N0830 on Windows, status $ws on the Mac)" >> "$out/agreements.txt"; continue
     fi

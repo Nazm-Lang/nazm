@@ -42,8 +42,8 @@ portable archive — no installer, no administrator, no licence to accept beyond
 4. `nazm doctor` says whether clang links a program and which versions it found; what is missing,
    it names.
 
-`nazm build hello.nz` then writes `hello.exe`. A program that speaks TLS is refused on Windows
-until its engine (SChannel) has been run there (`N0830`).
+`nazm build hello.nz` then writes `hello.exe`. A program that speaks TLS uses Windows' own engine,
+SChannel; nothing more is installed.
 
 ### On Linux (aarch64, x86_64)
 

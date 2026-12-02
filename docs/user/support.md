@@ -212,6 +212,28 @@ that forbids `unsafe` cannot call on stable Rust); entropy is 128 bits of the sy
 per call, expanded by SipHash, for the same reason. The benchmark harness's Postgres sandbox reads
 `/dev/urandom` and does not run on Windows.
 
+### TLS on Windows (C1b, 2026-12-02)
+
+A Windows program that speaks TLS (`@std/tls`, `@std/http` over `https`) uses SChannel, linked from
+MinGW-w64's `libsecur32`, `libcrypt32` and `libncrypt`; before this a Windows build reaching TLS was
+refused (`N0830`). Run on a Windows 11 machine (version 23H2, 10.0.22631), built there by `nazm.exe` with
+MSYS2's MinGW-w64 clang 23.1.6 and gcc 16.2, the test certificates made by MSYS2's OpenSSL 4.1. SChannel
+keeps a server's key in the user's key storage, which needs a loaded user profile: over a key-only
+OpenSSH logon every server configuration is refused, so the runs were made as SYSTEM by a scheduled task.
+
+| What | Result |
+| --- | --- |
+| The engine driver (`tls::the_windows_engine_runs_on_this_windows_host`) | passed: trusted (TLS 1.2, ALPN `http/1.1`, 5 bytes each way, closed), another name, expired, self-signed and the platform's store each refused with its status |
+| `crates/nazm-cli/tests/tls.rs`'s programs — a server and a client over loopback, every certificate refusal, `@std/http` served and fetched over TLS — built by LLVM at `-O0` and `-O2` and by Cranelift | passed; the same programs on macOS print the same lines but two: the version (`TLSv1.2` here, `TLSv1.3` under OpenSSL 3) and what a server sees when the client refuses its certificate (`the server failed` here, `the server's handshake failed` under OpenSSL: SChannel judges the chain only once its handshake has ended) |
+| `tests/http.rs` and `tests/service_ops.rs`, whose programs import `@std/http` and were refused on Windows until now | passed |
+| `bench/compare/nazm/httpd.nz`, built and run there and here | agrees with macOS: the same standard output, error output and exit status without an address; given one, it answers a `GET` with `200` and `hello` |
+
+Two defects of the SChannel unit were found and fixed by these runs: a server configuration took a key
+that was not its certificate's (now `BadKey`, as under OpenSSL), and a server whose ALPN names the
+client shared none of failed the handshake (now it goes on without a name, as the spec says). Not run
+on Windows: the Nazm backend (`--backend nazm`), the Nazm-built toolchain's own `nazm build` of a TLS
+program (its pipeline gives Windows the same unit), and TLS 1.3.
+
 ## Not supported, by decision
 
 | | |

@@ -3495,11 +3495,8 @@ fn every_front_end_builtin_is_lowered_or_refused_by_name() {
             continue;
         }
         let stderr = String::from_utf8_lossy(&out.stderr);
-        // A TLS built-in on Windows is refused by the build for the target (N0830) until the
-        // SChannel binding has passed on a Windows host.
-        let refused_for_the_target = cfg!(windows) && stderr.contains("error[N0830]");
         assert!(
-            refused_for_the_target || stderr.contains(&format!("the built-in `{}`", i.name())),
+            stderr.contains(&format!("the built-in `{}`", i.name())),
             "`{}` neither compiles nor is refused by name: {stderr}",
             i.name()
         );
