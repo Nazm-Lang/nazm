@@ -267,7 +267,7 @@ pub(crate) fn cache_namespace(workload: &str) -> Option<&'static str> {
     match workload {
         "mutate" => Some("mutate"),
         "tests" | "selfhost" | "bootstrap" | "selfbuild" | "sched" | "linux-selfbuild"
-        | "linux-x86-build" | "elfrun" => Some("src"),
+        | "linux-x86-build" | "wasi-run" | "elfrun" => Some("src"),
         _ => None,
     }
 }
@@ -1348,6 +1348,7 @@ mod tests {
             "sched",
             "linux-selfbuild",
             "linux-x86-build",
+            "wasi-run",
             "elfrun",
         ] {
             assert_eq!(cache_namespace(w), Some("src"), "{w}");
