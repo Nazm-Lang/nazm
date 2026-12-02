@@ -255,7 +255,7 @@ jobs:
   # the runner has one, the developer's laptop over a key-only OpenSSH logon has not
   # (`NTE_BAD_KEYSET`). The engine driver (`crates/nazm-cli/tests/tls/engine_drive.c`) and the
   # runtime's TLS part with the SChannel unit are built here for x86_64-pc-windows-gnu — clang
-  # for the IR, MSYS2's MinGW-w64 gcc to link, its OpenSSL 3 for the test certificates — run, and
+  # for the IR, MSYS2's MinGW-w64 gcc to link, its OpenSSL (3 or later) for the test certificates — run, and
   # held to what the engine must print (trusted: TLSv1.2 [http/1.1], wrote 5, read 5; another
   # name -65603; expired -65602; self-signed and the platform store -65601).
   #
@@ -277,7 +277,7 @@ jobs:
           shared-key: windows-tls
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - name: MinGW-w64's gcc and OpenSSL 3 (MSYS2)
+      - name: MinGW-w64's gcc and OpenSSL (MSYS2)
         shell: pwsh
         run: |
           C:\msys64\usr\bin\pacman.exe -S --noconfirm --needed mingw-w64-x86_64-gcc mingw-w64-x86_64-openssl
