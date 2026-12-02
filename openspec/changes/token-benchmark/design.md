@@ -196,6 +196,44 @@ Not changed: `read_file("/dev/stdin")` itself (it needs the seed's runtime, or a
 that would make `read_file` two implementations), and no new standard-input function, since
 `io_stdin_lines` and `io_stdin_read_all` already exist and were only undocumented.
 
+## The second trial (2026-12-02): after the quick reference
+
+The same pins as the first (5 tasks x 3 arms, one repeat, Sonnet 5.5 at medium effort, `--max-turns`
+30), with what *What changed* lists: Claude Code 2.1.334, Homebrew `nazm` 0.11.0, the task set at
+digest `1ee1a07c…`, the driver at `324087b6`; `--limit 1` first, then the rest into the same `--out`
+(`~/nazm-token-trial-4`; `run.json` says `tree_dirty`, for the untracked prompt folders only). All 15
+accepted, verdict pass. Each session's stream is kept (`raw/KEY.N.jsonl`), so this time the turns
+can be read.
+
+Means per accepted solution (fresh = input + cache creation + output):
+
+| Arm | Fresh tokens | Cache read | Output | Turns |
+| --- | --- | --- | --- | --- |
+| Nazm, first trial | 44,344 | 288,221 | 2,929 | 12.0 |
+| **Nazm, second trial** | **6,915** | **27,322** | **803** | **4.2** |
+| Python, first → second | 2,520 → 2,230 | 13,363 → 13,562 | 579 → 531 | 3.0 → 3.0 |
+| TypeScript, first → second | 2,506 → 2,739 | 13,547 → 13,368 | 678 → 694 | 3.0 → 3.2 |
+
+Every Nazm entry fell alike (fresh 42.1-47.1K → 6.5-7.8K; turns 11-13 → 4-5), and the other arms did
+not move, so the change is the Nazm arm's own, not the day's.
+
+What the streams show: each Nazm session read `NAZM_QUICK_REFERENCE.md` once, wrote `solution.nz`
+once, and ran it once or twice on `printf` input; **no tool call failed, nothing was rewritten, no
+diagnostic was met**. Python and TypeScript do the same minus the read. The solutions are now
+13-27 lines against Python's 3-20 (word-freq: 23 lines, against the first trial's 191 with two
+hand-written merge sorts).
+
+Where the rest goes: Nazm's sessions end at 11,970-12,183 tokens of context, Python's at
+7,651-8,061. The ~4.2K difference is the quick reference (7,291 bytes) as the Read tool returns it,
+carried through the remaining turns, plus the one extra turn that reading it takes. That is the
+price of a language the model was not trained on, paid once per session; the page is the
+smallest published text that got every entry right first time here, so it stays as it is.
+
+What this run does not show: one repeat per cell, five small tasks, one model and one effort. The
+ratio to Python (about 3x fresh tokens, 2x cache read) is a development-set observation, not the
+protocol's result; the full run (`research/evaluation.md`) with repeats and a holdout set is what may
+be quoted.
+
 ## Not decided here, and the risks
 
 - **Is `--max-turns` honoured by this Claude Code?** `claude --help` (2.1.332) does not list it, but
