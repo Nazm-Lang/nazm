@@ -11781,6 +11781,8 @@ pub fn rt_platform_DARWIN_PREEMPT() -> Str ! {} {
     r#"
 declare i32 @sigaction(i32, ptr, ptr)
 declare i32 @pthread_kill(ptr, i32)
+declare i32 @sysctlbyname(ptr, ptr, ptr, ptr, i64)
+@nz.os_translated_name = private unnamed_addr constant [23 x i8] c"sysctl.proc_translated\00"
 
 ; The pool's yield, given to `nz.os_preempt_init`: this unit is linked by images without a pool too.
 @nz.os_preempt_yield = hidden global ptr null
@@ -11812,9 +11814,11 @@ out:
   ret void
 }
 
+@nz.os_preempt_off = hidden global i32 0
+
 define hidden void @nz.os_preempt_init(ptr %yield) {
 entry:
-  store ptr %yield, ptr @nz.os_preempt_yield
+{TRANSLATED}  store ptr %yield, ptr @nz.os_preempt_yield
   %sa = alloca [16 x i8], align 8
   store ptr @nz.os_preempt_handler, ptr %sa
   %mp = getelementptr i8, ptr %sa, i64 8
@@ -11827,10 +11831,34 @@ entry:
 
 define hidden void @nz.os_preempt(ptr %thread) {
 entry:
+  %off = load i32, ptr @nz.os_preempt_off
+  %skip = icmp ne i32 %off, 0
+  br i1 %skip, label %done, label %send
+send:
   %t = load ptr, ptr %thread
   %r = call i32 @pthread_kill(ptr %t, i32 16)
+  br label %done
+done:
   ret void
 }
+"#
+}
+
+pub fn rt_platform_DARWIN_TRANSLATED() -> Str ! {} {
+    r#"  %tv = alloca i32, align 4
+  %tn = alloca i64, align 8
+  store i32 0, ptr %tv
+  store i64 4, ptr %tn
+  %tr = call i32 @sysctlbyname(ptr @nz.os_translated_name, ptr %tv, ptr %tn, ptr null, i64 0)
+  %tok = icmp eq i32 %tr, 0
+  %tval = load i32, ptr %tv
+  %tone = icmp eq i32 %tval, 1
+  %under = and i1 %tok, %tone
+  br i1 %under, label %translated, label %native
+translated:
+  store i32 1, ptr @nz.os_preempt_off
+  ret void
+native:
 "#
 }
 
