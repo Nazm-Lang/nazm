@@ -4,7 +4,10 @@
 //! script stands in for it, prints recorded-shaped JSON, and writes down how it was called. Each
 //! scenario names what the n-th call does. The task set is a one-task, one-arm set whose
 //! "language" is `sh`, so no compiler or interpreter beyond the shell is needed.
+//!
+//! Unix only: the stand-in is a shell script made executable by its mode bits.
 
+#![cfg(unix)]
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -48,6 +51,8 @@ case "$what" in
   crash) echo "boom" >&2; exit 2 ;;
   overloaded) echo '{"type":"result","is_error":true,"result":"API Error: 529 overloaded_error"}'; exit 1 ;;
   slow) good; sleep 30 ;;
+  stream-good) echo '{"type":"system","subtype":"init","tools":["Bash"]}'; echo '{"type":"assistant","message":{"content":[{"type":"text","text":"writing it"}]}}'; echo '{"type":"user","message":{"content":[{"type":"tool_result","content":"ok"}]}}'; good; result success 4 ;;
+  stream-crash) echo '{"type":"user","message":{"content":[{"type":"tool_result","content":"rate limit exceeded: 503 quota"}]}}'; echo '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"it stopped"}'; exit 1 ;;
   *) echo "unknown scenario $what" >&2; exit 9 ;;
 esac
 "#;
@@ -204,7 +209,8 @@ fn the_call_is_headless_json_budgeted_and_confined_to_a_fresh_sandbox() {
         args[i + 1]
     };
     assert!(has("-p"));
-    assert_eq!(after("--output-format"), "json");
+    assert_eq!(after("--output-format"), "stream-json");
+    assert!(has("--verbose"));
     assert_eq!(after("--model"), "test-model");
     assert_eq!(after("--max-turns"), "12");
     assert_eq!(after("--permission-mode"), "dontAsk");
@@ -247,7 +253,7 @@ fn the_call_is_headless_json_budgeted_and_confined_to_a_fresh_sandbox() {
     // The sandbox is gone afterwards; the solution and the raw answer are kept.
     assert!(!rig.path("out/sandboxes/double.sh.1").exists());
     assert!(rig.path("out/solutions/double.sh.1.solution.sh").is_file());
-    assert!(rig.path("out/raw/double.sh.1.1.json").is_file());
+    assert!(rig.path("out/raw/double.sh.1.1.jsonl").is_file());
 }
 
 #[test]
@@ -377,6 +383,29 @@ fn a_transient_failure_is_retried_once_and_a_second_one_voids_the_entry() {
     assert_eq!(r["verdict"], "not_run");
     assert_eq!(r["usage_missing"], true);
     assert!(r["tokens_out"].is_null(), "missing is null, never zero");
+}
+
+#[test]
+fn a_streamed_session_is_kept_whole_and_its_tool_output_is_not_read_as_a_limit() {
+    // The result line of a stream is the result; the session's messages before it are kept.
+    let rig = Rig::new(&["stream-good"]);
+    assert!(rig.run(&[]).status.success());
+    let r = &rig.records()[0];
+    assert_eq!(r["outcome"], "accepted");
+    assert_eq!(r["turns"], 4);
+    let raw = std::fs::read_to_string(rig.path("out/raw/double.sh.1.1.jsonl")).unwrap();
+    assert_eq!(raw.lines().count(), 4, "{raw}");
+    assert!(raw.contains("\"type\":\"assistant\""), "{raw}");
+
+    // A failure whose tool output says "rate limit", "503" and "quota" is a failure, not a
+    // limit or an overloaded service: retried once, then void, and no wait.
+    let rig = Rig::new(&["stream-crash", "stream-crash"]);
+    let o = rig.run(&[]);
+    assert!(o.status.success(), "{}", text(&o));
+    let r = &rig.records()[0];
+    assert_eq!(r["outcome"], "void");
+    assert_eq!(r["limit_wait_secs"], 0);
+    assert!(r["reason"].as_str().unwrap().contains("it stopped"), "{r}");
 }
 
 #[test]
@@ -585,7 +614,7 @@ fn the_plan_prints_the_exact_call_and_the_prompt_and_runs_nothing() {
     assert!(o.status.success());
     let t = text(&o);
     assert!(t.contains("double.sh.1"), "{t}");
-    assert!(t.contains("--output-format json"), "{t}");
+    assert!(t.contains("--output-format stream-json --verbose"), "{t}");
     assert!(t.contains("Write a Shell program"), "{t}");
     assert_eq!(rig.calls(), 0);
 }
@@ -716,7 +745,7 @@ fn the_committed_trial_set_is_well_formed_and_its_references_agree_with_its_case
         nazm.contains("Write a Nazm program in `solution.nz`"),
         "{nazm}"
     );
-    assert!(nazm.contains("NAZM_GUIDE.md"), "{nazm}");
+    assert!(nazm.contains("NAZM_QUICK_REFERENCE.md"), "{nazm}");
     assert!(!nazm.contains("solution.py"), "{nazm}");
 
     let mut ran = 0;

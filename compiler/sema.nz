@@ -34,6 +34,7 @@
 use "syntax.nz";
 use "diag.nz";
 use "builtins.nz";
+use "stdlib_data.nz";
 
 // --- the checker's state -------------------------------------------------------------------
 
@@ -7555,6 +7556,126 @@ fn sorted(xs: Strs) -> Strs {
     out
 }
 
+// The help of `N0201` for a call of a name nothing defines (`token-cost`): where a standard module
+// offers it, a name another language uses and Nazm spells otherwise, or a near name that exists —
+// what an author new to Nazm, a person or an agent, guessed. "" when there is nothing to say.
+fn unknown_fn_help(c: Ck, name: Str) -> Str {
+    let fns = strs_new();
+    let mods = strs_new();
+    std_exports(fns, mods);
+    let home = strs_find(fns, name);
+    if home >= 0 {
+        return use_line(name, strs_get(mods, home));
+    }
+    let alt = other_spelling(name);
+    if alt != "" { return alt; }
+    let stems = strs_new();
+    strs_push(stems, name);
+    let strip = strs_new();
+    strs_push(strip, "str_");
+    strs_push(strip, "string_");
+    strs_push(strip, "text_");
+    strs_push(strip, "int_");
+    strs_push(strip, "list_");
+    strs_push(strip, "vec_");
+    let mut i = 0;
+    while i < strs_len(strip) {
+        let p = strs_get(strip, i);
+        if str_starts(name, p) && str_len(name) > str_len(p) { strs_push(stems, str_slice(name, str_len(p), str_len(name))); }
+        i = i + 1;
+    }
+    let heads = strs_new();
+    strs_push(heads, "");
+    strs_push(heads, "text_");
+    strs_push(heads, "str_");
+    strs_push(heads, "int_");
+    strs_push(heads, "vec_");
+    strs_push(heads, "ints_");
+    strs_push(heads, "strs_");
+    strs_push(heads, "io_");
+    let mut k = 0;
+    while k < strs_len(stems) {
+        let mut h = 0;
+        while h < strs_len(heads) {
+            let cand = str_concat(strs_get(heads, h), strs_get(stems, k));
+            if cand != name {
+                if callee_of(c, cand) != 0 - 1 { return cat3("did you mean `", cand, "`?"); }
+                let at = strs_find(fns, cand);
+                if at >= 0 {
+                    let m = strs_get(mods, at);
+                    if in_prelude(m) { return cat5("did you mean `", cand, "`? It is `@std/", m, "`'s, which needs no `use`"); }
+                    return cat3("did you mean `", cand, cat3("`? ", use_line(cand, m), ""));
+                }
+            }
+            h = h + 1;
+        }
+        k = k + 1;
+    }
+    ""
+}
+
+fn use_line(name: Str, m: Str) -> Str {
+    if in_prelude(m) { return cat5("`", name, "` is `@std/", m, "`'s, which needs no `use`"); }
+    cat5("`", name, "` is in `@std/", m, cat3("`: add `use \"@std/", m, "\"` at the top of the file"))
+}
+
+// The standard modules a program's own module imports by naming them (`docs/user/spec.md`, D9).
+fn in_prelude(m: Str) -> Bool {
+    m == "hash" || m == "hashmap" || m == "option" || m == "ordmap" || m == "result" || m == "sort" || m == "text"
+}
+
+// Every `pub fn` of the standard library, by name, with its module: read off the carried sources.
+fn std_exports(fns: Strs, mods: Strs) -> Int {
+    let names = sd_names();
+    let mut i = 0;
+    while i < strs_len(names) {
+        let m = strs_get(names, i);
+        let src = sd_std(m);
+        let n = str_len(src);
+        let mut at = 0;
+        while at < n {
+            if at + 7 < n && str_slice(src, at, at + 7) == "pub fn " {
+                let mut e = at + 7;
+                while e < n && fn_name_byte(str_byte(src, e)) { e = e + 1; }
+                if e > at + 7 {
+                    strs_push(fns, str_slice(src, at + 7, e));
+                    strs_push(mods, m);
+                }
+            }
+            while at < n && str_byte(src, at) != 10 { at = at + 1; }
+            at = at + 1;
+        }
+        i = i + 1;
+    }
+    0
+}
+
+fn fn_name_byte(b: Int) -> Bool { b == 95 || (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) }
+
+// A name other languages give what Nazm spells otherwise, and Nazm's spelling.
+fn other_spelling(name: Str) -> Str {
+    if name == "len" || name == "length" || name == "size" || name == "strlen" {
+        return "a length is `s.len()` (`str_len(s)`) or `v.len()` (`vec_len(v)`)";
+    }
+    if name == "str" || name == "to_string" || name == "string" || name == "itoa" || name == "int_to_string" || name == "tostring" {
+        return "an `Int` as text is `int_to_str(n)`, or `f\"{n}\"`";
+    }
+    if name == "int" || name == "atoi" || name == "parse" || name == "to_int" || name == "parseInt" || name == "str_to_int" || name == "int_parse" {
+        return "text to an `Int` is `s.parse_int()` (`text_parse_int(s)`), a `Result`: `s.parse_int().unwrap_or(0)`";
+    }
+    let reads = name == "input" || name == "read_line" || name == "readline" || name == "read_stdin" || name == "stdin";
+    if reads || name == "read_input" || name == "getline" || name == "get_line" || name == "read_all" || name == "stdin_read_all" || name == "read_lines" {
+        return "standard input is `io_stdin_lines(io)` (its lines) or `io_stdin_read_all(io)` (its bytes), with `use \"@std/io\"` and `main`'s `io: IoCap`";
+    }
+    if name == "sorted" || name == "sort" {
+        return "a sorted copy is `v.sort()` of a list of `Int` or `Str` (`ints_sort`, `strs_sort`), or `vec_sort_by(v, |a, b| a < b)`";
+    }
+    if name == "puts" || name == "print_line" || name == "printline" || name == "echo" || name == "writeln" {
+        return "`println(x)` prints any value and a newline; `print(s)` prints without one";
+    }
+    ""
+}
+
 // Why this module cannot call `name` when something in the compilation has it (`why_invisible`),
 // reported; false when nothing does. A private function of a module this one imports is N0206;
 // an exported one of a module it does not import, N0201 with where it is.
@@ -7731,7 +7852,7 @@ fn check_call(c: Ck, e: Int, expected: Int, unwanted: Bool) -> Int {
             if why_invisible(c, callee, cs) == false {
                 // `IoCap()`: the question is where authority comes from (N37).
                 if is_cap_name(callee) { forged(c, callee, cs); } else {
-                    if callee == "TaskHandle" || callee == "TaskStart" { handle_forged(c, callee, cs); } else { err(c, "N0201", cs, cat3("`", callee, "` is not a function"), ""); }
+                    if callee == "TaskHandle" || callee == "TaskStart" { handle_forged(c, callee, cs); } else { err(c, "N0201", cs, cat3("`", callee, "` is not a function"), unknown_fn_help(c, callee)); }
                 }
             }
         }
@@ -7882,7 +8003,7 @@ fn check_spawn(c: Ck, s: Int) -> Int {
                 stop(c, "a renamed built-in or a capability spawned");
                 return 0;
             }
-            if why_invisible(c, callee, cs) == false { err(c, "N0201", cs, cat3("`", callee, "` is not a function"), ""); }
+            if why_invisible(c, callee, cs) == false { err(c, "N0201", cs, cat3("`", callee, "` is not a function"), unknown_fn_help(c, callee)); }
         } else {
             err(c, "N0101", cs, cat3("`spawn ", callee, "` runs a generic function, which is not supported yet"),
                     "a task runs a function that is not generic. Spawn a non-generic wrapper that calls the generic one");
