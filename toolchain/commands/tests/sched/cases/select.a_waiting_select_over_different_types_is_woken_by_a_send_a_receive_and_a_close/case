@@ -1,0 +1,3 @@
+# select::a_waiting_select_over_different_types_is_woken_by_a_send_a_receive_and_a_close
+main prog.nz
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1

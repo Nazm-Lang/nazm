@@ -1,0 +1,9 @@
+// Mistake: the parameter types written again in the call.
+// Source: Blackbox mistake P.
+fn add(a: Int, b: Int) -> Int {
+    a + b
+}
+
+fn main() -> Int {
+    add(Int 1, Int 2)
+}

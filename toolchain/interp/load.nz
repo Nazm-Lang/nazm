@@ -48,6 +48,12 @@ struct L {
     inits: HashMap[Str, Int],
     // A foreign function's key to its name: a call to one is refused (`N0385`).
     foreign: HashMap[Str, Str],
+    // A program that supervises (SV6): the `defer`s and the ways out of the blocks being lowered whose
+    // block's end is still to be written (their triples' places in `Prog.defers` and `Prog.undefers`),
+    // and each `defer`'s index by its id.
+    dopen: Ints,
+    xopen: Ints,
+    dids: HashMap[Int, Int],
 }
 
 // --- JSON access --------------------------------------------------------------------------------
@@ -252,6 +258,8 @@ fn joins(l: L, depth: Int, at: (Int, Int, Int)) {
 /// A region: its statements and, when `value`, its tail, which is pushed.
 fn block(l: L, b: Int, value: Bool, outer: (Int, Int, Int)) {
     let at = here(l, b, outer)
+    let dmark = ints_len(l.dopen)
+    let xmark = ints_len(l.xopen)
     open(l, g(l, b, "owns"))
     let stmts = g(l, b, "stmts")
     for i in 0..len(l, stmts) {
@@ -266,6 +274,9 @@ fn block(l: L, b: Int, value: Bool, outer: (Int, Int, Int)) {
             set_sp(l, sp(l) + 1)
         }
     }
+    // The block's `defer`s and ways out end here.
+    while ints_len(l.dopen) > dmark { ints_set(l.p.defers, ints_pop(l.dopen) + 1, pc(l)) }
+    while ints_len(l.xopen) > xmark { ints_set(l.p.undefers, ints_pop(l.xopen) + 1, pc(l)) }
     close(l, at)
 }
 
@@ -301,7 +312,35 @@ fn stmt(l: L, s: Int, outer: (Int, Int, Int)) {
     } else if op == "loop" {
         looping(l, s, at)
     } else if op == "block" {
+        // A `defer`'s copy on a way out (a program that supervises): from here to this block's end,
+        // a failure runs neither it nor one registered after it.
+        let copy = g(l, s, "deferred")
+        if copy >= 0 {
+            match hashmap_get(l.dids, json_int_or(l, copy)) {
+                Some(d) => {
+                    ints_push(l.xopen, ints_len(l.p.undefers))
+                    ints_push(l.p.undefers, pc(l))
+                    ints_push(l.p.undefers, 0)
+                    ints_push(l.p.undefers, ints_get(l.p.defers, d))
+                },
+                None => { },
+            }
+        }
         block(l, g(l, s, "body"), false, at)
+    } else if op == "defer" {
+        // Carried for the failure edge (SV6): the body, jumped over, then registered from here to the
+        // block's end; every normal way out has its own copy.
+        let over = emit(l, OP_JMP, 0, 0, 0, at)
+        let entry = pc(l)
+        block(l, g(l, s, "body"), false, at)
+        let e = emit(l, OP_DEFEND, 0, 0, 0, at)
+        patch(l, over, pc(l))
+        let d = ints_len(l.p.defers)
+        hashmap_set(l.dids, gi(l, s, "id"), d)
+        ints_push(l.dopen, d)
+        ints_push(l.p.defers, pc(l))
+        ints_push(l.p.defers, 0)
+        ints_push(l.p.defers, entry)
     } else if op == "return" {
         expr(l, g(l, s, "value"), at)
         joins(l, 0, at)
@@ -337,6 +376,11 @@ fn stmt(l: L, s: Int, outer: (Int, Int, Int)) {
     } else {
         defect(l, f"a statement `{op}` this interpreter does not know")
     }
+}
+
+/// A spawn built-in's kind (supervision): 0 `task_spawn`, 1 linked, 2 trapped; -1 for any other.
+fn spawn_kind(name: Str) -> Int {
+    if name == "task_spawn" { 0 } else if name == "task_spawn_linked" { 1 } else if name == "task_spawn_trapped" { 2 } else { 0 - 1 }
 }
 
 fn looping(l: L, s: Int, at: (Int, Int, Int)) {
@@ -598,6 +642,21 @@ fn expr(l: L, e: Int, outer: (Int, Int, Int)) {
             None => { },
         }
         let o = emit(l, OP_CALL, callee(l, key), len(l, args), 0, at)
+    } else if op == "builtin" && gs(l, e, "builtin") == "task_start" {
+        // A start (supervision): its function, named, and its arguments, which it takes.
+        let args = g(l, e, "args")
+        let f = nth(l, args, 0)
+        if gs(l, f, "op") != "fn_value" { defect(l, "a `task_start` whose function is not named") }
+        for i in 1..len(l, args) {
+            expr(l, nth(l, args, i), at)
+        }
+        let o = emit(l, OP_TSTART, callee(l, gs(l, f, "function")), len(l, args) - 1, 0, at)
+    } else if op == "builtin" && spawn_kind(gs(l, e, "builtin")) >= 0 {
+        let args = g(l, e, "args")
+        for i in 0..len(l, args) {
+            expr(l, nth(l, args, i), at)
+        }
+        let o = emit(l, OP_TSPAWN, spawn_kind(gs(l, e, "builtin")), len(l, args), 0, at)
     } else if op == "builtin" {
         let args = g(l, e, "args")
         // When every argument is a constant, a local or a local's projection, nothing between the
@@ -910,7 +969,7 @@ pub fn load(text: Str) -> Result[Prog, Str] {
             fparams: ints_new(), fclosure: ints_new(), fcapt: ints_new(),
             consts: vec_new[V](), names: strs_new(), mods: strs_new(), morder: strs_new(), entry: 0 - 1,
             fmap: hashmap_new[Str, Int](), shapes: shapes_new(), tcache: hashmap_new[Int, Int](), impls: hashmap_new[Str, Int](),
-            refusal: strs_new(), refat: [99, 0 - 1, 0, 0])
+            refusal: strs_new(), refat: [99, 0 - 1, 0, 0], defers: ints_new(), undefers: ints_new())
     let bmap = hashmap_new[Str, Int]()
     let bnames = builtin_names()
     for i in 0..strs_len(bnames) {
@@ -935,7 +994,7 @@ pub fn load(text: Str) -> Result[Prog, Str] {
             regs: ints_new(), rlocals: ints_new(), lreg: ints_new(), lsp: ints_new(),
             lhead: ints_new(), nscope: [0], lscope: ints_new(), brk: ints_new(), brkloop: ints_new(), errs: strs_new(),
             cells: hashmap_new[Str, Int](), inits: hashmap_new[Str, Int](),
-            foreign: hashmap_new[Str, Str]())
+            foreign: hashmap_new[Str, Str](), dopen: ints_new(), xopen: ints_new(), dids: hashmap_new[Int, Int]())
     let root = json_root(doc)
     // `/3` keeps every `/2` field where it was and adds tables this interpreter does not yet read.
     let schema = gs(l, root, "schema")
@@ -1022,7 +1081,7 @@ pub fn load(text: Str) -> Result[Prog, Str] {
             fname: p.fname, fkey: p.fkey, fentry: p.fentry, flocals: p.flocals, fparams: p.fparams,
             fclosure: p.fclosure, fcapt: p.fcapt, consts: p.consts, names: p.names, mods: p.mods,
             morder: p.morder, entry: e, fmap: p.fmap, shapes: p.shapes, tcache: p.tcache, impls: p.impls,
-            refusal: p.refusal, refat: p.refat))
+            refusal: p.refusal, refat: p.refat, defers: p.defers, undefers: p.undefers))
 }
 
 /// A JSON array of integers.

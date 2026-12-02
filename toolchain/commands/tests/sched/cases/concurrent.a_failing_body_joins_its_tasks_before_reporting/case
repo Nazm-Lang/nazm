@@ -1,0 +1,3 @@
+# concurrent::a_failing_body_joins_its_tasks_before_reporting
+main prog.nz
+run matrix - exact expect.1

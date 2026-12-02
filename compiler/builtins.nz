@@ -1,10 +1,13 @@
-// The built-in table, generated from `nazm_sema::Intrinsic` by `toolchain/frontend-tests/builtins.sh`
-// (the reference dumper's `builtins` mode). Do not edit: regenerate.
+// The built-in table. Until the seed's freeze this file was generated from `nazm_sema::Intrinsic`;
+// since `supervision` (0.12.0, the first built-ins added after the freeze) it is the source.
+// `bi_seed_rows` is still the seed's table, row for row, and `toolchain/frontend-tests/builtins.sh
+// --check` holds it to the reference dumper's `builtins` mode; `bi_own_rows` are the toolchain's
+// own, appended; `bi_identity` is the toolchain's checker identity.
 //
-// One row per built-in, in `Intrinsic::ALL`'s order:
+// One row per built-in, in `Intrinsic::ALL`'s order, then the toolchain's:
 // `name|params|result|generics|class|prelude|effect|capabilities|sinks|flow|container`.
 
-pub fn bi_rows() -> Strs {
+fn bi_seed_rows() -> Strs {
     let s = strs_new();
     strs_push(s, "str_len|Str|Int|0||0||||derive|none");
     strs_push(s, "str_byte|Str,Int|Int|0||0||||derive|none");
@@ -228,14 +231,49 @@ pub fn bi_rows() -> Strs {
     s
 }
 
+// The toolchain's own built-ins, after the seed's (`supervision`, 0.12.0, semantic epoch 92): task
+// handles, exit reasons, cancellation, links, monitors and a failure on purpose (`docs/user/spec.md`,
+// *Supervision*). `task_start` takes a named function and its arguments, which no row can spell: its
+// row has no parameters and the checker checks it apart (`check_task_start`).
+fn bi_own_rows() -> Strs {
+    let s = strs_new();
+    strs_push(s, "task_start||TaskStart|0||1||||derive|none");
+    strs_push(s, "task_spawn|SpawnCap,TaskStart|TaskHandle|0||1|spawn|SpawnCap||fresh|none");
+    strs_push(s, "task_spawn_linked|SpawnCap,TaskStart|TaskHandle|0||1|spawn|SpawnCap||fresh|none");
+    strs_push(s, "task_spawn_trapped|SpawnCap,TaskStart,Chan[Int]|TaskHandle|0||1|spawn|SpawnCap||fresh|none");
+    strs_push(s, "task_wait|TaskHandle|Int|0||1||||fresh|none");
+    strs_push(s, "task_kill|TaskHandle|Bool|0||1||||fresh|none");
+    strs_push(s, "task_monitor|TaskHandle,Chan[Int]|Bool|0||1||||fresh|none");
+    strs_push(s, "task_id|TaskHandle|Int|0||1||||fresh|none");
+    strs_push(s, "task_self||Int|0||1||||fresh|none");
+    strs_push(s, "task_cancelled||Bool|0||1||||fresh|none");
+    strs_push(s, "task_exit_kind|TaskHandle|Int|0||1||||fresh|none");
+    strs_push(s, "task_exit_code|TaskHandle|Str|0||1||||fresh|none");
+    strs_push(s, "task_exit_message|TaskHandle|Str|0||1||||fresh|none");
+    strs_push(s, "task_exit_by|TaskHandle|Int|0||1||||fresh|none");
+    strs_push(s, "fail_with|Str|Int|0||1||||fresh|none");
+    s
+}
+
+pub fn bi_rows() -> Strs {
+    let s = bi_seed_rows();
+    let own = bi_own_rows();
+    let mut i = 0;
+    while i < strs_len(own) {
+        strs_push(s, strs_get(own, i));
+        i = i + 1;
+    }
+    s
+}
+
 // The checker's identity's fields (`CheckerIdentity::at_epoch`), framed in order.
 pub fn bi_identity() -> Strs {
     let s = strs_new();
-    strs_push(s, "91");
+    strs_push(s, "92");
     strs_push(s, "0.11.0");
     strs_push(s, "nazm.interface/13");
     strs_push(s, "nazm.check/5");
-    strs_push(s, "219");
+    strs_push(s, "234");
     strs_push(s, "str_len");
     strs_push(s, "0");
     strs_push(s, "1");
@@ -1440,7 +1478,84 @@ pub fn bi_identity() -> Strs {
     strs_push(s, "Select");
     strs_push(s, "Int");
     strs_push(s, "Int");
-    strs_push(s, "32");
+    strs_push(s, "task_start");
+    strs_push(s, "0");
+    strs_push(s, "0");
+    strs_push(s, "TaskStart");
+    strs_push(s, "task_spawn");
+    strs_push(s, "0");
+    strs_push(s, "2");
+    strs_push(s, "SpawnCap");
+    strs_push(s, "TaskStart");
+    strs_push(s, "TaskHandle");
+    strs_push(s, "task_spawn_linked");
+    strs_push(s, "0");
+    strs_push(s, "2");
+    strs_push(s, "SpawnCap");
+    strs_push(s, "TaskStart");
+    strs_push(s, "TaskHandle");
+    strs_push(s, "task_spawn_trapped");
+    strs_push(s, "0");
+    strs_push(s, "3");
+    strs_push(s, "SpawnCap");
+    strs_push(s, "TaskStart");
+    strs_push(s, "Chan[Int]");
+    strs_push(s, "TaskHandle");
+    strs_push(s, "task_wait");
+    strs_push(s, "0");
+    strs_push(s, "1");
+    strs_push(s, "TaskHandle");
+    strs_push(s, "Int");
+    strs_push(s, "task_kill");
+    strs_push(s, "0");
+    strs_push(s, "1");
+    strs_push(s, "TaskHandle");
+    strs_push(s, "Bool");
+    strs_push(s, "task_monitor");
+    strs_push(s, "0");
+    strs_push(s, "2");
+    strs_push(s, "TaskHandle");
+    strs_push(s, "Chan[Int]");
+    strs_push(s, "Bool");
+    strs_push(s, "task_id");
+    strs_push(s, "0");
+    strs_push(s, "1");
+    strs_push(s, "TaskHandle");
+    strs_push(s, "Int");
+    strs_push(s, "task_self");
+    strs_push(s, "0");
+    strs_push(s, "0");
+    strs_push(s, "Int");
+    strs_push(s, "task_cancelled");
+    strs_push(s, "0");
+    strs_push(s, "0");
+    strs_push(s, "Bool");
+    strs_push(s, "task_exit_kind");
+    strs_push(s, "0");
+    strs_push(s, "1");
+    strs_push(s, "TaskHandle");
+    strs_push(s, "Int");
+    strs_push(s, "task_exit_code");
+    strs_push(s, "0");
+    strs_push(s, "1");
+    strs_push(s, "TaskHandle");
+    strs_push(s, "Str");
+    strs_push(s, "task_exit_message");
+    strs_push(s, "0");
+    strs_push(s, "1");
+    strs_push(s, "TaskHandle");
+    strs_push(s, "Str");
+    strs_push(s, "task_exit_by");
+    strs_push(s, "0");
+    strs_push(s, "1");
+    strs_push(s, "TaskHandle");
+    strs_push(s, "Int");
+    strs_push(s, "fail_with");
+    strs_push(s, "0");
+    strs_push(s, "1");
+    strs_push(s, "Str");
+    strs_push(s, "Int");
+    strs_push(s, "34");
     strs_push(s, "Int");
     strs_push(s, "Bool");
     strs_push(s, "Str");
@@ -1473,7 +1588,9 @@ pub fn bi_identity() -> Strs {
     strs_push(s, "Int128");
     strs_push(s, "UInt128");
     strs_push(s, "Select");
-    strs_push(s, "109");
+    strs_push(s, "TaskHandle");
+    strs_push(s, "TaskStart");
+    strs_push(s, "110");
     strs_push(s, "ALIAS_COLLIDES");
     strs_push(s, "ALREADY_DEFINED_IN_SCOPE");
     strs_push(s, "AMBIGUOUS_IMPORT");
@@ -1561,6 +1678,7 @@ pub fn bi_identity() -> Strs {
     strs_push(s, "SHIFT_AMOUNT_REFUSED");
     strs_push(s, "SPAWN_OUTSIDE_SCOPE");
     strs_push(s, "STATIC_ASSIGNED");
+    strs_push(s, "TASK_START_CALLEE");
     strs_push(s, "TRAIT_METHOD_SELF");
     strs_push(s, "TRAIT_NOT_A_TYPE");
     strs_push(s, "TYPE_ARGUMENTS_ON_NON_GENERIC");

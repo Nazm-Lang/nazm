@@ -115,6 +115,7 @@ historical wording: where a section's own sentence was superseded, the class nam
 | `generic-channels` | STABLE 1.0 | |
 | `select-deadlines` | STABLE 1.0 | |
 | `select-cases` | EXPERIMENTAL | performance leadership 6.4: `Select` and the `sel_*` built-ins, prelude names; stable when the comparison (6.5) has measured it |
+| `supervision` | EXPERIMENTAL | 0.12.0: task handles, exit reasons, cancellation, links and monitors; the built-ins and `TaskHandle`, `TaskStart` are prelude names; stable once the scheduler suite and the `@std/supervise` tests have run on every platform of the change |
 | `ffi-v2` | STABLE 1.0 | |
 | `ffi-v3` | STABLE 1.0 | |
 | `function-contracts` | STABLE 1.0 | what is proved at compile time may grow; a clause's run-time check is never removed |
@@ -1265,8 +1266,8 @@ would need a propagation protocol, and traits do not exist.
 <!-- id: std -->
 
 A **standard module** is a toolchain-owned Nazm module a program imports by name. There are
-twenty-nine (N84's seventeen, the 1.0 surface, and Gate 2's four collections, `ioerror`,
-`file`, `net`, `env`, `error`, `binary`, `random` and `log`),
+thirty (N84's seventeen, the 1.0 surface, Gate 2's four collections, `ioerror`,
+`file`, `net`, `env`, `error`, `binary`, `random` and `log`, and 0.12.0's `supervise`),
 each ordinary source checked like any module, and none is visible unless a module writes its `use`:
 
 ```nazm
@@ -1347,6 +1348,7 @@ that exists but cannot be read is `N0407`.
 | `@std/binary` | (Gate 2) `Writer` and `Reader` over `Bytes`, the same bytes for the same values everywhere: `binary_writer()`, `binary_put_u8`, `binary_put_u16_le`, `binary_put_u16_be`, `binary_put_u32_le`, `binary_put_u32_be`, `binary_put_u64_le`, `binary_put_u64_be`, `binary_put_i64_le`, `binary_put_i64_be`, `binary_put_f64_le`, `binary_put_f64_be`, `binary_put_varint` (LEB128), `binary_put_zigzag`, `binary_put_raw`, `binary_put_bytes` and `binary_put_str` (a varint length first), `binary_len`, `binary_finish`; `binary_reader(data)`, `binary_get_u8`, `binary_get_u16_le`, `binary_get_u16_be`, `binary_get_u32_le`, `binary_get_u32_be`, `binary_get_u64_le`, `binary_get_u64_be`, `binary_get_i64_le`, `binary_get_i64_be`, `binary_get_f64_le`, `binary_get_f64_be`, `binary_get_varint`, `binary_get_zigzag`, `binary_get_raw(r, n)`, `binary_get_bytes`, `binary_get_str` — each a `Result[_, Str]` naming what was short or wrong and the byte where — `binary_position`, `binary_remaining` |
 | `@std/env` | (Gate 2) `env_get(io, name) -> Option[Str]`, `env_vars(io) -> Strs` (`NAME=value`, the environment's order) — each `! { io }` |
 | `@std/error` | (Gate 2) `Error { message, context: Vec[Str] }`: `error_new(message)`, `error_context(e, doing)`, `error_from_io(e)`, `error_io_result[T](r: Result[T, IoError]) -> Result[T, Error]`, `error_show(e)` (what the program was doing, outermost first, then what went wrong) — each pure |
+| `@std/supervise` | (0.12.0) supervisors over *Supervision*'s built-ins: `ChildSpec` (`sup_child`, `sup_transient`, `sup_temporary`: an id, a `TaskStart`, a restart policy), `Strategy` (`OneForOne`, `OneForAll`, `RestForOne`), `Intensity` (at most `max_restarts` in `period_ms`; `sup_default_intensity()` 3 in 5,000), `sup_run(tasks, time, s, strategy, limits, children)` (runs in the caller's task until `sup_stop`; past the intensity it stops its children in reverse order and fails with `N0418`, which its own supervisor sees), `sup_new`, `sup_start_child`, `sup_stop`, `sup_reporting` and `SupEvent`, and `TaskExit` with `sup_exit` and `sup_await` |
 
 **Stability: 1.0 (N84).** `library/std/API-1.0` lists every public item of every standard module
 with its declaration; a test regenerates it and requires equality. Within 1.x an item may be
@@ -3124,7 +3126,7 @@ own, and the parent drains while the workers run.
 | **Nesting** | A `scope` may contain another. The inner one joins first, because it closes first |
 | **The scope's value** | None. `scope { … }` is a statement |
 | **Result propagation** | A task's return value is **discarded**. Results travel through channels, which is the one mechanism, rather than two |
-| **Error propagation** | A task that fails at run time — overflow, a bad index, a failed allocation — ends the **whole program** with its diagnostic and exit status 2. Tasks do not have private failure modes. It ends **at the scope's closing brace, not the instant the task failed**: the scope joins every task first, so the diagnostic is reported once nothing is still running. Both implementations do this. What follows says what it costs, and how the compiled one manages it |
+| **Error propagation** | A task that fails at run time — overflow, a bad index, a failed allocation — ends the **whole program** with its diagnostic and exit status 2. Tasks do not have private failure modes. It ends **at the scope's closing brace, not the instant the task failed**: the scope joins every task first, so the diagnostic is reported once nothing is still running. Both implementations do this. What follows says what it costs, and how the compiled one manages it. *(0.12.0)* A task started by `spawn` keeps this rule. A task started by `task_spawn` and its kin (*Supervision*, below) has a private failure mode: its failure ends that task, and ends the program only if nothing observed it by the closing brace |
 
 #### When a task starts, and when a scope waits
 
@@ -3151,7 +3153,9 @@ hangs rather than reporting. This is the price of the paragraph above, and it is
 mechanism seen from the other side: the diagnostic exists, but every failure leaves through
 the join, and a join that never returns never delivers it. Closing the channels a task
 waits on is the program's responsibility, and the `while chan_recv(c, buf)` loop is the
-idiom that makes it work.
+idiom that makes it work. *(0.12.0)* This paragraph holds for tasks started by `spawn`; a task
+started by `task_spawn` and its kin can also be killed through its handle (*Supervision*, below), and
+a failure still cancels no plain task.
 
 ##### How the compiled program does this
 
@@ -3249,9 +3253,15 @@ Every one of the following is *not* claimed, because none of it is implemented:
 - **No deadlock freedom.** Two tasks that each wait for the other wait forever. Nothing in
   the capture rules prevents it, and no ownership discipline implies it. Neither does a
   scope: it waits for its tasks unconditionally, so a body that blocks on a task that
-  cannot proceed hangs the program.
-- **No cancellation** other than closing a channel. There is no cancellation token, no
-  interruption, no timeout, and a failure elsewhere does not unblock anybody.
+  cannot proceed hangs the program. *(0.12.0, once its cost is measured at 1% or less — until
+  then such a program hangs:)* when every task and `main` wait and nothing — no timer, socket,
+  child process or C code — could wake one, the program fails with `N0417`, naming where each
+  waits; a cycle among some tasks while others run is not detected.
+- **Cancellation is cooperative.** Closing a channel, and *(0.12.0)* `task_kill` on a task's
+  handle (*Supervision*). A cancelled task stops at its next wait or when it asks
+  `task_cancelled()`; a task that computes without waiting is not interrupted. There is no
+  cancellation token and no interruption, and a failure elsewhere unblocks nobody unless the two
+  tasks are linked.
 - No fairness guarantee between tasks blocked on the same channel.
 - No memory-ordering guarantees beyond what the channel operations themselves provide.
   There is no shared mutable state to order, because the capture rule removes it.
@@ -3295,7 +3305,7 @@ call into C (*Foreign functions: calling C*); there are three, and still none us
 | Effect | Exercised by |
 | --- | --- |
 | `io` | the eight built-ins that reach the outside world — `args_count`, `arg`, `read_file`, `write_file`, `file_exists`, `print`, `eprint`, `exit_with` — and nothing else |
-| `spawn` | a `spawn` statement: starting a task |
+| `spawn` | a `spawn` statement, `task_spawn`, `task_spawn_linked` and `task_spawn_trapped`: starting a task |
 
 **Not effects**, and why:
 
@@ -3417,7 +3427,7 @@ capabilities**.
 | --- | --- | --- | --- |
 | `Io` | `IoCap` | the eight outside-world built-ins — `args_count`, `arg`, `read_file`, `write_file`, `file_exists`, `print`, `eprint`, `exit_with` — and the `os_` built-ins that name a path or standard input (Gate 2, *Files and handles*) or read the environment (*Process and environment*); implies `OutCap` | `io` |
 | `Out` | `OutCap` | the standard streams only: `print` and `eprint` (N79) | `io` |
-| `Spawn` | `SpawnCap` | a `spawn` statement: starting a task | `spawn` |
+| `Spawn` | `SpawnCap` | a `spawn` statement, `task_spawn`, `task_spawn_linked` and `task_spawn_trapped`: starting a task | `spawn` |
 | `Foreign` | `ForeignCap` | a call to a foreign function: running C (N42) | `foreign` |
 | `Vouch` | `VouchCap` | `str_vouch`: declassifying a string (N52), in every function | none |
 | `Time` | `TimeCap` | `time_now_ms` and `chan_select_until`: reading a clock (N54), in every function | none |
@@ -4004,7 +4014,7 @@ fn worker(stop: Chan[Int], jobs: Chan[Int], out: Chan[Int]) -> Int ! {} {
 | **`chan_select_until(cs, out, ms: Int) -> Int`** | As `chan_select_of`, or `-2` once at least `ms` milliseconds pass; `ms <= 0` looks once. No effect; needs a `TimeCap` held where it is written, in every function (`N0369` otherwise) |
 | **`time_now_ms() -> Int`** | A monotonic clock, in milliseconds. No effect; needs a `TimeCap` |
 | **`TimeCap`** | A built-in capability type, like `IoCap`; `critical`'s `no-ambient-time` refuses any use |
-| **Cancellation** | Cooperative: close a channel the task selects on. Observed only where a task waits; a sibling's failure cancels nothing (N44 unchanged) |
+| **Cancellation** | Cooperative: close a channel the task selects on, or *(0.12.0)* kill the task by its handle (*Supervision*). Observed only where a task waits; a sibling's failure cancels nothing unless the two are linked (N44 unchanged otherwise) |
 | **Counters** | `NAZM_SCHED_REPORT=1`: `nazm-sched: spawned=… joined=… selects=… timeouts=…` on standard error at exit |
 
 ### Select over channels of different types — performance leadership 6.4
@@ -4047,6 +4057,31 @@ fn serve(tm: TimeCap, jobs: Chan[Str], ticks: Chan[Int], done: Chan[Bool]) -> In
 `chan_select_of` stays: it waits over channels of one element type and returns a closed channel's
 index as it is. A `Select` is built once and waited on as often as the program likes; a wait
 allocates nothing.
+
+### Supervision: task handles, exit reasons, links and monitors — 0.12.0
+<!-- id: supervision -->
+
+A task can be started so that its end is a value: something to wait for, to be told of, and to
+survive. The `spawn` statement is unchanged; these are built-ins, and `@std/supervise` builds
+supervisors from them.
+
+| | |
+| --- | --- |
+| **`task_start(f, a…) -> TaskStart`** | A recipe: the named function `f` and a copy of each argument, checked exactly as `spawn f(a…)` is — `f` named (`N0638` otherwise), each argument one that may cross into a task (`N0321`), authority for `f` as for its `spawn`. Starts nothing. `TaskStart` is a built-in type: a counted handle that may cross into a task, with no equality |
+| **`task_spawn(tasks: SpawnCap, s) -> TaskHandle`** | Starts a task running `s`'s function on fresh copies of its arguments, inside a `scope` (`N0320`); the `spawn` effect. A start may be spawned any number of times |
+| **`task_spawn_linked(tasks, s)`** | The same, **linked** to the spawner: the child ending abnormally kills the spawner, unless the spawner caused it; the spawner leaving the child's scope abnormally kills the child |
+| **`task_spawn_trapped(tasks, s, exits: Chan[Int])`** | Linked, the child side trapped: the spawner leaving abnormally kills the child; the child's end, of any kind, is its id sent on `exits` |
+| **`TaskHandle`** | A built-in type: a counted handle to a task and, after it ends, to how it ended. May cross into a task; no equality; nothing constructs one. Holding it is the authority to wait for, monitor and kill the task |
+| **Exit reasons** | `task_exit_kind(t)`: `0` running, `1` normal (its function returned), `2` failed (`task_exit_code`, `task_exit_message`: the failure's code and text), `3` cancelled, `4` killed by a link (`task_exit_by`: the linked task's id; the code and text are the original failure's). `task_wait(t)` waits and answers the kind. `@std/supervise`'s `TaskExit` is the enum over them |
+| **Containment** | A handle task's failure ends that task. If nothing observed it — `task_wait`, `task_exit_kind`, a monitor's or a trapped link's delivery — by the closing brace, the scope reports it as a `spawn` task's failure: the program ends with it |
+| **`task_kill(t) -> Bool`** | Cancels `t`, `false` if it had ended. Observed at its next wait — a channel operation, a select, a join, `task_wait`, a sleep, a socket, file or child wait — or by `task_cancelled()`. The task unwinds: values released, deferred blocks run, every scope it leaves kills its linked children and cancels the others before joining them. A wait during that unwind is not cancelled again; a failure during it makes the exit *failed* |
+| **`task_monitor(t, c: Chan[Int]) -> Bool`** | `task_id(t)` is sent on `c` once when `t` ends, at once if it has; `false` if `c` is closed. A delivery never waits: when `c` is full it waits in `c`'s order, and closing `c` drops it |
+| **Ids** | `task_id(t)`, `task_self()`: unique for the life of the process, never reused; `main` is `0`. An id is data, not authority |
+| **`fail_with(message: Str) -> Int`** | Fails the calling task, or `main`, with `N0418` and `message`. Never returns |
+| **Scopes** | No task outlives the scope it was started in, linked or not. A scope frees a task that ended with nothing to report, so a scope that lives as long as the program holds only its live tasks and its unreported failures |
+| **`main`** | Killed only through a link: it unwinds as a task does, its deferred blocks run, and the program ends with status 2 and the original failure's diagnostic |
+| **Effects, authority, profiles** | The three spawns: the `spawn` effect and a `SpawnCap`. The rest: no effect and no capability beyond the handle. `no-spawn` refuses the spawns, `no-blocking` refuses `task_wait` |
+| **The scheduler** | Changes nothing above: the pool, threads and the interpreter agree |
 
 ### Foreign functions v2: strings in, exports out — N55
 <!-- id: ffi-v2 -->
@@ -4572,15 +4607,15 @@ fn main(net: NetCap) -> Int ! { io } {
 
 | | |
 | --- | --- |
-| **A runtime part** | TLS is the runtime's `tls` part, as sockets are, never user FFI: a program using it holds no `ForeignCap`, passes `no-foreign`, and runs under `cyber`. The engine is the platform's library — **OpenSSL 3** on macOS and Linux, with a client's verdict on macOS decided by the **Security framework** (`SecTrust`), so trust is Apple's; **SChannel** on Windows, written and linked against MinGW-w64's import libraries but not yet run on a Windows host, so `N0830` stands there until it has (C1b) — never a cipher of Nazm's own |
+| **A runtime part** | TLS is the runtime's `tls` part, as sockets are, never user FFI: a program using it holds no `ForeignCap`, passes `no-foreign`, and runs under `cyber`. The engine is the platform's library — **OpenSSL 3** on macOS and Linux, with a client's verdict on macOS decided by the **Security framework** (`SecTrust`), so trust is Apple's; **SChannel** on Windows, through MinGW-w64's import libraries (C1b, run on a Windows host 2026-12-02) — never a cipher of Nazm's own |
 | **Buffers, never the socket** | The engine works on buffers: what arrives through the socket is handed to it (`os_tls_push`), what it wants sent is taken from it (`os_tls_pull`) and written, by `@std/tls` through the parking `os_read` and `os_write`. So a wait for the peer parks the task as any socket wait does (*Networking*, *Waiting*), and no engine call ever waits |
 | **Built-ins** | Each `! { io }`, each needing no capability — they reach nothing but the engine, and the socket the bytes travel through is the authority. `os_tls_client_config(ca: Bytes, alpn: Bytes) -> Int` and `os_tls_server_config(cert: Bytes, key: Bytes, alpn: Bytes) -> Int` answer a configuration's id; `os_tls_connect(config, host: Str) -> Int` and `os_tls_accept(config) -> Int` a session's. Then, on a session: `os_tls_handshake(s)` — `1` once done; `os_tls_push(s, data)` — all of `data` taken, its length; `os_tls_pull(s, out)` — ciphertext to send into `out`, its length, `0` for none; `os_tls_read(s, out)` — plaintext, its length, `0` once the peer has closed TLS; `os_tls_write(s, data)` — how much plaintext was taken; `os_tls_info(s, what, out)` — `0` the ALPN name agreed, `1` the version (`TLSv1.3`), `2` the peer certificate's subject, `3` the engine's sentence for the last failure, its length, empty for none. `os_tls_close(id, out)` ends a session — its close (`close_notify`) into `out` — or a configuration, and the id is dead: every later use of it answers `Closed`, `-65536`. A configuration's sessions keep what they took from it |
 | **Ids** | An id is a slot and a generation, never an address: one closed, or one a program made up, answers `Closed` and never reaches what has since taken its slot. At most 65 535 are open at once (`-24`, too many open). A use holds the id for one engine call, so two tasks sharing a session take turns |
 | **Statuses** | Each built-in answers a count, an id, or a status. Beside the system's, the engine's own: `-65600` the engine needs more ciphertext (not a failure: push what arrives and call again); `-65601` the peer's certificate is not trusted; `-65602` it is outside its dates (expired, or not yet valid); `-65603` it is for another name; `-65604` the protocol failed (an alert, a malformed record, nothing in common); `-65605` a certificate or key that is not PEM, an encrypted key (nothing asks for a passphrase), or a key that is not the certificate's; `-22` an ALPN list not in its wire form or a host that is empty, longer than 253 bytes or holds a NUL |
-| **Verification** | Always on for a client, and nothing turns it off: no built-in, flag or variable. The chain the server sends is verified against the platform's store (`ca` empty) or **only** the certificates `ca` holds (PEM), and its name against `host` — a DNS name, or an IP address (`127.0.0.1`, `::1`), never sent as the server name. On macOS no intermediate is fetched over the network, so a chain the server did not complete fails there as under OpenSSL. TLS 1.2 at least, 1.3 preferred; the engine's default cipher suites. A server asks for no client certificate; revocation (OCSP) and client certificates are not 1.0's |
+| **Verification** | Always on for a client, and nothing turns it off: no built-in, flag or variable. The chain the server sends is verified against the platform's store (`ca` empty) or **only** the certificates `ca` holds (PEM), and its name against `host` — a DNS name, or an IP address (`127.0.0.1`, `::1`), never sent as the server name. On macOS no intermediate is fetched over the network, so a chain the server did not complete fails there as under OpenSSL. TLS 1.2 at least, 1.3 preferred (SChannel agrees TLS 1.2: its `SCHANNEL_CRED` has no 1.3); the engine's default cipher suites. A client refusing the server's certificate fails its handshake everywhere; what the server sees differs by engine — under OpenSSL its handshake fails, under SChannel, which can judge the chain only once its handshake has ended, the server's handshake has finished and the connection then ends without TLS's close. A server asks for no client certificate; revocation (OCSP) and client certificates are not 1.0's |
 | **ALPN** | A client offers its names in order; a server chooses the first of **its** names, in its order, that the client offers, and the handshake goes on without one when they share none. `@std/tls` writes a `Strs` in the wire form (each name 1 to 255 bytes, else `Io(InvalidInput)`) |
 | **`@std/tls`** | `tls_connect(c, sock, host)` and `tls_accept(c, sock)` make a session over a connected `TcpStream` and run its handshake to its end within the socket's deadline; `tls_read`, `tls_write`, `tls_close` (TLS's close sent, then the socket's), `tls_alpn`, `tls_version`, `tls_peer`. A peer whose connection ends without TLS's close is `Truncated` (`-65606`, the module's own), never the end of the data. The wire functions take the socket's handle and the session's id, so `@std/http` reads and writes through them without a stream of its own |
-| **Where** | Native programs on macOS and Linux, under every backend. The platform's library is linked only by an executable whose live code reaches the engine — a program that imports `@std/http` and never speaks TLS does not need OpenSSL — dynamically, so the system's security updates reach it: on macOS Homebrew's `openssl@3` (or the installation `NAZM_OPENSSL_DIR` names, at build time) and the Security framework; on Linux the distribution's `libssl.so.3`. **Windows** (whose SChannel unit awaits a Windows host's run) and **Android** have no binding yet, and a build reaching TLS for one is refused, `N0830`; a **board** and **WebAssembly** never will (a WASI service's host terminates TLS, *C.9*), and theirs are refused by name. **The interpreter** calls no C: a configuration answers `-ENOSYS` (`@std/tls` reports `Io` of kind `Other`) and every id `Closed` — a TLS program runs compiled |
+| **Where** | Native programs on macOS, Linux and Windows, under every backend. The platform's library is linked only by an executable whose live code reaches the engine — a program that imports `@std/http` and never speaks TLS does not need OpenSSL — dynamically, so the system's security updates reach it: on macOS Homebrew's `openssl@3` (or the installation `NAZM_OPENSSL_DIR` names, at build time) and the Security framework; on Linux the distribution's `libssl.so.3`; on Windows SChannel (`secur32`, `crypt32`, `ncrypt`), whose server keys live in the user's key storage, so a server runs in an account with a loaded profile. **Android** has no binding yet, and a build reaching TLS for it is refused, `N0830`; a **board** and **WebAssembly** never will (a WASI service's host terminates TLS, *C.9*), and theirs are refused by name. **The interpreter** calls no C: a configuration answers `-ENOSYS` (`@std/tls` reports `Io` of kind `Other`) and every id `Closed` — a TLS program runs compiled |
 | **Not here** | Session resumption and tickets beyond the engine's defaults; client certificates; OCSP stapling; a choice of versions or cipher suites; `SSLKEYLOGFILE`; DTLS and QUIC |
 
 ### Calendar time — v1 track C, C4
@@ -5172,7 +5207,7 @@ end, or by `return`, `?`, `break` or `continue` out of it. Every way out runs it
 | **`break` and `continue`** | Run the deferred blocks registered inside the loop body they leave, not those around the loop |
 | **What it sees** | The bindings in scope where it is written, as they are when it runs: a `let mut` assigned after the `defer` is seen with its new value |
 | **Its body** | A statement block: a value its last line produces is discarded, as a loop body's is (R1, 5b.19; `N0300` before), and nothing that leaves it — `return`, `?`, or a `break` or `continue` out of it (`N0631`). A loop inside it may `break`; a closure inside it may `return` |
-| **What it is not** | Unwinding. A failure that stops the program (`N04xx`, an exit) runs no deferred block. A `scope` waits for its tasks before its own deferred blocks run, since they are the block's |
+| **What it is not** | Unwinding of the program. A failure that stops the program — of `main` or of a task started by `spawn` (`N04xx`), or an exit — runs no deferred block. *(0.12.0)* A task started by `task_spawn` that fails, and any task or `main` that is cancelled or killed (*Supervision*), runs its deferred blocks on the way out, innermost first; the program goes on. A `scope` waits for its tasks before its own deferred blocks run, since they are the block's |
 
 **The word.** `defer` is a word only at the start of a statement and before `{`; everywhere else it
 is a name a 1.0 program may use, and no program valid under 1.0 changes meaning.
@@ -5656,7 +5691,10 @@ facts across modules, the separation from effects and authority, and one restric
 - Captured variables, globals/statics, and foreign pointers are **not** covered by channel
   ownership transfer. Each needs a rule.
 - Preemption: cooperative at back-edges and calls, or signal-based?
-- What exactly does cancellation cancel, and what cleanup is guaranteed to run?
+- ~~What exactly does cancellation cancel, and what cleanup is guaranteed to run?~~ Settled for
+  0.12.0 by *Supervision*: a cancellation unwinds its task at a wait, cancels the scopes below it,
+  and runs every deferred block on the way. Asynchronous cancellation of a task that does not wait
+  stays open.
 
 ### Layout selection
 <!-- id: open-layout -->

@@ -93,6 +93,13 @@ pub struct Prog {
     // is the span ("" when the span is already right) — and its rank, module, start and end.
     refusal: Strs,
     refat: Ints,
+    // A program that supervises (SV6): each `defer` carried for the failure edge, as triples — the
+    // instruction from which it is registered, the end of its block, and its body's first instruction
+    // (its last is `OP_DEFEND`) — and each way out its copy runs on, as triples: from where, to the end
+    // of the block, and the registration of the `defer` it is (no failure there runs it, or one
+    // registered after it, again).
+    defers: Ints,
+    undefers: Ints,
 }
 
 /// The heap: every object a handle names (D4). `kind` 0 is a free entry.
@@ -121,6 +128,20 @@ pub struct Heap {
     // The host's clocks when the program first read them (`time_now_ms`, `time_now_ns`), or -1:
     // the Rust interpreter's clocks count from there (`intrinsic.rs`, `monotonic_ms`).
     clock: Ints,
+    // Supervision (0.12.0), per task by its number: how it ended (0 running, 1 normal, 2 failed), whether
+    // a failure was observed, whether it was started with a handle, a failure's code, message and
+    // span (module, start, end); and `ctx`, what a failure's place is written with: the root as
+    // named, the library directory, the root's text when it stands in, and "1" when it does.
+    texit: Ints,
+    tobs: Ints,
+    thand: Ints,
+    // Supervision's cancellation (SV2), per task: 1 asked to stop (`task_kill`, or a scope it is in left
+    // by a cancellation), 2 seen — the task unwinding, no wait cancelled again.
+    tcan: Ints,
+    tcode: Strs,
+    tmsg: Strs,
+    terr: Ints,
+    ctx: Strs,
 }
 
 /// One task's stacks (D3) and the run's state.
@@ -139,6 +160,12 @@ pub struct Vm {
     // Open `scope`s: where each one's tasks start in `kids`; and the tasks started, by number.
     scopes: Ints,
     kids: Ints,
+    // Each open `scope`'s frame (its depth) and `OP_SCOPE`'s place (SV6); a failure's way out (`sched.nz`,
+    // `unwinding`): the items still to undo, as triples (frame depth, 0 a scope or 1 a `defer`, the
+    // `defer`'s index), and the frame depths already looked at.
+    sat: Ints,
+    pend: Ints,
+    scanned: Ints,
     // `main`'s value, once it returns.
     res: Vec[V],
 }
@@ -159,6 +186,11 @@ pub const K_AGG: Int = 9
 // values each — the channel, the kind (0 a receive, 1 a send, 2 a send done) and the receive's
 // vector or the send's value. Not a class of the memory report, as the Rust interpreter's is not.
 pub const K_SEL: Int = 10
+// A `TaskStart` (supervision, 0.12.0): its function in `room`, copies of its arguments as items.
+// A `TaskHandle`: its task's number in `room`; how the task ended is the heap's (`Heap.texit`).
+// Neither is a class of the memory report: the compiled program counts neither.
+pub const K_START: Int = 11
+pub const K_TASK: Int = 12
 
 // The counters of the memory report.
 pub const C_SEQ: Int = 0
@@ -192,7 +224,12 @@ pub const ST_IOGAP: Int = 13
 /// gives way after the built-in it is running (a connection it made, which another may accept).
 pub const ST_SEEN: Int = 14
 pub const ST_GIVEWAY: Int = 15
-pub const ST_SIZE: Int = 16
+/// The task's number: `main` 0, then each task in the order started (supervision's `task_self`).
+pub const ST_SELF: Int = 16
+// 1 while a deferred block runs on a failure's way out (SV6), the failure set aside in `err` and `errat`
+// at 3..5.
+pub const ST_DEFER: Int = 17
+pub const ST_SIZE: Int = 18
 
 // `Heap.sched`: tasks started and joined, selects and their timeouts (`NAZM_SCHED_REPORT`), and
 // how many tasks are live.

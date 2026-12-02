@@ -46,6 +46,13 @@
 #                 (S16.4); on an arm64 host the image is built, never run
 #   (BUILD_TOOLCHAIN=1 adds the toolchain's own programs as inputs)
 #   llvm-soa      `--layout soa --emit-ir --objects objs` (soa: the same on `--backend nazm`)
+#   wasi, wasi-O2 `--emit-ir --objects objs --target wasm32-wasip1` (`wasm-toolchain` W3), the second with
+#                 `--opt-level 2`: the objects, `link.txt`, `wasi.mjs`, `bounds.json` and every unit's text.
+#                 Two kinds of input are the toolchain's own (counted apart as `own`, never as agreeing): one
+#                 with a box (small-object-allocator: its units and its `box` unit), and one whose units check
+#                 the stack, whose runtime defines `nz.stack_limit` (`wasm-toolchain` D3) — that one agrees in
+#                 every other file; wasi-debug the first with `--debug`. The Nazm side builds them with
+#                 `--no-moves` (no-moves.sh): the move pass is the toolchain's own, and the seed has none
 #
 # and, slice 6's (each side with a fresh object store of its own, NAZM_CACHE_DIR):
 #
@@ -169,6 +176,21 @@ norm_timings() {
 agree=0
 differ=0
 refused=0
+own=0
+
+# `wasi_own W WHY`: whether a WASI build's difference in W (WHY: what `settle` found different) is the toolchain's
+# own: a box unit (small-object-allocator), or a runtime defining `nz.stack_limit` (`wasm-toolchain` D3) with
+# nothing else different but the runtime's text and object.
+wasi_own() {
+    wo=$1
+    if ls "$wo"/gen/*.box.ll > /dev/null 2>&1; then echo "a box"; return 0; fi
+    [ "$2" = " files" ] || return 1
+    grep -q '^@nz.stack_limit = hidden global' "$wo"/gen/*.runtime.ll 2> /dev/null || return 1
+    others=$(diff -rq "$wo/ref" "$wo/gen" 2>&1 | grep -v -E '/[^/ ]*runtime\.(o|ll) (and|differ)' | grep -v -E 'runtime\.(o|ll) differ$')
+    [ -z "$others" ] || return 1
+    echo "the stack check's nz.stack_limit"
+    return 0
+}
 
 # `settle LABEL W [ROUNDS]`: compare what the two sides did in W (ref.*, gen.* per round and the files left in
 # W/ref and W/gen); count it and say so when it differs.
@@ -197,6 +219,14 @@ settle() {
         r=$((r + 1))
     done
     diff -r "$W/ref" "$W/gen" > "$W/files.diff" 2>&1 || why="$why files"
+    case $label in *"[wasi"*)
+        if [ "$(cat "$W/ref.status.1")" = 0 ] && [ "$(cat "$W/gen.status.1")" = 0 ] && kind=$(wasi_own "$W" "$why"); then
+            own=$((own + 1))
+            echo "own      $label: $kind"
+            rm -rf "$W"
+            return
+        fi ;;
+    esac
     if [ -z "$why" ]; then
         agree=$((agree + 1))
         rm -rf "$W"
@@ -256,6 +286,9 @@ for src in "${inputs[@]}"; do
         rounds=1
         nocache=(--no-cache)
         pre=()
+        # The Nazm side's flags the seed has not got: the move pass off (small-object-allocator, design *M*), so
+        # the WASI modes compare what the seed lowers.
+        genonly=()
         case $mode in
             exe) args=(-o prog) ;;
             cached) args=(-o prog); nocache=(); rounds=2 ;;
@@ -301,6 +334,9 @@ for src in "${inputs[@]}"; do
             prov-lib) args=(--lib --provenance p.json --sbom s.json -o libx.a); backend=() ;;
             prov-objects) args=(--objects objs --provenance p.json --sbom s.json); backend=() ;;
             link) args=(--link "$OUT/foreign/foreign.o" -o prog); backend=() ;;
+            wasi) args=(--emit-ir --objects objs --target wasm32-wasip1); backend=(); genonly=(--no-moves) ;;
+            wasi-O2) args=(--opt-level 2 --emit-ir --objects objs --target wasm32-wasip1); backend=(); genonly=(--no-moves) ;;
+            wasi-debug) args=(--debug --emit-ir --objects objs --target wasm32-wasip1); backend=(); genonly=(--no-moves) ;;
             *) echo "build-compare: no mode $mode"; exit 2 ;;
         esac
         case $mode in
@@ -328,7 +364,7 @@ for src in "${inputs[@]}"; do
         r=1
         while [ "$r" -le "$rounds" ]; do
             [ "$r" -gt 1 ] && rm -f "$W/gen/prog"
-            run_gen "$W/gen" "$W/gen.out.$r" "$W/gen.err.$r" "$W/gen.status.$r" build ${backend[@]+"${backend[@]}"} ${nocache[@]+"${nocache[@]}"} "${args[@]}" "$src"
+            run_gen "$W/gen" "$W/gen.out.$r" "$W/gen.err.$r" "$W/gen.status.$r" build ${backend[@]+"${backend[@]}"} ${nocache[@]+"${nocache[@]}"} ${genonly[@]+"${genonly[@]}"} "${args[@]}" "$src"
             r=$((r + 1))
         done
         if [ "$mode" = timings ]; then
@@ -416,5 +452,5 @@ if [ "$PART" = all ] || [ "$PART" = args ]; then
         done < "$ARGS"
     fi
 fi
-echo "build: $agree agree, $differ differ, $refused refused"
+echo "build: $agree agree, $differ differ, $refused refused, $own the toolchain's own (WASI)"
 [ "$differ" -eq 0 ]

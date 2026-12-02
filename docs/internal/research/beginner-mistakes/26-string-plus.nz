@@ -1,0 +1,6 @@
+// Mistake: joining a string and a number with +.
+// Source: the JavaScript and Python habit; type confusion (Blackbox mistake I family).
+fn main() {
+    let n = 5;
+    println("n = " + n)
+}

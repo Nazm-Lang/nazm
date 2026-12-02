@@ -1,0 +1,3 @@
+# concurrent::many_scopes_in_sequence_leave_nothing_running
+main prog.nz
+run matrix - exact expect.1

@@ -314,7 +314,9 @@ pub fn structure(lx: Lx, fields: Strs) -> Ints ! {} {
 
 pub fn lay(lx: Lx, t: Str) -> Lay ! {} {
     let k = class(t)
-    if k == "int" || k == "word" { return Lay(size: 8, align: 8) }
+    if k == "int" { return Lay(size: 8, align: 8) }
+    // A handle is a pointer: the target's width (`DataLayout::lay`, 4 on wasm32).
+    if k == "word" { return Lay(size: lx.p.pointer, align: lx.p.pointer) }
     if k == "bool" { return Lay(size: 1, align: 1) }
     if k == "str" { return Lay(size: 24, align: 8) }
     if k == "num" {
@@ -441,7 +443,8 @@ fn note_rvalue(v: Rvalue, used: Strs, lx: Lx) {
         Rvalue.Payload(base: _, ty: t, variant: _, vname: _, field: _, fname: _) => strs_push(used, t),
         Rvalue.Field(base: _, f: r) => strs_push(used, r.rec),
         Rvalue.FieldBorrow(base: _, f: r) => strs_push(used, r.rec),
-        Rvalue.Primitive(op: _, elem: e, args: _) => { if e != "" { strs_push(used, e) } },
+        // Supervision's `elem` is a function or a scope's list, not a type.
+        Rvalue.Primitive(op: o, elem: e, args: _) => { if e != "" && !text_starts_with(o, "task_") { strs_push(used, e) } },
         Rvalue.Compare(op: _, law: _, operand: t, a: _, b: _) => strs_push(used, t),
         Rvalue.Hash(operand: t, value: _) => strs_push(used, t),
         Rvalue.Closure(func: g, captures: _) => { for t in closure_types(vec_get(lx.p.fns, g)) { strs_push(used, t) } },
@@ -457,6 +460,12 @@ pub fn callees_of(f: MirFn) -> Ints ! {} {
                 Stmt.Assign(dst: _, value: v, unwind: _) => match v {
                     Rvalue.Call(callee: g, args: _) => ints_push(out, g),
                     Rvalue.Closure(func: g, captures: _) => ints_push(out, g),
+                    // A start names its function in `elem` (supervision).
+                    Rvalue.Primitive(op: o, elem: e, args: _) => {
+                        if o == "task_start" {
+                            match text_parse_int(e) { Ok(g) => ints_push(out, g), Err(x) => {} }
+                        }
+                    },
                     _ => {},
                 },
                 Stmt.Spawn(list: _, callee: g, args: _, unwind: _) => ints_push(out, g),
@@ -640,7 +649,7 @@ pub fn unit_plans(c: Cir, p: MirProgram) -> Vec[UnitPlan] ! {} {
 
 /// `nazm lir`'s document: the tables, and with `texts` (one per unit, in `unit_plans` order) each
 /// unit's `lir` member, its instruction text and that text's BLAKE3 digest; with none, the tables
-/// alone. Both macOS targets share the data layout; only `target` names which.
+/// alone. Every 64-bit target shares the data layout and `target` names which; wasm32's pointer is 4 bytes.
 pub fn lir_document(c: Cir, tt: TypeTable, p: MirProgram, target: Str, texts: Strs) -> Result[Str, Str] ! {} {
     let lx = lx_new(c, tt, p)
     if p.entry < 0 { return Err("this program has no `main` to compile") }
@@ -654,7 +663,7 @@ pub fn lir_document(c: Cir, tt: TypeTable, p: MirProgram, target: Str, texts: St
         strs_push(units, unit_json(lx, u.artefact, u.fns, u.module, u.owns, lir))
         i += 1
     }
-    let layout = "{\"bool\":1,\"int\":8,\"pointer\":8,\"str\":{\"align\":8,\"length\":8,\"owner\":16,\"pointer\":0,\"size\":24}}"
+    let layout = "{\"bool\":1,\"int\":8,\"pointer\":" + int_to_str(p.pointer) + ",\"str\":{\"align\":8,\"length\":8,\"owner\":16,\"pointer\":0,\"size\":24}}"
     Ok("{\"data_layout\":" + layout + ",\"entry\":" + js(symbol_of(vec_get(p.fns, p.entry))) + ",\"schema\":\"nazm.lir/2\",\"target\":" + js(target) + ",\"units\":[" + str_join(units, ",") + "]}")
 }
 

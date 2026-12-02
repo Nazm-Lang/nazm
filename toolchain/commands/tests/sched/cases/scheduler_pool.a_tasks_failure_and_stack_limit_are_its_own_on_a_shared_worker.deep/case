@@ -1,0 +1,5 @@
+# scheduler_pool::a_tasks_failure_and_stack_limit_are_its_own_on_a_shared_worker
+main deep.nz
+run threads - exact expect.1 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1 ARGS=x*20
+run pool 1,2,4,default exact expect.2 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1 ARGS=x*20
+run matrix - exact expect.1 NAZM_TASK_STACK=16777216 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1 ARGS=x*20

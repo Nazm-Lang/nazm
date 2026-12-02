@@ -34,6 +34,7 @@
 use "syntax.nz";
 use "diag.nz";
 use "builtins.nz";
+use "stdlib_data.nz";
 
 // --- the checker's state -------------------------------------------------------------------
 
@@ -693,7 +694,10 @@ fn s_refused() -> Int { 25 }
 // A completion probe's compilation (N26): whether it is one, and the start (plus one) of the callee its hole is in, if the hole is in a call.
 fn s_probe() -> Int { 26 }
 fn s_pcallee() -> Int { 27 }
-fn s_slots() -> Int { 28 }
+// Whether the compilation calls one of supervision's built-ins (`ck_supervises`): 0 not yet looked,
+// 1 no, 2 yes.
+fn s_supervises() -> Int { 28 }
+fn s_slots() -> Int { 29 }
 
 fn prelude(c: Ck) -> Int { gs(c, s_prelude()) }
 
@@ -1207,6 +1211,9 @@ fn builtin_names() -> Strs {
     strs_push(s, "Int128");
     strs_push(s, "UInt128");
     strs_push(s, "Select");
+    // The toolchain's own (`supervision`, 0.12.0, epoch 92), after the seed's.
+    strs_push(s, "TaskHandle");
+    strs_push(s, "TaskStart");
     s
 }
 
@@ -1765,6 +1772,8 @@ fn shape_ty(c: Ck, s: Str) -> Int {
     if s == "Ints" { return t_ints(); }
     if s == "Strs" { return t_strs(); }
     if is_builtin_name(s) { return builtin_ty(c, s); }
+    // `task_spawn_trapped`'s and `task_monitor`'s channel of task ids (`supervision`).
+    if s == "Chan[Int]" { return chan_of(c, t_int()); }
     0 - 1
 }
 
@@ -7547,6 +7556,126 @@ fn sorted(xs: Strs) -> Strs {
     out
 }
 
+// The help of `N0201` for a call of a name nothing defines (`token-cost`): where a standard module
+// offers it, a name another language uses and Nazm spells otherwise, or a near name that exists —
+// what an author new to Nazm, a person or an agent, guessed. "" when there is nothing to say.
+fn unknown_fn_help(c: Ck, name: Str) -> Str {
+    let fns = strs_new();
+    let mods = strs_new();
+    std_exports(fns, mods);
+    let home = strs_find(fns, name);
+    if home >= 0 {
+        return use_line(name, strs_get(mods, home));
+    }
+    let alt = other_spelling(name);
+    if alt != "" { return alt; }
+    let stems = strs_new();
+    strs_push(stems, name);
+    let strip = strs_new();
+    strs_push(strip, "str_");
+    strs_push(strip, "string_");
+    strs_push(strip, "text_");
+    strs_push(strip, "int_");
+    strs_push(strip, "list_");
+    strs_push(strip, "vec_");
+    let mut i = 0;
+    while i < strs_len(strip) {
+        let p = strs_get(strip, i);
+        if str_starts(name, p) && str_len(name) > str_len(p) { strs_push(stems, str_slice(name, str_len(p), str_len(name))); }
+        i = i + 1;
+    }
+    let heads = strs_new();
+    strs_push(heads, "");
+    strs_push(heads, "text_");
+    strs_push(heads, "str_");
+    strs_push(heads, "int_");
+    strs_push(heads, "vec_");
+    strs_push(heads, "ints_");
+    strs_push(heads, "strs_");
+    strs_push(heads, "io_");
+    let mut k = 0;
+    while k < strs_len(stems) {
+        let mut h = 0;
+        while h < strs_len(heads) {
+            let cand = str_concat(strs_get(heads, h), strs_get(stems, k));
+            if cand != name {
+                if callee_of(c, cand) != 0 - 1 { return cat3("did you mean `", cand, "`?"); }
+                let at = strs_find(fns, cand);
+                if at >= 0 {
+                    let m = strs_get(mods, at);
+                    if in_prelude(m) { return cat5("did you mean `", cand, "`? It is `@std/", m, "`'s, which needs no `use`"); }
+                    return cat3("did you mean `", cand, cat3("`? ", use_line(cand, m), ""));
+                }
+            }
+            h = h + 1;
+        }
+        k = k + 1;
+    }
+    ""
+}
+
+fn use_line(name: Str, m: Str) -> Str {
+    if in_prelude(m) { return cat5("`", name, "` is `@std/", m, "`'s, which needs no `use`"); }
+    cat5("`", name, "` is in `@std/", m, cat3("`: add `use \"@std/", m, "\"` at the top of the file"))
+}
+
+// The standard modules a program's own module imports by naming them (`docs/user/spec.md`, D9).
+fn in_prelude(m: Str) -> Bool {
+    m == "hash" || m == "hashmap" || m == "option" || m == "ordmap" || m == "result" || m == "sort" || m == "text"
+}
+
+// Every `pub fn` of the standard library, by name, with its module: read off the carried sources.
+fn std_exports(fns: Strs, mods: Strs) -> Int {
+    let names = sd_names();
+    let mut i = 0;
+    while i < strs_len(names) {
+        let m = strs_get(names, i);
+        let src = sd_std(m);
+        let n = str_len(src);
+        let mut at = 0;
+        while at < n {
+            if at + 7 < n && str_slice(src, at, at + 7) == "pub fn " {
+                let mut e = at + 7;
+                while e < n && fn_name_byte(str_byte(src, e)) { e = e + 1; }
+                if e > at + 7 {
+                    strs_push(fns, str_slice(src, at + 7, e));
+                    strs_push(mods, m);
+                }
+            }
+            while at < n && str_byte(src, at) != 10 { at = at + 1; }
+            at = at + 1;
+        }
+        i = i + 1;
+    }
+    0
+}
+
+fn fn_name_byte(b: Int) -> Bool { b == 95 || (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) }
+
+// A name other languages give what Nazm spells otherwise, and Nazm's spelling.
+fn other_spelling(name: Str) -> Str {
+    if name == "len" || name == "length" || name == "size" || name == "strlen" {
+        return "a length is `s.len()` (`str_len(s)`) or `v.len()` (`vec_len(v)`)";
+    }
+    if name == "str" || name == "to_string" || name == "string" || name == "itoa" || name == "int_to_string" || name == "tostring" {
+        return "an `Int` as text is `int_to_str(n)`, or `f\"{n}\"`";
+    }
+    if name == "int" || name == "atoi" || name == "parse" || name == "to_int" || name == "parseInt" || name == "str_to_int" || name == "int_parse" {
+        return "text to an `Int` is `s.parse_int()` (`text_parse_int(s)`), a `Result`: `s.parse_int().unwrap_or(0)`";
+    }
+    let reads = name == "input" || name == "read_line" || name == "readline" || name == "read_stdin" || name == "stdin";
+    if reads || name == "read_input" || name == "getline" || name == "get_line" || name == "read_all" || name == "stdin_read_all" || name == "read_lines" {
+        return "standard input is `io_stdin_lines(io)` (its lines) or `io_stdin_read_all(io)` (its bytes), with `use \"@std/io\"` and `main`'s `io: IoCap`";
+    }
+    if name == "sorted" || name == "sort" {
+        return "a sorted copy is `v.sort()` of a list of `Int` or `Str` (`ints_sort`, `strs_sort`), or `vec_sort_by(v, |a, b| a < b)`";
+    }
+    if name == "puts" || name == "print_line" || name == "printline" || name == "echo" || name == "writeln" {
+        return "`println(x)` prints any value and a newline; `print(s)` prints without one";
+    }
+    ""
+}
+
 // Why this module cannot call `name` when something in the compilation has it (`why_invisible`),
 // reported; false when nothing does. A private function of a module this one imports is N0206;
 // an exported one of a module it does not import, N0201 with where it is.
@@ -7593,6 +7722,14 @@ fn why_invisible(c: Ck, name: Str, at: Int) -> Bool {
 fn forged(c: Ck, k: Str, at: Int) -> Int {
     err(c, "N0370", at, cat3("`", k, "` is a capability, and a capability cannot be constructed"),
             cat5("authority comes only from `main`: give it ", cap_article(cap_bit(k)), " `", k, "` parameter, which the runtime supplies, and pass that to what needs it"))
+}
+
+// `TaskHandle()` or `TaskStart()`: a handle comes only from a spawn, a start only from `task_start`
+// (`supervision`; `N0370`, as for a capability).
+fn handle_forged(c: Ck, k: Str, at: Int) -> Int {
+    let mut fix = "a `TaskHandle` is what `task_spawn`, `task_spawn_linked` or `task_spawn_trapped` answers; holding one is the authority over its task";
+    if k == "TaskStart" { fix = "a `TaskStart` is what `task_start(f, args…)` answers, for a named function `f`"; }
+    err(c, "N0370", at, cat3("`", k, "` is a built-in handle, and cannot be constructed"), fix)
 }
 
 fn check_conversion(c: Ck, name: Str, at: Int, has_targs: Bool, targs: Int, args: Ints, span: Int) -> Int {
@@ -7714,7 +7851,9 @@ fn check_call(c: Ck, e: Int, expected: Int, unwanted: Bool) -> Int {
         } else {
             if why_invisible(c, callee, cs) == false {
                 // `IoCap()`: the question is where authority comes from (N37).
-                if is_cap_name(callee) { forged(c, callee, cs); } else { err(c, "N0201", cs, cat3("`", callee, "` is not a function"), ""); }
+                if is_cap_name(callee) { forged(c, callee, cs); } else {
+                    if callee == "TaskHandle" || callee == "TaskStart" { handle_forged(c, callee, cs); } else { err(c, "N0201", cs, cat3("`", callee, "` is not a function"), unknown_fn_help(c, callee)); }
+                }
             }
         }
         if gs(c, s_pcallee()) == sps(c, cs) + 1 && qualified == false { called_record(c, callee, cs, targs); }
@@ -7724,6 +7863,16 @@ fn check_call(c: Ck, e: Int, expected: Int, unwanted: Bool) -> Int {
             i = i + 1;
         }
         return or_int(expected);
+    }
+    // `task_start(f, args…)` names its function and takes its arguments, as `spawn` does; the
+    // three spawns start a task, inside a `scope` (`supervision`).
+    if target < 0 - 1 {
+        let bn = strs_get(c.bname, 0 - 2 - target);
+        if bn == "task_start" { return check_task_start(c, cs, span, args, target); }
+        if gs(c, s_scope()) == 0 && (bn == "task_spawn" || bn == "task_spawn_linked" || bn == "task_spawn_trapped") {
+            err(c, "N0320", span, cat3("`", bn, "` is only valid inside a `scope`"),
+                    "a task outside a scope would be detached work, and nothing would join it; wrap it in `scope { … }`");
+        }
     }
     // The callee's signature: its parameters' types, its result, where it is declared (a
     // built-in at no place, 0..0), and whose type parameters they mention.
@@ -7854,7 +8003,7 @@ fn check_spawn(c: Ck, s: Int) -> Int {
                 stop(c, "a renamed built-in or a capability spawned");
                 return 0;
             }
-            if why_invisible(c, callee, cs) == false { err(c, "N0201", cs, cat3("`", callee, "` is not a function"), ""); }
+            if why_invisible(c, callee, cs) == false { err(c, "N0201", cs, cat3("`", callee, "` is not a function"), unknown_fn_help(c, callee)); }
         } else {
             err(c, "N0101", cs, cat3("`spawn ", callee, "` runs a generic function, which is not supported yet"),
                     "a task runs a function that is not generic. Spawn a non-generic wrapper that calls the generic one");
@@ -7937,6 +8086,105 @@ fn check_spawn(c: Ck, s: Int) -> Int {
         i = i + 1;
     }
     0
+}
+
+// `task_start(f, a…)` (`supervision`, 0.12.0): a recipe for a task — the named function `f` and a
+// copy of each argument — checked exactly as `spawn f(a…)` is, but starting nothing: no `scope`,
+// no `SpawnCap` and no effect of its own. `f` must be a named function written by name (`N0638`);
+// each argument is `f`'s parameter's type (`N0303`, `N0300`) and one that may cross into a task
+// (`N0321`). The function is recorded as a value (Core IR's `fn_value`, which the lowering starts)
+// and as a site of `f`, so what `f` does and needs is the starting function's, as for a `spawn`.
+fn check_task_start(c: Ck, cs: Int, span: Int, args: Ints, target: Int) -> Int {
+    record_site(c, cs, target);
+    let result = builtin_ty(c, "TaskStart");
+    if ints_len(args) == 0 {
+        err(c, "N0303", span, "`task_start` takes the function to start and its arguments, but none were given",
+                "write `task_start(f, a, b)` for the task `spawn f(a, b)` would start");
+        return result;
+    }
+    let a0 = ints_get(args, 0);
+    let a0s = espan(c, a0);
+    let mut what = "";
+    let mut name = "";
+    let mut g = 0 - 1;
+    if kind_of(c, a0) == "Var" {
+        name = fname_of(c, a0, "name");
+        if lookup(c, name) >= 0 {
+            what = cat3("the binding `", name, "`");
+        } else {
+            g = callee_of(c, name);
+            if g == 0 - 1 {
+                let mut sep = 0;
+                while sep + 1 < str_len(name) && str_slice(name, sep, sep + 2) != "::" { sep = sep + 1; }
+                if sep + 1 < str_len(name) { g = qualified_callee(c, str_slice(name, 0, sep), str_slice(name, sep + 2, str_len(name))); }
+            }
+            if g == 0 - 1 { what = cat3("`", name, "`, which is not a function"); }
+            if g < 0 - 1 { what = cat3("the built-in `", name, "`"); }
+            if g >= 0 {
+                if ints_get(c.fnfor, g) == 1 { what = cat3("the foreign function `", name, "`"); }
+                if what == "" && ints_get(c.fntpc, g) > 0 { what = cat3("the generic function `", name, "`"); }
+                if what == "" && polymorphic(c, g) { what = cat3("`", name, "`, polymorphic in its effects"); }
+            }
+        }
+    } else {
+        if kind_of(c, a0) == "Closure" { what = "a closure"; } else { what = "an expression"; }
+    }
+    if what != "" {
+        err(c, "N0638", a0s, cat3("`task_start` starts a named function written by name, and this is ", what, ""),
+                "start a named function; pass what it needs as arguments");
+        let mut i = 1;
+        while i < ints_len(args) {
+            check_expr(c, ints_get(args, i), none());
+            i = i + 1;
+        }
+        return result;
+    }
+    // The function, as a value of its signature: whatever it does is the starting function's to
+    // allow (the site below), so no effect is assumed away here.
+    let params = ints_new();
+    let mut i = 0;
+    while i < ints_get(c.fnpc, g) {
+        ints_push(params, ints_get(c.ptys, ints_get(c.fnpf, g) + i));
+        i = i + 1;
+    }
+    ints_push(c.vfn, g);
+    ints_push(c.vstart, sps(c, a0s));
+    ints_push(c.vend, spe(c, a0s));
+    ints_push(c.vassumed, 15);
+    ints_push(c.vty, fn_ty(c, params, ints_get(c.fnret, g), 15, 0 - 1));
+    record_site(c, a0s, g);
+    let pc = ints_len(params);
+    let given = ints_len(args) - 1;
+    if given != pc {
+        let mut verb = " were given";
+        if given == 1 { verb = " was given"; }
+        err(c, "N0303", span, cat5(cat3("`", name, "` takes "), int_to_str(pc), str_concat(" argument", plural(pc)), ", but ",
+                str_concat(int_to_str(given), verb)), "");
+        sec_at(c, ints_get(c.fnns, g), ints_get(c.fnne, g), "defined here");
+    }
+    i = 1;
+    while i < ints_len(args) {
+        let a = ints_get(args, i);
+        let mut want = none();
+        if i - 1 < pc { want = ints_get(params, i - 1); }
+        let got = value_type(c, a, want);
+        if want >= 0 && assignable(c, got, want) == false {
+            err(c, "N0300", espan(c, a),
+                    cat5(cat3("argument ", int_to_str(i), " of `"), name, "` is `", show(c, want), cat3("`, but this is `", show(c, got), "`")), "");
+        }
+        let why = task_safety(c, got);
+        if why != "" {
+            let shown = show(c, got);
+            let mut message = cat3("a `", shown, "` may not be passed to a task");
+            if derived_path(c, why) != "" {
+                message = cat5(cat3("a `", shown, "` may not be passed to a task: its `"), derived_path(c, why), "` is a `", show(c, derived_type(c, why)), "`");
+            }
+            err(c, "N0321", espan(c, a), message,
+                    "a start's arguments are copied into each task it starts, as `spawn`'s are: pass `Int`, `Bool` or `Str` values, a channel, a handle, or a record or enum whose every field may cross");
+        }
+        i = i + 1;
+    }
+    result
 }
 
 // --- method calls (N78, `check_method_call`) -----------------------------------------------------
@@ -15006,6 +15254,86 @@ pub fn ck_fn_foreign(c: Ck, i: Int) -> Str {
     if ints_get(c.fnfor, i) == 0 { return ""; }
     fname_of(c, unwrap(c, ints_get(c.fnnode, i), "foreign"), "symbol")
 }
+// A C pointer on a target whose pointers are 32 bits (`narrow_pointer_refusal`, Q1-A1-05; `wasm-toolchain` W3):
+// a C pointer crosses as a 64-bit word, so the first foreign declaration, in the checker's order, that takes a
+// handle, a function pointer or a C struct holding a handle, or returns a handle or a C string, is refused by
+// the build. Its function and what it would do (`take a C handle`, ...), or [] for none.
+pub fn ck_narrow_pointer(c: Ck) -> Strs {
+    let out = strs_new();
+    let mut i = 0;
+    while i < strs_len(c.fnname) {
+        if ints_get(c.fnfor, i) != 0 {
+            let what = narrow_crossing(c, i);
+            if str_len(what) > 0 {
+                strs_push(out, int_to_str(i));
+                strs_push(out, what);
+                return out;
+            }
+        }
+        i = i + 1;
+    }
+    out
+}
+
+// What foreign declaration `i` passes as a C pointer, its parameters first (`foreign_param`), then its result
+// (`foreign_result`); "" for nothing.
+fn narrow_crossing(c: Ck, i: Int) -> Str {
+    let pf = ints_get(c.fnpf, i);
+    let mut k = 0;
+    while k < ints_get(c.fnpc, i) {
+        let t = ints_get(c.ptys, pf + k);
+        if t >= 0 && is_record(c, t) {
+            let r = ints_get(c.rrepr, ta(c, t));
+            if r == 1 { return "take a C handle"; }
+            if r == 2 && holds_handle(c, t) { return "take a C struct holding a handle"; }
+        }
+        if is_fn(c, t) && foreign_param_ok(c, t) { return "take a C function pointer"; }
+        k = k + 1;
+    }
+    let ret = ints_get(c.fnret, i);
+    if is_opaque(c, ret) { return "return a C handle"; }
+    if ret == t_str() { return "return a C string"; }
+    if ret >= 0 && prelude_enum(c, ret, "Option") && targc(c, ret) == 1 {
+        let inner = targ(c, ret, 0);
+        if inner == t_str() { return "return a C string"; }
+        if is_opaque(c, inner) { return "return a C handle"; }
+    }
+    ""
+}
+
+// Whether a C-layout record holds an opaque handle at any depth of its C-layout fields.
+fn holds_handle(c: Ck, t: Int) -> Bool {
+    let work = ints_new();
+    let seen = ints_new();
+    ints_push(work, t);
+    let mut k = 0;
+    while k < ints_len(work) {
+        let u = ints_get(work, k);
+        k = k + 1;
+        if u >= 0 && is_record(c, u) {
+            let d = ta(c, u);
+            let mut met = false;
+            let mut j = 0;
+            while j < ints_len(seen) {
+                if ints_get(seen, j) == d { met = true; }
+                j = j + 1;
+            }
+            if met == false {
+                ints_push(seen, d);
+                let r = ints_get(c.rrepr, d);
+                if r == 1 { return true; }
+                if r == 2 {
+                    let mut f = 0;
+                    while f < ints_get(c.rfc, d) {
+                        ints_push(work, ints_get(c.fty, ints_get(c.rff, d) + f));
+                        f = f + 1;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
 pub fn ck_fn_export(c: Ck, i: Int) -> Str {
     if ints_get(c.fnexp, i) == 0 { return ""; }
     fname_of(c, unwrap(c, ints_get(c.fnnode, i), "export"), "symbol")
@@ -15469,6 +15797,26 @@ pub fn ck_site_builtin(c: Ck, site: Int) -> Int { ints_get(c.sbuiltin, site) }
 pub fn ck_site_indirect(c: Ck, site: Int) -> Int { ints_get(c.sind, site) }
 
 pub fn ck_builtin_name(c: Ck, b: Int) -> Str { strs_get(c.bname, b) }
+
+// Whether the compilation calls one of supervision's built-ins (`task_…`, `fail_with`; 0.12.0):
+// such a program's Core IR carries each `defer` for the failure edge too (`supervision`, SV6).
+// Looked up once, over every call site.
+pub fn ck_supervises(c: Ck) -> Bool {
+    if gs(c, s_supervises()) == 0 {
+        let mut found = 1;
+        let mut i = 0;
+        while i < ints_len(c.sbuiltin) && found == 1 {
+            let b = ints_get(c.sbuiltin, i);
+            if b >= 0 {
+                let n = strs_get(c.bname, b);
+                if n == "fail_with" || (str_len(n) > 5 && str_slice(n, 0, 5) == "task_") { found = 2; }
+            }
+            i = i + 1;
+        }
+        ss(c, s_supervises(), found);
+    }
+    gs(c, s_supervises()) == 2
+}
 pub fn ck_builtin_generic(c: Ck, b: Int) -> Bool { ints_get(c.bgen, b) > 0 }
 // Its result type, where it is not generic.
 pub fn ck_builtin_ret(c: Ck, b: Int) -> Int { ints_get(c.bret, b) }

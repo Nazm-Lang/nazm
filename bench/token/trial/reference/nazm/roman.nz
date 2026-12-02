@@ -1,0 +1,42 @@
+use "@std/io"
+use "@std/text"
+
+fn main(io: IoCap, out: OutCap) {
+    let lines = match io_stdin_lines(io) {
+        Result.Ok(value: v) => v,
+        Result.Err(error: e) => strs_new(),
+    };
+    let values = ints_new();
+    let symbols = strs_new();
+    ints_push(values, 1000); strs_push(symbols, "M");
+    ints_push(values, 900); strs_push(symbols, "CM");
+    ints_push(values, 500); strs_push(symbols, "D");
+    ints_push(values, 400); strs_push(symbols, "CD");
+    ints_push(values, 100); strs_push(symbols, "C");
+    ints_push(values, 90); strs_push(symbols, "XC");
+    ints_push(values, 50); strs_push(symbols, "L");
+    ints_push(values, 40); strs_push(symbols, "XL");
+    ints_push(values, 10); strs_push(symbols, "X");
+    ints_push(values, 9); strs_push(symbols, "IX");
+    ints_push(values, 5); strs_push(symbols, "V");
+    ints_push(values, 4); strs_push(symbols, "IV");
+    ints_push(values, 1); strs_push(symbols, "I");
+    let mut k = 0;
+    while k < strs_len(lines) {
+        let mut n = match text_parse_int(text_trim(strs_get(lines, k))) {
+            Result.Ok(value: v) => v,
+            Result.Err(error: e) => 0,
+        };
+        let mut res = "";
+        let mut t = 0;
+        while t < ints_len(values) {
+            while n >= ints_get(values, t) {
+                res = str_concat(res, strs_get(symbols, t));
+                n = n - ints_get(values, t);
+            }
+            t = t + 1;
+        }
+        println(res);
+        k = k + 1;
+    }
+}

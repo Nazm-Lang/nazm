@@ -1,0 +1,44 @@
+use "@std/io"
+use "@std/text"
+use "@std/hashmap"
+use "@std/sort"
+
+fn is_letter(c: Int) -> Bool ! {} {
+    (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+}
+
+fn before(a: (Str, Int), b: (Str, Int)) -> Bool ! {} {
+    if a.1 != b.1 {
+        a.1 > b.1
+    } else {
+        text_compare(a.0, b.0) < 0
+    }
+}
+
+fn main(io: IoCap, out: OutCap) {
+    let input = match io_stdin_read_all(io) {
+        Result.Ok(value: b) => bytes_to_str(b),
+        Result.Err(error: e) => "",
+    };
+    let counts = hashmap_new[Str, Int]();
+    let n = str_len(input);
+    let mut start = 0;
+    let mut i = 0;
+    while i <= n {
+        if i == n || !is_letter(str_byte(input, i)) {
+            if i > start {
+                let w = text_to_lower(str_slice(input, start, i));
+                hashmap_set(counts, w, hashmap_at_or(counts, w, 0) + 1);
+            }
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    let rows = hashmap_sort_by(counts, before);
+    let mut k = 0;
+    while k < vec_len(rows) {
+        let row = vec_get(rows, k);
+        println(f"{row.0} {row.1}");
+        k = k + 1;
+    }
+}

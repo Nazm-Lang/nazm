@@ -318,14 +318,15 @@ fn structure(v: Vx) {
 
 // --- ownership -----------------------------------------------------------------------------------
 
-/// The state of one tracked local: 0 empty, 1 owned, 2 either (two paths disagreed). A block's
+/// The state of one tracked local: 0 empty, 1 owned, 2 either (two paths disagreed), 3 empty because
+/// a `move` took its value (on every path; a `drop` of it then is a defect, design *M*). A block's
 /// entry state is a `Bytes` of them, or none yet.
 fn st_join(into: Bytes, from: Bytes) -> Bool {
     let mut changed = false
     for i in 0..bytes_len(into) {
         let a = Int(bytes_get(into, i))
         let b = Int(bytes_get(from, i))
-        let j = if a == b { a } else { 2 }
+        let j = if a == b { a } else if empty(a) && empty(b) { 0 } else { 2 }
         if j != a {
             bytes_set(into, i, UInt8(j))
             changed = true
@@ -333,6 +334,9 @@ fn st_join(into: Bytes, from: Bytes) -> Bool {
     }
     changed
 }
+
+/// Whether a state is empty: never filled or dropped (0), or moved out (3).
+fn empty(s: Int) -> Bool { s == 0 || s == 3 }
 
 fn st_copy(s: Bytes) -> Bytes {
     let out = bytes_new(bytes_len(s))
@@ -357,6 +361,7 @@ fn read(o: Ox, st: Bytes, l: Int, what: Str) {
     if i < 0 { return }
     let s = Int(bytes_get(st, i))
     if s == 0 { report(o.v, "bb" + int_to_str(o.bi) + ": " + what + " _" + int_to_str(l) + " when it is empty"); }
+    if s == 3 { report(o.v, "bb" + int_to_str(o.bi) + ": " + what + " _" + int_to_str(l) + " after a move took its value"); }
     if s == 2 { report(o.v, "bb" + int_to_str(o.bi) + ": " + what + " _" + int_to_str(l) + " when it may be empty"); }
 }
 
@@ -500,7 +505,7 @@ fn ownership(v: Vx) {
     let mut steps = 0
     while ints_len(work) > 0 {
         steps += 1
-        if steps > (n + 1) * (2 * ints_len(of_index) + 2) {
+        if steps > (n + 1) * (3 * ints_len(of_index) + 2) {
             report(v, "the ownership dataflow did not settle");
             return
         }
@@ -519,7 +524,7 @@ fn ownership(v: Vx) {
                             if l < f.params { report(v, "bb" + int_to_str(bi) + ": moves parameter _" + int_to_str(l)); }
                             if is_borrowed(o, l) { report(v, "bb" + int_to_str(bi) + ": moves borrowed _" + int_to_str(l)); }
                             read(o, st, l, "moves");
-                            set(o, st, l, 0);
+                            set(o, st, l, 3);
                         },
                         Rvalue.Copy(l: l) => { read(o, st, l, "copies"); },
                         Rvalue.Record(ty: _, fields: _, names: _, locals: ls) => {
@@ -538,7 +543,7 @@ fn ownership(v: Vx) {
                     }
                     let i = tracked(o, d)
                     if i >= 0 {
-                        if Int(bytes_get(st, i)) != 0 { report(v, "bb" + int_to_str(bi) + ": overwrites _" + int_to_str(d) + " while it may still own a value"); }
+                        if !empty(Int(bytes_get(st, i))) { report(v, "bb" + int_to_str(bi) + ": overwrites _" + int_to_str(d) + " while it may still own a value"); }
                         bytes_set(st, i, UInt8(1))
                     }
                 },
@@ -554,6 +559,12 @@ fn ownership(v: Vx) {
                 },
                 Stmt.Drop(l: l) => {
                     if is_borrowed(o, l) { report(v, "bb" + int_to_str(bi) + ": drops borrowed _" + int_to_str(l)); }
+                    // A failure block drops every owning local, a moved one too (LIR's `move` clears the
+                    // local, so the drop releases nothing); a source path drops what it still owns.
+                    let i = tracked(o, l)
+                    if i >= 0 && Int(bytes_get(st, i)) == 3 && b.origin == origin_source() {
+                        report(v, "bb" + int_to_str(bi) + ": drops _" + int_to_str(l) + " after a move took its value");
+                    }
                     set(o, st, l, 0);
                 },
                 Stmt.ScopeOpen(list: l, unwind: _) => {
@@ -582,14 +593,14 @@ fn ownership(v: Vx) {
                 read(o, st, l, "returns");
                 let returned = tracked(o, l)
                 for i in 0..bytes_len(st) {
-                    if i != returned && Int(bytes_get(st, i)) != 0 {
+                    if i != returned && !empty(Int(bytes_get(st, i))) {
                         report(v, "bb" + int_to_str(bi) + ": returns while _" + int_to_str(ints_get(of_index, i)) + " may still own a value (a leak)");
                     }
                 }
             },
             Term.Unwind => {
                 for i in 0..bytes_len(st) {
-                    if Int(bytes_get(st, i)) != 0 {
+                    if !empty(Int(bytes_get(st, i))) {
                         report(v, "bb" + int_to_str(bi) + ": unwinds while _" + int_to_str(ints_get(of_index, i)) + " may still own a value (a leak)");
                     }
                 }

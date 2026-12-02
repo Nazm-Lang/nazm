@@ -1,0 +1,3 @@
+# concurrent::every_message_is_delivered_exactly_once_under_contention
+main prog.nz
+run matrix - exact expect.1

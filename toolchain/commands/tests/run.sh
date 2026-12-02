@@ -89,6 +89,22 @@ done
 [ -n "$parts" ] || parts="fmt args init check doc fix lsp test interface docs bindgen reload agent mcp"
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)
+# The runtime ABI is the toolchain's own (`rb_abi_revision`, `toolchain/pipeline/rtbox.nz`), which the frozen
+# seed does not have (small-object-allocator, task 5.2): the reference's `"runtime_abi"` member is re-pointed
+# from the seed's revision to the toolchain's before the comparison, and the value itself is held by
+# `tests/runtime-abi.sh`. Every other byte is compared as before.
+abi_seed=$(sed -n 's/^pub fn rt_abi_revision() -> Int ! {} { \([0-9]*\) }$/\1/p' "$root/toolchain/pipeline/rtext.nz")
+abi_own=$(sed -n 's/^pub fn rb_abi_revision() -> Int ! {} { \([0-9]*\) }$/\1/p' "$root/toolchain/pipeline/rtbox.nz")
+[ -n "$abi_seed" ] && [ -n "$abi_own" ] || { echo "run.sh: the runtime ABI revisions could not be read from rtext.nz and rtbox.nz"; exit 2; }
+# The semantic epoch likewise (supervision, 0.12.0): the toolchain's is its checker's (`bi_identity` in
+# `compiler/builtins.nz`), the seed's its frozen `SEMANTIC_EPOCH`.
+epoch_seed=$(sed -n 's/^pub const SEMANTIC_EPOCH: u32 = \([0-9]*\);$/\1/p' "$root/crates/nazm-cache/src/identity.rs")
+epoch_own=$(awk '/^pub fn bi_identity\(\)/ { on = 1; next } on && /strs_push/ { gsub(/[^0-9]/, ""); print; exit }' "$root/compiler/builtins.nz")
+[ -n "$epoch_seed" ] && [ -n "$epoch_own" ] || { echo "the semantic epochs could not be read from identity.rs and builtins.nz"; exit 2; }
+# Supervision's scheduler-suite cases (`toolchain/commands/tests/sched/cases/sv.*`) are programs the
+# frozen seed refuses by design (the toolchain's epoch is 92, the seed's 91): they are held to their own
+# answers by `sched.sh`, not compared with the seed here.
+abi_repoint() { perl -pi -e "s/\"runtime_abi\":$abi_seed(?=[,}])/\"runtime_abi\":$abi_own/g; s/\"semantic_epoch\":$epoch_seed(?=[,}])/\"semantic_epoch\":$epoch_own/g" "$1"; }
 . "$root/toolchain/lib/stage.sh"
 stage_name=commands
 stage_init "$root" contained
@@ -132,7 +148,7 @@ part_fmt() {
   if [ $# -gt 0 ]; then
     printf '%s\n' "$@" > "$list"
   else
-    (cd "$root" && { git ls-files '*.nz'; find toolchain/frontend-tests/inputs toolchain/commands -name '*.nz' -type f; } | LC_ALL=C sort -u) > "$list"
+    (cd "$root" && { git ls-files '*.nz'; find toolchain/frontend-tests/inputs toolchain/commands -name '*.nz' -type f; } | grep -v '^toolchain/commands/tests/sched/cases/sv\.' | LC_ALL=C sort -u) > "$list"
   fi
   total=$(wc -l < "$list" | tr -d ' ')
 
@@ -612,6 +628,7 @@ part_args() {
       (fixture "$fx" "$d/got")
       if [ "$cmd" = nazm ]; then eval "set -- $line"; else eval "set -- $cmd $line"; fi
       record "$d/ref" "$ref" "$@"
+      if [ "$cmd" = reload-check ]; then abi_repoint "$d/ref.record"; fi
       record "$d/got" "$port" "$@"
       if grep -q '^exit 6$' "$d/got.record"; then
         refused=$((refused + 1)); echo "  refused: $cmd $line"
@@ -673,7 +690,7 @@ part_check() {
   if [ $# -gt 0 ]; then
     printf '%s\n' "$@" > "$list"
   else
-    (cd "$root" && { git ls-files '*.nz'; find toolchain/frontend-tests/inputs toolchain/commands -name '*.nz' -type f; } | LC_ALL=C sort -u) > "$list"
+    (cd "$root" && { git ls-files '*.nz'; find toolchain/frontend-tests/inputs toolchain/commands -name '*.nz' -type f; } | grep -v '^toolchain/commands/tests/sched/cases/sv\.' | LC_ALL=C sort -u) > "$list"
     # The packages, by their directories: a package's `main`, or a library's modules (N74).
     (cd "$root" && { git ls-files '*nazm.toml'; find toolchain/frontend-tests/inputs -name nazm.toml -type f; } \
       | grep -v '^crates/nazm-cli/templates/' | sed 's|/nazm.toml$||' | LC_ALL=C sort -u) >> "$list"
@@ -742,7 +759,7 @@ part_doc() {
   if [ $# -gt 0 ]; then
     printf '%s\n' "$@" > "$list"
   else
-    (cd "$root" && { git ls-files '*.nz'; find toolchain/frontend-tests/inputs toolchain/commands -name '*.nz' -type f; } | LC_ALL=C sort -u) > "$list"
+    (cd "$root" && { git ls-files '*.nz'; find toolchain/frontend-tests/inputs toolchain/commands -name '*.nz' -type f; } | grep -v '^toolchain/commands/tests/sched/cases/sv\.' | LC_ALL=C sort -u) > "$list"
     # The repository's packages, by their directories, and a project of every template.
     (cd "$root" && git ls-files '*nazm.toml' | grep -v '^crates/nazm-cli/templates/' | sed 's|/nazm.toml$||') >> "$list"
     for t in cli library server embedded wasm contract; do
@@ -815,7 +832,7 @@ part_fix() {
   if [ $# -gt 0 ]; then
     printf '%s\n' "$@" > "$list"
   else
-    (cd "$root" && { git ls-files '*.nz'; find toolchain/frontend-tests/inputs toolchain/commands -name '*.nz' -type f; } | LC_ALL=C sort -u) > "$list"
+    (cd "$root" && { git ls-files '*.nz'; find toolchain/frontend-tests/inputs toolchain/commands -name '*.nz' -type f; } | grep -v '^toolchain/commands/tests/sched/cases/sv\.' | LC_ALL=C sort -u) > "$list"
   fi
   total=$(wc -l < "$list" | tr -d ' ')
   mkdir -p "$work/xres"
@@ -924,7 +941,7 @@ part_lsp() {
   if [ $# -gt 0 ]; then
     printf '%s\n' "$@" > "$list"
   else
-    (cd "$root" && { git ls-files '*.nz'; find toolchain/frontend-tests/inputs toolchain/commands -name '*.nz' -type f; } | LC_ALL=C sort -u) > "$list"
+    (cd "$root" && { git ls-files '*.nz'; find toolchain/frontend-tests/inputs toolchain/commands -name '*.nz' -type f; } | grep -v '^toolchain/commands/tests/sched/cases/sv\.' | LC_ALL=C sort -u) > "$list"
   fi
   total=$(wc -l < "$list" | tr -d ' ')
   mkdir -p "$work/lres"
@@ -1061,7 +1078,7 @@ part_interface() {
   if [ $# -gt 0 ]; then
     printf '%s\n' "$@" > "$list"
   else
-    (cd "$root" && { git ls-files '*.nz'; find toolchain/frontend-tests/inputs toolchain/commands -name '*.nz' -type f; } | LC_ALL=C sort -u) > "$list"
+    (cd "$root" && { git ls-files '*.nz'; find toolchain/frontend-tests/inputs toolchain/commands -name '*.nz' -type f; } | grep -v '^toolchain/commands/tests/sched/cases/sv\.' | LC_ALL=C sort -u) > "$list"
   fi
   total=$(wc -l < "$list" | tr -d ' ')
   mkdir -p "$work/ires"
@@ -1241,6 +1258,7 @@ part_reload() {
       d="$work/rl"
       mkdir -p "$d"
       (cd "$dir" && { rc=0; "$ref" reload-check "$(basename "$x")" "$(basename "$y")" > "$d/ref.o" 2> "$d/ref.e" || rc=$?; echo "exit $rc" > "$d/ref.r"; })
+      abi_repoint "$d/ref.o"
       (cd "$dir" && { rc=0; "$port" reload-check "$(basename "$x")" "$(basename "$y")" > "$d/got.o" 2> "$d/got.e" || rc=$?; echo "exit $rc" > "$d/got.r"; })
       if grep -q '^exit 6$' "$d/got.r"; then
         refused=$((refused + 1)); echo "  refused: $(basename "$x") $(basename "$y"): $(head -c 100 "$d/got.e")"
@@ -1269,7 +1287,7 @@ part_agent() {
   if [ $# -gt 0 ]; then
     printf '%s\n' "$@" > "$list"
   else
-    (cd "$root" && { git ls-files '*.nz'; find toolchain/frontend-tests/inputs toolchain/commands -name '*.nz' -type f; } | LC_ALL=C sort -u) > "$list"
+    (cd "$root" && { git ls-files '*.nz'; find toolchain/frontend-tests/inputs toolchain/commands -name '*.nz' -type f; } | grep -v '^toolchain/commands/tests/sched/cases/sv\.' | LC_ALL=C sort -u) > "$list"
   fi
   total=$(wc -l < "$list" | tr -d ' ')
   mkdir -p "$work/ares" "$work/akeys"
@@ -1399,7 +1417,7 @@ part_mcp() {
   if [ $# -gt 0 ]; then
     printf '%s\n' "$@" > "$list"
   else
-    (cd "$root" && { git ls-files '*.nz'; find toolchain/frontend-tests/inputs toolchain/commands -name '*.nz' -type f; } | LC_ALL=C sort -u) > "$list"
+    (cd "$root" && { git ls-files '*.nz'; find toolchain/frontend-tests/inputs toolchain/commands -name '*.nz' -type f; } | grep -v '^toolchain/commands/tests/sched/cases/sv\.' | LC_ALL=C sort -u) > "$list"
   fi
   total=$(wc -l < "$list" | tr -d ' ')
   mkdir -p "$work/mres"

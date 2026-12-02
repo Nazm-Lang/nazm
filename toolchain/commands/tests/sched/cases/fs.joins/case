@@ -1,0 +1,3 @@
+# design §7.5: joiners registering before and after their tasks end; the first failure by start order
+main joins.nz
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1

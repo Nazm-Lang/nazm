@@ -85,3 +85,10 @@ pub const OP_BORROW: Int = 39
 /// Push field `aux[b+1]` of field `aux[b+2]` … (`aux[b]` steps) of slot `a`'s record: a local's
 /// projection, without copying the record. `c` is 1 when it is borrowed, as `OP_BORROW` is.
 pub const OP_LFIELD: Int = 40
+/// Make a `TaskStart` (supervision): function `a` and the top `b` operands, which it takes.
+pub const OP_TSTART: Int = 41
+/// Start a task from a `TaskStart` (supervision): `a` the spawn's kind (0 `task_spawn`, 1 linked,
+/// 2 trapped), `b` its operands (the `SpawnCap`, the start, and a trapped spawn's channel).
+pub const OP_TSPAWN: Int = 42
+/// The end of a deferred block run on a failure's way out (supervision, SV6): back to the scheduler.
+pub const OP_DEFEND: Int = 43

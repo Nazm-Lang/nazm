@@ -1,0 +1,12 @@
+--- status
+2
+--- stdout
+before
+--- stderr
+nazm-memory: sequences allocated=0 reclaimed=0 live=0 strings allocated=1 reclaimed=1 live=0 channels allocated=0 reclaimed=0 live=0 closures allocated=0 reclaimed=0 live=0
+error[N0418]: a task failed: main gave up
+  --> prog.nz:4:5
+  |
+4 |     fail_with("main gave up")
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^ a task failed: main gave up
+  = help: a task, or `main`, failed on purpose with `fail_with`

@@ -1,0 +1,28 @@
+// Start-up (fan-in-and-start-up, design §7.5): N tasks (ARG 0, 1,000,000 by default) spawned by
+// `main` in one scope, each adding one to a shared counter; every one is counted exactly.
+use "@std/text"
+
+fn work(done: Atomic) -> Int {
+    atomic_add(done, 1)
+}
+
+fn main(io: IoCap, tasks: SpawnCap) -> Int ! { io, spawn } {
+    let n = if args_count() > 0 {
+        match text_parse_int(arg(0)) {
+            Result.Ok(value: v) => v,
+            Result.Err(error: e) => 1000000,
+        }
+    } else {
+        1000000
+    }
+    let done = atomic_new(0)
+    scope {
+        let mut i = 0
+        while i < n {
+            spawn work(done)
+            i += 1
+        }
+    }
+    println(int_to_str(atomic_load(done)) + " of " + int_to_str(n) + " tasks counted")
+    0
+}

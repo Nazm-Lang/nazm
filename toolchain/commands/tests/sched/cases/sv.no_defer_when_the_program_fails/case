@@ -1,0 +1,4 @@
+# supervision §14 item 4: a failure that ends the program runs no deferred block, a spawn task's or main's
+main prog.nz
+builds llvm0 llvm2 nazm0 nazm2 interp
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1

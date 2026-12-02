@@ -1,0 +1,12 @@
+--- status
+2
+--- stdout
+spawned
+--- stderr
+nazm-memory: sequences allocated=0 reclaimed=0 live=0 strings allocated=3 reclaimed=3 live=0 channels allocated=0 reclaimed=0 live=0 closures allocated=0 reclaimed=0 live=0
+error[N0401]: division by zero
+  --> prog.nz:3:29
+  |
+3 | fn later(n: Int) -> Int { n / (n - n) }
+  |                             ^ division by zero
+  = help: guard the divisor, for example `if d != 0 { n / d } else { 0 }`

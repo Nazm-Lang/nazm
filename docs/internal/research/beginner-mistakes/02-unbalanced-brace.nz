@@ -1,0 +1,9 @@
+// Mistake: a closing brace is missing at the end of the file.
+// Source: Blackbox mistake C, the most frequent in both papers.
+fn main() -> Int {
+    let a = 3;
+    if a == 3 {
+        1
+    } else {
+        0
+    }

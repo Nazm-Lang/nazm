@@ -55,6 +55,9 @@ fi
 ref="$ref_target/release/nazm-r2-refdump"
 
 # The inputs, one path per line, sorted, relative to the root.
+# Supervision's scheduler-suite cases (`toolchain/commands/tests/sched/cases/sv.*`) are programs the
+# frozen seed refuses by design (the toolchain's epoch is 92, the seed's 91): they are held to their own
+# answers by `sched.sh`, not compared with the seed here.
 list="$out/inputs.txt"
 (
   cd "$root"
@@ -62,7 +65,7 @@ list="$out/inputs.txt"
     crates/nazm-cli/tests crates/nazm-cli/templates \
     -name '*.nz' -type f 2>/dev/null
   ls compiler/*.nz
-) | LC_ALL=C sort > "$list"
+) | grep -v '^toolchain/commands/tests/sched/cases/sv\.' | LC_ALL=C sort > "$list"
 
 for mode in $modes; do
   case $mode in

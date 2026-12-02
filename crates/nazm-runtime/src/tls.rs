@@ -23,10 +23,10 @@
 //! chain and name is the Security framework's (`SecTrust`), so trust decisions are Apple's, against
 //! the system's store or the anchors the program names. On Linux OpenSSL verifies, against the
 //! system bundle or the named anchors, with the host name checked by `SSL_set1_host`. Windows'
-//! binding is SChannel through SSPI ([`emit_schannel`], C1b): written, compiled and linked against
-//! MinGW-w64's import libraries, but not yet run on a Windows host, so a Windows build reaching
-//! TLS is still refused by name (`N0830`), as every target without a binding is. Verification is
-//! never optional: there is no entry that turns it off.
+//! binding is SChannel through SSPI ([`emit_schannel`], C1b), linked against MinGW-w64's import
+//! libraries and run on a Windows host (2026-12-02). A target with no binding (Android, the boards,
+//! WebAssembly) is refused by name (`N0830`). Verification is never optional: there is no entry
+//! that turns it off.
 
 use crate::switch::SwitchTarget;
 
@@ -390,9 +390,9 @@ pub fn emit_tls(target: SwitchTarget) -> Option<String> {
         SwitchTarget::Aarch64Linux | SwitchTarget::X86_64Linux => {
             Some(format!("{OPENSSL}{OPENSSL_TRUST}"))
         }
-        // SChannel's unit (`emit_schannel`) is compiled and linked, not yet run on Windows: until
-        // it is, Windows stays without a binding.
-        SwitchTarget::X86_64Windows | SwitchTarget::Aarch64Android => None,
+        // SChannel (C1b), run on a Windows host on 2026-12-02.
+        SwitchTarget::X86_64Windows => Some(SCHANNEL.to_owned()),
+        SwitchTarget::Aarch64Android => None,
     }
 }
 
@@ -414,8 +414,7 @@ pub fn runtime_text() -> &'static str {
 /// (`SCHANNEL_CRED` has no TLS 1.3), ALPN through `SECBUFFER_APPLICATION_PROTOCOLS`. Linked with
 /// `-lsecur32 -lcrypt32 -lncrypt`, MinGW-w64's import libraries: nothing of Microsoft's SDK.
 ///
-/// Not yet [`emit_tls`]'s for `X86_64Windows`: it has been compiled and linked, never run, and
-/// `N0830` stands until a Windows host has run the TLS tests against it.
+/// [`emit_tls`]'s for `X86_64Windows` since it ran on a Windows host (2026-12-02).
 #[must_use]
 pub fn emit_schannel() -> String {
     SCHANNEL.to_owned()
@@ -1448,7 +1447,8 @@ const SCHANNEL: &str = r#"
 ; Do not edit. A configuration is { refs, CredHandle[16], kind, anchors store, certificate, key
 ; name, ALPN buffer, its size, key handle, has credentials } (96 bytes); a session is
 ; { configuration, CtxtHandle[16], state, in[ptr,len,cap], out[ptr,len,cap],
-; plain[ptr,start,len,cap], stream sizes[20], host, host length, failure, detail[96] } (256 bytes).
+; plain[ptr,start,len,cap], stream sizes[20], ALPN withheld (i8), host, host length, failure,
+; detail[96] } (256 bytes).
 ; State: 0 nothing sent, 1 handshaking, 2 established, 3 failed, 4 the peer closed.
 declare ptr @calloc(i64, i64)
 declare ptr @malloc(i64)
@@ -1479,6 +1479,8 @@ declare i32 @CertGetCertificateChain(ptr, ptr, ptr, ptr, ptr, i32, ptr, ptr)
 declare void @CertFreeCertificateChain(ptr)
 declare i32 @CertVerifyCertificateChainPolicy(ptr, ptr, ptr, ptr)
 declare i32 @CertGetNameStringA(ptr, i32, i32, ptr, ptr, i32)
+declare i32 @CryptExportPublicKeyInfo(i64, i32, i32, ptr, ptr)
+declare i32 @CertComparePublicKeyInfo(i32, ptr, ptr)
 declare i32 @CryptStringToBinaryA(ptr, i32, i32, ptr, ptr, ptr, ptr)
 declare i32 @NCryptOpenStorageProvider(ptr, ptr, i32)
 declare i32 @NCryptImportKey(i64, i64, ptr, ptr, ptr, ptr, i32, i32)
@@ -1763,10 +1765,12 @@ done:
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 
 ; A server's key, PKCS #8 DER, imported under a name of its own into the user's key storage
-; provider — SChannel cannot use a key that is not persisted — and named on its certificate. 0,
-; or nonzero when anything is refused. The key is deleted when the configuration goes.
+; provider — SChannel cannot use a key that is not persisted — held to its certificate's public key
+; and named on the certificate. 0, or nonzero when anything is refused, a key that is not the
+; certificate's included. The key is deleted when the configuration goes.
 define hidden i32 @nz_tls_key(ptr %c, ptr %der, i64 %n) {
 entry:
+  %pil = alloca i32, align 4
   %prov = alloca i64, align 8
   %key = alloca i64, align 8
   %buf = alloca [16 x i8], align 8
@@ -1848,12 +1852,42 @@ link:
   %kv = load i64, ptr %key
   %khp = getelementptr i8, ptr %c, i64 72
   store i64 %kv, ptr %khp
+  %certp = getelementptr i8, ptr %c, i64 40
+  %cert = load ptr, ptr %certp
+  ; The key's public half (CERT_NCRYPT_KEY_SPEC, X509_ASN_ENCODING), which must be the
+  ; certificate's subject public key: SChannel itself would take a stranger's key here and fail
+  ; only in a handshake.
+  store i32 0, ptr %pil
+  %q1 = call i32 @CryptExportPublicKeyInfo(i64 %kv, i32 -1, i32 1, ptr null, ptr %pil)
+  %q1ok = icmp ne i32 %q1, 0
+  br i1 %q1ok, label %sized, label %fail
+sized:
+  %pl = load i32, ptr %pil
+  %pl64 = zext i32 %pl to i64
+  %pub = call ptr @malloc(i64 %pl64)
+  %npub = icmp eq ptr %pub, null
+  br i1 %npub, label %fail, label %exported
+exported:
+  %q2 = call i32 @CryptExportPublicKeyInfo(i64 %kv, i32 -1, i32 1, ptr %pub, ptr %pil)
+  ; CERT_CONTEXT's pCertInfo, and its SubjectPublicKeyInfo.
+  %infop = getelementptr i8, ptr %cert, i64 24
+  %info = load ptr, ptr %infop
+  %spki = getelementptr i8, ptr %info, i64 96
+  %q2ok = icmp ne i32 %q2, 0
+  br i1 %q2ok, label %compare, label %unmatched
+compare:
+  %same = call i32 @CertComparePublicKeyInfo(i32 1, ptr %spki, ptr %pub)
+  %sameok = icmp ne i32 %same, 0
+  call void @free(ptr %pub)
+  br i1 %sameok, label %named_on, label %fail
+unmatched:
+  call void @free(ptr %pub)
+  br label %fail
+named_on:
   call void @llvm.memset.p0.i64(ptr %kpi, i8 0, i64 48, i1 false)
   store ptr %name, ptr %kpi
   %kpn = getelementptr i8, ptr %kpi, i64 8
   store ptr @nz_tls_ksp, ptr %kpn
-  %certp = getelementptr i8, ptr %c, i64 40
-  %cert = load ptr, ptr %certp
   ; CERT_KEY_PROV_INFO_PROP_ID.
   %set = call i32 @CertSetCertificateContextProperty(ptr %cert, i32 2, i32 0, ptr %kpi)
   %sok = icmp ne i32 %set, 0
@@ -2265,6 +2299,28 @@ done:
   ret void
 }
 
+; SSPI's output tokens in `out` (a SecBuffer array of two, the token and the alert) freed unsent.
+define hidden void @nz_tls_discard(ptr %out) {
+entry:
+  %tp = getelementptr i8, ptr %out, i64 8
+  %t = load ptr, ptr %tp
+  %tn = icmp eq ptr %t, null
+  br i1 %tn, label %alert, label %token
+token:
+  %f1 = call i32 @FreeContextBuffer(ptr %t)
+  br label %alert
+alert:
+  %ap = getelementptr i8, ptr %out, i64 24
+  %a = load ptr, ptr %ap
+  %an = icmp eq ptr %a, null
+  br i1 %an, label %done, label %free
+free:
+  %f2 = call i32 @FreeContextBuffer(ptr %a)
+  br label %done
+done:
+  ret void
+}
+
 ; One step of SSPI's handshake: InitializeSecurityContextA for a client, AcceptSecurityContext for a
 ; server, over what has been pushed. 1 once established, the wait for more ciphertext, or a status.
 define hidden i64 @nz_tls_handshake(ptr %e) {
@@ -2311,7 +2367,12 @@ buffers:
   %abp = getelementptr i8, ptr %c, i64 56
   %ab = load ptr, ptr %abp
   %hasab = icmp ne ptr %ab, null
-  %offer = and i1 %hasab, %first
+  ; A server whose names the client shares none of goes on without ALPN, as OpenSSL's does.
+  %wp = getelementptr i8, ptr %e, i64 132
+  %withheld = load i8, ptr %wp
+  %named = icmp eq i8 %withheld, 0
+  %firstnamed = and i1 %first, %named
+  %offer = and i1 %hasab, %firstnamed
   br i1 %offer, label %alpn, label %described
 alpn:
   %abnp = getelementptr i8, ptr %c, i64 64
@@ -2370,6 +2431,20 @@ accept:
   br label %called
 called:
   %r = phi i32 [ %ri, %initiate ], [ %ra, %accept ]
+  ; SEC_E_APPLICATION_PROTOCOL_MISMATCH on a server's first call, its names offered: nothing in
+  ; common. The alert is not sent; the ClientHello, still unconsumed, is accepted again without
+  ; the names, so the handshake goes on without one (spec, *TLS*, ALPN).
+  %mismatch = icmp eq i32 %r, -2146892953
+  %server = xor i1 %client, true
+  %srvoffer = and i1 %server, %offer
+  %retry = and i1 %mismatch, %srvoffer
+  br i1 %retry, label %withhold, label %emit
+withhold:
+  call void @nz_tls_discard(ptr %outb)
+  store i8 1, ptr %wp
+  call void @llvm.memset.p0.i64(ptr %ctx, i8 0, i64 16, i1 false)
+  br label %step
+emit:
   call void @nz_tls_emit(ptr %e, ptr %outb)
   ; SEC_E_INCOMPLETE_MESSAGE: more ciphertext first, nothing consumed.
   %incomplete = icmp eq i32 %r, -2146893032

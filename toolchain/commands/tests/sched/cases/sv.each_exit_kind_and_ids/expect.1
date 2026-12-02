@@ -1,0 +1,13 @@
+--- status
+0
+--- stdout
+running: kind 0 code [] message []
+normal: kind 1 code [] message [] by -1
+fail_with: kind 2 code [N0418] message [a task failed: asked to fail 7 at prog.nz:9:16] by -1
+overflow: kind 2 code [N0400] message [this addition overflows `Int` at prog.nz:15:9] by -1
+released: kind 1 code [] message [] by -1
+ids: plain and handle tasks 3, handles 2 3 4 5
+main 0
+0
+--- stderr
+nazm-memory: sequences allocated=2 reclaimed=2 live=0 strings allocated=76 reclaimed=76 live=0 channels allocated=2 reclaimed=2 live=0 closures allocated=0 reclaimed=0 live=0

@@ -32,6 +32,13 @@ toolchain that is absent is recorded as absent, never skipped silently.
 
 `--only` measures the named programs alone (say `--only primes`); the default is every one.
 
+`--host-run XTASK` (or NAZM_HOST_RUN=XTASK; the holder's decision of 2026-11-29, openspec
+fan-in-and-start-up H1): the two compiled Nazm rows are built with `--heap-limit 2G` and their runs
+are timed on the host, one at a time, through `XTASK host-run` (the xtask binary), taking the wall
+time and peak memory from its report line (docs/internal/runbook.md, R6). Every other language, and
+Nazm's interpreter row, are measured as before. `--langs Nazm,C,Rust,Go` measures only the named languages (the labels of the table). Only for a quiet window: see
+bench/compare/quiet-window-0-12-0.sh. `--no-moves` adds that flag to the Nazm builds (the allocator A/B).
+
 NAZM is the `nazm` binary to measure. Results go to OUT_DIR/compare.json and OUT_DIR/compare.md;
 builds (run in OUT_DIR/work, since gnatmake writes objects to its working directory), caches
 and the generated input go to OUT_DIR/work. Nothing is written outside OUT_DIR.
@@ -57,6 +64,7 @@ import glob
 import json
 import os
 import platform
+import re
 import shlex
 import shutil
 import statistics
@@ -194,8 +202,31 @@ def spread(xs):
     }
 
 
+# The host-run wrapper (argv prefix) when Nazm is timed through it, else None; set by main().
+HOST_RUN = None
+HOST_REPORT = None
+
+
+def is_host(cmd):
+    return HOST_RUN is not None and cmd[:len(HOST_RUN)] == HOST_RUN
+
+
+def host_once(cmd, env):
+    """One run through host-run: (wall seconds, peak KiB) from the report line it appends."""
+    HOST_REPORT.write_text("")
+    out = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    line = HOST_REPORT.read_text().strip().splitlines()[-1:] or [""]
+    wall = re.search(r"; wall ([0-9.]+) s", line[0])
+    peak = re.search(r"peak resident (\d+) bytes", line[0])
+    if out.returncode != 0 or not wall:
+        raise RuntimeError(f"host-run exit {out.returncode}: {line[0] or out.stderr.strip()[:200]}")
+    return float(wall.group(1)), (int(peak.group(1)) // 1024 if peak else None)
+
+
 def peak_rss(cmd, env):
     """Peak resident memory of one run, in KiB, from the system's `time`."""
+    if is_host(cmd):
+        return host_once(cmd, env)[1]
     if platform.system() == "Darwin":
         out = subprocess.run(["/usr/bin/time", "-l", *cmd], capture_output=True, text=True,
                              env=env)
@@ -213,6 +244,10 @@ def peak_rss(cmd, env):
 
 def run_times(cmd, env, runs, warmup, work):
     """Run-time spread: hyperfine when it is installed, else the wall clock of cross.py."""
+    if is_host(cmd):
+        for _ in range(warmup):
+            host_once(cmd, env)
+        return spread([host_once(cmd, env)[0] for _ in range(runs)]), "host-run wall time"
     if shutil.which("hyperfine"):
         export = work / "hyperfine.json"
         out = subprocess.run(["hyperfine", "--warmup", str(warmup), "--runs", str(runs),
@@ -289,7 +324,7 @@ def find_tools():
     return tools
 
 
-def languages(nazm, tools, work, env, goenv, zigenv, gnatenv):
+def languages(nazm, tools, work, env, goenv, zigenv, gnatenv, host_run=None, no_moves=False):
     """Language label -> (directory, file extension, file naming, variants).
 
     A variant is (label, tool needed, build command or None, run command, environment, flags),
@@ -330,17 +365,27 @@ def languages(nazm, tools, work, env, goenv, zigenv, gnatenv):
         return [tools["dotnet"], "build", str(proj / "p.csproj"), "-c", "Release", "-o",
                 out + ".dir", "-nologo", "-v", "q"]
 
+    # `--host-run`: the compiled rows are built with a 2 GiB heap limit and run through host-run.
+    heap = ["--heap-limit", "2G"] if host_run else []
+    if no_moves:
+        heap = heap + ["--no-moves"]
+
+    def nz_run(path):
+        if not host_run:
+            return [path]
+        return host_run + ["--deadline-secs", "900", "--report", str(HOST_REPORT), "--", path]
+
     return [
         ("Nazm", "nazm", "{n}.nz", [
             ("nazm build --opt-level 2", nazm,
-             lambda s, n: [nazm, "build", "--no-cache", "--opt-level", "2", s, "-o",
+             lambda s, n: [nazm, "build", "--no-cache", "--opt-level", "2", *heap, s, "-o",
                            exe(n, "nazm")],
-             lambda s, n: [exe(n, "nazm")], env,
+             lambda s, n: nz_run(exe(n, "nazm")), env,
              "LLVM backend, clang -O2; checked arithmetic and bounds; --no-cache: every unit "
              "and the runtime compiled each build"),
             ("nazm build --opt-level 2 (user cache warm)", nazm,
-             lambda s, n: [nazm, "build", "--opt-level", "2", s, "-o", exe(n, "nazmc")],
-             lambda s, n: [exe(n, "nazmc")], cached_env,
+             lambda s, n: [nazm, "build", "--opt-level", "2", *heap, s, "-o", exe(n, "nazmc")],
+             lambda s, n: nz_run(exe(n, "nazmc")), cached_env,
              "as above, with the user cache (R1.5 D12) warm and the project store empty: the "
              "runtime's and @std's objects reused, the program's own compiled each build",
              cold_project),
@@ -459,12 +504,26 @@ def main():
         runs = int(args[i + 1])
         del args[i:i + 2]
     only = None
+    only_langs = None
+    if "--langs" in args:
+        i = args.index("--langs")
+        only_langs = set(args[i + 1].split(","))
+        del args[i:i + 2]
     if "--only" in args:
         i = args.index("--only")
         only = set(args[i + 1].split(","))
         del args[i:i + 2]
     # A quick development pass (`--runs 1` or 2) skips the warm-up runs.
     warmup = WARMUP if runs >= 3 else 0
+    global HOST_RUN, HOST_REPORT
+    host_xtask = os.environ.get("NAZM_HOST_RUN") or None
+    if "--host-run" in args:
+        i = args.index("--host-run")
+        host_xtask = args[i + 1]
+        del args[i:i + 2]
+    no_moves = "--no-moves" in args
+    if no_moves:
+        args.remove("--no-moves")
     tiny = "--tiny" in args
     if tiny:
         args.remove("--tiny")
@@ -476,8 +535,14 @@ def main():
     work = out_dir / "work"
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
+    if host_xtask:
+        HOST_RUN = [str(Path(host_xtask).resolve()), "host-run"]
+        HOST_REPORT = work / "host-run-report.txt"
     tools = find_tools()
-    env = {k: v for k, v in os.environ.items() if not k.startswith("NAZM_")}
+    # NAZM_* settings are dropped so none changes what is measured, except the four that say where a
+    # Nazm-built `nazm` finds its own programs and library (the self-build's stage3 has no libexec layout).
+    keep = {"NAZM_PIPELINE", "NAZM_NZCG", "NAZM_LIBRARY", "NAZM_LIBEXEC"}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("NAZM_") or k in keep}
     goenv = dict(env, GOCACHE=str(work / "gocache"), GOPATH=str(work / "gopath"),
                  GOTOOLCHAIN="local", GOFLAGS="-mod=mod")
     zigenv = dict(env, ZIG_GLOBAL_CACHE_DIR=str(work / "zig-global"),
@@ -541,6 +606,9 @@ def main():
             "clock": "hyperfine --shell=none (stdout discarded) when installed, else "
                      "time.perf_counter around the process with stdout captured",
             "memory": "maximum resident set size of one run, from /usr/bin/time",
+            "nazm_timing": ("host-run (--heap-limit 2G builds; wall time and peak from its report "
+                            "line)" if HOST_RUN else "as every other language, hyperfine or the wall clock"),
+            "nazm_no_moves": no_moves,
             "build": "median of the timed builds after one unmeasured build",
             "loc": "non-blank lines that are not wholly a comment",
             "words_input": "gen_words.py: 2,000,000 words, 5,000-word vocabulary, fixed seed",
@@ -548,7 +616,7 @@ def main():
         "workloads": {},
     }
 
-    langs = languages(nazm, tools, work, env, goenv, zigenv, gnatenv)
+    langs = languages(nazm, tools, work, env, goenv, zigenv, gnatenv, HOST_RUN, no_moves)
     # Each timed run: (the record's key, the program, its arguments). The parallel workload is one
     # program run at each worker count, built once.
     plan = [(name, name, [str(words_txt)] if name == "words" else sized.get(name, []))
@@ -565,6 +633,8 @@ def main():
         rows = []
         load_before = os.getloadavg()
         for lang, d, pattern, variants in langs:
+            if only_langs is not None and lang not in only_langs:
+                continue
             src = HERE / d / pattern.format(n=name, N=name.capitalize())
             for variant in variants:
                 label, tool, build, run, venv, flags = variant[:6]
@@ -633,8 +703,9 @@ def main():
                     builds[(lang, label, name)] = {"build": row["build"],
                                                    "build_cold_ms": row["build_cold_ms"],
                                                    "build_command": row["build_command"]}
-                runc = run(srcs, name) + extra
-                exe_path = Path(runc[0])
+                base = run(srcs, name)
+                runc = base + extra
+                exe_path = Path(base[-1] if is_host(base) else base[0])
                 if build is not None and exe_path.is_file() and str(exe_path).startswith(
                         str(work)):
                     row["binary_bytes"] = exe_path.stat().st_size

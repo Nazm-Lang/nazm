@@ -70,10 +70,12 @@ use "program.nz"
 use "text.nz"
 use "verify.nz"
 use "mutants.nz"
+use "moves.nz"
 use "lir.nz"
 use "ops.nz"
 use "rtgen.nz"
 use "objcache.nz"
+use "rtbox.nz"
 use "rtext.nz"
 use "mir.nz"
 use "cost.nz"
@@ -93,14 +95,18 @@ use "@std/fs"
 use "@std/process"
 
 /// The targets this pipeline lowers for: macOS on Apple silicon and on Intel (run under Rosetta
-/// on an Apple silicon host), and Windows on x86_64 with MinGW (8.8); and Linux on aarch64 and
-/// x86_64 for one purpose only: the contained runner is Linux, and the toolchain builds itself
-/// there (R6, `toolchain/selfbuild/selfbuild.sh`). Linux is still not a supported target
-/// (`docs/user/support.md`); it, WebAssembly, WASI, Android, iOS and the boards are deferred until after
-/// 1.0 by the copyright holder's decision (`openspec/changes/r3-pipeline/design.md`).
+/// on an Apple silicon host), Windows on x86_64 with MinGW (8.8), Linux on aarch64 and x86_64
+/// (`linux-toolchain`), and WebAssembly with WASI, `wasm32-wasip1` (`wasm-toolchain`: lowered and
+/// printed, W1; its runtime and entry, W2). `wasm32-unknown-unknown`, Android, iOS and the boards are
+/// deferred (`openspec/changes/r3-pipeline/design.md`, 8.3).
 fn target_supported(t: Str) -> Bool {
     t == "aarch64-apple-darwin" || t == "x86_64-apple-darwin" || t == "x86_64-pc-windows-gnu"
-            || t == "aarch64-unknown-linux-gnu" || t == "x86_64-unknown-linux-gnu"
+            || t == "aarch64-unknown-linux-gnu" || t == "x86_64-unknown-linux-gnu" || t == "wasm32-wasip1"
+}
+
+/// A pointer's bytes on `t` (`DataLayout::of`): 4 on wasm32, 8 on every other target here.
+fn target_pointer(t: Str) -> Int {
+    if text_starts_with(t, "wasm32-") { 4 } else { 8 }
 }
 
 // `main` ends through `exit_with`, so the pipeline's stdout is its document alone: a returned `Int` would be
@@ -116,7 +122,7 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
     // LLVM backend's flags (`--llvm`, `--debug`, `--release`, `--no-small`), which `build` reads.
     let mut target = "aarch64-apple-darwin"
     let mut from = 0
-    let mut fl = Flags(llvm: false, debug: false, release: false, small_ok: true, soa: false, prebuilt: false, lib: false)
+    let mut fl = Flags(llvm: false, debug: false, release: false, small_ok: true, soa: false, prebuilt: false, lib: false, seed_boxes: false, seed_runtime: false, moves: false, no_moves: false)
     let mut more = true
     while more && from < strs_len(given) {
         let a = strs_get(given, from)
@@ -124,7 +130,7 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
             target = strs_get(given, from + 1)
             from += 2
             if !target_supported(target) {
-                eprint("pipeline: target `" + target + "` is not ported: only aarch64-apple-darwin, x86_64-apple-darwin and x86_64-pc-windows-gnu are (and Linux, for the self-build), the others deferred until after 1.0\n")
+                eprint("pipeline: target `" + target + "` is not ported: only aarch64-apple-darwin, x86_64-apple-darwin, x86_64-pc-windows-gnu, aarch64-unknown-linux-gnu, x86_64-unknown-linux-gnu and wasm32-wasip1 are\n")
                 return 2
             }
         } else if a == "--llvm" {
@@ -145,6 +151,18 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
         } else if a == "--prebuilt" {
             fl.prebuilt = true
             from += 1
+        } else if a == "--moves" {
+            fl.moves = true
+            from += 1
+        } else if a == "--no-moves" {
+            fl.no_moves = true
+            from += 1
+        } else if a == "--seed-boxes" {
+            fl.seed_boxes = true
+            from += 1
+        } else if a == "--seed-runtime" {
+            fl.seed_runtime = true
+            from += 1
         } else if a == "--lib" {
             fl.lib = true
             from += 1
@@ -155,21 +173,21 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
     let args = strs_new()
     for i in from..strs_len(given) { strs_push(args, strs_get(given, i)) }
     if strs_len(args) == 1 && strs_get(args, 0) == "runtime-abi" {
-        print(int_to_str(rt_abi_revision()) + " " + runtime_digest() + nl())
+        print(int_to_str(if fl.seed_runtime { rt_abi_revision() } else { rb_abi_revision() }) + " " + runtime_digest_of(fl.seed_runtime) + nl())
         return 0
     }
     if strs_len(args) == 2 && strs_get(args, 0) == "runtime-artifact" {
         return runtime_artifact(io, v, target, strs_get(args, 1))
     }
     if strs_len(args) == 1 && strs_get(args, 0) == "runtime-digest" {
-        print(runtime_digest() + "\n")
+        print(runtime_digest_of(fl.seed_runtime) + "\n")
         return 0
     }
     if strs_len(args) >= 6 && strs_get(args, 0) == "objects" {
         return objects(io, v, args)
     }
     if strs_len(args) == 4 && strs_get(args, 0) == "backend" {
-        let tc = backend_of(read_file(strs_get(args, 1)), strs_get(args, 2), strs_get(args, 3))
+        let tc = backend_of_runtime(read_file(strs_get(args, 1)), strs_get(args, 2), strs_get(args, 3), fl.seed_runtime)
         print(strs_get(tc, 0) + " " + strs_get(tc, 1) + "\n")
         return 0
     }
@@ -214,14 +232,15 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
     }
     // A native build's rewrite of Core IR (N66), as `nazm build` makes it before MIR.
     if mode == "build" { vectorize(c) }
-    let p = match lower_program(c) {
-        Ok(p) => p,
+    let lowered = match lower_program(c) {
+        Ok(p) => MirProgram(fns: p.fns, entry: p.entry, seed_boxes: fl.seed_boxes, pointer: target_pointer(target)),
         Err(e) => {
             eprint("pipeline: " + e + "\n")
             return 1
         },
     }
     let tt = table_build(c)
+    let p = if (mode == "build" || mode == "mutants" || fl.moves) && !fl.no_moves { moves(lowered, tt) } else { lowered }
     if mode == "mutants" {
         let lines = mutants(p, tt)
         for l in lines { print(l + "\n") }
@@ -349,6 +368,17 @@ struct Flags {
     soa: Bool,
     prebuilt: Bool,
     lib: Bool,
+    /// `--seed-boxes` and `--seed-runtime`: what the frozen seed makes, for the comparisons with it
+    /// (`tests/run.sh`): a box lowered as a sequence of one, and the seed's runtime identity (its ABI
+    /// revision, and a digest without the toolchain's `box` unit) in object keys and the digest.
+    seed_boxes: Bool,
+    seed_runtime: Bool,
+    /// Moves in MIR (small-object-allocator, design *M*, `moves.nz`): on for `build` and `mutants`,
+    /// where code is made and the validator is held to account; `--moves` turns it on for the other
+    /// modes (`mir`, `lir`, `ops`, ...), which otherwise print the seed's MIR and what it lowers to,
+    /// and `--no-moves` off everywhere.
+    moves: Bool,
+    no_moves: Bool,
 }
 
 fn bytes_arg(a: Str) -> Int {
@@ -374,6 +404,8 @@ fn runtime_of(c: Cir, tt: TypeTable, p: MirProgram, target: Str, stack: Int, hea
         if t == "SpawnCap" || t == "NetCap" || t == "ForeignCap" { single = false }
     }
     if single { hashmap_set(names, "single", true); }
+    // Compared with the seed (`--seed-boxes`): the seed's runtime texts.
+    if p.seed_boxes { hashmap_set(names, "seed", true); }
     let mut calls_c = false
     for f in p.fns {
         if f.foreign == "" {
@@ -414,7 +446,10 @@ fn llvm_files(t: Str) -> HashMap[Int, Str] {
 fn llvm_unit(t: Str, target: Str, single: Bool, renaming: Str, fl: Flags, defs: HashMap[Str, Str]) -> Result[Str, Str] {
     let windows = text_contains(target, "-windows-")
     let code = if text_contains(target, "-apple-") { "macho" } else if windows { "coff" } else { "plain" }
-    match ll_module(t, !windows, windows, code) {
+    // WebAssembly has no unwinder: a failure crosses a call as the failure bit, as on Windows, with
+    // the probes inline and the plain section (`Target::failures`, `probes`, `code`; W1, D2).
+    let wasm = text_starts_with(target, "wasm32-")
+    match ll_module(t, !windows && !wasm, windows, code, target_pointer(target)) {
         Ok(ir) => {
             let mut x = ir
             if fl.debug { x = ld_attach(x, llvm_files(t)) }
@@ -422,6 +457,8 @@ fn llvm_unit(t: Str, target: Str, single: Bool, renaming: Str, fl: Flags, defs: 
             x = lp_inline_counting(x, single, defs)
             if renaming == "heap" { x = count_heap(x) } else if renaming == "small" { x = small_heap(x) }
             if fl.release { x = lp_stack_protected(x) }
+            // A release build on Linux is a PIE (`nazm build` links it so), and its text says so to LLVM.
+            if fl.release && text_contains(target, "-linux-") { x = lp_position_independent(x) }
             Ok(x)
         },
         Err(e) => Err(e),
@@ -544,11 +581,13 @@ fn build(io: IoCap, v: VouchCap, c: Cir, tt: TypeTable, p: MirProgram, target: S
     // state per thread (`single_thread &= runtime.is_none()`).
     if fl.prebuilt { single = false }
     let all: HashMap[Str, Bool] = hashmap_new()
-    for n in text_split("tasks channels sequences io join strings shims stack closures foreign numbers files net wide", " ") {
+    for n in text_split("tasks channels sequences io join strings shims stack closures foreign numbers files net wide boxes", " ") {
         hashmap_set(all, n, true)
     }
     let tls = hashmap_has(names, "tls")
     if tls { hashmap_set(all, "tls", true) }
+    // Supervision's unit only where the program reaches it: every other runtime is as it was.
+    if hashmap_has(names, "supervise") { hashmap_set(all, "supervise", true) }
     if single { hashmap_set(all, "single", true) }
     let small = fl.small_ok && !fl.lib && !fl.prebuilt && heap < 0 && switch_target(target) != "" && !calls_c
     let renaming = if heap >= 0 { "heap" } else if small { "small" } else { "" }
@@ -594,12 +633,16 @@ fn build(io: IoCap, v: VouchCap, c: Cir, tt: TypeTable, p: MirProgram, target: S
     let plan = strs_new()
     let mut k = 0
     let defs = lp_definitions()
+    // WASI's units and runtime, held to what its runtime defines (`wasm-toolchain` W2).
+    let wasi = target == "wasm32-wasip1"
+    let wasi_texts = strs_new()
     for t in texts {
         let name = vec_get(plans, k).artefact
         if fl.llvm {
             // The LLVM backend: each unit's text, as clang compiles it.
             match llvm_unit(t, target, single, renaming, fl, defs) {
                 Ok(ir) => {
+                    if wasi { strs_push(wasi_texts, ir) }
                     if write_file(str_vouch(dir + "/" + name + ".ll"), ir) < 0 {
                         eprint("pipeline: cannot write " + dir + "/" + name + ".ll" + nl())
                         return 1
@@ -633,6 +676,23 @@ fn build(io: IoCap, v: VouchCap, c: Cir, tt: TypeTable, p: MirProgram, target: S
         if !hit { strs_push(lir, text) }
         k += 1
     }
+    // What WASI preview 1 has not got (`freestanding_refusals`): a program reaching tasks, channels, the
+    // network, a process or C's library, refused by name in the seed's words before the driver writes anything.
+    if wasi {
+        for i in 0..strs_len(rt_names) {
+            if strs_get(rt_names, i) != "entry" { strs_push(wasi_texts, strs_get(rt_texts, i)) }
+        }
+        let foreign_syms = strs_new()
+        for f in p.fns {
+            if f.foreign != "" { strs_push(foreign_syms, f.foreign) }
+        }
+        let unhosted = wasi_unhosted(wasi_texts, foreign_syms)
+        if unhosted != "" {
+            eprint("nazm: `" + target + "` is WASI preview 1, one thread and no sockets, and this program reaches what it has not got: " + unhosted
+                    + "; a WASI module has a heap, standard streams, arguments, clocks and files beneath its preopened directory — no tasks, channels, network or C" + nl())
+            return 3
+        }
+    }
     if write_file(str_vouch(dir + "/lir.txt"), str_join(lir, "")) < 0 {
         eprint("pipeline: cannot write " + dir + "/lir.txt" + nl())
         return 1
@@ -646,11 +706,22 @@ fn build(io: IoCap, v: VouchCap, c: Cir, tt: TypeTable, p: MirProgram, target: S
         }
         // A release build: every function the runtime defines carries a stack canary too.
         if fl.llvm && fl.release { text = lp_stack_protected(text) }
+        if fl.llvm && fl.release && text_contains(target, "-linux-") { text = lp_position_independent(text) }
         if write_file(str_vouch(dir + "/rt/" + name + ".ll"), text) < 0 {
             eprint("pipeline: cannot write " + dir + "/rt/" + name + ".ll" + nl())
             return 1
         }
         strs_push(plan, "runtime " + name)
+    }
+    // WASI's link and reference host (`wasi::LINK`, `wasi::HOST`), which the driver writes beside the objects,
+    // and the shadow stack the link reserves, which the stack bound is held to.
+    if wasi {
+        if write_file(str_vouch(dir + "/wasi.mjs"), rt_wasi_HOST()) < 0 {
+            eprint("pipeline: cannot write " + dir + "/wasi.mjs" + nl())
+            return 1
+        }
+        strs_push(plan, "libraries none; " + rt_wasi_LINK())
+        strs_push(plan, "stack " + int_to_str(rt_wasi_stack()))
     }
     strs_push(plan, "one-thread " + yes(single))
     strs_push(plan, "calls-c " + yes(calls_c))
@@ -744,12 +815,12 @@ fn runtime_artifact(io: IoCap, v: VouchCap, target: Str, dir: Str) -> Int ! { io
     let all = Needs(
         tasks: true, channels: true, sequences: true, io: true, join: true, strings: true,
         shims: true, stack: true, closures: true, foreign: true, numbers: true, files: true,
-        net: true, wide: true, tls: engine != "", single: false,
+        net: true, wide: true, tls: engine != "", single: false, boxes: true, supervise: false, seed: false,
     )
     let mut text = emit_runtime(all)
     // Windows' C library: MinGW's own `snprintf` and `strtod` (`c_library_for`).
     if target == "x86_64-pc-windows-gnu" { text = text_replace(text_replace(text, "@snprintf(", "@__mingw_snprintf("), "@strtod(", "@__mingw_strtod(") }
-    let switch = emit_switch(t)
+    let switch = emit_switch(t, false)
     let errno = emit_errno(t)
     let units = strs_new()
     let names = strs_new()
@@ -770,6 +841,9 @@ fn runtime_artifact(io: IoCap, v: VouchCap, target: Str, dir: Str) -> Int ! { io
         strs_push(names, "init")
         strs_push(units, init)
     }
+    // The one-block box's entries and the object allocator (C's: a prebuilt runtime has no small heap).
+    strs_push(names, "box")
+    strs_push(units, rb_box_unit(false, false))
     if write_file(str_vouch(dir + "/runtime.ll"), text) < 0 {
         eprint("pipeline: cannot write " + dir + "/runtime.ll" + nl())
         return 1

@@ -93,6 +93,10 @@ fn a_stage_within_its_limit_runs_and_its_peak_is_recorded() {
         "{t}"
     );
     assert!(!t.contains("peak resident unknown"), "{t}");
+    assert!(
+        t.contains("; wall "),
+        "the report line carries the wall time: {t}"
+    );
     assert!(!d.path().join("withdrawn").exists());
 }
 

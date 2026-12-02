@@ -1,0 +1,36 @@
+// supervision's checker rules (`docs/user/spec.md`, *Supervision*): what `task_start` and the spawns
+// refuse, each with its code.
+struct TaskHandle { x: Int }
+
+fn generic[T](x: T) -> Int { 0 }
+
+fn takes_vec(v: Vec[Int]) -> Int { 0 }
+
+fn one(x: Int) -> Int { x }
+
+fn refusals(tasks: SpawnCap) -> Int {
+    let f = |x: Int| x
+    let a = task_start(f, 1)
+    let b = task_start(|x: Int| x, 1)
+    let c = task_start(generic, 1)
+    let d = task_start(str_len, "x")
+    let e = task_start(takes_vec, vec_new[Int]())
+    let g = task_start(one)
+    let h = task_start(one, "x")
+    let outside = task_spawn(tasks, task_start(one, 1))
+    scope {
+        let t = task_spawn(tasks, task_start(one, 1))
+        let k = task_spawn_trapped(tasks, task_start(one, 1), chan_new_of[Str](1))
+        let same = t == t
+    }
+    let z = TaskHandle()
+    let y = TaskStart()
+    0
+}
+
+fn without_authority() -> Int {
+    scope { let t = task_spawn_linked(task_start(one, 1)) }
+    0
+}
+
+fn main() -> Int { 0 }

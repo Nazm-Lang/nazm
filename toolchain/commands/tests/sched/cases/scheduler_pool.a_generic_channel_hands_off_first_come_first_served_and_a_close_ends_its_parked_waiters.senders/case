@@ -1,0 +1,8 @@
+# scheduler_pool::a_generic_channel_hands_off_first_come_first_served_and_a_close_ends_its_parked_waiters
+main senders.nz
+# The order is the schedule's on more than one worker or on threads: there what is printed is compared as
+# a multiset of characters, with the status and both reports.
+run pool 1 exact expect.1 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1
+run threads - sorted expect.1 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1
+run pool 2,4,default sorted expect.1 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1
+run - - sorted expect.1 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1

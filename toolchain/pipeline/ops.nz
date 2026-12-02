@@ -12,6 +12,7 @@ use "types.nz"
 use "mir.nz"
 use "lir.nz"
 use "runtime.nz"
+use "rtbox.nz"
 use "@std/hash"
 use "@std/hashmap"
 use "@std/json"
@@ -50,6 +51,9 @@ struct Lo {
     tramps: Ints,
     tramp_tys: Vec[Strs],
     tramp_offs: Vec[Ints],
+    /// Supervision (0.12.0): each trampoline's start's copier symbol, or -1 for a `spawn` site's;
+    /// a start's trampoline ends its task through `nz.sv_end`, not `nz.task_publish`.
+    tramp_copier: Ints,
     blobs: HashMap[Str, Int],
     strvals: HashMap[Str, Int],
     /// MIR function position -> its symbol, and -> its plain entry's.
@@ -354,6 +358,8 @@ fn note_needs(lo: Lo, name: Str) {
     let part = match hashmap_get(lo.parts, name) { Some(p) => p, None => "" }
     let need = text_to_lower(part)
     if need != "" && need != "base" && need != "libc" && need != "heap" { hashmap_set(lo.needs, need, true); }
+    // A box is freed through the sequences' release queue (`rtbox.nz`).
+    if need == "boxes" { hashmap_set(lo.needs, "sequences", true); }
     hashmap_set(lo.needs, "shims", true)
     if name == "nz.stack_check" || name == "nz.stack_check_frame" { hashmap_set(lo.needs, "stack", true); }
     if name == "nz.strs_release" { hashmap_set(lo.needs, "strings", true); }
@@ -1010,9 +1016,12 @@ fn check_call(fx: Fx, failed: Int) {
 
 fn retain_value(fx: Fx, v: Int, t: Str) {
     let s = spell(t)
+    if one_box(fx.lo, t) { rt(fx, "nz.box_retain", ints_of(v)); return }
     if t == "Ints" || t == "Strs" || s.kind == "vec" && s.head != "Chan" { rt(fx, "nz.arr_retain", ints_of(v)); return }
     if t == "Chan" || s.head == "Chan" { rt(fx, "nz.chan_retain", ints_of(v)); return }
     if t == "Select" { rt(fx, "nz.sel_retain", ints_of(v)); return }
+    if t == "TaskStart" { rt(fx, "nz.sv_start_retain", ints_of(v)); return }
+    if t == "TaskHandle" { rt(fx, "nz.sv_handle_retain", ints_of(v)); return }
     if s.kind == "unknown" { rt(fx, "nz.closure_retain", ints_of(v)); return }
 }
 
@@ -1038,7 +1047,18 @@ fn release_value(fx: Fx, v: Int, t: Str) {
     if t == "Chan" { rt(fx, "nz.chan_release", ints_of(v)); return }
     if s.head == "Chan" && strs_len(s.args) > 0 { rt(fx, "nz.chanv_release", ints_of(v)); return }
     if t == "Select" { rt(fx, "nz.sel_release", ints_of(v)); return }
+    if t == "TaskStart" { rt(fx, "nz.sv_start_release", ints_of(v)); return }
+    if t == "TaskHandle" { rt(fx, "nz.sv_handle_release", ints_of(v)); return }
     if s.kind == "unknown" { rt(fx, "nz.closure_release", ints_of(v)); return }
+    if one_box(fx.lo, t) {
+        // A box: its value's release (none when it owns nothing), its block's bytes, the queue.
+        let elem = strs_get(s.args, 0)
+        let f = if owns_ty(fx, elem) { addr_of(fx, helper(fx.lo, "vel", elem)) } else { null(fx) }
+        let n = iconst(fx, box_bytes(fx, elem))
+        let q = release_queue(fx)
+        rt(fx, "nz.box_release", ints_of4(v, f, n, q));
+        return
+    }
     if s.kind == "vec" {
         // `Ints` and `Strs` are `Vec[Int]` and `Vec[Str]` (R1, 5b.18): a vector of strings
         // releases each element as any vector of owned elements does.
@@ -1121,8 +1141,29 @@ fn arg_value(fx: Fx, args: Vec[Operand], i: Int) -> Int {
     if i < vec_len(args) { opvalue(fx, vec_get(args, i)) } else { iconst(fx, 0) }
 }
 
-/// `box_fresh`: a sequence header with room for exactly one `t` (`prims::box_fresh`).
+/// Whether `t` is a box that is one block `{count, value}` (small-object-allocator, `rtbox.nz`):
+/// every `Box[T]` but one of a record laid out field by field, which stays a `Vec` of one, and every
+/// one under `--seed-boxes` (the seed's lowering, for the comparison with it).
+fn one_box(lo: Lo, t: Str) -> Bool {
+    let s = spell(t)
+    !lo.p.seed_boxes && s.kind == "vec" && s.head == "Box" && strs_len(s.args) > 0 && strs_len(soa_elem_fields(lo, strs_get(s.args, 0))) == 0
+}
+
+/// The bytes of a one-block box of `t`: its count, then the value at `rb_value_offset()`.
+fn box_bytes(fx: Fx, t: Str) -> Int { rb_value_offset() + size_of(fx, t) }
+
+/// `box_fresh`: one block for the count and one `t`, the count 1 (`nz.box_new`).
 fn box_fresh(fx: Fx, dst: Int, t: Str) {
+    let n = iconst(fx, box_bytes(fx, t))
+    let h = rt_v(fx, "nz.box_new", ints_of(n), "ptr")
+    let none = is_null(fx, h)
+    guard(fx, none, "N0406", "out of memory");
+    set(fx, dst, h);
+}
+
+/// `box_fresh` as the frozen seed lowers it (`--seed-boxes`): a sequence header with room for exactly
+/// one `t` (`prims::box_fresh`).
+fn seed_box_fresh(fx: Fx, dst: Int, t: Str) {
     let h = rt_v(fx, "nz.seq_new", ints_new(), "ptr")
     let none = is_null(fx, h)
     guard(fx, none, "N0406", "out of memory");
@@ -1135,6 +1176,24 @@ fn box_fresh(fx: Fx, dst: Int, t: Str) {
     store(fx, h, 16, data);
     let one = iconst(fx, 1)
     store(fx, h, 8, one);
+}
+
+/// `box_fill` as the frozen seed lowers it (`--seed-boxes`): the one element written into the room
+/// `seed_box_fresh` made (`prims::box_fill`).
+fn seed_box_fill(fx: Fx, dst: Int, args: Vec[Operand], t: Str) {
+    let h = arg_value(fx, args, 0)
+    let data = load(fx, "ptr", h, 16)
+    store_element(fx, data, args, 1, t, false);
+    let one = iconst(fx, 1)
+    store(fx, h, 0, one);
+    set(fx, dst, one);
+}
+
+/// `box_get`: the value's own copy, by its law, read from after the count.
+fn box_get(fx: Fx, dst: Int, args: Vec[Operand], t: Str) {
+    let h = arg_value(fx, args, 0)
+    let slot = ptr_off(fx, h, rb_value_offset())
+    read_element(fx, dst, slot, t);
 }
 
 /// `box_fill`: the one element written into the room `box_fresh` made (`prims::box_fill`).
@@ -1234,27 +1293,43 @@ fn soa_primitive(fx: Fx, dst: Int, op: Str, elem: Str, args: Vec[Operand]) -> Bo
     true
 }
 
+/// `box_fill`: the value written after the count `box_fresh` set, taking a reference of the box's own.
 fn box_fill(fx: Fx, dst: Int, args: Vec[Operand], t: Str) {
     let h = arg_value(fx, args, 0)
-    let data = load(fx, "ptr", h, 16)
-    store_element(fx, data, args, 1, t, false);
+    let slot = ptr_off(fx, h, rb_value_offset())
+    store_element(fx, slot, args, 1, t, false);
     let one = iconst(fx, 1)
-    store(fx, h, 0, one);
     set(fx, dst, one);
 }
 
 fn primitive(fx: Fx, dst: Int, op: Str, elem: Str, args: Vec[Operand]) {
+    primitive_of(fx, dst, op, elem, args)
+    // In a program that supervises, a wait may observe a cancellation (SV2): the runtime has recorded
+    // it as the task's failure, which leaves from here.
+    if supervises(fx.lo) && sv_waits(op) { check_failed(fx) }
+}
+
+/// The primitives that may wait (`docs/user/spec.md`, *Supervision*: where a cancellation is seen).
+fn sv_waits(op: Str) -> Bool {
+    op == "chan_send" || op == "chan_recv" || op == "chan_send_of" || op == "chan_recv_of" || op == "chan_select_of" || op == "chan_select_until"
+            || op == "sel_wait" || op == "sel_wait_until" || op == "time_sleep_ms" || op == "task_wait" || text_starts_with(op, "os_")
+}
+
+fn primitive_of(fx: Fx, dst: Int, op: Str, elem: Str, args: Vec[Operand]) {
     // Immutable indirection (R1a): a `Box[T]` and a `Chain[T]` are their `Vec[T]`, so each of
     // their operations is the `Vec` one it means.
-    // A box's storage is made with it, exactly one element (`prims::box_fresh`), and its one element
-    // written there (`prims::box_fill`).
+    // A box is one block, its count and its value (small-object-allocator, `rtbox.nz`).
     // A box of a record laid out field by field is its `Vec`'s one element (`--layout soa`).
-    if (op == "box_fresh" || op == "box_fill") && strs_len(soa_elem_fields(fx.lo, element(op, elem))) > 0 {
-        primitive(fx, dst, if op == "box_fresh" { "vec_new" } else { "vec_push" }, elem, args)
+    let soa_box = (op == "box_fresh" || op == "box_fill" || op == "box_get") && strs_len(soa_elem_fields(fx.lo, element(op, elem))) > 0
+    if soa_box && op != "box_get" {
+        primitive_of(fx, dst, if op == "box_fresh" { "vec_new" } else { "vec_push" }, elem, args)
         return
     }
-    if op == "box_fresh" { box_fresh(fx, dst, element(op, elem)); return }
-    if op == "box_fill" { box_fill(fx, dst, args, element(op, elem)); return }
+    // `--seed-boxes`: the seed's sequence of one, for the comparison with it.
+    let seed_box = fx.lo.p.seed_boxes
+    if op == "box_fresh" { if seed_box { seed_box_fresh(fx, dst, element(op, elem)) } else { box_fresh(fx, dst, element(op, elem)) }; return }
+    if op == "box_fill" { if seed_box { seed_box_fill(fx, dst, args, element(op, elem)) } else { box_fill(fx, dst, args, element(op, elem)) }; return }
+    if op == "box_get" && !soa_box && !seed_box { box_get(fx, dst, args, element(op, elem)); return }
     if op == "chain_empty" { primitive(fx, dst, "vec_new", elem, args); return }
     if op == "chain_push" { primitive(fx, dst, "vec_push", elem, args); return }
     if op == "chain_len" { primitive(fx, dst, "vec_len", elem, args); return }
@@ -1266,6 +1341,7 @@ fn primitive(fx: Fx, dst: Int, op: Str, elem: Str, args: Vec[Operand]) {
         primitive(fx, dst, "vec_get", elem, first);
         return
     }
+    if sv_primitive(fx, dst, op, elem, args) { return }
     if soa_primitive(fx, dst, op, elem, args) { return }
     if num_primitive(fx, dst, op, elem, args) { return }
     if seq_primitive(fx, dst, op, elem, args) { return }
@@ -1344,7 +1420,7 @@ fn primitive_base(fx: Fx, dst: Int, op: Str, elem: Str, args: Vec[Operand]) {
         let a = addr_of(fx, d)
         let base = load(fx, "ptr", a, 0)
         let shifted = add_imm(fx, i, 1)
-        let width = iconst(fx, 8)
+        let width = iconst(fx, fx.lo.p.pointer)
         let off = bin(fx, "mul", shifted, width)
         let slot = ptr_add(fx, base, off)
         let text = load(fx, "ptr", slot, 0)
@@ -2135,6 +2211,7 @@ fn lir_ty_name(t: Str) -> Str {
     if t == "Strs" { return "Strs" }
     if t == "Chan" { return "Chan" }
     if t == "Select" { return "Select" }
+    if t == "TaskStart" || t == "TaskHandle" { return t }
     let s = spell(t)
     if s.head == "Chan" && strs_len(s.args) > 0 { return "a `Chan[T]`" }
     if s.kind == "vec" { return "a `Vec`" }
@@ -3557,8 +3634,11 @@ fn set_element(fx: Fx, base: Int, path: Vec[PathRef], v: Int) {
 
 fn spawn_task(fx: Fx, list: Int, callee: Int, args: Vec[Operand]) {
     // The block: the thread handle, the task's failure message and length, then each argument
-    // at its alignment.
-    let mut at_ = 24
+    // at its alignment. A program that supervises (0.12.0) gives every block four words more: the
+    // task's id and its exit block (null for a `spawn` task), which its scope's join reads, its
+    // state (the cancel request, SV2) and the task list it is joining, which a cancellation follows.
+    let sv = supervises(fx.lo)
+    let mut at_ = if sv { 56 } else { 24 }
     let tys = strs_new()
     let offs = ints_new()
     for a in args {
@@ -3578,6 +3658,13 @@ fn spawn_task(fx: Fx, list: Int, callee: Int, args: Vec[Operand]) {
     store(fx, blk, 8, zp);
     let zl = iconst(fx, 0)
     store(fx, blk, 16, zl);
+    if sv {
+        let id = rt_v(fx, "nz.sv_next_id", ints_new(), "i64")
+        store(fx, blk, 24, id);
+        store(fx, blk, 32, zp);
+        store(fx, blk, 40, zl);
+        store(fx, blk, 48, zp);
+    }
     // The block takes a reference of its own to each argument; the task gives it back.
     for i in 0..vec_len(args) {
         let a = vec_get(args, i)
@@ -3599,6 +3686,7 @@ fn spawn_task(fx: Fx, list: Int, callee: Int, args: Vec[Operand]) {
     ints_push(fx.lo.tramps, callee)
     vec_push(fx.lo.tramp_tys, tys)
     vec_push(fx.lo.tramp_offs, offs)
+    ints_push(fx.lo.tramp_copier, 0 - 1)
     let fa = addr_of(fx, tramp)
     let tids = get(fx, list)
     let rc = rt_v(fx, "nz.spawn", ints_of3(tids, fa, blk), "i32")
@@ -3636,6 +3724,8 @@ fn trampoline(lo: Lo, k: Int) -> Str {
         defect(lo, "a task running an undeclared function");
         return ""
     }
+    // Where `task_self` finds this task's id on a thread of its own (supervision).
+    if supervises(lo) { rt(fx, "nz.sv_begin", ints_of(a)) }
     let ret = vec_get(lo.p.fns, callee).ret
     let vals = ints_new()
     // A task's result is discarded, so an in-memory one needs somewhere to land.
@@ -3646,8 +3736,9 @@ fn trampoline(lo: Lo, k: Int) -> Str {
         if in_memory(t) { ints_push(vals, at_) } else { ints_push(vals, load(fx, mclass(t), at_, 0)) }
     }
     call(fx, fsym, vals);
-    // A failure ends the task, not the process: the scope's join reports it.
-    rt(fx, "nz.task_publish", ints_of(a))
+    // A failure ends the task, not the process: the scope's join reports it. A task started from
+    // a `TaskStart` keeps its end in its exit block instead, for whoever holds its handle.
+    rt(fx, if ints_get(lo.tramp_copier, k) >= 0 { "nz.sv_end" } else if supervises(lo) { "nz.sv_end_plain" } else { "nz.task_publish" }, ints_of(a))
     for i in 0..strs_len(tys) {
         let at_ = ptr_off(fx, a, ints_get(offs, i))
         release_at(fx, at_, strs_get(tys, i));
@@ -3656,6 +3747,227 @@ fn trampoline(lo: Lo, k: Int) -> Str {
     term(fx.fb, "return " + vn(z));
     finish(lo, fx.fb, sym, "a task trampoline")
 }
+
+// --- supervision (0.12.0) ----------------------------------------------------------------------------
+
+/// Whether a primitive is one of supervision's built-ins (`docs/user/spec.md`, *Supervision*).
+fn sv_op(op: Str) -> Bool {
+    text_starts_with(op, "task_") || op == "fail_with"
+}
+
+/// Note once, for every unit of the program, whether it supervises: whether any function calls one of
+/// supervision's built-ins. Such a program's spawn blocks carry a task id and an exit block, and its
+/// scopes join through `nz.sv_scope_join_to`; any other program's code is unchanged.
+fn note_supervision(lo: Lo) {
+    if hashmap_has(lo.needs, "@svscan") { return }
+    hashmap_set(lo.needs, "@svscan", true)
+    for f in lo.p.fns {
+        for b in f.blocks {
+            for st in b.stmts {
+                match st {
+                    Stmt.Assign(dst: _, value: v, unwind: _) => match v {
+                        Rvalue.Primitive(op: op, elem: _, args: _) => { if sv_op(op) { hashmap_set(lo.needs, "@sv", true) } },
+                        _ => {},
+                    },
+                    _ => {},
+                }
+            }
+        }
+    }
+}
+
+fn supervises(lo: Lo) -> Bool { hashmap_has(lo.needs, "@sv") }
+
+fn sv_int(s: Str) -> Int {
+    match text_parse_int(s) { Ok(v) => v, Err(e) => 0 - 1 }
+}
+
+/// A constant of the program's: `text`'s bytes, once per unit.
+fn sv_text(lo: Lo, text: Str) -> Int {
+    match hashmap_get(lo.messages, text) {
+        Some(d) => d,
+        None => {
+            let d = define_data(lo, anonymous(lo, "m"), hex_of(text), 1, "")
+            hashmap_set(lo.messages, text, d)
+            d
+        },
+    }
+}
+
+fn sv_primitive(fx: Fx, dst: Int, op: Str, elem: Str, args: Vec[Operand]) -> Bool {
+    if !sv_op(op) { return false }
+    if op == "task_start" {
+        task_start_block(fx, dst, sv_int(elem), args)
+    } else if op == "task_spawn" {
+        let tids = get(fx, sv_int(elem))
+        let s = arg_value(fx, args, 1)
+        let out = scratch(fx, 8)
+        let rc = rt_v(fx, "nz.sv_spawn", ints_of3(tids, s, out), "i32")
+        let oom = cmp_imm(fx, "eq", rc, "i32", 0 - 1)
+        guard(fx, oom, "N0406", "out of memory");
+        let bad = cmp_imm(fx, "gt", rc, "i32", 0)
+        guard(fx, bad, "N0404", "this task could not be started");
+        rt(fx, "nz.sched_note_spawn", ints_new())
+        set(fx, dst, load(fx, "ptr", out, 0));
+    } else if op == "task_wait" || op == "task_exit_kind" || op == "task_id" {
+        let x = arg_value(fx, args, 0)
+        let name = if op == "task_wait" { "nz.sv_wait" } else if op == "task_exit_kind" { "nz.sv_kind" } else { "nz.sv_id" }
+        set(fx, dst, rt_v(fx, name, ints_of(x), "i64"));
+    } else if op == "task_self" {
+        set(fx, dst, rt_v(fx, "nz.sv_self", ints_new(), "i64"));
+    } else if op == "task_exit_by" {
+        // No links before SV3: nothing kills a task on another's behalf.
+        set(fx, dst, iconst(fx, 0 - 1));
+    } else if op == "task_kill" {
+        let x = arg_value(fx, args, 0)
+        set(fx, dst, rt_v(fx, "nz.sv_kill", ints_of(x), "bit"));
+    } else if op == "task_cancelled" {
+        set(fx, dst, rt_v(fx, "nz.sv_cancelled", ints_new(), "bit"));
+    } else if op == "task_unwinds_defers" {
+        // The failure edge's deferred blocks (SV6, `lower.nz`'s `defer_on_failure`).
+        set(fx, dst, rt_v(fx, "nz.sv_unwinds_defers", ints_new(), "bit"));
+    } else if op == "task_defer_len" {
+        set(fx, dst, rt_v(fx, "nz.sv_defer_len", ints_new(), "i64"));
+    } else if op == "task_defer_begin" {
+        set(fx, dst, rt_v(fx, "nz.sv_defer_begin", ints_new(), "i64"));
+    } else if op == "task_defer_end" {
+        let m = arg_value(fx, args, 0)
+        let n = arg_value(fx, args, 1)
+        rt(fx, "nz.sv_defer_end", ints_of2(m, n))
+        set(fx, dst, iconst(fx, 0));
+    } else if op == "task_exit_code" || op == "task_exit_message" {
+        let x = arg_value(fx, args, 0)
+        let d = addr(fx, dst)
+        rt(fx, if op == "task_exit_code" { "nz.sv_code_to" } else { "nz.sv_message_to" }, ints_of2(d, x))
+    } else if op == "fail_with" {
+        // `N0418` with the program's message: the runtime joins it to the text before and after it
+        // and records the failure, which then leaves as any failure does.
+        let s = arg_place(fx, args, 0)
+        let pn = str_parts(fx, s)
+        let head = "nazm: error[N0418]: a task failed: "
+        let tail = " at " + position(fx.lo, here(fx)) + "\n"
+        let a = addr_of(fx, sv_text(fx.lo, head))
+        let an = iconst(fx, str_len(head))
+        let b = addr_of(fx, sv_text(fx.lo, tail))
+        let bn = iconst(fx, str_len(tail))
+        let all = ints_of3(a, an, ints_get(pn, 0))
+        ints_push(all, ints_get(pn, 1))
+        ints_push(all, b)
+        ints_push(all, bn)
+        let zero = iconst(fx, 0)
+        let always = cmp_imm(fx, "eq", zero, "i64", 0)
+        let failing = new_lblock(fx.fb)
+        let cont = new_lblock(fx.fb)
+        branch(fx, always, failing, cont);
+        switch_to(fx.fb, failing);
+        rt(fx, "nz.sv_fail_with", all)
+        leave(fx);
+        switch_to(fx.fb, cont);
+        set(fx, dst, iconst(fx, 0));
+    } else {
+        defect(fx.lo, "the primitive `" + op + "` (supervision's links and monitors are a later slice)");
+    }
+    true
+}
+
+/// `task_start(f, args…)`: a start block for function `callee` — its trampoline, its copier, and an
+/// argument block laid out as a spawn's (the header two words longer: the id and the exit block,
+/// which `nz.sv_spawn` fills in its fresh copy), holding a reference to each argument. The block
+/// itself is never run: each spawn runs a copy (`nz.sv_spawn`).
+fn task_start_block(fx: Fx, dst: Int, callee: Int, args: Vec[Operand]) {
+    let mut at_ = 56
+    let tys = strs_new()
+    let offs = ints_new()
+    for a in args {
+        let t = operand_ty(fx, a)
+        let l = lay(fx.lo.lx, t)
+        let al = if l.align < 1 { 1 } else { l.align }
+        at_ = (at_ + al - 1) / al * al
+        strs_push(tys, t)
+        ints_push(offs, at_)
+        at_ += l.size
+    }
+    let size = iconst(fx, at_)
+    let blk = rt_v(fx, "malloc", ints_of(size), "ptr")
+    let none = is_null(fx, blk)
+    guard(fx, none, "N0406", "out of memory");
+    let zp = null(fx)
+    let zl = iconst(fx, 0)
+    store(fx, blk, 0, zp);
+    store(fx, blk, 8, zp);
+    store(fx, blk, 16, zl);
+    store(fx, blk, 24, zl);
+    store(fx, blk, 32, zp);
+    store(fx, blk, 40, zl);
+    store(fx, blk, 48, zp);
+    for i in 0..vec_len(args) {
+        let a = vec_get(args, i)
+        let t = strs_get(tys, i)
+        let d = ptr_off(fx, blk, ints_get(offs, i))
+        if in_memory(t) {
+            let src = place(fx, a)
+            copy(fx, d, src, size_of(fx, t));
+            retain_at(fx, d, t);
+        } else {
+            let v = opvalue(fx, a)
+            if owns_ty(fx, t) { retain_value(fx, v, t) }
+            store(fx, d, 0, v);
+        }
+    }
+    let tramp = symbol(fx.lo, anonymous(fx.lo, "task"), "local", "func", "c (ptr) -> ptr", "ptr", false)
+    let cp = symbol(fx.lo, anonymous(fx.lo, "copy"), "local", "func", "c (ptr, ptr)", "", false)
+    ints_push(fx.lo.tramps, tramp)
+    ints_push(fx.lo.tramps, callee)
+    vec_push(fx.lo.tramp_tys, tys)
+    vec_push(fx.lo.tramp_offs, offs)
+    ints_push(fx.lo.tramp_copier, cp)
+    let fa = addr_of(fx, tramp)
+    let ca = addr_of(fx, cp)
+    let all = ints_of3(fa, ca, blk)
+    ints_push(all, size)
+    let s = rt_v(fx, "nz.sv_start_new", all, "ptr")
+    let lost = is_null(fx, s)
+    guard(fx, lost, "N0406", "out of memory");
+    set(fx, dst, s);
+}
+
+/// A start's copier (supervision): `(src, dst)` copies each argument of `src`'s block into `dst`'s,
+/// taking a reference to each, for a spawn; `(src, null)` gives back `src`'s references, when the
+/// start's last reference goes.
+fn copier(lo: Lo, k: Int) -> Str {
+    let sym = ints_get(lo.tramp_copier, k)
+    let tys = vec_get(lo.tramp_tys, k)
+    let offs = vec_get(lo.tramp_offs, k)
+    let fx = helper_fx(lo)
+    let src = param(fx, 0)
+    let dst = param(fx, 1)
+    let copying = new_lblock(fx.fb)
+    let releasing = new_lblock(fx.fb)
+    let none = is_null(fx, dst)
+    branch(fx, none, releasing, copying);
+    switch_to(fx.fb, copying);
+    for i in 0..strs_len(tys) {
+        let t = strs_get(tys, i)
+        let from = ptr_off(fx, src, ints_get(offs, i))
+        let to = ptr_off(fx, dst, ints_get(offs, i))
+        if in_memory(t) {
+            copy(fx, to, from, size_of(fx, t));
+            retain_at(fx, to, t);
+        } else {
+            let v = load(fx, mclass(t), from, 0)
+            if owns_ty(fx, t) { retain_value(fx, v, t) }
+            store(fx, to, 0, v);
+        }
+    }
+    term(fx.fb, "return");
+    switch_to(fx.fb, releasing);
+    for i in 0..strs_len(tys) {
+        release_at(fx, ptr_off(fx, src, ints_get(offs, i)), strs_get(tys, i));
+    }
+    term(fx.fb, "return");
+    finish(lo, fx.fb, sym, "a start's copier")
+}
+
 
 // --- closures -----------------------------------------------------------------------------------
 
@@ -4023,7 +4335,7 @@ fn statement(fx: Fx, s: Stmt) {
             let o = scratch(fx, 16)
             // Counted before the join, while the list still says how many (N54).
             rt(fx, "nz.sched_note_join", ints_of(t))
-            rt(fx, "nz.scope_join_to", ints_of2(t, o))
+            rt(fx, if supervises(fx.lo) { "nz.sv_scope_join_to" } else { "nz.scope_join_to" }, ints_of2(t, o))
             let msg = load(fx, "ptr", o, 0)
             let none = is_null(fx, msg)
             let take = new_lblock(fx.fb)
@@ -4279,6 +4591,7 @@ fn type_name(lo: Lo, t: Str) -> Str {
         return base + (if str_len(spelled) <= 512 { ".g." + spelled } else { ".d." + blake3_hex(bytes_from_str(joined)) })
     }
     if s.kind == "array" { return "arr" + strs_get(s.args, 1) + "." + type_name(lo, strs_get(s.args, 0)) }
+    if one_box(lo, t) { return "box." + encode(tkey(strs_get(s.args, 0))) }
     if s.kind == "vec" && s.head != "Chan" { return "vec." + encode(tkey(strs_get(s.args, 0))) }
     if s.kind == "unknown" { return "a function value" }
     // A generic channel's, by its element's key as a vector's is (6.3.6).
@@ -4304,6 +4617,7 @@ fn ty_word(t: Str) -> Str {
     if t == "Ints" || t == "Strs" || t == "Chan" { return t }
     if s.head == "Chan" { return "a `Chan[T]`" }
     if t == "Select" { return "Select" }
+    if t == "TaskStart" || t == "TaskHandle" { return t }
     if s.kind == "vec" { return "a `Vec`" }
     "a function value"
 }
@@ -4515,6 +4829,21 @@ fn equal(fx: Fx, a: Int, b: Int, t: Str, differ: Int) {
         let step = add_imm(fx, iv3, 1)
         set_var(fx, i, step);
         jump(fx, head);
+        switch_to(fx.fb, done);
+    } else if one_box(fx.lo, t) {
+        // A one-block box: one block is equal to itself; otherwise the values after the counts.
+        let elem = strs_get(s.args, 0)
+        let ha = load(fx, "ptr", a, 0)
+        let hb = load(fx, "ptr", b, 0)
+        let done = new_lblock(fx.fb)
+        let walk = new_lblock(fx.fb)
+        let one = cmp(fx, "eq", ha, hb)
+        branch(fx, one, done, walk);
+        switch_to(fx.fb, walk);
+        let x = ptr_off(fx, ha, rb_value_offset())
+        let y = ptr_off(fx, hb, rb_value_offset())
+        field_equal(fx, x, y, elem, differ);
+        jump(fx, done);
         switch_to(fx.fb, done);
     } else if s.kind == "vec" && s.head != "Chan" {
         // A `Box` or `Chain`, a `Vec` underneath: one storage is equal to itself; otherwise the
@@ -5177,7 +5506,8 @@ fn lower_unit(c: Cir, lx: Lx, p: MirProgram, u: UnitPlan, runtime: HashMap[Str, 
         sym_ret: strs_new(), sym_fails: ints_new(), by_name: hashmap_new(), datas: strs_new(), functions: strs_new(), anon: anon,
         messages: hashmap_new(), blobs: hashmap_new(), strvals: hashmap_new(), funcs: hashmap_new(), plain: hashmap_new(),
         runtime: runtime, parts: parts, needs: needs, debug: debug, files: files, paths: paths, sources: sources, starts: starts, errors: strs_new(), helpers: hashmap_new(), pending: strs_new(),
-        tramps: ints_new(), tramp_tys: vec_new(), tramp_offs: vec_new(), cellvals: hashmap_new())
+        tramps: ints_new(), tramp_tys: vec_new(), tramp_offs: vec_new(), tramp_copier: ints_new(), cellvals: hashmap_new())
+    note_supervision(lo)
     declare_functions(lo)
     define_statics(lo)
     for i in 0..ints_len(u.fns) {
@@ -5207,6 +5537,7 @@ fn lower_unit(c: Cir, lx: Lx, p: MirProgram, u: UnitPlan, runtime: HashMap[Str, 
             strs_push(lo.functions, define_helper(lo, key));
         } else {
             strs_push(lo.functions, trampoline(lo, tdone));
+            if ints_get(lo.tramp_copier, tdone) >= 0 { strs_push(lo.functions, copier(lo, tdone)); }
             tdone += 1
         }
     }
@@ -5231,14 +5562,14 @@ pub fn lir_texts_with(c: Cir, tt: TypeTable, p: MirProgram, needs: HashMap[Str, 
     if p.entry < 0 && !hashmap_has(needs, "@lib") { return Err("this program has no `main` to compile") }
     let lx = lx_new(c, tt, p)
     let runtime: HashMap[Str, Str] = hashmap_new()
-    for row in text_split(runtime_table(), "\n") {
+    for row in text_split(runtime_table() + "\n" + rb_runtime_table() + "\n" + rb_sv_table(), "\n") {
         match text_find(row, "|") {
             Some(i) => { hashmap_set(runtime, str_slice(row, 0, i), str_slice(row, i + 1, str_len(row))); },
             None => {},
         }
     }
     let parts: HashMap[Str, Str] = hashmap_new()
-    for row in text_split(runtime_parts(), "\n") {
+    for row in text_split(runtime_parts() + "\n" + rb_runtime_parts() + "\n" + rb_sv_parts(), "\n") {
         match text_find(row, "|") {
             Some(i) => { hashmap_set(parts, str_slice(row, 0, i), str_slice(row, i + 1, str_len(row))); },
             None => {},

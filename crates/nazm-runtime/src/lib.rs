@@ -1650,6 +1650,7 @@ mod tests {
                     | crate::switch::SwitchTarget::X86_64Darwin
                     | crate::switch::SwitchTarget::Aarch64Linux
                     | crate::switch::SwitchTarget::X86_64Linux
+                    | crate::switch::SwitchTarget::X86_64Windows
             );
             assert_eq!(crate::tls::emit_tls(t).is_some(), bound, "{t:?}");
         }

@@ -1,0 +1,3 @@
+# generic_channels::records_and_strings_cross_tasks_through_typed_channels_everywhere
+main prog.nz
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1

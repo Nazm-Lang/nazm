@@ -42,8 +42,18 @@ portable archive — no installer, no administrator, no licence to accept beyond
 4. `nazm doctor` says whether clang links a program and which versions it found; what is missing,
    it names.
 
-`nazm build hello.nz` then writes `hello.exe`. A program that speaks TLS is refused on Windows
-until its engine (SChannel) has been run there (`N0830`).
+`nazm build hello.nz` then writes `hello.exe`. A program that speaks TLS uses Windows' own engine,
+SChannel; nothing more is installed.
+
+### On Linux (aarch64, x86_64)
+
+`nazm build`, and `run` and `test` without `--interpret`, need `clang` and the C library's headers:
+`sudo apt install clang libc6-dev` on Debian or Ubuntu, `sudo dnf install clang glibc-devel` on
+Fedora; glibc 2.38 or later. `nazm build --release` on Linux writes a stripped, position-independent
+executable with full RELRO and a non-executable stack; it is not signed, since Linux has no
+counterpart to macOS's ad hoc signature. The toolchain written in Nazm (0.12.0, in progress) has
+built itself on `aarch64-unknown-linux-gnu`; its `x86_64-unknown-linux-gnu` build has run only under
+emulation so far (`docs/user/support.md` says where).
 
 ## 2. A first program
 

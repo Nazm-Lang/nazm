@@ -1,0 +1,10 @@
+// Mistake: changing a parameter inside a function, as in Python or JavaScript.
+// Source: the mutation hard idea; Nazm never allows it, which is a rule a beginner meets early.
+fn bump(n: Int) -> Int {
+    n = n + 1;
+    n
+}
+
+fn main() -> Int {
+    bump(1)
+}

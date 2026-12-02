@@ -1,0 +1,1186 @@
+// What the toolchain adds to the runtime the seed froze (`openspec/changes/small-object-allocator/`,
+// `docs/internal/architecture.md` §7.121). `rtext.nz` stays the generated copy of the seed's texts;
+// this file is the source of what is the toolchain's own: the one-block box, the object allocator
+// that frees it, the box path of the release queue, and the toolchain's runtime ABI revision.
+
+use "@std/text"
+
+/// The toolchain's runtime ABI revision: the contract between generated code and the runtime, in
+/// every object key and the runtime digest. The seed's is `rt_abi_revision()`, frozen at 51; the
+/// revisions after it are the toolchain's alone.
+///
+/// 52 is the small-object allocator (2026-11-28): a box is one block `{count, value}` made by
+/// `nz.box_new`, kept by `nz.box_retain` and `nz.box_release`, freed through `nz.vec_free` with a
+/// negative stride (minus the block's size) whose `nz.vec_drain` path releases the value and gives
+/// the block to `nz.obj_free`; `nz.obj_alloc` and `nz.obj_free` are the `box` unit's.
+///
+/// 53 is the scheduler's trace (fan-in-and-start-up FS0, 2026-11-29): under `NAZM_SCHED_TRACE` the pool
+/// and the channel count per thread and print one `nazm-sched-trace:` line at exit; the entry calls
+/// `nz.trace_init`, and `nz.trace_block`, `nz.trace_count` and `nz.trace_report` join the inventory.
+///
+/// 54 is supervision's first slice (SV1, 2026-11-29): the `sv` unit — a start (`nz.sv_start_new`,
+/// `nz.sv_start_retain`, `nz.sv_start_release`) and a spawn from it (`nz.sv_spawn`), its trampoline
+/// ending through `nz.sv_end` into a 64-byte exit block (`nz.sv_handle_retain`, `nz.sv_handle_release`,
+/// `nz.sv_wait`, `nz.sv_kind`, `nz.sv_id`, `nz.sv_code_to`, `nz.sv_message_to`), `nz.sv_fail_with`, and
+/// in a program that supervises a spawn block two words longer (the id, the exit block; `nz.sv_next_id`,
+/// `nz.sv_begin`, `nz.sv_self`) and its scopes joined by `nz.sv_scope_join_to`. Any other program's code
+/// and runtime are unchanged.
+///
+/// 55 is start-up's fix (fan-in-and-start-up FS4, 2026-11-29): a spawn from outside a worker (`main`, a
+/// thread) is pushed on the chosen worker's inbox without its lock (`nz.pool_inbox`) and moved onto its
+/// unstarted queue by whoever holds that lock (`nz.pool_drain`); the worker record is 704 bytes, the
+/// inbox at 576; a spinner pauses each round (`nz_os_relax`, in the `switch` unit) and reads the clock
+/// every 64 rounds; `nz.pool_timers` reads no clock without a timer; the trace counts `spawn_locked` and
+/// `spawn_inbox`.
+///
+/// 56 is the channel's cache lines (fan-in-and-start-up FS1, 2026-11-29): a channel's header is 640 bytes,
+/// `dequeue` at 256, `enqueue` at 384 and `waiting` at 512, each on a line of its own; the slot map at
+/// 128–159 (`mask`, `lmask`, `ssh`, `lsh`), read through `nz.chq_index`, puts neighbouring positions of a
+/// power-of-two ring of at least 64 on different lines and takes a mask in place of a division.
+///
+/// 57 is the channel's atomics (fan-in-and-start-up FS2, 2026-11-29): positions loaded monotonic and
+/// claimed acquire-release, slots read acquire and written release, `waiting` read after a `fence
+/// seq_cst` on both sides of the handshake, and a failed claim backing off 1, 2, 4 … 64 calls of
+/// `nz_os_relax` before it looks again.
+///
+/// 58 wakes a sleeping worker once (fan-in-and-start-up, 2026-11-29): whoever signals it clears its
+/// sleeping flag under its lock, so the tasks queued for it before it runs again signal nothing more.
+///
+/// 59 is supervision's cancellation and the unwind's deferred blocks (SV2 + SV6, 2026-11-29): a program
+/// that supervises has spawn blocks of 56 header bytes (its state at 40 — cancel requested 1, unwinding 2,
+/// ended 4 — and the task list it is joining at 48), the exit block holds its task's block at 56, and the
+/// entry calls `nz.sv_init`, which sets `@nz.sv_hook` (the pool's texts) to `nz.sv_wait_hook`: every
+/// `nz.cwait` and `nz.ctimedwait` then answers -7 for a wait that observed a cancellation, recorded as
+/// the failure `@nz.sv_cancel_text`, and a thread of such a task waits at most 20 ms at a time. The
+/// waits leave cleanly on -7 (`nz.chq_unpark`, the selects, the sleep, the reactor's wait, `nz.sv_wait`);
+/// `nz.sv_kill` and `nz.sv_cancelled` are `task_kill` and `task_cancelled`; a cancelled task's scopes
+/// cancel their children (`nz.sv_scope_join_to`); its end is kind 3 (`nz.sv_end`; `nz.sv_end_plain` for a
+/// `spawn` task of such a program); the failure edge's deferred blocks ask `nz.sv_unwinds_defers` and
+/// set the failure aside with `nz.sv_defer_len`, `nz.sv_defer_begin` and `nz.sv_defer_end`.
+/// 60 (2026-12-02): an x86-64 macOS image under Rosetta 2 is never preempted — `nz.os_preempt_init`
+/// asks `sysctl.proc_translated` and, when it is 1, installs no `SIGURG` handler and sets
+/// `@nz.os_preempt_off`, which `nz.os_preempt` reads before it signals. A yield inside the handler
+/// that resumed on another worker's thread corrupted the program under Rosetta.
+pub fn rb_abi_revision() -> Int ! {} { 60 }
+
+/// The box entries LIR may import, as `runtime.nz`'s table spells a row: symbol, then signature.
+pub fn rb_runtime_table() -> Str ! {} {
+    "nz.box_new|plain (i64) -> ptr\nnz.box_retain|plain (ptr)\nnz.box_release|plain (ptr, ptr, i64, ptr)"
+}
+
+/// The part each defines: `Boxes`, which a program reaching it needs (`Needs.boxes`).
+pub fn rb_runtime_parts() -> Str ! {} {
+    "nz.box_new|Boxes\nnz.box_retain|Boxes\nnz.box_release|Boxes"
+}
+
+/// A box's value is at 8, after its count: no Nazm layout is aligned past 8.
+pub fn rb_value_offset() -> Int ! {} { 8 }
+
+// --- the release queue's box path ---------------------------------------------------------------------
+
+/// `text` (the seed's `SHIM_SEQUENCE_RUNTIME`) with `nz.vec_drain` given a box path: a negative stride
+/// is a box whose block is minus the stride's bytes; its value is released with `f` unless `f` is null,
+/// the block given to `nz.obj_free`, and one sequence counted reclaimed, as a sequence's emptying counts.
+pub fn rb_drain_with_boxes(text: Str) -> Str ! {} {
+    let head = "define hidden void @nz.vec_drain(ptr %h, ptr %f, i64 %stride, ptr %q) {\nentry:\n"
+    let boxed = head
+        + "  %isbox = icmp slt i64 %stride, 0\n"
+        + "  br i1 %isbox, label %box, label %seq\n"
+        + "box:\n"
+        + "  %bnone = icmp eq ptr %f, null\n"
+        + "  br i1 %bnone, label %bfree, label %bdrop\n"
+        + "bdrop:\n"
+        + "  %bv = getelementptr i8, ptr %h, i64 8\n"
+        + "  call void %f(ptr %bv, ptr %q)\n"
+        + "  br label %bfree\n"
+        + "bfree:\n"
+        + "  %bn = sub i64 0, %stride\n"
+        + "  call void @nz.obj_free(ptr %h, i64 %bn)\n"
+        + "  %bc = atomicrmw add ptr @nz.seq_reclaimed, i64 1 monotonic\n"
+        + "  ret void\n"
+        + "seq:\n"
+    let t1 = text_replace(text, head, boxed)
+    let t2 = text_replace(t1, "  %i = phi i64 [ 0, %entry ], [ %next, %body ]\n", "  %i = phi i64 [ 0, %seq ], [ %next, %body ]\n")
+    "\ndeclare void @nz.obj_free(ptr, i64)\n" + t2
+}
+
+// --- the box unit -------------------------------------------------------------------------------------
+
+/// One count's step: atomic, or plain in a program of one thread (as `PLAIN_IN_ONE_THREAD` makes the
+/// seed's counts).
+fn rb_count(name: Str, global: Str, single: Bool) -> Str {
+    if single {
+        "  %" + name + " = load i64, ptr " + global + "\n  %" + name + ".plain = add i64 %" + name + ", 1\n  store i64 %" + name + ".plain, ptr " + global + "\n"
+    } else {
+        "  %" + name + " = atomicrmw add ptr " + global + ", i64 1 monotonic\n"
+    }
+}
+
+/// The box's own entries: made (count 1, one sequence counted), kept and released. The count is plain:
+/// a box never crosses a task (`N0321`), as a sequence's count.
+fn rb_box_entries(single: Bool) -> Str {
+    "@nz.seq_allocated = external global i64\n"
+        + "declare void @nz.vec_free(ptr, ptr, i64, ptr)\n\n"
+        + "define hidden ptr @nz.box_new(i64 %n) {\nentry:\n"
+        + "  %p = call ptr @nz.obj_alloc(i64 %n)\n"
+        + "  %none = icmp eq ptr %p, null\n"
+        + "  br i1 %none, label %out, label %ok\n"
+        + "ok:\n  store i64 1, ptr %p\n"
+        + rb_count("c", "@nz.seq_allocated", single)
+        + "  ret ptr %p\nout:\n  ret ptr null\n}\n\n"
+        + "define hidden void @nz.box_retain(ptr %h) {\nentry:\n"
+        + "  %none = icmp eq ptr %h, null\n"
+        + "  br i1 %none, label %done, label %bump\n"
+        + "bump:\n  %rc = load i64, ptr %h\n  %rc2 = add i64 %rc, 1\n  store i64 %rc2, ptr %h\n  br label %done\n"
+        + "done:\n  ret void\n}\n\n"
+        + "define hidden void @nz.box_release(ptr %h, ptr %f, i64 %n, ptr %q) {\nentry:\n"
+        + "  %none = icmp eq ptr %h, null\n"
+        + "  br i1 %none, label %done, label %drop\n"
+        + "drop:\n  %rc = load i64, ptr %h\n  %rc2 = sub i64 %rc, 1\n  store i64 %rc2, ptr %h\n"
+        + "  %last = icmp sle i64 %rc2, 0\n"
+        + "  br i1 %last, label %free, label %done\n"
+        + "free:\n  %s = sub i64 0, %n\n"
+        + "  call void @nz.vec_free(ptr %h, ptr %f, i64 %s, ptr %q)\n"
+        + "  br label %done\n"
+        + "done:\n  ret void\n}\n"
+}
+
+/// The object allocator where the small-block heap is not: C's `malloc` and `free`, which the counted
+/// heap's renaming makes `nz.heap_malloc` and `nz.heap_free` under a heap limit, so every byte is
+/// reserved before it exists and `N0406` is unchanged.
+fn rb_obj_plain() -> Str {
+    "declare ptr @malloc(i64)\ndeclare void @free(ptr)\n\n"
+        + "define hidden ptr @nz.obj_alloc(i64 %n) {\nentry:\n  %p = call ptr @malloc(i64 %n)\n  ret ptr %p\n}\n\n"
+        + "define hidden void @nz.obj_free(ptr %p, i64 %n) {\nentry:\n  call void @free(ptr %p)\n  ret void\n}\n"
+}
+
+/// The `box` unit: the box's entries and the object allocator. `small` where the small-block heap is
+/// (§7.119); `single` for a program of one thread.
+pub fn rb_box_unit(small: Bool, single: Bool) -> Str ! {} {
+    "; Generated by nazm build. Do not edit.\nsource_filename = \"box\"\n\n"
+        + rb_box_entries(single) + "\n" + (if small { rb_obj_small(single) } else { rb_obj_plain() })
+}
+
+// --- the small object allocator (design.md, *A*) ------------------------------------------------------
+
+/// Blocks of up to this many bytes are the allocator's, in classes of 16 bytes; a larger one is
+/// `malloc`'s (the small-block heap's large path).
+fn rb_small_max() -> Int { 256 }
+
+/// The bytes of a chunk a class is refilled from.
+fn rb_chunk() -> Int { 16384 }
+
+/// The blocks of a batch handed between a thread and the shared list.
+fn rb_batch() -> Int { 128 }
+
+/// One class's index from `%n` (bytes) into `%c`, as `nz.small_malloc` computes it.
+fn rb_class() -> Str {
+    "  %n15 = add i64 %n, 15\n  %c0 = lshr i64 %n15, 4\n  %czero = icmp eq i64 %c0, 0\n  %c = select i1 %czero, i64 1, i64 %c0\n"
+}
+
+/// The spin lock over the shared lists: taken from `at` into `next`.
+fn rb_lock(at: Str, next: Str) -> Str {
+    at + ":\n  %" + at + ".x = cmpxchg ptr @nz.obj_lock, i32 0, i32 1 acquire monotonic\n"
+        + "  %" + at + ".got = extractvalue { i32, i1 } %" + at + ".x, 1\n"
+        + "  br i1 %" + at + ".got, label %" + next + ", label %" + at + "\n"
+}
+
+fn rb_unlock() -> Str { "  store atomic i32 0, ptr @nz.obj_lock release, align 4\n" }
+
+/// The small object allocator: per-thread lists of sixteen classes (plain globals in a program of one
+/// thread), refilled from the shared list's batches or a new chunk; with more than one thread a list of
+/// two batches gives one to the shared list, and every function is `noinline` (§7.119's preemption rule).
+fn rb_obj_small(single: Bool) -> Str {
+    let tls = if single { "" } else { "thread_local " }
+    let attr = if single { "" } else { " noinline" }
+    let max = int_to_str(rb_small_max())
+    let chunk = int_to_str(rb_chunk())
+    let batch = int_to_str(rb_batch())
+    let spill_at = int_to_str(2 * rb_batch())
+    let out = strs_new()
+    strs_push(out, "@nz.obj_lists = internal " + tls + "global [17 x ptr] zeroinitializer\n")
+    strs_push(out, "@nz.obj_counts = internal " + tls + "global [17 x i64] zeroinitializer\n")
+    if !single {
+        strs_push(out, "@nz.obj_spare = internal global [17 x ptr] zeroinitializer\n")
+        strs_push(out, "@nz.obj_lock = internal global i32 0\n")
+    }
+    strs_push(out, "\ndeclare ptr @malloc(i64)\ndeclare void @free(ptr)\n\n")
+    // Allocation: the list's head, or a refill and then its head; a large block is `malloc`'s.
+    strs_push(out, "define hidden ptr @nz.obj_alloc(i64 %n)" + attr + " {\nentry:\n"
+        + "  %big = icmp ugt i64 %n, " + max + "\n  br i1 %big, label %large, label %small\n"
+        + "large:\n  %lp = call ptr @malloc(i64 %n)\n  ret ptr %lp\n"
+        + "small:\n" + rb_class()
+        + "  %slot = getelementptr [17 x ptr], ptr @nz.obj_lists, i64 0, i64 %c\n"
+        + "  %head = load ptr, ptr %slot\n  %empty = icmp eq ptr %head, null\n"
+        + "  br i1 %empty, label %refill, label %pop\n"
+        + "refill:\n  %ok = call i1 @nz.obj_refill(i64 %c)\n  br i1 %ok, label %again, label %refused\n"
+        + "again:\n  %head2 = load ptr, ptr %slot\n  br label %pop\n"
+        + "pop:\n  %h = phi ptr [ %head, %small ], [ %head2, %again ]\n"
+        + "  %next = load ptr, ptr %h\n  store ptr %next, ptr %slot\n"
+        + "  %cnt = getelementptr [17 x i64], ptr @nz.obj_counts, i64 0, i64 %c\n"
+        + "  %k = load i64, ptr %cnt\n  %k1 = sub i64 %k, 1\n  store i64 %k1, ptr %cnt\n  ret ptr %h\n"
+        + "refused:\n  ret ptr null\n}\n\n")
+    // Freeing: onto this thread's list; with more than one thread, two batches give one away.
+    let spill = if single { "  ret void\n" } else {
+        "  %full = icmp uge i64 %k1, " + spill_at + "\n  br i1 %full, label %spill, label %kept\n"
+            + "spill:\n  call void @nz.obj_spill(i64 %c)\n  ret void\nkept:\n  ret void\n"
+    }
+    strs_push(out, "define hidden void @nz.obj_free(ptr %p, i64 %n)" + attr + " {\nentry:\n"
+        + "  %none = icmp eq ptr %p, null\n  br i1 %none, label %done, label %give\n"
+        + "done:\n  ret void\n"
+        + "give:\n  %big = icmp ugt i64 %n, " + max + "\n  br i1 %big, label %large, label %small\n"
+        + "large:\n  call void @free(ptr %p)\n  ret void\n"
+        + "small:\n" + rb_class()
+        + "  %slot = getelementptr [17 x ptr], ptr @nz.obj_lists, i64 0, i64 %c\n"
+        + "  %head = load ptr, ptr %slot\n  store ptr %head, ptr %p\n  store ptr %p, ptr %slot\n"
+        + "  %cnt = getelementptr [17 x i64], ptr @nz.obj_counts, i64 0, i64 %c\n"
+        + "  %k = load i64, ptr %cnt\n  %k1 = add i64 %k, 1\n  store i64 %k1, ptr %cnt\n"
+        + spill + "}\n\n")
+    // Refilling an empty list: a batch from the shared list, else a chunk cut into blocks of the class.
+    let take = if single { "  br label %carve\n" } else {
+        "  br label %lock\n" + rb_lock("lock", "locked")
+            + "locked:\n  %sp = getelementptr [17 x ptr], ptr @nz.obj_spare, i64 0, i64 %c\n"
+            + "  %b = load ptr, ptr %sp\n  %has = icmp ne ptr %b, null\n  br i1 %has, label %take, label %none\n"
+            + "take:\n  %bnp = getelementptr i8, ptr %b, i64 8\n  %bn = load ptr, ptr %bnp\n  store ptr %bn, ptr %sp\n"
+            + rb_unlock()
+            + "  %tslot = getelementptr [17 x ptr], ptr @nz.obj_lists, i64 0, i64 %c\n  store ptr %b, ptr %tslot\n"
+            + "  %tcnt = getelementptr [17 x i64], ptr @nz.obj_counts, i64 0, i64 %c\n  store i64 " + batch + ", ptr %tcnt\n"
+            + "  ret i1 true\n"
+            + "none:\n" + rb_unlock() + "  br label %carve\n"
+    }
+    strs_push(out, "define internal i1 @nz.obj_refill(i64 %c) noinline {\nentry:\n" + take
+        + "carve:\n  %bytes = shl i64 %c, 4\n  %chunk = call ptr @malloc(i64 " + chunk + ")\n"
+        + "  %cnone = icmp eq ptr %chunk, null\n  br i1 %cnone, label %no, label %cut\n"
+        + "cut:\n  %k = udiv i64 " + chunk + ", %bytes\n  br label %loop\n"
+        + "loop:\n  %i = phi i64 [ 0, %cut ], [ %i1, %link ]\n  %i1 = add i64 %i, 1\n"
+        + "  %off = mul i64 %i, %bytes\n  %blk = getelementptr i8, ptr %chunk, i64 %off\n"
+        + "  %more = icmp ult i64 %i1, %k\n  br i1 %more, label %link, label %last\n"
+        + "link:\n  %noff = add i64 %off, %bytes\n  %nb = getelementptr i8, ptr %chunk, i64 %noff\n"
+        + "  store ptr %nb, ptr %blk\n  br label %loop\n"
+        + "last:\n  store ptr null, ptr %blk\n"
+        + "  %slot = getelementptr [17 x ptr], ptr @nz.obj_lists, i64 0, i64 %c\n  store ptr %chunk, ptr %slot\n"
+        + "  %cnt = getelementptr [17 x i64], ptr @nz.obj_counts, i64 0, i64 %c\n  store i64 %k, ptr %cnt\n"
+        + "  ret i1 true\nno:\n  ret i1 false\n}\n")
+    if !single {
+        // Giving a batch away: the list's first `batch` blocks, cut from the rest, onto the shared list,
+        // linked through each batch's first block's second word.
+        strs_push(out, "\ndefine internal void @nz.obj_spill(i64 %c) noinline {\nentry:\n"
+            + "  %slot = getelementptr [17 x ptr], ptr @nz.obj_lists, i64 0, i64 %c\n"
+            + "  %b = load ptr, ptr %slot\n  br label %walk\n"
+            + "walk:\n  %i = phi i64 [ 1, %entry ], [ %i1, %step ]\n  %cur = phi ptr [ %b, %entry ], [ %nx, %step ]\n"
+            + "  %end = icmp uge i64 %i, " + batch + "\n  br i1 %end, label %cut, label %step\n"
+            + "step:\n  %nx = load ptr, ptr %cur\n  %i1 = add i64 %i, 1\n  br label %walk\n"
+            + "cut:\n  %rest = load ptr, ptr %cur\n  store ptr null, ptr %cur\n  store ptr %rest, ptr %slot\n"
+            + "  %cnt = getelementptr [17 x i64], ptr @nz.obj_counts, i64 0, i64 %c\n"
+            + "  %k = load i64, ptr %cnt\n  %k1 = sub i64 %k, " + batch + "\n  store i64 %k1, ptr %cnt\n"
+            + "  br label %lock\n" + rb_lock("lock", "locked")
+            + "locked:\n  %sp = getelementptr [17 x ptr], ptr @nz.obj_spare, i64 0, i64 %c\n"
+            + "  %old = load ptr, ptr %sp\n  %bl = getelementptr i8, ptr %b, i64 8\n  store ptr %old, ptr %bl\n"
+            + "  store ptr %b, ptr %sp\n" + rb_unlock() + "  ret void\n}\n")
+    }
+    str_join(out, "")
+}
+
+// --- supervision (0.12.0, `docs/internal/architecture.md` §7.122) --------------------------------------
+
+/// Supervision's entries LIR may import (SV1: starts, handles, exit reasons, `fail_with`).
+pub fn rb_sv_table() -> Str ! {} {
+    "nz.sv_next_id|plain () -> i64\nnz.sv_begin|plain (ptr)\nnz.sv_end|plain (ptr)\nnz.sv_scope_join_to|plain (ptr, ptr)\n"
+        + "nz.sv_start_new|plain (ptr, ptr, ptr, i64) -> ptr\nnz.sv_start_retain|plain (ptr)\nnz.sv_start_release|plain (ptr)\n"
+        + "nz.sv_handle_retain|plain (ptr)\nnz.sv_handle_release|plain (ptr)\nnz.sv_spawn|plain (ptr, ptr, ptr) -> i32\n"
+        + "nz.sv_wait|plain (ptr) -> i64\nnz.sv_kind|plain (ptr) -> i64\nnz.sv_id|plain (ptr) -> i64\nnz.sv_self|plain () -> i64\n"
+        + "nz.sv_code_to|plain (ptr, ptr)\nnz.sv_message_to|plain (ptr, ptr)\nnz.sv_fail_with|plain (ptr, i64, ptr, i64, ptr, i64)\n"
+        + "nz.sv_end_plain|plain (ptr)\nnz.sv_kill|plain (ptr) -> bit\nnz.sv_cancelled|plain () -> bit\nnz.sv_unwinds_defers|plain () -> bit\n"
+        + "nz.sv_defer_len|plain () -> i64\nnz.sv_defer_begin|plain () -> i64\nnz.sv_defer_end|plain (i64, i64)"
+}
+
+/// The part each defines: `Supervise`, which a program reaching it needs (`Needs.supervise`).
+pub fn rb_sv_parts() -> Str ! {} {
+    let out = strs_new()
+    for row in text_split(rb_sv_table(), "\n") {
+        match text_find(row, "|") {
+            Some(i) => strs_push(out, str_slice(row, 0, i) + "|Supervise"),
+            None => {},
+        }
+    }
+    str_join(out, "\n")
+}
+
+/// The `sv` unit (supervision, SV1): a start, a spawn from it, the exit block it writes when it ends,
+/// what reads that block, a failure on purpose, and the scope's join of a program that supervises.
+///
+/// A start is `{count, trampoline, copier, block, size}`: the block is laid out as a spawn's, with
+/// four header words more (the task's id at 24, its exit block at 32, its state at 40, the task list
+/// it is joining at 48), and is never run itself — `nz.sv_spawn` runs a copy the copier fills, so one
+/// start is spawned any number of times. The exit block is 64 bytes: `{count, id, kind, message, length,
+/// observed, by, block}`; its count is the handle's and the task block's, which the scope's join gives
+/// back; `block` is the task's spawn block, which `task_kill` reaches while the task runs. Kinds: 0
+/// running, 1 normal, 2 failed, 3 cancelled. A block's state: 1 a cancellation asked for, 2 unwinding
+/// (a cancellation seen, or deferred blocks running: no wait is cancelled again), 4 ended.
+/// `single`: a program of one thread, whose failure state is not thread-local.
+pub fn rb_sv_unit(single: Bool) -> Str ! {} {
+    let tls = if single { "" } else { "thread_local " }
+    "; Generated by nazm build. Do not edit.\nsource_filename = \"sv\"\n\n"
+        + "@nz.failed = external " + tls + "global i1\n@nz.errmsg = external " + tls + "global ptr\n@nz.errlen = external " + tls + "global i64\n"
+        + "@nz.cur_task = external thread_local global ptr\n"
+        + "@nz.sv_ids = hidden global i64 0\n@nz.sv_blk = hidden thread_local global ptr null\n@nz.sv_sync = hidden global ptr null\n"
+        + "@.sv.n0418 = private unnamed_addr constant [18 x i8] c\"nazm: error[N0418]\"\n\n"
+        + "declare ptr @malloc(i64)\ndeclare void @free(ptr)\ndeclare ptr @memcpy(ptr, ptr, i64)\ndeclare i32 @memcmp(ptr, ptr, i64)\n"
+        + "declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)\n"
+        + "declare i32 @pthread_mutex_init(ptr, ptr)\ndeclare i32 @pthread_cond_init(ptr, ptr)\ndeclare i32 @pthread_mutex_destroy(ptr)\n"
+        + "declare i32 @pthread_cond_destroy(ptr)\ndeclare i32 @pthread_mutex_lock(ptr)\ndeclare i32 @pthread_mutex_unlock(ptr)\n"
+        + "declare i32 @nz.cwait(ptr, ptr)\ndeclare void @nz.cwake(ptr)\ndeclare i32 @nz.spawn(ptr, ptr, ptr)\ndeclare i32 @nz.join_one(ptr)\n"
+        + "declare void @nz.fail(ptr, i64)\ndeclare ptr @nz.str_alloc(i64)\n"
+        + "@nz.sv_hook = external global ptr\n@nz.pool_mode = external global i64\n"
+        + "@nz.sv_cancel_text = hidden constant [21 x i8] c\"nazm: task cancelled\\0A\"\n"
+        + "declare void @nz.pool_park(ptr, ptr, ptr, i64)\ndeclare void @nz.task_wake(ptr)\ndeclare void @nz.timed_nap(ptr, ptr)\n"
+        + "declare i32 @pthread_cond_wait(ptr, ptr)\ndeclare i32 @pthread_cond_timedwait(ptr, ptr, ptr)\ndeclare i32 @nz_os_clock(i32, ptr)\n"
+        + rb_sv_text() + rb_sv_cancel_text()
+}
+
+fn rb_sv_text() -> Str {
+    r#"
+define hidden i64 @nz.sv_next_id() {
+entry:
+  %old = atomicrmw add ptr @nz.sv_ids, i64 1 monotonic
+  %id = add i64 %old, 1
+  ret i64 %id
+}
+
+; Where `task_self` finds a task's block on a thread of its own; a pool task's is its record's.
+define hidden void @nz.sv_begin(ptr %blk) {
+entry:
+  store ptr %blk, ptr @nz.sv_blk
+  ret void
+}
+
+define hidden i64 @nz.sv_self() {
+entry:
+  %t = load ptr, ptr @nz.cur_task
+  %pooled = icmp ne ptr %t, null
+  br i1 %pooled, label %task, label %thread
+task:
+  %bp = getelementptr i8, ptr %t, i64 64
+  %tb = load ptr, ptr %bp
+  br label %have
+thread:
+  %sb = load ptr, ptr @nz.sv_blk
+  br label %have
+have:
+  %blk = phi ptr [ %tb, %task ], [ %sb, %thread ]
+  %none = icmp eq ptr %blk, null
+  br i1 %none, label %main, label %read
+main:
+  ret i64 0
+read:
+  %ip = getelementptr i8, ptr %blk, i64 24
+  %id = load i64, ptr %ip
+  ret i64 %id
+}
+
+define hidden ptr @nz.sv_sync_get() noinline {
+entry:
+  %s = load atomic ptr, ptr @nz.sv_sync acquire, align 8
+  %unmade = icmp eq ptr %s, null
+  br i1 %unmade, label %make, label %have
+have:
+  ret ptr %s
+make:
+  %fresh = call ptr @malloc(i64 256)
+  %oom = icmp eq ptr %fresh, null
+  br i1 %oom, label %nomem, label %init
+nomem:
+  ret ptr null
+init:
+  %mi = call i32 @pthread_mutex_init(ptr %fresh, ptr null)
+  %fcv = getelementptr i8, ptr %fresh, i64 128
+  %ci = call i32 @pthread_cond_init(ptr %fcv, ptr null)
+  %pair = cmpxchg ptr @nz.sv_sync, ptr null, ptr %fresh acq_rel acquire
+  %won = extractvalue {ptr, i1} %pair, 1
+  br i1 %won, label %mine, label %theirs
+mine:
+  ret ptr %fresh
+theirs:
+  %md = call i32 @pthread_mutex_destroy(ptr %fresh)
+  %cd = call i32 @pthread_cond_destroy(ptr %fcv)
+  call void @free(ptr %fresh)
+  %other = extractvalue {ptr, i1} %pair, 0
+  ret ptr %other
+}
+
+define hidden ptr @nz.sv_start_new(ptr %tramp, ptr %copier, ptr %blk, i64 %size) {
+entry:
+  %s = call ptr @malloc(i64 40)
+  %none = icmp eq ptr %s, null
+  br i1 %none, label %out, label %fill
+fill:
+  store i64 1, ptr %s
+  %p1 = getelementptr i8, ptr %s, i64 8
+  store ptr %tramp, ptr %p1
+  %p2 = getelementptr i8, ptr %s, i64 16
+  store ptr %copier, ptr %p2
+  %p3 = getelementptr i8, ptr %s, i64 24
+  store ptr %blk, ptr %p3
+  %p4 = getelementptr i8, ptr %s, i64 32
+  store i64 %size, ptr %p4
+  ret ptr %s
+out:
+  ret ptr null
+}
+
+define hidden void @nz.sv_start_retain(ptr %s) {
+entry:
+  %none = icmp eq ptr %s, null
+  br i1 %none, label %done, label %bump
+bump:
+  %old = atomicrmw add ptr %s, i64 1 monotonic
+  br label %done
+done:
+  ret void
+}
+
+; The last reference: the copier gives back the block's references to the arguments.
+define hidden void @nz.sv_start_release(ptr %s) {
+entry:
+  %none = icmp eq ptr %s, null
+  br i1 %none, label %done, label %drop
+drop:
+  %old = atomicrmw sub ptr %s, i64 1 acq_rel
+  %last = icmp eq i64 %old, 1
+  br i1 %last, label %free, label %done
+free:
+  %cp = getelementptr i8, ptr %s, i64 16
+  %copier = load ptr, ptr %cp
+  %bp = getelementptr i8, ptr %s, i64 24
+  %blk = load ptr, ptr %bp
+  call void %copier(ptr %blk, ptr null)
+  call void @free(ptr %blk)
+  call void @free(ptr %s)
+  br label %done
+done:
+  ret void
+}
+
+define hidden void @nz.sv_handle_retain(ptr %x) {
+entry:
+  %none = icmp eq ptr %x, null
+  br i1 %none, label %done, label %bump
+bump:
+  %old = atomicrmw add ptr %x, i64 1 monotonic
+  br label %done
+done:
+  ret void
+}
+
+define hidden void @nz.sv_handle_release(ptr %x) {
+entry:
+  %none = icmp eq ptr %x, null
+  br i1 %none, label %done, label %drop
+drop:
+  %old = atomicrmw sub ptr %x, i64 1 acq_rel
+  %last = icmp eq i64 %old, 1
+  br i1 %last, label %free, label %done
+free:
+  %mp = getelementptr i8, ptr %x, i64 24
+  %m = load ptr, ptr %mp
+  call void @free(ptr %m)
+  call void @free(ptr %x)
+  br label %done
+done:
+  ret void
+}
+
+; A spawn from a start: a fresh block the copier fills (each argument retained), an exit block with two
+; references (the handle's, written to `%out`, and the block's), and the thread model's or the pool's
+; start, as `nz.spawn` chooses. -1 out of memory, a positive status when no task could be started.
+define hidden i32 @nz.sv_spawn(ptr %list, ptr %s, ptr %out) {
+entry:
+  %szp = getelementptr i8, ptr %s, i64 32
+  %size = load i64, ptr %szp
+  %blk = call ptr @malloc(i64 %size)
+  %b0 = icmp eq ptr %blk, null
+  br i1 %b0, label %nomem, label %exitblk
+exitblk:
+  %x = call ptr @malloc(i64 64)
+  %x0 = icmp eq ptr %x, null
+  br i1 %x0, label %nomem2, label %fill
+nomem2:
+  call void @free(ptr %blk)
+  br label %nomem
+nomem:
+  ret i32 -1
+fill:
+  call void @llvm.memset.p0.i64(ptr %x, i8 0, i64 64, i1 false)
+  store i64 2, ptr %x
+  %id = call i64 @nz.sv_next_id()
+  %xi = getelementptr i8, ptr %x, i64 8
+  store i64 %id, ptr %xi
+  %xb = getelementptr i8, ptr %x, i64 48
+  store i64 -1, ptr %xb
+  store ptr null, ptr %blk
+  %h8 = getelementptr i8, ptr %blk, i64 8
+  store ptr null, ptr %h8
+  %h16 = getelementptr i8, ptr %blk, i64 16
+  store i64 0, ptr %h16
+  %h24 = getelementptr i8, ptr %blk, i64 24
+  store i64 %id, ptr %h24
+  %h32 = getelementptr i8, ptr %blk, i64 32
+  store ptr %x, ptr %h32
+  %h40 = getelementptr i8, ptr %blk, i64 40
+  store i64 0, ptr %h40
+  %h48 = getelementptr i8, ptr %blk, i64 48
+  store ptr null, ptr %h48
+  %xk = getelementptr i8, ptr %x, i64 56
+  store ptr %blk, ptr %xk
+  %cpp = getelementptr i8, ptr %s, i64 16
+  %copier = load ptr, ptr %cpp
+  %sbp = getelementptr i8, ptr %s, i64 24
+  %src = load ptr, ptr %sbp
+  call void %copier(ptr %src, ptr %blk)
+  %trp = getelementptr i8, ptr %s, i64 8
+  %tramp = load ptr, ptr %trp
+  %rc = call i32 @nz.spawn(ptr %list, ptr %tramp, ptr %blk)
+  %ok = icmp eq i32 %rc, 0
+  br i1 %ok, label %started, label %undo
+undo:
+  call void %copier(ptr %blk, ptr null)
+  call void @free(ptr %blk)
+  call void @free(ptr %x)
+  ret i32 %rc
+started:
+  store ptr %x, ptr %out
+  ret i32 0
+}
+
+; A start's task has ended: how, into its exit block — a failure's text copied, and `fail_with`'s own
+; buffer (whose text alone begins `nazm: error[N0418]`) freed — then its waiters woken. The failure is
+; not published to the block: the task's scope reads the exit block instead (`nz.sv_scope_join_to`).
+define hidden void @nz.sv_end(ptr %blk) {
+entry:
+  %xp = getelementptr i8, ptr %blk, i64 32
+  %x = load ptr, ptr %xp
+  %failed = load i1, ptr @nz.failed
+  %em0 = load ptr, ptr @nz.errmsg
+  %ascancel = icmp eq ptr %em0, @nz.sv_cancel_text
+  %cancelled = and i1 %failed, %ascancel
+  br i1 %cancelled, label %publish, label %failedq
+failedq:
+  br i1 %failed, label %copy, label %publish
+copy:
+  %em = load ptr, ptr @nz.errmsg
+  %el = load i64, ptr @nz.errlen
+  %buf = call ptr @malloc(i64 %el)
+  %bnull = icmp eq ptr %buf, null
+  br i1 %bnull, label %publish, label %fill
+fill:
+  %c = call ptr @memcpy(ptr %buf, ptr %em, i64 %el)
+  %mp = getelementptr i8, ptr %x, i64 24
+  store ptr %buf, ptr %mp
+  %lp = getelementptr i8, ptr %x, i64 32
+  store i64 %el, ptr %lp
+  %long = icmp sge i64 %el, 18
+  br i1 %long, label %own, label %publish
+own:
+  %d = call i32 @memcmp(ptr %em, ptr @.sv.n0418, i64 18)
+  %mine = icmp eq i32 %d, 0
+  br i1 %mine, label %drop, label %publish
+drop:
+  call void @free(ptr %em)
+  store ptr null, ptr @nz.errmsg
+  br label %publish
+publish:
+  %kf = select i1 %failed, i64 2, i64 1
+  %kind = select i1 %cancelled, i64 3, i64 %kf
+  %s = call ptr @nz.sv_sync_get()
+  %cv = getelementptr i8, ptr %s, i64 128
+  %l = call i32 @pthread_mutex_lock(ptr %s)
+  %kp = getelementptr i8, ptr %x, i64 16
+  store atomic i64 %kind, ptr %kp release, align 8
+  %stp = getelementptr i8, ptr %blk, i64 40
+  %ended = atomicrmw or ptr %stp, i64 4 acq_rel
+  %u = call i32 @pthread_mutex_unlock(ptr %s)
+  call void @nz.cwake(ptr %cv)
+  ret void
+}
+
+; `task_wait`: the kind once the task has ended; a failure answered is observed.
+define hidden i64 @nz.sv_wait(ptr %x) {
+entry:
+  %kp = getelementptr i8, ptr %x, i64 16
+  %k0 = load atomic i64, ptr %kp acquire, align 8
+  %done0 = icmp ne i64 %k0, 0
+  br i1 %done0, label %seen, label %lock
+lock:
+  %s = call ptr @nz.sv_sync_get()
+  %cv = getelementptr i8, ptr %s, i64 128
+  %l = call i32 @pthread_mutex_lock(ptr %s)
+  br label %check
+check:
+  %k = load atomic i64, ptr %kp acquire, align 8
+  %done = icmp ne i64 %k, 0
+  br i1 %done, label %unlock, label %sleep
+sleep:
+  %w = call i32 @nz.cwait(ptr %cv, ptr %s)
+  %wc = icmp eq i32 %w, -7
+  br i1 %wc, label %cancelled, label %check
+cancelled:
+  ; A cancellation seen while waiting (SV2): the task's failure is recorded; nothing is observed.
+  %uc = call i32 @pthread_mutex_unlock(ptr %s)
+  ret i64 0
+unlock:
+  %u = call i32 @pthread_mutex_unlock(ptr %s)
+  br label %seen
+seen:
+  %kind = load atomic i64, ptr %kp acquire, align 8
+  %failed = icmp eq i64 %kind, 2
+  br i1 %failed, label %observe, label %out
+observe:
+  %op = getelementptr i8, ptr %x, i64 40
+  store atomic i64 1, ptr %op release, align 8
+  br label %out
+out:
+  ret i64 %kind
+}
+
+; `task_exit_kind`: at once, 0 while the task runs; a failure answered is observed.
+define hidden i64 @nz.sv_kind(ptr %x) {
+entry:
+  %kp = getelementptr i8, ptr %x, i64 16
+  %kind = load atomic i64, ptr %kp acquire, align 8
+  %failed = icmp eq i64 %kind, 2
+  br i1 %failed, label %observe, label %out
+observe:
+  %op = getelementptr i8, ptr %x, i64 40
+  store atomic i64 1, ptr %op release, align 8
+  br label %out
+out:
+  ret i64 %kind
+}
+
+define hidden i64 @nz.sv_id(ptr %x) {
+entry:
+  %ip = getelementptr i8, ptr %x, i64 8
+  %id = load i64, ptr %ip
+  ret i64 %id
+}
+
+; A counted `Str` of `%n` bytes at `%src`, stored at `%out` as `{data, length, owner}`; empty, and
+; counting nothing, when there are none or no room.
+define hidden void @nz.sv_str_to(ptr %out, ptr %src, i64 %n) {
+entry:
+  %lp = getelementptr i8, ptr %out, i64 8
+  %op = getelementptr i8, ptr %out, i64 16
+  %some = icmp sgt i64 %n, 0
+  br i1 %some, label %alloc, label %empty
+alloc:
+  %b = call ptr @nz.str_alloc(i64 %n)
+  %none = icmp eq ptr %b, null
+  br i1 %none, label %empty, label %fill
+fill:
+  %data = getelementptr i8, ptr %b, i64 16
+  %c = call ptr @memcpy(ptr %data, ptr %src, i64 %n)
+  store ptr %data, ptr %out
+  store i64 %n, ptr %lp
+  store ptr %b, ptr %op
+  ret void
+empty:
+  store ptr null, ptr %out
+  store i64 0, ptr %lp
+  store ptr null, ptr %op
+  ret void
+}
+
+; `task_exit_code`: the five characters after `nazm: error[` of a failed task's text, else empty.
+define hidden void @nz.sv_code_to(ptr %out, ptr %x) {
+entry:
+  %kp = getelementptr i8, ptr %x, i64 16
+  %k = load atomic i64, ptr %kp acquire, align 8
+  %f = icmp eq i64 %k, 2
+  %lp = getelementptr i8, ptr %x, i64 32
+  %l = load i64, ptr %lp
+  %long = icmp sge i64 %l, 17
+  %ok = and i1 %f, %long
+  br i1 %ok, label %make, label %empty
+make:
+  %mp = getelementptr i8, ptr %x, i64 24
+  %m = load ptr, ptr %mp
+  %src = getelementptr i8, ptr %m, i64 12
+  call void @nz.sv_str_to(ptr %out, ptr %src, i64 5)
+  ret void
+empty:
+  call void @nz.sv_str_to(ptr %out, ptr null, i64 0)
+  ret void
+}
+
+; `task_exit_message`: a failed task's text after `nazm: error[CODE]: `, its line break left out.
+define hidden void @nz.sv_message_to(ptr %out, ptr %x) {
+entry:
+  %kp = getelementptr i8, ptr %x, i64 16
+  %k = load atomic i64, ptr %kp acquire, align 8
+  %f = icmp eq i64 %k, 2
+  %lp = getelementptr i8, ptr %x, i64 32
+  %l = load i64, ptr %lp
+  %long = icmp sge i64 %l, 21
+  %ok = and i1 %f, %long
+  br i1 %ok, label %make, label %empty
+make:
+  %mp = getelementptr i8, ptr %x, i64 24
+  %m = load ptr, ptr %mp
+  %src = getelementptr i8, ptr %m, i64 20
+  %n = sub i64 %l, 21
+  call void @nz.sv_str_to(ptr %out, ptr %src, i64 %n)
+  ret void
+empty:
+  call void @nz.sv_str_to(ptr %out, ptr null, i64 0)
+  ret void
+}
+
+; `fail_with`: `N0418`'s text, the program's message between its two constant parts, in a buffer of
+; its own, recorded as the failure (`nz.sv_end` frees it if a start's task ends with it).
+define hidden void @nz.sv_fail_with(ptr %a, i64 %an, ptr %d, i64 %dn, ptr %b, i64 %bn) {
+entry:
+  %ad = add i64 %an, %dn
+  %total = add i64 %ad, %bn
+  %buf = call ptr @malloc(i64 %total)
+  %none = icmp eq ptr %buf, null
+  br i1 %none, label %bare, label %fill
+bare:
+  call void @nz.fail(ptr %a, i64 %an)
+  ret void
+fill:
+  %c1 = call ptr @memcpy(ptr %buf, ptr %a, i64 %an)
+  %p2 = getelementptr i8, ptr %buf, i64 %an
+  %c2 = call ptr @memcpy(ptr %p2, ptr %d, i64 %dn)
+  %p3 = getelementptr i8, ptr %buf, i64 %ad
+  %c3 = call ptr @memcpy(ptr %p3, ptr %b, i64 %bn)
+  call void @nz.fail(ptr %buf, i64 %total)
+  ret void
+}
+
+; The scope's join in a program that supervises: `nz.scope_join`'s, every task joined before anything is
+; reported and the first failure by start order taken, where a block with an exit block (a start's task)
+; reports its task's failure only if nothing observed it — a copy of its text, so the exit block, given
+; back here, keeps its own.
+;
+; A task joining notes the list on its block, under the lock, so a cancellation asked for meanwhile
+; reaches the tasks it waits for (`nz.sv_cancel_locked`); one asked for already cancels them first
+; (a scope left by a cancellation, SV2). The blocks are read and freed only after the list is off its
+; block again. A cancellation asked for while it joined, and not seen by a wait, is seen at the end.
+define hidden void @nz.sv_scope_join_to(ptr %h, ptr %out) {
+entry:
+  %n = load i64, ptr %h
+  %dp = getelementptr i8, ptr %h, i64 16
+  %data = load ptr, ptr %dp
+  %me = call ptr @nz.sv_cur()
+  %intask = icmp ne ptr %me, null
+  br i1 %intask, label %enter, label %joins
+enter:
+  %s = call ptr @nz.sv_sync_get()
+  %l = call i32 @pthread_mutex_lock(ptr %s)
+  %jp = getelementptr i8, ptr %me, i64 48
+  store ptr %h, ptr %jp
+  %stp = getelementptr i8, ptr %me, i64 40
+  %st = load atomic i64, ptr %stp acquire, align 8
+  %asked = and i64 %st, 1
+  %cancel = icmp ne i64 %asked, 0
+  br i1 %cancel, label %children, label %entered
+children:
+  call void @nz.sv_cancel_list(ptr %h)
+  br label %entered
+entered:
+  %u = call i32 @pthread_mutex_unlock(ptr %s)
+  br label %joins
+joins:
+  %j = phi i64 [ 0, %entry ], [ 0, %entered ], [ %jn, %joinbody ]
+  %jmore = icmp slt i64 %j, %n
+  br i1 %jmore, label %joinbody, label %joined
+joinbody:
+  %jep = getelementptr i64, ptr %data, i64 %j
+  %jraw = load i64, ptr %jep
+  %jblk = inttoptr i64 %jraw to ptr
+  %jtid = load ptr, ptr %jblk
+  %rc = call i32 @nz.join_one(ptr %jtid)
+  %jn = add i64 %j, 1
+  br label %joins
+joined:
+  br i1 %intask, label %leave, label %test
+leave:
+  %s2 = call ptr @nz.sv_sync_get()
+  %l2 = call i32 @pthread_mutex_lock(ptr %s2)
+  %jp2 = getelementptr i8, ptr %me, i64 48
+  store ptr null, ptr %jp2
+  %u2 = call i32 @pthread_mutex_unlock(ptr %s2)
+  br label %test
+test:
+  %i = phi i64 [ 0, %joined ], [ 0, %leave ], [ %next, %after ]
+  %msg = phi ptr [ null, %joined ], [ null, %leave ], [ %msg2, %after ]
+  %len = phi i64 [ 0, %joined ], [ 0, %leave ], [ %len2, %after ]
+  %more = icmp slt i64 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %ep = getelementptr i64, ptr %data, i64 %i
+  %raw = load i64, ptr %ep
+  %blk = inttoptr i64 %raw to ptr
+  %emp = getelementptr i8, ptr %blk, i64 8
+  %em = load ptr, ptr %emp
+  %elp = getelementptr i8, ptr %blk, i64 16
+  %el = load i64, ptr %elp
+  %xp = getelementptr i8, ptr %blk, i64 32
+  %x = load ptr, ptr %xp
+  call void @free(ptr %blk)
+  %ishandle = icmp ne ptr %x, null
+  br i1 %ishandle, label %handle, label %plain
+handle:
+  %kp = getelementptr i8, ptr %x, i64 16
+  %k = load atomic i64, ptr %kp acquire, align 8
+  %obp = getelementptr i8, ptr %x, i64 40
+  %ob = load atomic i64, ptr %obp acquire, align 8
+  %hf = icmp eq i64 %k, 2
+  %unseen = icmp eq i64 %ob, 0
+  %report = and i1 %hf, %unseen
+  %none0 = icmp eq ptr %msg, null
+  %takeh = and i1 %report, %none0
+  br i1 %takeh, label %copyh, label %droph
+copyh:
+  %xmp = getelementptr i8, ptr %x, i64 24
+  %xm = load ptr, ptr %xmp
+  %xlp = getelementptr i8, ptr %x, i64 32
+  %xl = load i64, ptr %xlp
+  %cb = call ptr @malloc(i64 %xl)
+  %cbn = icmp eq ptr %cb, null
+  br i1 %cbn, label %droph, label %copied
+copied:
+  %cc = call ptr @memcpy(ptr %cb, ptr %xm, i64 %xl)
+  call void @nz.sv_handle_release(ptr %x)
+  br label %after
+droph:
+  call void @nz.sv_handle_release(ptr %x)
+  br label %after
+plain:
+  %none = icmp eq ptr %msg, null
+  %this = icmp ne ptr %em, null
+  %take = and i1 %none, %this
+  br i1 %take, label %first, label %skip
+first:
+  br label %after
+skip:
+  br label %after
+after:
+  %msg2 = phi ptr [ %cb, %copied ], [ %msg, %droph ], [ %em, %first ], [ %msg, %skip ]
+  %len2 = phi i64 [ %xl, %copied ], [ %len, %droph ], [ %el, %first ], [ %len, %skip ]
+  %next = add i64 %i, 1
+  br label %test
+done:
+  store ptr %msg, ptr %out
+  %lo = getelementptr i8, ptr %out, i64 8
+  store i64 %len, ptr %lo
+  br i1 %intask, label %look, label %fin
+look:
+  %seen = call i1 @nz.sv_observe()
+  br label %fin
+fin:
+  ret void
+}
+"#
+}
+
+/// The `sv` unit's cancellation and the unwind's deferred blocks (SV2 + SV6, runtime ABI 59).
+fn rb_sv_cancel_text() -> Str {
+    r#"
+; Before anything runs, in a program that supervises: the pool's waits become `nz.sv_wait_hook`.
+define hidden void @nz.sv_init() {
+entry:
+  store ptr @nz.sv_wait_hook, ptr @nz.sv_hook
+  ret void
+}
+
+; The running task's block: a pool task's record's, else its thread's (`nz.sv_begin`); null in `main`.
+define hidden ptr @nz.sv_cur() {
+entry:
+  %t = load ptr, ptr @nz.cur_task
+  %pooled = icmp ne ptr %t, null
+  br i1 %pooled, label %task, label %thread
+task:
+  %bp = getelementptr i8, ptr %t, i64 64
+  %tb = load ptr, ptr %bp
+  ret ptr %tb
+thread:
+  %sb = load ptr, ptr @nz.sv_blk
+  ret ptr %sb
+}
+
+; A cancellation asked for and not yet seen is seen here: the task is unwinding from now on (no wait
+; is cancelled again) and its failure is the cancellation's, which the generated code leaves by.
+define hidden i1 @nz.sv_observe() {
+entry:
+  %b = call ptr @nz.sv_cur()
+  %none = icmp eq ptr %b, null
+  br i1 %none, label %no, label %look
+look:
+  %stp = getelementptr i8, ptr %b, i64 40
+  %st = load atomic i64, ptr %stp acquire, align 8
+  %cu = and i64 %st, 3
+  %go = icmp eq i64 %cu, 1
+  br i1 %go, label %seen, label %no
+seen:
+  %o = atomicrmw or ptr %stp, i64 2 acq_rel
+  call void @nz.fail(ptr @nz.sv_cancel_text, i64 21)
+  ret i1 true
+no:
+  ret i1 false
+}
+
+; Every wait of a program that supervises (`nz.cwait`, and `nz.ctimedwait` with a monotonic deadline
+; at `%ts`): -7 when it observed a cancellation, before parking or after waking; otherwise the pool's
+; park or the thread's wait. A thread of a task looks at least every 20 ms, since `nz.sv_kill` wakes no
+; thread; its callers look at their own condition again, as after any wake.
+define hidden i32 @nz.sv_wait_hook(ptr %cv, ptr %m, ptr %ts) noinline {
+entry:
+  %nap = alloca [2 x i64], align 8
+  %lim = alloca [2 x i64], align 8
+  %now = alloca [2 x i64], align 8
+  %seen0 = call i1 @nz.sv_observe()
+  br i1 %seen0, label %cancelled, label %wait
+cancelled:
+  ret i32 -7
+wait:
+  %t = load ptr, ptr @nz.cur_task
+  %pooled = icmp ne ptr %t, null
+  %timed = icmp ne ptr %ts, null
+  br i1 %pooled, label %task, label %thread
+task:
+  br i1 %timed, label %tdeadline, label %tforever
+tforever:
+  call void @nz.pool_park(ptr %t, ptr %cv, ptr %m, i64 0)
+  br label %after
+tdeadline:
+  %s = load i64, ptr %ts
+  %np = getelementptr i8, ptr %ts, i64 8
+  %n = load i64, ptr %np
+  %sn = mul i64 %s, 1000000000
+  %d0 = add i64 %sn, %n
+  %far = icmp sgt i64 %s, 9223372035
+  %d1 = select i1 %far, i64 9223372036854775807, i64 %d0
+  %zero = icmp eq i64 %d1, 0
+  %d = select i1 %zero, i64 1, i64 %d1
+  call void @nz.pool_park(ptr %t, ptr %cv, ptr %m, i64 %d)
+  br label %after
+thread:
+  %b = load ptr, ptr @nz.sv_blk
+  %svtask = icmp ne ptr %b, null
+  br i1 %svtask, label %poll, label %plain
+plain:
+  br i1 %timed, label %ptimed, label %pforever
+pforever:
+  %r0 = call i32 @pthread_cond_wait(ptr %cv, ptr %m)
+  ret i32 %r0
+ptimed:
+  call void @nz.timed_nap(ptr %ts, ptr %nap)
+  %r1 = call i32 @pthread_cond_timedwait(ptr %cv, ptr %m, ptr %nap)
+  ret i32 %r1
+poll:
+  %c0 = call i32 @nz_os_clock(i32 4, ptr %now)
+  %ns = load i64, ptr %now
+  %nnp = getelementptr i8, ptr %now, i64 8
+  %nn = load i64, ptr %nnp
+  %nsn = mul i64 %ns, 1000000000
+  %nowt = add i64 %nsn, %nn
+  %soon = add i64 %nowt, 20000000
+  br i1 %timed, label %pick, label %set
+pick:
+  %s2 = load i64, ptr %ts
+  %np2 = getelementptr i8, ptr %ts, i64 8
+  %n2 = load i64, ptr %np2
+  %far2 = icmp sgt i64 %s2, 9223372035
+  %sn2 = mul i64 %s2, 1000000000
+  %e0 = add i64 %sn2, %n2
+  %e = select i1 %far2, i64 9223372036854775807, i64 %e0
+  %earlier = icmp slt i64 %e, %soon
+  %pk = select i1 %earlier, i64 %e, i64 %soon
+  br label %set
+set:
+  %until = phi i64 [ %soon, %poll ], [ %pk, %pick ]
+  %us = sdiv i64 %until, 1000000000
+  %un = srem i64 %until, 1000000000
+  store i64 %us, ptr %lim
+  %lnp = getelementptr i8, ptr %lim, i64 8
+  store i64 %un, ptr %lnp
+  call void @nz.timed_nap(ptr %lim, ptr %nap)
+  %r2 = call i32 @pthread_cond_timedwait(ptr %cv, ptr %m, ptr %nap)
+  br label %after
+after:
+  %seen1 = call i1 @nz.sv_observe()
+  br i1 %seen1, label %cancelled, label %done
+done:
+  ret i32 0
+}
+
+; Ask block `%blk`'s task to stop, the lock held: its cancel bit set, a pool task woken (a parked one
+; runs and its wait sees the bit), and the tasks of the list it is joining asked too. An ended task is
+; left alone: its block may be gone with its scope's join only after it ended, which needs the lock.
+define hidden void @nz.sv_cancel_locked(ptr %blk) {
+entry:
+  %stp = getelementptr i8, ptr %blk, i64 40
+  %st = load atomic i64, ptr %stp acquire, align 8
+  %e = and i64 %st, 4
+  %ended = icmp ne i64 %e, 0
+  br i1 %ended, label %out, label %ask
+ask:
+  %o = atomicrmw or ptr %stp, i64 1 acq_rel
+  %mode = load atomic i64, ptr @nz.pool_mode acquire, align 8
+  %pool = icmp eq i64 %mode, 2
+  br i1 %pool, label %wake, label %follow
+wake:
+  %t = load ptr, ptr %blk
+  call void @nz.task_wake(ptr %t)
+  br label %follow
+follow:
+  %jp = getelementptr i8, ptr %blk, i64 48
+  %h = load ptr, ptr %jp
+  %none = icmp eq ptr %h, null
+  br i1 %none, label %out, label %list
+list:
+  call void @nz.sv_cancel_list(ptr %h)
+  br label %out
+out:
+  ret void
+}
+
+; Every task of scope list `%h`, asked to stop; the lock held.
+define hidden void @nz.sv_cancel_list(ptr %h) {
+entry:
+  %n = load i64, ptr %h
+  %dp = getelementptr i8, ptr %h, i64 16
+  %data = load ptr, ptr %dp
+  br label %test
+test:
+  %i = phi i64 [ 0, %entry ], [ %next, %body ]
+  %more = icmp slt i64 %i, %n
+  br i1 %more, label %body, label %out
+body:
+  %ep = getelementptr i64, ptr %data, i64 %i
+  %raw = load i64, ptr %ep
+  %blk = inttoptr i64 %raw to ptr
+  call void @nz.sv_cancel_locked(ptr %blk)
+  %next = add i64 %i, 1
+  br label %test
+out:
+  ret void
+}
+
+; `task_kill`: true, and the task asked to stop, if it had not ended; false, and nothing done, if it had.
+define hidden i1 @nz.sv_kill(ptr %x) {
+entry:
+  %s = call ptr @nz.sv_sync_get()
+  %l = call i32 @pthread_mutex_lock(ptr %s)
+  %kp = getelementptr i8, ptr %x, i64 16
+  %k = load atomic i64, ptr %kp acquire, align 8
+  %running = icmp eq i64 %k, 0
+  br i1 %running, label %kill, label %ended
+kill:
+  %bp = getelementptr i8, ptr %x, i64 56
+  %blk = load ptr, ptr %bp
+  call void @nz.sv_cancel_locked(ptr %blk)
+  %u = call i32 @pthread_mutex_unlock(ptr %s)
+  ret i1 true
+ended:
+  %u2 = call i32 @pthread_mutex_unlock(ptr %s)
+  ret i1 false
+}
+
+; `task_cancelled`: whether this task has been asked to stop; nothing is unwound.
+define hidden i1 @nz.sv_cancelled() {
+entry:
+  %b = call ptr @nz.sv_cur()
+  %none = icmp eq ptr %b, null
+  br i1 %none, label %no, label %look
+look:
+  %stp = getelementptr i8, ptr %b, i64 40
+  %st = load atomic i64, ptr %stp acquire, align 8
+  %c = and i64 %st, 1
+  %yes = icmp ne i64 %c, 0
+  ret i1 %yes
+no:
+  ret i1 false
+}
+
+; Whether a failure edge runs the deferred blocks it passes (SV6): in a task started from a start, and
+; in any task asked to stop; never in `main` or a `spawn` task that simply failed, whose failure ends the
+; program.
+define hidden i1 @nz.sv_unwinds_defers() {
+entry:
+  %b = call ptr @nz.sv_cur()
+  %none = icmp eq ptr %b, null
+  br i1 %none, label %no, label %look
+look:
+  %xp = getelementptr i8, ptr %b, i64 32
+  %x = load ptr, ptr %xp
+  %handle = icmp ne ptr %x, null
+  %stp = getelementptr i8, ptr %b, i64 40
+  %st = load atomic i64, ptr %stp acquire, align 8
+  %c = and i64 %st, 1
+  %asked = icmp ne i64 %c, 0
+  %yes = or i1 %handle, %asked
+  ret i1 %yes
+no:
+  ret i1 false
+}
+
+; A deferred block on the failure edge runs with the failure set aside: its length, then its text (as an
+; integer) with the failure cleared and the task unwinding, so its waits are not cancelled again; then
+; restored, unless the block failed itself, whose failure then goes on instead.
+define hidden i64 @nz.sv_defer_len() {
+entry:
+  %n = load i64, ptr @nz.errlen
+  ret i64 %n
+}
+
+define hidden i64 @nz.sv_defer_begin() {
+entry:
+  %m = load ptr, ptr @nz.errmsg
+  store i1 false, ptr @nz.failed
+  store ptr null, ptr @nz.errmsg
+  store i64 0, ptr @nz.errlen
+  %b = call ptr @nz.sv_cur()
+  %none = icmp eq ptr %b, null
+  br i1 %none, label %out, label %mark
+mark:
+  %stp = getelementptr i8, ptr %b, i64 40
+  %o = atomicrmw or ptr %stp, i64 2 acq_rel
+  br label %out
+out:
+  %r = ptrtoint ptr %m to i64
+  ret i64 %r
+}
+
+define hidden void @nz.sv_defer_end(i64 %m, i64 %n) {
+entry:
+  %p = inttoptr i64 %m to ptr
+  call void @nz.fail(ptr %p, i64 %n)
+  ret void
+}
+
+; A `spawn` task of a program that supervises has ended: its failure published as `nz.task_publish`
+; does, and its block marked ended under the lock, so no cancellation reaches for it afterwards.
+define hidden void @nz.sv_end_plain(ptr %blk) {
+entry:
+  %failed = load i1, ptr @nz.failed
+  br i1 %failed, label %publish, label %mark
+publish:
+  %em = load ptr, ptr @nz.errmsg
+  %el = load i64, ptr @nz.errlen
+  %emp = getelementptr i8, ptr %blk, i64 8
+  store ptr %em, ptr %emp
+  %elp = getelementptr i8, ptr %blk, i64 16
+  store i64 %el, ptr %elp
+  br label %mark
+mark:
+  %s = call ptr @nz.sv_sync_get()
+  %l = call i32 @pthread_mutex_lock(ptr %s)
+  %stp = getelementptr i8, ptr %blk, i64 40
+  %o = atomicrmw or ptr %stp, i64 4 acq_rel
+  %u = call i32 @pthread_mutex_unlock(ptr %s)
+  ret void
+}
+"#
+}

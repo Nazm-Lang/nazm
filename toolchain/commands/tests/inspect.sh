@@ -73,6 +73,20 @@ differ=0
 refused=0
 total_differ=0
 
+# The runtime ABI is the toolchain's own (`rb_abi_revision`, `toolchain/pipeline/rtbox.nz`), which the frozen
+# seed does not have (small-object-allocator, task 5.2): the reference's `"runtime_abi"` member is re-pointed
+# from the seed's revision to the toolchain's before the comparison, and the value itself is held by
+# `tests/runtime-abi.sh`. Every other byte is compared as before.
+abi_seed=$(sed -n 's/^pub fn rt_abi_revision() -> Int ! {} { \([0-9]*\) }$/\1/p' "$ROOT/toolchain/pipeline/rtext.nz")
+abi_own=$(sed -n 's/^pub fn rb_abi_revision() -> Int ! {} { \([0-9]*\) }$/\1/p' "$ROOT/toolchain/pipeline/rtbox.nz")
+[ -n "$abi_seed" ] && [ -n "$abi_own" ] || { echo "inspect-compare: the runtime ABI revisions could not be read from rtext.nz and rtbox.nz"; exit 2; }
+# The semantic epoch likewise (supervision, 0.12.0): the toolchain's is its checker's (`bi_identity` in
+# `compiler/builtins.nz`), the seed's its frozen `SEMANTIC_EPOCH`.
+epoch_seed=$(sed -n 's/^pub const SEMANTIC_EPOCH: u32 = \([0-9]*\);$/\1/p' "$ROOT/crates/nazm-cache/src/identity.rs")
+epoch_own=$(awk '/^pub fn bi_identity\(\)/ { on = 1; next } on && /strs_push/ { gsub(/[^0-9]/, ""); print; exit }' "$ROOT/compiler/builtins.nz")
+[ -n "$epoch_seed" ] && [ -n "$epoch_own" ] || { echo "the semantic epochs could not be read from identity.rs and builtins.nz"; exit 2; }
+abi_repoint() { perl -pi -e "s/\"runtime_abi\":$abi_seed(?=[,}])/\"runtime_abi\":$abi_own/g; s/\"semantic_epoch\":$epoch_seed(?=[,}])/\"semantic_epoch\":$epoch_own/g" "$1"; }
+
 # `case LABEL ARG...`: both sides run `nazm ARG...`; counts and reports.
 case_run() {
     label=$1
@@ -82,6 +96,7 @@ case_run() {
     mkdir -p "$W"
     "$REF" "$@" > "$W/ref.out" 2> "$W/ref.err" < /dev/null
     echo $? > "$W/ref.status"
+    if [ "$1" = inspect ]; then abi_repoint "$W/ref.out"; fi
     while :; do
         "$STAGE_RUN" "${INSPECT_DEADLINE:-300}" "$PORT" "$@" > "$W/got.out" 2> "$W/got.err"
         rc=$?

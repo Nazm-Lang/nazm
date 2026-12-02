@@ -29,7 +29,7 @@ No cell says just "supported".
 | `aarch64-apple-darwin` | run-verified | run-verified | the host, Apple silicon | lldb, breakpoints resolved statically, both backends |
 | `x86_64-apple-darwin` | run-verified | run-verified | under Rosetta 2 on Apple silicon | not exercised |
 | `aarch64-unknown-linux-gnu` | run-verified | run-verified | the contained runner's Linux container | gdb, live, both backends (nazm-debug image) |
-| `x86_64-unknown-linux-gnu` | compile-only | compile-only | nowhere: no x86_64 Linux machine or emulator here | not exercised |
+| `x86_64-unknown-linux-gnu` | compile-only | compile-only | under the seed's backends, nowhere; the Nazm-built toolchain's programs ran under Docker Desktop's Rosetta amd64 emulation in a Debian 13 container (below); no x86_64 Linux machine | not exercised |
 | `x86_64-pc-windows-gnu` | run-verified on a Windows host | run-verified on a Windows host | a Windows 10 laptop (version 1903, 10.0.18362.113), linked by MinGW-w64's `gcc`: `scripts/windows-host.sh`, 68 agree, 0 differ, 7 skipped under each backend (2026-10-15); and Wine 8 in a Debian x86_64 container (`docker/wine.Dockerfile`) | not exercised |
 | `aarch64-unknown-none` | emulator-verified | unsupported | QEMU `virt`, Cortex-A53 | not exercised |
 | `riscv64gc-unknown-none-elf` | emulator-verified | unsupported | QEMU `virt`, RV64GC, machine mode | not exercised |
@@ -49,12 +49,22 @@ through a bounded runner; the evidence and its limits (no Windows-native self-bu
 `nazm test` there) are in `openspec/changes/r8-cut-over/tasks.md` 16 and 17. The 0.11.0 archives are made at its
 release gate; until then the released preview is the one above.
 
-**Linux triples inside the Nazm toolchain are internal.** The pipeline written in Nazm accepts the
-Linux triples so that the contained self-build (`cargo xtask contained selfbuild`, Linux aarch64 in
-the container) can run; that is an implementation detail of that build, decided 2026-10-20
-(`openspec/changes/r6-host-qualification`), and **no user-facing support claim**. The rows above
-are the whole claim: no Linux target is supported *by the Nazm-written toolchain*, and
-`x86_64-unknown-linux-gnu` stays compile-only. The Linux triples are not among the 0.11.0 release targets and come back for 1.0.
+**Linux in the Nazm-built toolchain (0.12.0, in progress: `openspec/changes/linux-toolchain`).** Until
+0.11.0 the Linux triples were the contained self-build's alone. From 0.12.0 the Nazm-built `nazm` builds for
+both Linux triples, and `--release` on Linux makes a stripped, full-RELRO position-independent executable with
+a non-executable stack. What has run, 2026-11-28:
+
+- `aarch64-unknown-linux-gnu`: the Nazm toolchain built itself natively in the contained runner's Debian 13
+  container (seed → stage 1 → 2 → 3, `--release`, LLVM): the stages byte-identical, every check of the macOS
+  self-build passed, and a release archive made from it installed and ran in a fresh Debian 13 container.
+- `x86_64-unknown-linux-gnu`: **cross-built** by that aarch64 stage 3, twice, identically, then run under
+  Docker Desktop's Rosetta amd64 emulation in a Debian 13 container: its 518 answers (the corpus, the
+  interpreter, Core IR and the tools) byte-identical to aarch64's, and its archive installed and ran there.
+  Nazm's own code generator's ELF objects ran there too (129 agree). No x86_64 Linux machine has run it,
+  and no timing is claimed from the emulation.
+
+The status cells above are the seed's backends' and are unchanged until the compiler's own table
+(`toolchain.support`) is updated with this evidence. Neither Linux archive is released until 0.12.0's gate.
 
 Cranelift's two `unsupported` reasons: its object writer has no format for a target without an
 operating system, and this Cranelift is built without a WebAssembly backend.
@@ -114,7 +124,7 @@ archive where no `cargo` or `rustc` is reachable, then checks, runs, builds and 
 | macOS ARM64 (`aarch64-apple-darwin`) | on the host | passed | the host, natively |
 | macOS x86_64 (`x86_64-apple-darwin`) | on the host, cross-built | passed | **under Rosetta 2** on Apple silicon |
 | Linux ARM64 (`aarch64-unknown-linux-gnu`) | in the contained runner (`cargo xtask contained archive`) | passed | a clean Debian container with only clang (`docker/clean-install.Dockerfile`) |
-| Linux x86_64 (`x86_64-unknown-linux-gnu`) | not yet | not yet | — |
+| Linux x86_64 (`x86_64-unknown-linux-gnu`) | the Nazm-built toolchain, cross-built by its aarch64 stage 3 (`scripts/release-archive.sh`, 0.12.0 in progress) | passed | **under emulation**: a clean Debian 13 `linux/amd64` container on Apple silicon (Docker Desktop's Rosetta) |
 | Windows x86_64 | not yet | not yet | — |
 
 Nothing is uploaded or published: the archives are local, under `target/archives/`.
@@ -201,6 +211,28 @@ inode are `0` (the volume serial and file index need `GetFileInformationByHandle
 that forbids `unsafe` cannot call on stable Rust); entropy is 128 bits of the system's generator
 per call, expanded by SipHash, for the same reason. The benchmark harness's Postgres sandbox reads
 `/dev/urandom` and does not run on Windows.
+
+### TLS on Windows (C1b, 2026-12-02)
+
+A Windows program that speaks TLS (`@std/tls`, `@std/http` over `https`) uses SChannel, linked from
+MinGW-w64's `libsecur32`, `libcrypt32` and `libncrypt`; before this a Windows build reaching TLS was
+refused (`N0830`). Run on a Windows 11 machine (version 23H2, 10.0.22631), built there by `nazm.exe` with
+MSYS2's MinGW-w64 clang 23.1.6 and gcc 16.2, the test certificates made by MSYS2's OpenSSL 4.1. SChannel
+keeps a server's key in the user's key storage, which needs a loaded user profile: over a key-only
+OpenSSH logon every server configuration is refused, so the runs were made as SYSTEM by a scheduled task.
+
+| What | Result |
+| --- | --- |
+| The engine driver (`tls::the_windows_engine_runs_on_this_windows_host`) | passed: trusted (TLS 1.2, ALPN `http/1.1`, 5 bytes each way, closed), another name, expired, self-signed and the platform's store each refused with its status |
+| `crates/nazm-cli/tests/tls.rs`'s programs — a server and a client over loopback, every certificate refusal, `@std/http` served and fetched over TLS — built by LLVM at `-O0` and `-O2` and by Cranelift | passed; the same programs on macOS print the same lines but two: the version (`TLSv1.2` here, `TLSv1.3` under OpenSSL 3) and what a server sees when the client refuses its certificate (`the server failed` here, `the server's handshake failed` under OpenSSL: SChannel judges the chain only once its handshake has ended) |
+| `tests/http.rs` and `tests/service_ops.rs`, whose programs import `@std/http` and were refused on Windows until now | passed |
+| `bench/compare/nazm/httpd.nz`, built and run there and here | agrees with macOS: the same standard output, error output and exit status without an address; given one, it answers a `GET` with `200` and `hello` |
+
+Two defects of the SChannel unit were found and fixed by these runs: a server configuration took a key
+that was not its certificate's (now `BadKey`, as under OpenSSL), and a server whose ALPN names the
+client shared none of failed the handshake (now it goes on without a name, as the spec says). Not run
+on Windows: the Nazm backend (`--backend nazm`), the Nazm-built toolchain's own `nazm build` of a TLS
+program (its pipeline gives Windows the same unit), and TLS 1.3.
 
 ## Not supported, by decision
 

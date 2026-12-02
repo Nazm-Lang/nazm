@@ -192,7 +192,7 @@ fn vz_block(c: Cir, consts: Int, b: Int, apply: Bool, fname: Str, facts: Strs) -
         } else if o == "match" {
             let arms = kid(c, s, "arms")
             for a in 0..count(c, arms) { vz_block(c, consts, kid(c, at(c, arms, a), "body"), apply, fname, facts) }
-        } else if o == "block" || o == "scope" {
+        } else if o == "block" || o == "scope" || o == "defer" {
             vz_block(c, consts, kid(c, s, "body"), apply, fname, facts)
         }
     }

@@ -7740,6 +7740,125 @@ enlisting (both under the mutex), so the argument above is unchanged; a waiter t
 counts itself in again if it parks again. Counted the same way afterwards: ≥ 0.995 of each side
 without the lock, parks 800–3,100, signals 660–2,500, in ten runs. Runtime ABI 49 → 50.
 
+**Amended (fan-in-and-start-up FS0, 2026-11-29): the scheduler's trace.** The shipped runtime
+(`toolchain/pipeline/rtext.nz`, edited directly since the seed's freeze) counts, per thread, what
+the pool and the channel do, so the fixes that follow are chosen by what a run shows rather than by
+reading: sends and receives without the lock and under it, failed compare-and-swaps claiming a
+position, senders and receivers parked on a channel, wait records woken, pool tasks parked, sleeping
+workers signalled, steals and the tasks they took, spins that found work and spins that did not,
+workers gone to sleep, and joins that waited for a running task. The counts are kept only under the
+internal variable `NAZM_SCHED_TRACE`, read once by the entry (`nz.trace_init`) before `main` runs, and
+printed at exit (`atexit`, so a failing or `exit_with` ending prints them too) as one line on standard
+error, `nazm-sched-trace: send_free=… join_wait=… threads=N`, the totals followed by each thread's
+sixteen counts (` wI=` a worker by its index, ` t=` any other thread). It is not a stable report:
+`NAZM_SCHED_REPORT` and `NAZM_MEMORY_REPORT` are unchanged, and the line's fields may change with any
+revision. Each thread's counters are its own block on two 128-byte lines (`nz.trace_block`, made on a
+thread's first count, a worker's when it starts), written by their owner alone with a plain load and
+store; the report reads them, the process ending. *What it costs when the variable is unset:* the
+flag `@nz.trace_on` is written once, by the entry, before any task or thread exists, and never again,
+so its line stays shared in every core's cache; each counted place loads it and takes a branch the
+predictor learns at once, and the count itself is a call outside the hot path (`nz.trace_count`,
+`noinline`). Nothing is allocated, written or shared, the memory per task and the memory report are
+unchanged, and every counted place is already a compare-and-swap, a lock, a park, a wake or a system
+call, against which one load of a read-only line is noise — the lock-free send and receive, the
+hottest, pay it once per operation beside at least two atomic accesses to a contended line. The A/B
+of task 0.5 confirms it in the quiet window. Runtime ABI 52 → 53 (the toolchain's revision; the
+seed's stays 51).
+
+**Amended (fan-in-and-start-up FS4, 2026-11-29): spawns from outside a worker go to its inbox.**
+The quiet window's profile of a million spawns (`performance-log.md`, *Fan-in and start-up before
+their fixes*) found `main` spending two thirds of its time on the chosen worker's mutex — waiting for
+it against the worker, whose scheduling loop holds it, and against thieves, then handing it back to a
+waiter — and on signals. A spawn from a thread that is not a worker (`main`, or any thread of a
+program that calls C) now picks its worker round robin as before and pushes the task on that worker's
+inbox, a list at offset 576 of the worker record (704 bytes now, so the inbox has a cache line none of
+the record's other fields is on), by one compare-and-swap and without the lock (`nz.pool_inbox`).
+Whoever holds the worker's lock moves the inbox onto the worker's unstarted queue in the order it was
+pushed, behind what is queued already (`nz.pool_drain`): the worker before it takes a task
+(`nz.pool_take`), a thief before it steals (an inbox counts as unstarted tasks when `nz.pool_steal`
+looks). So per-worker first in, first out is unchanged, one worker still runs `main`'s tasks in the
+order `main` spawned them, and a worker's inbox is visible to the monitor (`nz.pool_watch` asks a
+worker holding a task to yield when its inbox is not empty, as when its queues are not). *No lost
+wake:* the pusher's compare-and-swap is followed by `fence seq_cst` and then a look at the worker's
+sleeping flag, and the worker, under its lock, stores the flag, fences and looks at the inbox once more
+before it waits — the store-buffering shape, so either the worker sees the task or the pusher sees the
+flag, and then takes the lock (the worker is in its wait or not yet marked) and signals. A task's own
+spawns still go to its worker under its lock. Also: a spinning worker executes the target's pause
+instruction each round (`nz_os_relax` in the `switch` unit: `isb` on arm64, as Rust's `spin_loop`,
+`pause` on x86-64) and reads the clock every 64 rounds rather than every round, and `nz.pool_timers`
+reads the clock only when the worker has a timed task. The trace adds `spawn_locked` (tasks started by
+taking a worker's lock: a task's own spawns, and a spawn from outside that had to wake a sleeping
+worker) and `spawn_inbox` (spawns pushed on an inbox), eighteen counts a thread. Runtime ABI 54 → 55.
+
+**Amended (fan-in-and-start-up FS1, 2026-11-29): the channel's cache lines.** In the quiet window's
+fan-in (`performance-log.md`, *Fan-in and start-up before their fixes*) the receiving `main` stalled
+on its look at `waiting` (offset 24), which shared a line with `enqueue` (16), written by every
+producer's claim, and with `dequeue` (8). The header is now 640 bytes: the fields above keep their
+offsets in its first 128 bytes and the slot map follows at 128–159, while `dequeue` moves to 256,
+`enqueue` to 384 and `waiting` to 512. Being 128 bytes apart and at least 256 from the start, each of
+the three is on a cache line of its own — 128 bytes on Apple silicon, two 64-byte lines elsewhere —
+and on none of the read-mostly fields' lines, wherever `malloc` put the block, so no alignment or
+second pointer is needed for the free. A position's slot is `nz.chq_index`: its index, `p & mask` for
+a power-of-two capacity (`mask` = cap − 1) and `p mod cap` otherwise (`mask` = −1, the old division),
+mapped as `((i & lmask) << ssh) | (i >> lsh)`. For a power of two of at least 64 whose slot size
+divides 128 (`S` = 128 / slot size slots a line, `L` = cap / S lines) the map sends consecutive
+positions to consecutive lines (`lmask` = L − 1, `ssh` = log₂ S, `lsh` = log₂ L), so neighbouring
+claims by different producers write different lines; otherwise it is the identity (`lmask` = −1,
+`ssh` = 0, `lsh` = 63). Either way it is a permutation of the slots that depends only on the position
+modulo the capacity, so `p` and `p + cap` share a slot and the doubled-sequence argument above is
+unchanged; the ring is initialised and a `Chan[T]`'s last release walks it through the same map. The
+memory report still counts one channel per `nz.chq_new`. Runtime ABI 55 → 56.
+
+**Amended (fan-in-and-start-up FS2, 2026-11-29): the channel's atomics, and a back-off.** Fan-in's
+time in the quiet window followed its failed claims (r = 0.97 over 75 runs; up to 5,080,397 failed
+compare-and-swaps for a million values at 16 producers and 10 workers), and every access was
+sequentially consistent. Now: a position is loaded `monotonic` and claimed by a compare-and-swap that
+is `acq_rel` on success and `monotonic` on failure; a slot's sequence is loaded `acquire` and the
+publishing and freeing stores are `release` (a value is read only after the acquire that sees its
+publication, and a slot is refilled only after the acquire that sees it freed, so the doubled-sequence
+argument needs nothing stronger). Sequential consistency stays only where the handshake between
+`waiting` and the ring needs it, as two fences: an operation that went without the lock issues `fence
+seq_cst` after its slot store and before it reads `waiting` (`nz.chq_after_put`, `nz.chq_after_take`),
+and a waiter issues `fence seq_cst` after counting itself in and before its last look. That is the
+store-buffering shape with a fence on each side: if the operation's fence comes first in the single
+order of fences, the waiter's look sees the slot it wrote; otherwise the operation's read of `waiting`
+sees the count. The first look at `waiting` in a send or receive is a hint and `monotonic`; the locked
+paths keep their orderings. A failed claim — or, for a receiver, a position claimed but not yet written
+— backs off before it looks again: 1, 2, 4 … 64 calls of `nz_os_relax` (§7.84's FS4 amendment), doubling
+with each failure within one operation; it never sleeps and holds no lock. After a back-off the
+position is loaded again rather than taken from the failed compare-and-swap, which by then is stale.
+Runtime ABI 56 → 57.
+
+**Amended (fan-in-and-start-up, 2026-11-29): a sleeping worker is woken once.** After FS2, at one
+worker, the eight senders of fan-in fill the ring and park together several thousand times a run, and
+the receiving `main` refills and wakes them one by one: each `nz.task_wake` found the worker still
+marked sleeping and signalled it again (5,783–6,581 signals for 885–929 sleeps). Whoever signals a
+sleeping worker now clears its sleeping flag in the same step, under the worker's lock
+(`nz.pool_push`; `nz.pool_inbox` looks at the flag again under the lock first), so the tasks queued
+for it before it runs again signal nothing more. The worker is in its wait when the flag is set and
+the lock free, so the one signal reaches it, and it looks at every queue and its inbox when it runs;
+a push that then sees the flag clear is found by that look, or by the inbox handshake of the FS4
+amendment if the worker marks itself sleeping again. Runtime ABI 57 → 58.
+
+**Amended (supervision SV2, 2026-11-29): a wait that sees a cancellation.** In a program that
+supervises, the entry sets `@nz.sv_hook` before anything runs, and `nz.cwait` and `nz.ctimedwait` —
+every wait of the pool and of the thread model, the channel's park, the selects, the join, the sleep
+and the reactor's among them — go through it (`nz.sv_wait_hook`, §7.122): a wait of a task asked to
+stop answers -7 instead of parking, or on waking, and its caller leaves as a close or a deadline would
+(a channel's wait record taken off its list, `nz.chq_unpark`). A pool task is woken by the request (its
+record's `nz.task_wake`); a thread of a task waits at most 20 ms at a time and looks again. Every other
+program's waits read one null hook. The pool's scheduling, pinning, stealing and preemption are
+unchanged. Runtime ABI 58 → 59.
+
+**Amended (supervision, 0.12.0, written before the code): tasks with a handle.** A task started by
+`task_spawn`, `task_spawn_linked` or `task_spawn_trapped` (spec, *Supervision*) has an exit block, and
+its task record one word more, a pointer to it (null for a plain `spawn` task, which pays those 8 bytes
+and nothing else); the cancel request is a bit of the record's existing state word. Every wait of the
+pool and of the thread model — a channel's park, a select, a join, a sleep, the reactor — looks at
+that bit before it parks and after it wakes, and a cancelled wait takes its record off the list it is
+on, as a close does. The pool's scheduling, pinning, stealing and preemption are unchanged: a
+cancellation is cooperative and preempts nothing. §7.122 gives the rest.
+
 ## 7.85 The standard library 1.0 — N84, 2026-10-04
 
 Written before the code. Area 16 is PARTIAL: N45's foundation is 34 functions in eight modules, enough
@@ -9619,9 +9738,9 @@ the eleven `os_tls_*` built-ins and nothing else.
   unit** (`tls::emit_tls`, an artefact named `tls` beside `os` and `stack`) defines `nz_tls_*` over
   the platform's library: OpenSSL 3 over two memory BIOs per session on macOS and Linux, with a
   macOS client's chain and name judged by `SecTrustEvaluateWithError` through OpenSSL's
-  certificate-verify callback, and Linux's by OpenSSL with `SSL_set1_host`. A target without a unit
-  (Windows, whose SChannel unit `tls::emit_schannel` is compiled and linked but has not run on a
-  Windows host; Android) is refused by `nazm build`, `N0830`; a freestanding target names
+  certificate-verify callback, and Linux's by OpenSSL with `SSL_set1_host`; Windows' is SChannel
+  (`tls::emit_schannel`, run on a Windows host 2026-12-02). A target without a unit (Android) is
+  refused by `nazm build`, `N0830`; a freestanding target names
   the part among what it cannot give, as for networking.
 - **No wait inside.** No entry reads or writes a socket. `@std/tls` moves ciphertext through the
   parking `os_read` and `os_write` (§ *Networking*'s waits), so a task waiting for its peer parks.
@@ -9726,3 +9845,132 @@ separate object for by default on that triple — `apple-m1` for arm64, `penryn`
 `backend::tests::a_whole_program_link_generates_for_the_cpu_a_separate_object_is_compiled_for`
 holds it to what `clang -###` resolves; an `-O2` executable of the four-task loop had 28
 exclusive-loop atomics and no LSE instruction before, none and 31 after. One mutant.
+
+## 7.121 One-block boxes and the object allocator — small-object-allocator, 2026-11-28
+
+Written before the code (`openspec/changes/small-object-allocator/`). The seed is frozen; this law is
+the toolchain's (`toolchain/pipeline/`), and its runtime additions are in `rtbox.nz`, not in the
+generated `rtext.nz`.
+
+**What is settled.**
+
+- **A box is one block** `{ i64 count, T value }` of `8 + size(T)` bytes, the value at 8 (no Nazm
+  layout is aligned past 8), for every `Box[T]` but one of a record laid out field by field
+  (`--layout soa`), which stays a `Vec` of one. `nz.box_new(n)` makes it with a count of 1 and counts
+  one sequence allocated; `nz.box_retain` and `nz.box_release` keep the count at 0, plainly (a box
+  never crosses a task, `N0321`). A box's helpers are keyed `box.T`.
+- **A box is freed through the release queue.** After its last reference `nz.box_release` calls
+  `nz.vec_free(h, f, -(8 + size(T)), q)`; a negative stride is a box, and `nz.vec_drain` releases its
+  value with `f` (null when `T` owns nothing), frees the block with `nz.obj_free(h, 8 + size(T))` and
+  counts one sequence reclaimed. Only a program with a box (`Needs.boxes`) has that path.
+- **The object allocator** (`box` unit): `nz.obj_alloc(n)` and `nz.obj_free(p, n)`, the size stated
+  at both ends, no header. Where the small-block heap is (§7.119), blocks of up to 256 bytes come from
+  per-thread lists of sixteen 16-byte classes, refilled from a shared list of batches or a new 16 KiB
+  chunk; with more than one thread a list of two batches (256 blocks) gives one to the shared list
+  under a spin lock, and the functions are `noinline`. Chunks are never given back to C. Under a heap
+  limit the pair is `malloc`/`free` renamed to the counted heap, so the limit and `N0406` are
+  unchanged; elsewhere it is C's.
+- **The runtime ABI revision of the toolchain is 59** (`rb_abi_revision`; 52 the allocator's, 53 the scheduler's trace, fan-in-and-start-up FS0, 54 supervision's SV1, §7.122, 55 start-up's inbox, fan-in-and-start-up FS4, 56 the channel's cache lines, FS1, 57 its atomics and back-off, FS2, 58 a sleeping worker woken once, §7.84, 59 supervision's cancellation and the unwind's deferred blocks, SV2 + SV6, §7.122), the seed's 51.
+
+**Evidence.** 2026-11-28, at 55900449 (clean tree): `cargo xtask contained --profile p4t4 selfbuild` (nazm backend) passed in 884.8 s and `cargo xtask contained --profile p4t4 linux-selfbuild` (llvm, `--release`) passed in 1160.5 s: stages 1 = 2 = 3 (9 of 9), Core IR 9/9, corpus 68 agree 0 disagree (with `boxes.nz` and `boxes_tasks.nz`), interpreter 70/70, `nazm-check` byte for byte, the 256 MiB probe stopped with N0406; and `toolchain/selfbuild/boxes.sh` in both: the box programs (a tree, a
+300,000-box chain, boxes of strings and records, in vectors, equality, a 264-byte box, eight tasks
+building trees, binary-trees) built with and without a heap limit agree with the seed's builds in
+output, memory report and status, 6 of 6. A program without a box has the seed's units byte for
+byte (`examples/pipeline.nz`, checked by hand). Speed and memory: not measured (task 4.1).
+
+## 7.122 Supervision: exit blocks, cancellation, links and monitors — supervision, 2026-11-29
+
+Written before the code (`openspec/changes/supervision/`, its `design.md` the full argument). The seed
+is frozen; this law is the toolchain's: the checker in `compiler/`, the interpreter in
+`toolchain/interp/`, lowering and the runtime in `toolchain/pipeline/` (new parts in `rtbox.nz`, edited
+functions of `rtext.nz` named in `runtime_text.py`'s `OWN`). The seed refuses the new built-ins and
+keeps semantic epoch 91 and runtime ABI 51; the toolchain's epoch is 92.
+
+**What is settled.**
+
+- **A start is a value, a spawn makes a handle.** `task_start(f, a…)` is checked as `spawn f(a…)`
+  and lowered to a **start block**: the function, the argument block and a generated copier that
+  retains each argument into a fresh block. `nz.task_spawn_h` starts a task from a start, plain,
+  linked or trapped, on fresh copies, so one start is spawned any number of times without a double
+  release. A start is a counted handle with an atomic count, immutable once made.
+- **The exit block** (`rtbox.nz`): an atomic count, the task's id (a process-wide 64-bit counter,
+  `main` 0, never reused), its state, the exit kind (0 running, 1 normal, 2 failed, 3 cancelled,
+  4 killed by a link), the failure's code and text, `by`, the link (the spawner's record and the
+  trapped channel), the monitors' list and the observed flag. Freed with the last of the handle and
+  the task's own reference; a handle outlives the task as a record of its end.
+- **Ending.** The task entry's landing pad (the unwinding targets) or failure-bit exit (the others)
+  classifies the end, writes the exit block, applies the link rules, then delivers to monitors and the
+  trapped channel. A handle task's failure is **contained**: the entry does not leave it for the join
+  unless, at the join, nothing has observed it (`task_wait`, `task_exit_kind`, a monitor's or trapped
+  link's delivery); then it is reported as a plain task's failure, first by start order.
+- **A delivery never waits** (`nz.chq_deliver`): the channel's ordinary send if there is room, else a
+  wait record **with no task** on the channel's list of parked senders, holding the id, taken in order
+  as room appears and released by a close.
+- **Cancellation** is a bit of the task record's state word, set by `task_kill` or a link, which wakes
+  the task if it is parked. Every wait looks at it before parking and after waking; a cancelled wait
+  leaves its list and answers "cancelled", and the generated call raises the unwind. Waits during that
+  unwind are not cancelled again; a failure during it makes the exit *failed*.
+- **Deferred blocks on the failure edge**, behind `nz.task_unwinds_defers()`: true in a handle task and
+  in any task or `main` being cancelled or killed. A function without `defer` is unchanged; one with
+  `defer` pays a call on the failure edge only. A plain task's or `main`'s failure still runs none.
+- **Scopes left abnormally** kill their linked and trapped children; left by a cancellation they also
+  cancel the rest; then they join. A long-lived scope **reaps** tasks that ended with nothing to
+  report, by compaction when its list would grow; a failed task not yet observed stays listed.
+- **Deadlock detection** (if its A/B ships it): the pool checks at the transition of the last worker
+  to sleep; the thread model and the interpreter keep one count of threads not in an indefinite wait,
+  incremented by the waker before it wakes; a task-less delivery record is not a waiter.
+- **The scheduler does not change meaning.** The pool, the thread model and the interpreter agree on
+  output, ending and memory report for every new built-in, at every worker count.
+
+**Runtime ABI.** One bump per runtime slice, numbered at merge, each with its `stability.md` row and a
+line in §7.84's amendment.
+
+**As built (SV1, 2026-11-29): handles, exit reasons, `fail_with`.** Runtime ABI 53 → 54. Narrower
+than the text above in three places, each to be widened by its slice. *The task record*: the pool's
+record is unchanged; what a task started from a start carries is in its spawn block, whose header in a
+program that reaches supervision's built-ins is two words longer — the task's id at 24 and its exit
+block at 32, null for a `spawn` task — so `task_self` reads its block (a pool task's record's at 64, a
+thread's through `nz.sv_begin`'s thread-local), and no program that does not supervise pays a byte. The
+cancel bit is SV2's. *The join*: such a program's scopes join through `nz.sv_scope_join_to`, the thread
+model's join over `nz.join_one` with the exit block read; every other program keeps `nz.scope_join`
+byte for byte. *Waiting*: one process-wide mutex and condition variable (`nz.sv_sync`, made at first
+use) for every `task_wait`; a task's end wakes them all (`nz.cwake`, the pool's or the thread's), which
+is correct and costs each waiter a look per end — a field per exit block is for when a measurement
+asks. `fail_with`'s text is a buffer of its own (`nz.sv_fail_with`); a start's task that ends with it
+frees it after copying it into the exit block (only `N0418`'s text is such a buffer), and a join that
+reports an unobserved handle failure reports a copy, so an exit block always owns its text. The
+interpreter numbers tasks as the runtime counts ids, `main` 0 and each task in the order started, and
+answers a failure's text as the compiled program writes it (`what at FILE:LINE:COL`).
+
+**As built (SV2 + SV6, 2026-11-29): cancellation and the unwind's deferred blocks.** Runtime ABI
+58 → 59. *The state word*: in the spawn block, not the pool's record, as SV1 placed the id — a program
+that supervises has a 56-byte header, its state at 40 (1 a cancellation asked for, 2 seen or deferred
+blocks running, so no wait is cancelled again, 4 ended) and the task list it is joining at 48; an exit
+block keeps its task's block at 56 while it runs. `task_kill` (`nz.sv_kill`), under `nz.sv_sync`, asks a
+task that has not ended: its bit set, a pool task woken through its record (`nz.task_wake`), and, when
+it is joining, every task of that list asked in turn (`nz.sv_cancel_locked`); a task marks itself ended
+under the same lock (`nz.sv_end`, and `nz.sv_end_plain` for a `spawn` task of such a program), so a
+request never reaches a freed block. *The waits*: every wait is the pool's `nz.cwait` or `nz.ctimedwait`,
+which in such a program call `nz.sv_wait_hook` (§7.84's amendment): a request not yet seen is seen
+before parking or after waking, recorded as the task's failure (`@nz.sv_cancel_text`, a constant) and
+answered -7; the channel's park leaves its list (`nz.chq_unpark`) and its send refuses and its receive
+answers closed, the selects answer their deadline, the sleep ends, the reactor's wait answers a closed
+handle, `task_wait` answers 0, and the generated code checks the failure after every primitive that can
+wait (`sv_waits`, `toolchain/pipeline/ops.nz`). A pool task is woken by the request; a thread of a task
+cannot be, so in such a program it waits at most 20 ms at a time and looks again. A join (`nz.sv_scope_join_to`)
+notes its list on the joining task's block, cancels the list's tasks first when the task was asked to
+stop (a scope left by a cancellation), and, the thread model's `pthread_join` looking at nothing, sees a
+request still unseen at its end. Not observed: a child process's exit (`os_wait` waits in `waitpid`), a
+read of standard input or a file, and a wait in C. *The deferred blocks*: Core IR of a program that
+supervises carries each `defer` as a statement for the failure edge too (`{"op":"defer","id":N,"body":…}`,
+its copies on the normal ways out marked `"deferred":N`; such a program's Core IR units are filed apart,
+`.sv.unit`). Lowering keeps it on the cleanup stack, and a failure edge passing it asks
+`nz.sv_unwinds_defers` — a task started from a start, or one asked to stop — and runs it with the
+failure set aside (`nz.sv_defer_len`, `nz.sv_defer_begin`, which also marks the task unwinding,
+`nz.sv_defer_end`), its own failures going on to the next; a copy on a way out disarms its `defer`, and
+those registered after it, to its region's end, so none runs twice. Both failure conventions and both
+code generators share this: it is MIR's failure edge. The interpreter runs the same blocks frame by
+frame, joining each open scope in its place (`sched.nz`, `unwinding`), and sees a request at its waits
+(a blocked built-in, a join). A failure in a deferred block during the unwind wins; the failure set
+aside is then dropped, so a `fail_with` text set aside so is not freed. *Not built*: `main`'s kill (§5.6)
+needs a link, which is SV3's; a scope left by a failure kills no linked child before SV3 either.

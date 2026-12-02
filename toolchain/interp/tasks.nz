@@ -1,0 +1,104 @@
+// Supervision's built-ins (`docs/user/spec.md`, *Supervision*; `openspec/changes/supervision/`, SV1):
+// a task's handle, how it ended, and a failure on purpose. A start and a spawn from it are the
+// scheduler's (`OP_TSTART`, `OP_TSPAWN`, `sched.nz`); what a task ended with is the heap's, written
+// when it ends (`Heap.texit`). A handle's task is its number, which is also its id: `main` is 0 and
+// every task after it is numbered in the order started, as the compiled runtime counts them.
+
+use "types.nz"
+use "heap.nz"
+use "names.nz"
+use "vm.nz"
+use "files.nz"
+
+fn task_of(v: V, h: Heap) -> Int {
+    match v {
+        V.Ref(obj: o) => ints_get(h.room, o),
+        _ => 0,
+    }
+}
+
+/// A failure's place as the compiled program writes it: the module's name, its line and column.
+fn place(io: IoCap, p: Prog, h: Heap, t: Int) -> Str {
+    let m = ints_get(h.terr, 3 * t)
+    if m < 0 { return "" }
+    let key = strs_get(p.mods, m)
+    let root_key = module_of(strs_get(p.fkey, p.entry))
+    let text = source(io, key, root_key, strs_get(h.ctx, 0), strs_get(h.ctx, 1), strs_get(h.ctx, 2), strs_get(h.ctx, 3) == "1")
+    let lo = ints_get(h.terr, 3 * t + 1)
+    let stop = if lo > str_len(text) { str_len(text) } else { lo }
+    let mut line = 1
+    let mut col = 1
+    for i in 0..stop {
+        let b = str_byte(text, i)
+        if b == 10 {
+            line += 1
+            col = 1
+        } else if b < 128 || b >= 192 {
+            col += 1
+        }
+    }
+    let name = if key == root_key { base_of(strs_get(h.ctx, 0)) } else { key }
+    f" at {name}:{line}:{col}"
+}
+
+/// The last part of a path.
+fn base_of(path: Str) -> Str {
+    let d = dir_of(path)
+    str_slice(path, str_len(d), str_len(path))
+}
+
+/// The empty `Str`, which nothing counts: what a running or a normally ended task's code and
+/// message are, as the compiled runtime answers them.
+fn empty() -> V {
+    V.Str(s: "", obj: 0, start: 0)
+}
+
+/// Ask task `t` to stop (SV2): its cancel bit, once.
+pub fn cancel(h: Heap, t: Int) {
+    let c = ints_get(h.tcan, t)
+    if c % 2 == 0 { ints_set(h.tcan, t, c + 1) }
+}
+
+/// The failure code a seen cancellation is recorded with: never printed, since the task it ends is a
+/// handle task's (whose exit is *cancelled*) or one whose parent is cancelled too.
+pub const CANCELLED: Str = "cancelled"
+
+/// Built-in `op`, one of supervision's, on the top `n` operands.
+pub fn task_builtin(p: Prog, vm: Vm, pc: Int, op: Int, n: Int, io: IoCap) -> V {
+    let h = vm.heap
+    if op == B_TASK_SELF { return V.Int(v: ints_get(vm.st, ST_SELF)) }
+    // Whether this task has been asked to stop (SV2); nothing is unwound.
+    if op == B_TASK_CANCELLED { return V.Bool(v: ints_get(h.tcan, ints_get(vm.st, ST_SELF)) % 2 == 1) }
+    if op == B_FAIL_WITH {
+        let message = match vec_get(vm.ops, vec_len(vm.ops) - n) { V.Str(s: s, obj: _, start: _) => s, _ => "" }
+        return fail(p, vm, pc, "N0418", "a task failed: " + message, "a task, or `main`, failed on purpose with `fail_with`")
+    }
+    let t = task_of(vec_get(vm.ops, vec_len(vm.ops) - n), h)
+    let kind = ints_get(h.texit, t)
+    if op == B_TASK_ID { return V.Int(v: t) }
+    if op == B_TASK_EXIT_BY { return V.Int(v: 0 - 1) }
+    // `task_kill`: a task that has not ended is asked to stop, and sees it at its next wait (`sched.nz`).
+    if op == B_TASK_KILL {
+        if kind != 0 { return V.Bool(v: false) }
+        cancel(h, t)
+        return V.Bool(v: true)
+    }
+    if op == B_TASK_WAIT || op == B_TASK_EXIT_KIND {
+        if kind == 0 && op == B_TASK_WAIT {
+            // Not yet: the task waits, and the call runs again when it resumes.
+            ints_set(vm.st, ST_BLOCKED, 1)
+            return V.Int(v: 0)
+        }
+        // A failure answered is a failure observed: the task's scope does not report it.
+        if kind == 2 { ints_set(h.tobs, t, 1) }
+        return V.Int(v: kind)
+    }
+    if op == B_TASK_EXIT_CODE {
+        return if kind == 2 { heap_str(h, strs_get(h.tcode, t)) } else { empty() }
+    }
+    if op == B_TASK_EXIT_MESSAGE {
+        return if kind == 2 { heap_str(h, strs_get(h.tmsg, t) + place(io, p, h, t)) } else { empty() }
+    }
+    let name = strs_get(builtin_names(), op)
+    fail(p, vm, pc, "N0900", f"the built-in `{name}` is not in this interpreter yet", "")
+}

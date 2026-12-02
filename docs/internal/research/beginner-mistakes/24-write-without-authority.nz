@@ -1,0 +1,7 @@
+// Mistake: writing a file from main when main holds no IoCap.
+// Source: Nazm's own first-contact hurdle (capabilities); the install and first-program aspect.
+// Note: println needs no capability in this version, so printing is not the mistake.
+fn main() -> Int {
+    write_file("out.txt", "hello\n");
+    0
+}

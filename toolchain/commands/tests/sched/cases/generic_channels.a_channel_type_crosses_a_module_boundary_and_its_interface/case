@@ -1,0 +1,3 @@
+# generic_channels::a_channel_type_crosses_a_module_boundary_and_its_interface
+main main.nz
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1

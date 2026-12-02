@@ -7,7 +7,7 @@
 ## 1. Platforms (decided 2026-11-05)
 
 - [ ] 1.1 Linux `x86_64` and `aarch64`: the Nazm-built toolchain, ELF from Nazm's code generator, a release archive
-- [ ] 1.2 `wasm32-wasip1` through the Nazm-built toolchain
+- [x] 1.2 `wasm32-wasip1` through the Nazm-built toolchain — `wasm-toolchain` W1–W4 (W4 PR #85, 2026-12-02): stage 3 of a byte-identical contained `linux-selfbuild` builds WASI modules, linked by `wasm-ld` (LLD 19) and run under Node's `node:wasi`; the tour at -O0 and -O2, every import `wasi_snapshot_preview1`; corpus 69 of 69 comparable programs agree with native, 0 differ, 31 refused by name, 1 stopped by the 1 MiB stack. W5 (`nazm build` links, `nazm run` under wasmtime or Node) and W6 (the claim) follow in PRs #87 and #88
 - [ ] 1.3 Windows TLS run on a Windows host; `httpd` agrees with the Mac
 
 ## 2. Carried from 0.11.0

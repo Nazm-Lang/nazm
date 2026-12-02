@@ -1,0 +1,4 @@
+# supervision §14, the checker: N0638, N0321, N0303, N0300, N0320, N0304, N0331, N0370, N0369
+main prog.nz
+builds interp
+check expect.check

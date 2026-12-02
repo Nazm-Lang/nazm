@@ -1,0 +1,5 @@
+// Mistake: a file with no entry point.
+// Source: the first-program aspect (Java's public static void main, Go's package main, Python's script top level).
+fn double(x: Int) -> Int {
+    x * 2
+}

@@ -1,0 +1,5 @@
+# design §7.5: tasks spawned by tasks and stolen; 4,681 at once on the pool, 73 under every scheduler
+main tree.nz
+timeout 300
+run pool 1,2,4,default exact expect.1 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1 ARGS=4
+run matrix - exact expect.2 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1 ARGS=2

@@ -1,0 +1,25 @@
+fn producer(io: IoCap, c: Chan, s: Chan[Str], k: Int) -> Int ! { io } {
+let mut j = 0;
+while j < 500 { let a = chan_send(c, k * 1000 + j); let b = chan_send_of(s, int_to_str(j)); j = j + 1; }
+0 }
+fn consumer(io: IoCap, c: Chan, out: Chan) -> Int ! { io } {
+let got = ints_new(); let mut sum = 0; let mut n = 0;
+while chan_recv(c, got) { sum = sum + ints_pop(got); n = n + 1; }
+let a = chan_send(out, sum * 100000 + n); 0 }
+fn reader(io: IoCap, s: Chan[Str], out: Chan) -> Int ! { io } {
+let got = vec_new[Str](); let mut len = 0; let mut n = 0;
+while chan_recv_of(s, got) { len = len + str_len(vec_pop(got)); n = n + 1; }
+let a = chan_send(out, len * 100000 + n); 0 }
+fn producers(io: IoCap, t: SpawnCap, c: Chan, s: Chan[Str]) -> Int ! { io, spawn } {
+scope { let mut k = 0; while k < 8 { spawn producer(io, c, s, k); k = k + 1; } }
+chan_close(c); chan_close_of(s); 0 }
+fn main(io: IoCap, t: SpawnCap) -> Int ! { io, spawn } {
+let c = chan_new(4); let s = chan_new_of[Str](3); let out = chan_new(16); let sout = chan_new(16);
+scope {
+let mut i = 0;
+while i < 4 { spawn consumer(io, c, out); spawn reader(io, s, sout); i = i + 1; }
+spawn producers(io, t, c, s);
+}
+let got = ints_new(); let mut total = 0; let mut texts = 0; let mut k = 0;
+while k < 4 { let a = chan_recv(out, got); total = total + ints_pop(got); let b = chan_recv(sout, got); texts = texts + ints_pop(got); k = k + 1; }
+print(int_to_str(total)); print(" "); print(int_to_str(texts)); 0 }

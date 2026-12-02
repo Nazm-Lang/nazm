@@ -316,11 +316,16 @@ pub(crate) fn run(
     // Deterministic: the units are in load order and the support artefacts last, so the
     // command line does not depend on anything the filesystem decided.
     // The runtime artifact after every object that calls it, and before the foreign inputs.
+    // A Windows runtime artifact carries SChannel's unit (C1b), and MinGW-w64's linker resolves every
+    // reference of a member it takes, live or not: its libraries are offered whatever the program
+    // reaches.
+    let prebuilt_engine = prebuilt.is_some() && target.os == nazm_lir::backend::Os::Windows;
     objects.extend(prebuilt);
     objects.extend(choice.link.iter().cloned());
     // TLS (C1): the platform's library, for the link to add if the program's live code reaches
     // the engine (`link::linked`).
-    let tls_libraries = (reached.tls && !freestanding).then(|| tls::link_args(&target));
+    let tls_libraries =
+        ((reached.tls || prebuilt_engine) && !freestanding).then(|| tls::link_args(&target));
     clock.mark("native_compile");
     // Objects for a target's own toolchain (`--objects`) are never linked here, so their IR is
     // written now when asked, as a linked build's is when it is published.

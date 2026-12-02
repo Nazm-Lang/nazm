@@ -1,0 +1,4 @@
+# FS0: NAZM_SCHED_TRACE changes nothing else a program prints, and prints one `nazm-sched-trace:` line
+# (its counts are the schedule's, so only its form is checked); not run by the seed, which has no trace
+main contended.nz
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1 NAZM_SCHED_TRACE=1

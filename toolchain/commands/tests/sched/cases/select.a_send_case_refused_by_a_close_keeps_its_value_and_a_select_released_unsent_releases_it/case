@@ -1,0 +1,3 @@
+# select::a_send_case_refused_by_a_close_keeps_its_value_and_a_select_released_unsent_releases_it
+main prog.nz
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1

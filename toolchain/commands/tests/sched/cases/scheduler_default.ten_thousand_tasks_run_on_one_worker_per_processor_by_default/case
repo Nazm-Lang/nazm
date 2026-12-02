@@ -1,0 +1,5 @@
+# A thread per task only where few are alive at once: the runner allows 512 processes (threads among them).
+# scheduler_default::ten_thousand_tasks_run_on_one_worker_per_processor_by_default
+main many.nz
+run pool 1,2,4,default exact expect.1 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1 ARGS=x*10000
+run - - exact expect.1 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1 ARGS=x*10000

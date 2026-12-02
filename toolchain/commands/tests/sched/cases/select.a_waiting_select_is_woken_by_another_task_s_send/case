@@ -1,0 +1,3 @@
+# select::a_waiting_select_is_woken_by_another_task_s_send
+main prog.nz
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1

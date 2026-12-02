@@ -568,7 +568,7 @@ given a different meaning. Codes are never reused (*What compatibility means*).
 | `N0404` | `INTERPRETER_UNAVAILABLE` | The host refused what running needs |
 | `N0405` | `INDEX_OUT_OF_BOUNDS` | An index outside a value's bounds |
 | `N0406` | `ALLOCATION_FAILED` | The allocator refused |
-| `N0407` | `IO_FAILED` | A file could not be read or written |
+| `N0407` | `IO_FAILED` | A file could not be read or written. `read_file` reads a regular file: `read_file("/dev/stdin")` fails on a pipe, and standard input is read with `@std/io`'s `io_stdin_lines` or `io_stdin_read_all` |
 | `N0408` | `STACK_EXHAUSTED` | A compiled program's call would exhaust its thread's stack (N49) |
 | `N0409` | `NULL_FROM_C` | A foreign function returned null where its declaration promised a value (N85) |
 | `N0410` | `PRECONDITION_FAILED` | A precondition that did not hold as the function was entered (N87) |
@@ -630,12 +630,34 @@ given a different meaning. Codes are never reused (*What compatibility means*).
 | `N0636` | `VARIANT_AMBIGUOUS` | A variant written without its enum where two enums in scope have a variant of that name (R1.5, `docs/user/spec.md`, *Shorter forms*) |
 | `N0637` | `BUILTIN_RENAMED` | A call of one of R1a's `list_` built-ins, renamed `chain_` with their type, `Chain[T]` (R1.5, `docs/user/spec.md`, *Immutable indirection*) |
 | `N0634` | `RESULT_TYPE_NOT_INFERRED` | A function written `= e` with no result type that must write one: a `pub` function, a method, or one whose body reaches itself (R1.5, `docs/user/spec.md`, *Shorter forms*) |
-| `N0830` | `TLS_TARGET` | A program reaching `@std/tls` built for a target with no TLS binding: a board, WebAssembly (whose host terminates TLS), or one whose binding is not yet written (v1 track C1, `docs/user/spec.md`, *TLS*) |
+| `N0830` | `TLS_TARGET` | A program reaching `@std/tls` built for a target with no TLS binding: a board, WebAssembly (whose host terminates TLS), or one whose binding is not yet written, Android's (v1 track C1, `docs/user/spec.md`, *TLS*). Windows has its binding, SChannel, since 2026-12-02 (C1b) |
 | `N0850` | `BOARD_MEMORY` | An image, its data or its stack that does not fit a microcontroller board's flash or RAM, naming the region and the overflow (M1) |
 | `N0851` | `BOARD_INIT` | A board manifest's `init` that names no function `fn NAME() -> Int ! {}` or `fn NAME(m: MmioCap) -> Int ! {}` of the program, or names more than one (M1) |
 | `N0854` | `BOARD_FLOAT` | A floating-point value a microcontroller target cannot compute with: `Float64` on `thumbv8m.main-none-eabihf`, whose FPU is single-precision, and either float on `riscv32imc-unknown-none-elf`, which has none (M1) |
 | `N0900` | `COMPILER_DEFECT` | The compiler contradicted itself (N39) |
 <!-- registry:end -->
+
+### Codes of the toolchain written in Nazm
+
+The registry above is the frozen Rust seed's, held to its declarations. The codes the shipped
+toolchain adds after the freeze are listed here, with the same promise: a code is never reused or
+given another meaning.
+
+| Code | Constant | What it reports |
+| --- | --- | --- |
+| `N0417` | `DEADLOCK` | Every task and `main` wait, and nothing — a timer, a socket, a child process, C code — could wake one: each waiter's wait and place (supervision, 0.12.0, `docs/user/spec.md`, *What this model does not promise*; shipped only once its cost is measured at 1% or less) |
+| `N0418` | `TASK_FAILED` | A task, or `main`, failed on purpose: `fail_with(message)`, the message the program's (supervision, 0.12.0, *Supervision*) |
+| `N0638` | `TASK_START_CALLEE` | `task_start`'s first argument is not a named function written by name — a binding, a closure, an expression, a built-in, a foreign, generic or effect-polymorphic function (supervision, 0.12.0, *Supervision*) |
+
+**Applied to supervision (0.12.0).** Three codes appeared, all compatible: `N0638`, a checker refusal
+of a start that does not name its function; `N0418`, the run-time failure `fail_with` makes; and
+`N0417`, the deadlock report, which ships only if its cost is measured at 1% or less. Existing codes
+keep their meanings and are reused where the rule is theirs: `N0320` for a spawn built-in outside a
+`scope`, `N0321` for a start's argument that may not cross into a task, `N0300` for an argument of
+the wrong type (a `Chan[Str]` given where the task ids' `Chan[Int]` goes), `N0303` for the wrong
+number of arguments, `N0304` for `==` on a handle or a start, `N0331` for a module's own type named
+`TaskHandle` or `TaskStart`, `N0369` for a spawn without a `SpawnCap` and `N0370` for
+`TaskHandle()` or `TaskStart()`. No schema moved.
 
 ## Spans are byte offsets
 

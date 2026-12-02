@@ -1,0 +1,3 @@
+# select::a_select_takes_the_lowest_ready_channel_everywhere
+main prog.nz
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1

@@ -3540,13 +3540,17 @@ pub fn emit_stack(target: SwitchTarget) -> String {
             POSIX_STACK,
             DARWIN_STACK_SIZE,
             posix_cpus(58),
-            DARWIN_PREEMPT.replace("{PC}", "272"),
+            DARWIN_PREEMPT
+                .replace("{PC}", "272")
+                .replace("{TRANSLATED}", ""),
         ),
         SwitchTarget::X86_64Darwin => (
             POSIX_STACK,
             DARWIN_STACK_SIZE,
             posix_cpus(58),
-            DARWIN_PREEMPT.replace("{PC}", "144"),
+            DARWIN_PREEMPT
+                .replace("{PC}", "144")
+                .replace("{TRANSLATED}", DARWIN_TRANSLATED),
         ),
         SwitchTarget::Aarch64Linux | SwitchTarget::X86_64Linux => (
             POSIX_STACK,
@@ -3571,10 +3575,12 @@ pub fn emit_stack(target: SwitchTarget) -> String {
 /// signal's context (`uc_mcontext` at 48; the counter at `pc` bytes into it: 272 on arm64, 144,
 /// `__rip`, on x86-64) and yields only inside the generated code's section, whose bounds ld64
 /// gives as `section$start` and `section$end`. `nz.text_mark` keeps the section in every image.
-/// `{PC}` becomes the offset.
+/// `{PC}` becomes the offset. `{TRANSLATED}` is empty on arm64 and [`DARWIN_TRANSLATED`] on x86-64.
 const DARWIN_PREEMPT: &str = r#"
 declare i32 @sigaction(i32, ptr, ptr)
 declare i32 @pthread_kill(ptr, i32)
+declare i32 @sysctlbyname(ptr, ptr, ptr, ptr, i64)
+@nz.os_translated_name = private unnamed_addr constant [23 x i8] c"sysctl.proc_translated\00"
 
 ; The pool's yield, given to `nz.os_preempt_init`: this unit is linked by images without a pool too.
 @nz.os_preempt_yield = hidden global ptr null
@@ -3606,9 +3612,11 @@ out:
   ret void
 }
 
+@nz.os_preempt_off = hidden global i32 0
+
 define hidden void @nz.os_preempt_init(ptr %yield) {
 entry:
-  store ptr %yield, ptr @nz.os_preempt_yield
+{TRANSLATED}  store ptr %yield, ptr @nz.os_preempt_yield
   %sa = alloca [16 x i8], align 8
   store ptr @nz.os_preempt_handler, ptr %sa
   %mp = getelementptr i8, ptr %sa, i64 8
@@ -3621,10 +3629,37 @@ entry:
 
 define hidden void @nz.os_preempt(ptr %thread) {
 entry:
+  %off = load i32, ptr @nz.os_preempt_off
+  %skip = icmp ne i32 %off, 0
+  br i1 %skip, label %done, label %send
+send:
   %t = load ptr, ptr %thread
   %r = call i32 @pthread_kill(ptr %t, i32 16)
+  br label %done
+done:
   ret void
 }
+"#;
+
+/// An x86-64 image under Rosetta 2 (`sysctl.proc_translated` is 1) is never preempted: the yield
+/// runs inside `SIGURG`'s handler and the task may resume, and the handler return, on another
+/// worker's thread, which Rosetta's per-thread state does not survive (a program of tasks crashed
+/// about once in 300 runs, never with the handler absent; 2026-12-02). Its tasks hold their workers
+/// while they compute, as on Linux. Native x86-64 Macs are preempted as before.
+const DARWIN_TRANSLATED: &str = r#"  %tv = alloca i32, align 4
+  %tn = alloca i64, align 8
+  store i32 0, ptr %tv
+  store i64 4, ptr %tn
+  %tr = call i32 @sysctlbyname(ptr @nz.os_translated_name, ptr %tv, ptr %tn, ptr null, i64 0)
+  %tok = icmp eq i32 %tr, 0
+  %tval = load i32, ptr %tv
+  %tone = icmp eq i32 %tval, 1
+  %under = and i1 %tok, %tone
+  br i1 %under, label %translated, label %native
+translated:
+  store i32 1, ptr @nz.os_preempt_off
+  ret void
+native:
 "#;
 
 /// Linux's and Android's preemption: none yet (after 1.0). A task that computes without waiting
@@ -4009,6 +4044,42 @@ mod tests {
         assert!(
             emit_os(SwitchTarget::Aarch64Linux).contains("@nz_os_family() {\nentry:\n  ret i64 1")
         );
+    }
+
+    /// Rosetta 2 (2026-12-02): an x86-64 macOS image asks `sysctl.proc_translated` before it
+    /// installs the preemption handler and stops there when translated; `nz.os_preempt` sends no
+    /// signal once `@nz.os_preempt_off` is set. arm64 never runs translated and does not ask.
+    #[test]
+    fn an_x86_64_mac_under_rosetta_is_never_preempted() {
+        let x86 = emit_stack(SwitchTarget::X86_64Darwin);
+        let init = x86
+            .split("define hidden void @nz.os_preempt_init(")
+            .nth(1)
+            .and_then(|r| r.split("\n}\n").next())
+            .unwrap_or_default();
+        let ask = init.find("@sysctlbyname(ptr @nz.os_translated_name");
+        let install = init.find("@sigaction(");
+        assert!(
+            matches!((ask, install), (Some(a), Some(i)) if a < i),
+            "{init}"
+        );
+        assert!(
+            init.contains("store i32 1, ptr @nz.os_preempt_off\n  ret void"),
+            "{init}"
+        );
+        assert!(x86.contains("c\"sysctl.proc_translated\\00\""), "{x86}");
+        let send = x86
+            .split("define hidden void @nz.os_preempt(")
+            .nth(1)
+            .unwrap_or_default();
+        assert!(
+            send.contains("%off = load i32, ptr @nz.os_preempt_off\n  %skip = icmp ne i32 %off, 0\n  br i1 %skip, label %done, label %send"),
+            "{send}"
+        );
+        let arm = emit_stack(SwitchTarget::Aarch64Darwin);
+        assert!(!arm.contains("call i32 @sysctlbyname("), "{arm}");
+        assert!(!arm.contains("{TRANSLATED}"));
+        assert!(!x86.contains("{TRANSLATED}"));
     }
 
     /// The functions the runtime calls (`nz_os_*`, `nz_net_*`), by what a target's units define.

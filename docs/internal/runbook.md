@@ -22,6 +22,8 @@ Only through the verified contained runner, `cargo xtask contained <workload>`:
   `nzemit`, `nazmc` — and any program written in Nazm built without one;
 - the selfhost suite and `compiler/bootstrap.sh`;
 - the self-build, `toolchain/selfbuild/selfbuild.sh` (`cargo xtask contained selfbuild`);
+- the scheduler suite, `toolchain/commands/tests/sched.sh` (`cargo xtask contained sched`), whose
+  programs are built without a heap limit and run many at once;
 - fuzzing, the mutation catalogue, and heavy benchmarks.
 
 **An environment variable is a declaration, not a ceiling. Never set `NAZM_CONTAINED=1` on
@@ -44,8 +46,12 @@ One program written in Nazm — the front end (`compiler/diagnose.nz`), the pipe
 - it is the **only** such process, and no contained workload is running;
 - it runs in the foreground under a wall-clock deadline, its output bounded and drained as the
   contained runner's is;
-- its peak resident memory is recorded (`/usr/bin/time -l` reports memory; no timing is taken
-  from it).
+- its peak resident memory is recorded (`/usr/bin/time -l`), and its wall time (the monotonic clock
+  from spawn to reap, in the report line as `wall S.SSSSSS s`). Since 2026-11-29 (the copyright
+  holder's decision) the timing of a benchmark build made with `--heap-limit 2G` is taken from
+  `host-run`, one program at a time, in a quiet window (`bench/compare/quiet-window-0-12-0.sh`); a
+  build without a heap limit is timed only in the contained runner. A time from any other host
+  start is not a result.
 
 The one way to start it is `cargo xtask host-run [--deadline-secs N] -- EXECUTABLE [ARGS...]`
 (`xtask/src/host_run.rs`; default deadline 900 s, at most 3600 s). It refuses, by name: `not-macos`,
@@ -56,7 +62,7 @@ host any other way.
 
 `host-run` is the program's own as far as a script can see it. Its standard output is the program's
 bytes, unchanged; its standard error is the program's, and the runner's one report line (heap
-limit, peak resident memory, instructions retired where the platform counts them, the exit) goes
+limit, peak resident memory, the exit, instructions retired where the platform counts them, wall time) goes
 there only when no `--report FILE` is given, and is appended to FILE when it is. Its exit status is
 the program's; the statuses that are not are 1 (refused or a usage error), 70 (the rule withdrawn),
 124 (the deadline), 125 (killed by a signal) and 126 (output past `--max-output-mib`, default 4,

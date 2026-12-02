@@ -1,0 +1,4 @@
+# supervision §14 item 5: a scope left by a cancellation cancels and joins every task it started, three deep
+main prog.nz
+builds llvm0 llvm2 nazm0 nazm2 interp
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1

@@ -1,0 +1,11 @@
+// Mistake: & where && was meant (a short-circuit operator confused with a bitwise one).
+// Source: Blackbox mistake D.
+fn main() -> Int {
+    let a = 0;
+    let b = 0;
+    if (a == 0) & (b == 0) {
+        1
+    } else {
+        0
+    }
+}

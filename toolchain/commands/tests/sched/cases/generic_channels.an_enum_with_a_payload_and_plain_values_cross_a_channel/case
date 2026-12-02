@@ -1,0 +1,3 @@
+# generic_channels::an_enum_with_a_payload_and_plain_values_cross_a_channel
+main prog.nz
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1
