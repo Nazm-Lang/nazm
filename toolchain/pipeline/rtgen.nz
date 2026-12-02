@@ -72,7 +72,8 @@ pub fn needs_of(names: HashMap[Str, Bool]) -> Needs ! {} {
 pub fn settled(n: Needs) -> Needs ! {} {
     Needs(
         tasks: n.tasks || n.net || n.supervise,
-        channels: n.channels,
+        // A program that supervises delivers task ids on channels (`nz.chq_deliver`, SV4).
+        channels: n.channels || n.supervise,
         sequences: n.sequences || n.tasks || n.channels || n.net || n.boxes || n.supervise,
         io: n.io || n.files || n.net,
         join: n.join,

@@ -1,0 +1,13 @@
+--- status
+2
+--- stdout
+main: the inner deferred block
+main: the outer deferred block
+--- stderr
+nazm-memory: sequences allocated=3 reclaimed=3 live=0 strings allocated=4 reclaimed=4 live=0 channels allocated=1 reclaimed=1 live=0 closures allocated=0 reclaimed=0 live=0
+error[N0418]: a task failed: the root 1
+  --> prog.nz:5:26
+  |
+5 | fn boom(n: Int) -> Int { fail_with("the root " + int_to_str(n)) }
+  |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ a task failed: the root 1
+  = help: a task, or `main`, failed on purpose with `fail_with`

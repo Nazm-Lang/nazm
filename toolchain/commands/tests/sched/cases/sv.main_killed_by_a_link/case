@@ -1,0 +1,4 @@
+# supervision §14 item 5's last cell (design §5.6): `main` killed by a link unwinds, its deferred blocks run, and the program ends with status 2 and the root diagnostic, once
+main prog.nz
+builds llvm0 llvm2 nazm0 nazm2 interp
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1

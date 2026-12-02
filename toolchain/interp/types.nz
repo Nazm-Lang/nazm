@@ -136,12 +136,27 @@ pub struct Heap {
     tobs: Ints,
     thand: Ints,
     // Supervision's cancellation (SV2), per task: 1 asked to stop (`task_kill`, or a scope it is in left
-    // by a cancellation), 2 seen — the task unwinding, no wait cancelled again.
+    // by a cancellation), 2 seen — the task unwinding, no wait cancelled again; and for links (SV3), 4 the
+    // request is a link's kill, 8 its spawner asked for it (its end does not travel back).
     tcan: Ints,
     tcode: Strs,
     tmsg: Strs,
     terr: Ints,
     ctx: Strs,
+    // Links and monitors (SV3 + SV4), per task: 0 not linked, 1 linked, 2 trapped; the task that spawned
+    // it; a trapped child's channel (its object, a reference of its own; 0 none); the task whose end
+    // killed it by a link (-1 none); and the failure that kill carries — code, message and help, and its
+    // span (module, start, end) — all empty when it carries none.
+    tlink: Ints,
+    tpar: Ints,
+    texits: Ints,
+    tby: Ints,
+    troot: Strs,
+    trat: Ints,
+    // Monitors asked for and not yet told, as pairs (task, channel object), each channel a reference of
+    // its own; and deliveries a full channel holds back, as pairs (channel object, task id), in order.
+    hmon: Ints,
+    hdel: Ints,
 }
 
 /// One task's stacks (D3) and the run's state.

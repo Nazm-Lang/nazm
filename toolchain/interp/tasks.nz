@@ -76,11 +76,30 @@ pub fn task_builtin(p: Prog, vm: Vm, pc: Int, op: Int, n: Int, io: IoCap) -> V {
     let t = task_of(vec_get(vm.ops, vec_len(vm.ops) - n), h)
     let kind = ints_get(h.texit, t)
     if op == B_TASK_ID { return V.Int(v: t) }
-    if op == B_TASK_EXIT_BY { return V.Int(v: 0 - 1) }
+    // The task whose end killed it by a link (SV3), for a task so killed.
+    if op == B_TASK_EXIT_BY { return V.Int(v: if kind == 4 { ints_get(h.tby, t) } else { 0 - 1 }) }
     // `task_kill`: a task that has not ended is asked to stop, and sees it at its next wait (`sched.nz`).
+    // Asked by its spawner, its end does not travel back along a link (SV3).
     if op == B_TASK_KILL {
         if kind != 0 { return V.Bool(v: false) }
+        let c = ints_get(h.tcan, t)
+        if c % 2 == 0 && ints_get(h.tpar, t) == ints_get(vm.st, ST_SELF) && (c / 8) % 2 == 0 { ints_set(h.tcan, t, c + 8) }
         cancel(h, t)
+        return V.Bool(v: true)
+    }
+    // `task_monitor` (SV4): refused by a closed channel; told at once of a task that has ended; else asked
+    // for, the channel kept until it is told.
+    if op == B_TASK_MONITOR {
+        let c = match vec_get(vm.ops, vec_len(vm.ops) - n + 1) { V.Ref(obj: o) => o, _ => 0 }
+        if ints_get(h.flag, c) == 1 { return V.Bool(v: false) }
+        if kind != 0 {
+            let told = deliver(h, c, t)
+            if told && kind == 2 { ints_set(h.tobs, t, 1) }
+            return V.Bool(v: told)
+        }
+        retain(h, V.Ref(obj: c))
+        ints_push(h.hmon, t)
+        ints_push(h.hmon, c)
         return V.Bool(v: true)
     }
     if op == B_TASK_WAIT || op == B_TASK_EXIT_KIND {
@@ -93,11 +112,13 @@ pub fn task_builtin(p: Prog, vm: Vm, pc: Int, op: Int, n: Int, io: IoCap) -> V {
         if kind == 2 { ints_set(h.tobs, t, 1) }
         return V.Int(v: kind)
     }
+    // A failed task's failure, or the one a link's kill carried to it (kind 4, SV3).
+    let text = (kind == 2 || kind == 4) && strs_get(h.tcode, t) != ""
     if op == B_TASK_EXIT_CODE {
-        return if kind == 2 { heap_str(h, strs_get(h.tcode, t)) } else { empty() }
+        return if text { heap_str(h, strs_get(h.tcode, t)) } else { empty() }
     }
     if op == B_TASK_EXIT_MESSAGE {
-        return if kind == 2 { heap_str(h, strs_get(h.tmsg, t) + place(io, p, h, t)) } else { empty() }
+        return if text { heap_str(h, strs_get(h.tmsg, t) + place(io, p, h, t)) } else { empty() }
     }
     let name = strs_get(builtin_names(), op)
     fail(p, vm, pc, "N0900", f"the built-in `{name}` is not in this interpreter yet", "")

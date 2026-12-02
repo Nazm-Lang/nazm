@@ -1,0 +1,175 @@
+// supervision item 6: links (design §6.2), each row of its table in turn, each spawner a handle task of
+// `main`'s, so a kill along a link stops at it and `main` reads how it ended: a link joins only a task
+// and the child it spawned. Trapped deliveries of every kind: normal, failed, cancelled, killed.
+fn fine(n: Int) -> Int { n }
+
+fn boom(n: Int) -> Int { fail_with("boom " + int_to_str(n)) }
+
+fn hold(never: Chan[Int]) -> Int {
+    let got = vec_new[Int]()
+    chan_recv_of(never, got)
+    0
+}
+
+fn wait_go(go: Chan[Int]) -> Int {
+    let got = vec_new[Int]()
+    chan_recv_of(go, got)
+    0
+}
+
+fn yes(b: Bool) -> Str { if b { "yes" } else { "no" } }
+
+fn show(name: Str, t: TaskHandle, by: Int) -> Int {
+    let k = task_wait(t)
+    println(name + ": kind " + int_to_str(k) + " code [" + task_exit_code(t) + "] message [" + task_exit_message(t) + "] by the expected task " + yes(task_exit_by(t) == by))
+    0
+}
+
+// Row 1: a linked child that ends normally changes nothing.
+fn normal_end(tasks: SpawnCap) -> Int {
+    scope {
+        let c = task_spawn_linked(tasks, task_start(fine, 1))
+        println("row 1: the child's kind " + int_to_str(task_wait(c)));
+    }
+    println("row 1: its spawner goes on")
+    0
+}
+
+// Row 2: a linked child that fails kills its spawner, carrying its failure; the spawner unwinds.
+fn child_fails(tasks: SpawnCap, ids: Chan[Int], never: Chan[Int]) -> Int {
+    defer { println("row 2: the spawner's deferred block runs") }
+    scope {
+        let c = task_spawn_linked(tasks, task_start(boom, 2))
+        chan_send_of(ids, task_id(c))
+        hold(never)
+        println("row 2: never");
+    }
+    0
+}
+
+// Row 2 again: a linked child cancelled by another task than its spawner kills its spawner too.
+fn child_cancelled(tasks: SpawnCap, hand: Chan[TaskHandle], never: Chan[Int]) -> Int {
+    scope {
+        let c = task_spawn_linked(tasks, task_start(hold, never))
+        chan_send_of(hand, c)
+        hold(never)
+        println("row 2: never");
+    }
+    0
+}
+
+// Row 2's exception: a kill does not travel back to the spawner that asked for it.
+fn spawner_kills(tasks: SpawnCap, never: Chan[Int]) -> Int {
+    scope {
+        let c = task_spawn_linked(tasks, task_start(hold, never))
+        let k = task_kill(c)
+        println("row 2: the child its spawner killed, kind " + int_to_str(task_wait(c)) + " by " + int_to_str(task_exit_by(c)));
+    }
+    println("row 2: a spawner that killed its linked child goes on")
+    0
+}
+
+// A trapped child that is killed by its own linked child (kind 4).
+fn killed_by_its_child(tasks: SpawnCap, never: Chan[Int]) -> Int {
+    scope {
+        let c = task_spawn_linked(tasks, task_start(boom, 4))
+        hold(never);
+    }
+    0
+}
+
+// Row 3: a trapped child's end, of any kind, is its id on `exits`, and nothing else.
+fn trapped(tasks: SpawnCap, never: Chan[Int]) -> Int {
+    let exits = chan_new_of[Int](4)
+    let got = vec_new[Int]()
+    scope {
+        let a = task_spawn_trapped(tasks, task_start(fine, 1), exits)
+        chan_recv_of(exits, got)
+        println("row 3: normal, its id delivered " + yes(vec_get(got, 0) == task_id(a)))
+        let b = task_spawn_trapped(tasks, task_start(boom, 3), exits)
+        chan_recv_of(exits, got)
+        println("row 3: failed, its id delivered " + yes(vec_get(got, 1) == task_id(b)))
+        let c = task_spawn_trapped(tasks, task_start(hold, never), exits)
+        let k = task_kill(c)
+        chan_recv_of(exits, got)
+        println("row 3: cancelled, its id delivered " + yes(vec_get(got, 2) == task_id(c)) + ", kind " + int_to_str(task_exit_kind(c)))
+        let d = task_spawn_trapped(tasks, task_start(killed_by_its_child, tasks, never), exits)
+        chan_recv_of(exits, got)
+        println("row 3: killed, its id delivered " + yes(vec_get(got, 3) == task_id(d)) + ", kind " + int_to_str(task_exit_kind(d)));
+    }
+    println("row 3: the spawner goes on, the failure delivered and so observed")
+    0
+}
+
+// Row 4: a spawner that fails kills its linked and trapped children, carrying its failure, and joins
+// the others.
+fn spawner_fails(tasks: SpawnCap, hand: Chan[TaskHandle], exits: Chan[Int], never: Chan[Int], go: Chan[Int]) -> Int {
+    scope {
+        let l = task_spawn_linked(tasks, task_start(hold, never))
+        let t = task_spawn_trapped(tasks, task_start(hold, never), exits)
+        let u = task_spawn(tasks, task_start(wait_go, go))
+        chan_send_of(hand, l)
+        chan_send_of(hand, t)
+        chan_send_of(hand, u)
+        fail_with("the spawner fails");
+    }
+    0
+}
+
+// Row 4 again: a spawner cancelled kills its linked children and cancels the others.
+fn spawner_cancelled(tasks: SpawnCap, hand: Chan[TaskHandle], never: Chan[Int]) -> Int {
+    scope {
+        let l = task_spawn_linked(tasks, task_start(hold, never))
+        let u = task_spawn(tasks, task_start(hold, never))
+        chan_send_of(hand, l)
+        chan_send_of(hand, u)
+        hold(never);
+    }
+    0
+}
+
+fn main(tasks: SpawnCap) -> Int {
+    let never = chan_new_of[Int](1)
+    let ids = chan_new_of[Int](1)
+    let hand = chan_new_of[TaskHandle](4)
+    let exits = chan_new_of[Int](4)
+    let go = chan_new_of[Int](1)
+    let got = vec_new[Int]()
+    let hs = vec_new[TaskHandle]()
+    scope {
+        let s1 = task_spawn(tasks, task_start(normal_end, tasks))
+        show("row 1: the spawner", s1, 0 - 1);
+        let s2 = task_spawn(tasks, task_start(child_fails, tasks, ids, never))
+        chan_recv_of(ids, got)
+        show("row 2: the spawner", s2, vec_get(got, 0));
+        let s3 = task_spawn(tasks, task_start(child_cancelled, tasks, hand, never))
+        chan_recv_of(hand, hs)
+        let k = task_kill(vec_get(hs, 0))
+        show("row 2: the cancelled child", vec_get(hs, 0), 0 - 1);
+        show("row 2: its spawner", s3, task_id(vec_get(hs, 0)));
+        let s4 = task_spawn(tasks, task_start(spawner_kills, tasks, never))
+        show("row 2: the spawner", s4, 0 - 1);
+        let s5 = task_spawn(tasks, task_start(trapped, tasks, never))
+        show("row 3: the spawner", s5, 0 - 1);
+        let s6 = task_spawn(tasks, task_start(spawner_fails, tasks, hand, exits, never, go))
+        chan_recv_of(hand, hs)
+        chan_recv_of(hand, hs)
+        chan_recv_of(hand, hs)
+        chan_send_of(go, 1)
+        show("row 4: the failing spawner", s6, 0 - 1);
+        show("row 4: its linked child", vec_get(hs, 1), task_id(s6));
+        show("row 4: its trapped child", vec_get(hs, 2), task_id(s6));
+        chan_recv_of(exits, got)
+        println("row 4: the trapped child's id delivered " + yes(vec_get(got, 1) == task_id(vec_get(hs, 2))))
+        show("row 4: its other child", vec_get(hs, 3), 0 - 1);
+        let s7 = task_spawn(tasks, task_start(spawner_cancelled, tasks, hand, never))
+        chan_recv_of(hand, hs)
+        chan_recv_of(hand, hs)
+        let k7 = task_kill(s7)
+        show("row 4: the cancelled spawner", s7, 0 - 1);
+        show("row 4: its linked child", vec_get(hs, 4), task_id(s7));
+        show("row 4: its other child", vec_get(hs, 5), 0 - 1);
+    }
+    println("main goes on: no link reaches past a spawner")
+    0
+}

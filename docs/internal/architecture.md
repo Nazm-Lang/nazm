@@ -7850,6 +7850,13 @@ record's `nz.task_wake`); a thread of a task waits at most 20 ms at a time and l
 program's waits read one null hook. The pool's scheduling, pinning, stealing and preemption are
 unchanged. Runtime ABI 58 → 59.
 
+**Amended (supervision SV3 + SV4, 2026-12-03): `main` waits as a task and a delivery waits for no
+one.** In a program that supervises, `main` has a block of its own (`@nz.sv_main`, set on its thread by
+`nz.sv_init`), so its waits see a link's kill and, having no task record to wake, look every 20 ms as a
+thread of a task does. A channel's wait record says whether a task waits on it; one that does not is a
+delivery (`nz.chq_deliver`), which the senders' list holds in order and the channel's close and its
+release free. Runtime ABI 60 → 61.
+
 **Amended (supervision, 0.12.0, written before the code): tasks with a handle.** A task started by
 `task_spawn`, `task_spawn_linked` or `task_spawn_trapped` (spec, *Supervision*) has an exit block, and
 its task record one word more, a pointer to it (null for a plain `spawn` task, which pays those 8 bytes
@@ -9870,7 +9877,7 @@ generated `rtext.nz`.
   under a spin lock, and the functions are `noinline`. Chunks are never given back to C. Under a heap
   limit the pair is `malloc`/`free` renamed to the counted heap, so the limit and `N0406` are
   unchanged; elsewhere it is C's.
-- **The runtime ABI revision of the toolchain is 59** (`rb_abi_revision`; 52 the allocator's, 53 the scheduler's trace, fan-in-and-start-up FS0, 54 supervision's SV1, §7.122, 55 start-up's inbox, fan-in-and-start-up FS4, 56 the channel's cache lines, FS1, 57 its atomics and back-off, FS2, 58 a sleeping worker woken once, §7.84, 59 supervision's cancellation and the unwind's deferred blocks, SV2 + SV6, §7.122), the seed's 51.
+- **The runtime ABI revision of the toolchain is 61** (`rb_abi_revision`; 52 the allocator's, 53 the scheduler's trace, fan-in-and-start-up FS0, 54 supervision's SV1, §7.122, 55 start-up's inbox, fan-in-and-start-up FS4, 56 the channel's cache lines, FS1, 57 its atomics and back-off, FS2, 58 a sleeping worker woken once, §7.84, 59 supervision's cancellation and the unwind's deferred blocks, SV2 + SV6, §7.122, 60 no preemption under Rosetta 2, 61 supervision's links, monitors and delivery, SV3 + SV4, §7.122), the seed's 51.
 
 **Evidence.** 2026-11-28, at 55900449 (clean tree): `cargo xtask contained --profile p4t4 selfbuild` (nazm backend) passed in 884.8 s and `cargo xtask contained --profile p4t4 linux-selfbuild` (llvm, `--release`) passed in 1160.5 s: stages 1 = 2 = 3 (9 of 9), Core IR 9/9, corpus 68 agree 0 disagree (with `boxes.nz` and `boxes_tasks.nz`), interpreter 70/70, `nazm-check` byte for byte, the 256 MiB probe stopped with N0406; and `toolchain/selfbuild/boxes.sh` in both: the box programs (a tree, a
 300,000-box chain, boxes of strings and records, in vectors, equality, a 264-byte box, eight tasks
@@ -9974,3 +9981,39 @@ frame, joining each open scope in its place (`sched.nz`, `unwinding`), and sees 
 (a blocked built-in, a join). A failure in a deferred block during the unwind wins; the failure set
 aside is then dropped, so a `fail_with` text set aside so is not freed. *Not built*: `main`'s kill (§5.6)
 needs a link, which is SV3's; a scope left by a failure kills no linked child before SV3 either.
+
+**As built (SV3 + SV4, 2026-12-03): links, monitors and delivery.** Runtime ABI 60 → 61. *Links*: the
+link is made in the exit block before the task starts (`nz.sv_spawn_link`: 1 linked, 2 trapped with its
+channel retained), and the spawn block's header grows to 88 bytes — at 56 the id of the task whose end
+killed it by a link, at 64 and 72 the failure that kill carries (a copy, the block's own), at 80 the
+spawner's block. A link's kill (`nz.sv_link_kill_locked`, under `nz.sv_sync`) is a cancellation with a
+reason: state 8, the carried failure and `by` written before the cancel bit, so the task that sees the
+bit sees them (`nz.sv_observe` then fails with the carried failure, or the cancellation's text when it
+carries none); a task that has ended or was already asked to stop is left alone, the first request being
+the one it ends by. A linked child's abnormal end kills its spawner (`nz.sv_end`) unless its spawner
+asked for it — state 16, set by `task_kill` from the spawner and by every kill that reaches a child
+through its spawner's scope list — so a kill never travels back. A scope left by a failure kills its
+linked and trapped children carrying the failure (`nz.sv_kill_links`, at the join on the failure edge,
+`@nz.failed` set); one left by a cancellation kills them too, carrying what was carried to the owner, and
+cancels the rest (`nz.sv_cancel_list` takes its owner). The end's kind is 4 when its failure is the
+cancellation's text or the carried failure (the same pointer) and state 8 is set, 3 for the text without
+it, else 2: a failure in a deferred block during the unwind is never hidden. `main` has a block
+(`@nz.sv_main`, id 0), so a link reaches it: it unwinds with its deferred blocks and ends with the carried
+diagnostic, once (the scope join's own report then finds the failure already recorded); a `spawn` task so
+killed publishes the carried failure, which its scope reports. A failure carried along a link counts as
+observed, so it is reported once, by whoever it reached. *Monitors and delivery*: a monitor is a node
+`{next, channel}` pushed on the exit block's list under the lock (the channel retained), or a delivery at
+once when the task has ended; the end takes the list under the lock and, the lock let go, delivers the
+trapped child's id and then each monitor's in the order asked (`nz.sv_tell`) — after the kind is
+published, so whoever is told reads how the task ended, and before `task_wait` answers (the exit block's
+`told`, at 88), so what it was told of follows what was delivered — each through
+`nz.chq_deliver`: handed to a parked receiver, queued, or — the ring full, or deliveries already parked
+— a task-less record at the tail of the senders' list (its word at 8 is 1; `nz.chq_park` writes 0 for a
+task's), counted as waiting so receivers take the lock and `nz.chq_refill` moves it in; a delivery whose
+slot a lock-free sender took first goes back to the head, `nz.chq_wake` frees a task-less record instead
+of waking anyone, and `nz.chq_free` frees one still there when the channel goes. A delivery taken or held
+observes a failure. A program that supervises always links the channel runtime. The interpreter keeps the
+same per task (`tlink`, `tpar`, `texits`, `tby`, `troot`, `trat`, the bits 4 and 8 of `tcan`), a list of
+monitors and a list of deliveries held back per channel, moved in by a receive (`refill`) and dropped by
+a close or the channel's release. *Narrower than the design*: a monitor whose node cannot be allocated
+is dropped (the call answers true); a delivery with no memory for its record is lost.
