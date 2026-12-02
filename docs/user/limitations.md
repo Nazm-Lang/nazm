@@ -182,7 +182,15 @@ found only by reading all of it.
 - WebAssembly with WASI (`wasm32-wasip1`, Gate 3) is preview 1 on one thread: no tasks, channels
   or sockets (refused by name), no directory listing, an empty environment, permission bits
   reported as `0o644`, and a heap that is a bump arena never returned — a long-running module's
-  memory only grows. Verified under Node's `node:wasi` only; wasmtime is not installed here.
+  memory only grows. Also no C, no atomics, no 128-bit integers, and no Float printing yet: the
+  number formatters such as `nz.format_float` are missing from the WASI runtime, so the 16 corpus
+  programs that print a float are refused by name. The module's stack is 1 MiB, so a recursion
+  that a native 8 MiB stack survives ends with `N0408` (`fail_defer`); Node needs a larger
+  stack of its own, which `nazm run` provides. Evidence: built by the Nazm toolchain (stage 3),
+  linked by `wasm-ld` (LLD 19 contained, LLD 22 on macOS), run under wasmtime 51 or Node's
+  `node:wasi` (Node 20 contained, Node 24 on macOS); 69 of 69 comparable corpus programs agree
+  with native byte for byte, 0 differ, 31 are refused by name. Windows is not exercised through
+  the driver, nor Linux through `nazm run`; the frozen Rust `nazm` still requires `--objects`.
 - WebAssembly is the freestanding subset only: no heap, so strings built at run time, sequences,
   channels, tasks and closures are refused; imports are `nazm_host.write` and `.report` alone, no
   WASI; only `nazm_main` is exported; verified on Node's engine only, linked by `wasm-ld` outside
