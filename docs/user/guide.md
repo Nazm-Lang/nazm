@@ -2,7 +2,8 @@
 
 Nazm is small on purpose. This page is what a person — or an agent — needs to write a
 program in it, and nothing more; `docs/user/spec.md` says what each construct *means* and why,
-and is the document to read when two implementations could differ.
+and is the document to read when two implementations could differ. For the everyday spellings — standard
+input, strings, lists, maps — `docs/user/quick-reference.md` is one page.
 
 ## A whole program
 
@@ -2090,6 +2091,7 @@ enum E { V(x: Int), } fn main() -> Int { match E.V(x: 1) { E.V(x: _) => 0, } }
 
 | | |
 | --- | --- |
+| `docs/user/quick-reference.md` | One page of the everyday spellings: standard input, strings, lists, maps, printing |
 | `docs/user/spec.md` | What each construct means, and the decisions behind it |
 | `docs/user/grammar.ebnf` | The grammar this page's syntax section is generated from |
 | `docs/user/diagnostics.md` | The machine interface: diagnostics, fixes, capabilities, exit statuses |

@@ -6,6 +6,7 @@
 
 - [Getting started](getting-started.md)
 - [Language guide](guide.md)
+- [Quick reference](quick-reference.md)
 - [Why Nazm exists](background.md)
 
 # Reference

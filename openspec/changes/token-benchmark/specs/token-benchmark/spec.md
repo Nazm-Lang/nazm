@@ -1,7 +1,8 @@
 ## ADDED Requirements
 
 ### Requirement: Each entry runs in a fresh sandbox and is judged outside it
-The driver SHALL run each (task, arm, repeat) through `claude -p --output-format json` in a directory
+The driver SHALL run each (task, arm, repeat) through `claude -p --output-format stream-json --verbose`, keeping
+the whole stream as the entry's transcript, in a directory
 made from the arm's template for that task alone, with a turn budget and a wall-clock timeout, and
 SHALL judge the solution by copying only the arm's one file into a separate fresh directory and
 running it against hidden cases the agent was never shown.

@@ -760,7 +760,7 @@ fn execute(
 fn save_raw(out: &Path, key: &str, n: u32, f: &crate::procs::Finished) {
     let dir = out.join("raw");
     if std::fs::create_dir_all(&dir).is_ok() {
-        std::fs::write(dir.join(format!("{key}.{n}.json")), &f.stdout).ok();
+        std::fs::write(dir.join(format!("{key}.{n}.jsonl")), &f.stdout).ok();
         if !f.stderr.is_empty() {
             std::fs::write(dir.join(format!("{key}.{n}.stderr")), &f.stderr).ok();
         }

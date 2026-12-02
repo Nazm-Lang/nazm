@@ -568,7 +568,7 @@ given a different meaning. Codes are never reused (*What compatibility means*).
 | `N0404` | `INTERPRETER_UNAVAILABLE` | The host refused what running needs |
 | `N0405` | `INDEX_OUT_OF_BOUNDS` | An index outside a value's bounds |
 | `N0406` | `ALLOCATION_FAILED` | The allocator refused |
-| `N0407` | `IO_FAILED` | A file could not be read or written |
+| `N0407` | `IO_FAILED` | A file could not be read or written. `read_file` reads a regular file: `read_file("/dev/stdin")` fails on a pipe, and standard input is read with `@std/io`'s `io_stdin_lines` or `io_stdin_read_all` |
 | `N0408` | `STACK_EXHAUSTED` | A compiled program's call would exhaust its thread's stack (N49) |
 | `N0409` | `NULL_FROM_C` | A foreign function returned null where its declaration promised a value (N85) |
 | `N0410` | `PRECONDITION_FAILED` | A precondition that did not hold as the function was entered (N87) |

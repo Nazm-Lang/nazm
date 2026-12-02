@@ -29,7 +29,11 @@ const FILE_TOOLS: &[&str] = &["Read", "Write", "Edit", "Glob", "Grep"];
 /// standard input, because `--tools` and `--allowedTools` take lists and would swallow it.
 ///
 /// Why each flag is here:
-/// * `-p --output-format json` — headless, one result object with usage, turns, cost and time;
+/// * `-p --output-format stream-json --verbose` — headless; every message of the session, one JSON
+///   line each, ending with the result object (usage, turns, cost and time). The driver writes no
+///   session history (below), so this output, kept in `raw/`, is the only transcript a run has:
+///   where the turns and tokens went is read from it (the first full trial, run with `json`, kept
+///   only the result object and could not be analysed turn by turn);
 /// * `--safe-mode`, `--restricted`, `--strict-mcp-config`, `--disable-slash-commands` — no user
 ///   or project configuration, `CLAUDE.md`, hooks, plugins, skills or MCP servers reach the run,
 ///   so every arm starts from the same bare agent, and the file tools stay in the sandbox;
@@ -45,7 +49,8 @@ pub(crate) fn args(cfg: &Config, arm: &Arm) -> Vec<String> {
     let mut a: Vec<String> = [
         "-p",
         "--output-format",
-        "json",
+        "stream-json",
+        "--verbose",
         "--model",
         &cfg.model,
         "--max-turns",
@@ -270,7 +275,7 @@ pub(crate) fn classify(f: &Finished) -> Answer {
         }
     }
     if is_error || !status_ok || object.is_none() {
-        let everything = format!("{text}\n{}\n{}", f.stderr, f.stdout);
+        let everything = format!("{text}\n{}\n{}", f.stderr, not_transcript(&f.stdout));
         if mentions(&everything, LIMIT_WORDS) {
             let reset = object
                 .as_ref()
@@ -295,6 +300,23 @@ pub(crate) fn classify(f: &Finished) -> Answer {
         Some(v) => Answer::Done(parse_success(v)),
         None => Answer::Failed("no result object in the output".to_owned()),
     }
+}
+
+/// `stdout` without the session's own messages: the tools' results (`user`) and the start-up
+/// record (`system`) carry file contents and command output, which may say "rate limit" or "503"
+/// without the service having said anything. The model's messages and the result stay, since an
+/// older limit answer came as the model's text.
+fn not_transcript(stdout: &str) -> String {
+    stdout
+        .lines()
+        .filter(|l| {
+            let kind = serde_json::from_str::<Value>(l.trim())
+                .ok()
+                .and_then(|v| v.get("type").and_then(Value::as_str).map(str::to_owned));
+            !matches!(kind.as_deref(), Some("user" | "system"))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn first_line(s: &str) -> String {

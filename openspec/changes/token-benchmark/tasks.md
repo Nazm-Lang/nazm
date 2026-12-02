@@ -27,3 +27,15 @@
 - [ ] 5.2 The pre-registration (`evaluation-preregistration.md`): the holder's act; it binds the decision rule
 - [ ] 5.3 The full set: 30-50 tasks, the maintenance family, a holdout kept outside the agent's reach; powered from the trial's variance
 - [ ] 5.4 A port of the driver to Nazm, once the trial has shown its shape is right
+
+## 6. Token cost of the Nazm arm (after the first full trial, 2026-11-30)
+
+- [x] 6.1 Analysis of the five Nazm entries: where the tokens and turns went (design.md, *What the first full trial spent*); the transcripts were never written, so it is read from usage, results, solutions and reproduced diagnostics
+- [x] 6.2 `docs/user/quick-reference.md`, published (`SUMMARY.md`), every example run on `nazm` 0.11.0 compiled and interpreted; linked from the guide; `N0407`'s row in `diagnostics.md` names standard input
+- [x] 6.3 The Nazm arm's context is the quick reference, its note points at `nazm docs`; the Nazm stub uses the page's spelling; `validate` 15 of 15
+- [x] 6.4 `N0201`'s help names the `use` a standard function needs, Nazm's spelling of another language's name, or a near name (`compiler/sema.nz`)
+- [x] 6.5 The driver keeps each session's stream (`stream-json --verbose`, `raw/KEY.N.jsonl`); a failed run's tool output is not read as a limit; tests for both
+- [ ] 6.6 The trial again, the holder's to start (the same pins, `--limit 1` first to check the stream flags), into a new `--out`
+- [ ] 6.7 `read_file` on a pipe or other non-regular file: needs the seed's runtime (`nz.read_file`) or a decision to lower `read_file` in the toolchain's own code; the interpreter reports the failure at its own source line (`toolchain/interp/builtins.nz:283`) rather than the program's
+- [ ] 6.8 `x.sort_by(…)` on an `Ints` or `Strs` resolves to `ints_sort_by`/`strs_sort_by`, which do not exist (`N0605`), though they are `Vec[Int]` and `Vec[Str]`; trying the `vec_` prefix too is a language change (spec, *Methods and indexes by name*) for its own change
+
