@@ -255,6 +255,9 @@ OWN = [
     # wasm-toolchain W2 (D3): WASI's stack check defines `nz.stack_limit`, which every unit with an inlined
     # check reads and the crate's WASI runtime never defined, and sets it at the first check.
     "rt_wasi_STACK_CHECK_FORMAT",
+    # wasi-numbers: the C library the number runtime calls (`snprintf`, `strtod`, `strtof`, `atoll`), which
+    # a WASI module has none of (D5); written by `wasi-number/make.sh` from `wasi-number/wasi_number.c`.
+    "rt_wasi_NUMBER_LIBC",
 ]
 
 fresh = [(re.match(r"pub fn ([A-Za-z0-9_]+)\(", f).group(1), f) for f in fns]

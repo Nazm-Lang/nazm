@@ -5703,6 +5703,17 @@ the first preopened directory, a path outside it refused by the host; a failure 
 status 2. Tasks, channels and the network are refused by name: preview 1 has no threads or
 sockets. Run-verified at `-O0` and `-O2` under Node's `node:wasi` in `nazm-wasm:n64`, every import
 `wasi_snapshot_preview1`'s. Narrowed: no directory listing, environment or freeing.
+*Updated by `wasm-toolchain` W1 to W5 (2026-12-02).* The target is built by the Nazm toolchain
+(stage 3), linked by `wasm-ld` (LLD 19 in the contained Linux image, LLD 22 from Homebrew on
+macOS) and run under wasmtime 51 or Node's `node:wasi` (Node 20 contained, Node 24 on macOS). The
+corpus: 101 programs built for WASI and natively by the same stage 3; 69 agree byte for byte
+(standard output, standard error, status), 0 differ, 31 are refused by name (tasks, channels,
+numbers, atomics, 128-bit integers, the C library, TLS, networking, a C pointer), and 1,
+`fail_defer`, is stopped earlier by the module's 1 MiB stack. Narrowed further: no Float printing
+(the runtime lacks the number formatters such as `nz.format_float`; 16 programs are refused),
+no atomics, no 128-bit integers, no C. Not exercised through the driver: Windows, and Linux
+through `nazm run` (Linux only through the contained link). The frozen Rust `nazm` still
+requires `--objects` for WASI. Records: `openspec/changes/wasm-toolchain/tasks.md`, 4.3 and 5.2.
 
 **Gate 3K (2026-10-11)** · *Mobile and desktop* (`spec.md` *Mobile targets*; `systems-domains.md`
 Parts P, Q; `mobile.rs`). Two more targets. `aarch64-linux-android`: Linux's kernel with Bionic, a

@@ -363,6 +363,8 @@ fn note_needs(lo: Lo, name: Str) {
     hashmap_set(lo.needs, "shims", true)
     if name == "nz.stack_check" || name == "nz.stack_check_frame" { hashmap_set(lo.needs, "stack", true); }
     if name == "nz.strs_release" { hashmap_set(lo.needs, "strings", true); }
+    // The atomic built-ins are the base's, defined by every hosted runtime; a WASI one defines them where reached.
+    if name == "nz.atomic_load" || name == "nz.atomic_store" || name == "nz.atomic_swap" || name == "nz.atomic_cas" { hashmap_set(lo.needs, "atomics", true); }
 }
 
 fn runtime_sym(lo: Lo, name: Str) -> Int {

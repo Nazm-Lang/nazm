@@ -37,7 +37,7 @@ No cell says just "supported".
 | `thumbv8m.main-none-eabihf` | emulator-verified | unsupported | QEMU `mps2-an505`, Cortex-M33 with its FPU (M1) | not exercised |
 | `riscv32imc-unknown-none-elf` | emulator-verified | unsupported | QEMU RISC-V `virt` with an RV32IMC hart (`lowrisc-ibex`), machine mode (M1) | not exercised |
 | `wasm32-unknown-unknown` | run-verified | unsupported | Node.js's engine, the reference host | DWARF sections present; a debugger not exercised |
-| `wasm32-wasip1` | run-verified | unsupported | Node.js's `node:wasi`, preview 1, in the `nazm-wasm:n64` container (Gate 3) | DWARF sections present; a debugger not exercised |
+| `wasm32-wasip1` | run-verified | unsupported | built by the Nazm toolchain (stage 3), linked by `wasm-ld` (LLD 19 in the contained Linux image, LLD 22 from Homebrew on macOS), run under wasmtime 51 or Node's `node:wasi`, preview 1 (Node 20 contained, Node 24 on macOS); 69 of 69 comparable corpus programs agree with native, 31 refused by name, 1 stopped earlier by the 1 MiB module stack. Not exercised through the driver: Windows, and Linux through `nazm run` (Linux only through the contained link). The frozen Rust `nazm` still needs `--objects` for WASI | DWARF sections present; a debugger not exercised |
 | `aarch64-linux-android` | run-verified on a Linux kernel | unsupported | static Bionic executables, linked by the NDK r27c's `clang` for API level 30, run on an aarch64 Linux kernel in a Debian container; no Android device or emulator (Gate 3) | not exercised |
 | `aarch64-apple-ios` | compile-only | unsupported | linked against Xcode 27's iOS SDK, an archive and a program; never run — no simulator runtime is installed (Gate 3) | not exercised |
 
@@ -246,7 +246,7 @@ program (its pipeline gives Windows the same unit), and TLS 1.3.
 
 | Feature | Status in 0.11.0 | What exists, and what stops more |
 | --- | --- | --- |
-| WebAssembly | verified, scoped | the freestanding subset, run on Node.js's engine and held to the interpreter; and `wasm32-wasip1` (Gate 3J), with a heap that is never freed, standard streams, arguments, clocks and files beneath a preopened directory, run under Node.js's `node:wasi`; no tasks, channels, network or directory listing |
+| WebAssembly | verified, scoped | the freestanding subset, run on Node.js's engine and held to the interpreter; and `wasm32-wasip1` (Gate 3J), with a heap that is never freed, standard streams, arguments, clocks and files beneath a preopened directory, linked by `wasm-ld` and run under wasmtime or Node.js's `node:wasi`; no tasks, channels, network, C, atomics, 128-bit integers, Float printing (the number formatters such as `nz.format_float` are missing from the WASI runtime) or directory listing |
 | GPU (`nazm accel`) | verified, scoped; experimental | maps, zips and reductions of `Int`, `Float32` and `Float64` kernels behind a provider boundary (Gate 3H): OpenCL on Apple's GPU (macOS) and a CPU provider, each the other's oracle; `Float64` refused on Apple's GPU; Metal, CUDA, ROCm and SPIR-V providers **blocked** — no toolchain for them here |
 | EVM contracts (`nazm contract --evm`) | verified, scoped; experimental | EVM bytecode run in py-evm, the reference EVM, and held to the simulator on generated transaction sequences; no chain deployment |
 | WebAssembly contracts | verified, scoped; experimental | run under the reference host only; no chain's host interface |

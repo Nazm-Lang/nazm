@@ -175,6 +175,12 @@ case_in() {
         intended=$((intended + 1))
         return
     fi
+    # Intended difference 3 (`wasm-toolchain` W5): `nazm run --target`, which the frozen Rust `nazm run` does not have, is in this side's help.
+    awk '/--target <TRIPLE>/ { skip = 1; next } skip == 1 && /Run the program built for this target/ { skip = 2; next } skip == 2 && /^$/ { skip = 0; next } { skip = 0; print }' "$W/got.err" > "$W/got.err.said"
+    if cmp -s "$W/ref.out" "$W/got.out" && cmp -s "$W/ref.err" "$W/got.err.said" && cmp -s "$W/ref.status" "$W/got.status"; then
+        intended=$((intended + 1))
+        return
+    fi
     differ=$((differ + 1))
     echo "differ   $label (status $(cat "$W/ref.status") vs $(cat "$W/got.status"))"
     for x in out err; do
