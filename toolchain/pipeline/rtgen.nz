@@ -34,6 +34,9 @@ pub struct Needs {
     single: Bool,
     /// A one-block box (`rtbox.nz`): the `box` unit and the release queue's box path.
     boxes: Bool,
+    /// The atomic built-ins (`nz.atomic_load` and the others), which a WASI runtime defines only where a
+    /// program reaches them (the hosted runtime always does): not a name `needs_names` lists.
+    atomics: Bool,
     /// Supervision's `sv` unit (`rtbox.nz`): a program that starts tasks from a `TaskStart` or reads a
     /// handle, or fails on purpose.
     supervise: Bool,
@@ -63,6 +66,7 @@ pub fn needs_of(names: HashMap[Str, Bool]) -> Needs ! {} {
         tls: hashmap_has(names, "tls"),
         single: hashmap_has(names, "single"),
         boxes: hashmap_has(names, "boxes"),
+        atomics: hashmap_has(names, "atomics"),
         supervise: hashmap_has(names, "supervise"),
         seed: hashmap_has(names, "seed"),
     )
@@ -88,6 +92,7 @@ pub fn settled(n: Needs) -> Needs ! {} {
         tls: n.tls,
         single: n.single,
         boxes: n.boxes,
+        atomics: n.atomics,
         supervise: n.supervise,
         seed: n.seed,
     )
@@ -99,7 +104,7 @@ fn with_foreign(n: Needs, foreign: Bool) -> Needs {
         tasks: n.tasks, channels: n.channels, sequences: n.sequences, io: n.io, join: n.join,
         strings: n.strings, shims: n.shims, stack: n.stack, closures: n.closures,
         foreign: foreign, numbers: n.numbers, files: n.files, net: n.net, wide: n.wide,
-        tls: n.tls, single: n.single, boxes: n.boxes, supervise: n.supervise, seed: n.seed,
+        tls: n.tls, single: n.single, boxes: n.boxes, atomics: n.atomics, supervise: n.supervise, seed: n.seed,
     )
 }
 
@@ -798,8 +803,9 @@ fn declared_name(line: Str) -> Str {
     }
 }
 
-/// `text` without a `declare` of a function `text` also defines (`without_declarations_of_definitions`):
-/// the parts written for a hosted runtime declare the platform functions the WASI runtime defines itself.
+/// `text` without a `declare` of a function `text` also defines, or that an earlier line declared
+/// (`without_declarations_of_definitions`): the parts written for a hosted runtime declare the platform
+/// functions the WASI runtime defines itself.
 fn without_declarations_of_definitions(text: Str) -> Str {
     let lines = text_lines(text)
     let defined: HashMap[Str, Bool] = hashmap_new()
@@ -807,8 +813,13 @@ fn without_declarations_of_definitions(text: Str) -> Str {
         if text_starts_with(line, "define ") && text_contains(line, "@") { hashmap_set(defined, declared_name(line), true) }
     }
     let out = strs_new()
+    let seen: HashMap[Str, Bool] = hashmap_new()
     for line in lines {
-        let drop = text_starts_with(line, "declare ") && text_contains(line, "@") && hashmap_has(defined, declared_name(line))
+        let decl = text_starts_with(line, "declare ") && text_contains(line, "@")
+        // A declaration of a function this text defines, or one an earlier line declared already (the number
+        // runtime's C library names the intrinsics it uses, as the base does).
+        let drop = decl && (hashmap_has(defined, declared_name(line)) || hashmap_has(seen, declared_name(line)))
+        if decl { hashmap_set(seen, declared_name(line), true) }
         if !drop {
             strs_push(out, line)
             strs_push(out, "\n")
@@ -866,6 +877,16 @@ pub fn emit_wasi_runtime(n: Needs) -> Str ! {} {
         strs_push(out, rt_files_FS_RUNTIME())
         strs_push(out, rt_files_NET_STUBS())
         strs_push(out, rt_wasi_OS())
+    }
+    // The atomic built-ins as the hosted runtime defines them: LLVM makes each the plain access it is on a
+    // target with no threads (wasm32 without the `atomics` feature, which a module of one thread has no use
+    // for), so no instruction of the proposal reaches the module (`wasi-numbers` D3).
+    if n.atomics { strs_push(out, rt_board_ATOMIC_RUNTIME()) }
+    // The number formatters and parsers (`nz.format_float` and the rest), the hosted runtime's text over
+    // the C library it calls, which the WASI runtime writes itself (`rt_wasi_NUMBER_LIBC`, D5).
+    if n.numbers {
+        strs_push(out, rt_core_NUMBER_RUNTIME())
+        strs_push(out, rt_wasi_NUMBER_LIBC())
     }
     let body = without_declarations_of_definitions(str_join(out, ""))
     let attrs = strs_new()

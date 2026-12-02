@@ -815,7 +815,7 @@ fn runtime_artifact(io: IoCap, v: VouchCap, target: Str, dir: Str) -> Int ! { io
     let all = Needs(
         tasks: true, channels: true, sequences: true, io: true, join: true, strings: true,
         shims: true, stack: true, closures: true, foreign: true, numbers: true, files: true,
-        net: true, wide: true, tls: engine != "", single: false, boxes: true, supervise: false, seed: false,
+        net: true, wide: true, tls: engine != "", single: false, boxes: true, atomics: true, supervise: false, seed: false,
     )
     let mut text = emit_runtime(all)
     // Windows' C library: MinGW's own `snprintf` and `strtod` (`c_library_for`).
