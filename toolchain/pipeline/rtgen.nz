@@ -8,6 +8,7 @@
 
 use "rtext.nz"
 use "rtbox.nz"
+use "runtime.nz"
 use "@std/hash"
 use "@std/hashmap"
 use "@std/text"
@@ -548,9 +549,9 @@ pub fn emit_stack(t: Str) -> Str ! {} {
     // Preemption (6.3, runtime ABI 44): the signal context's program counter at 272 on arm64, 144
     // on x86-64; nothing yet on Linux and Android.
     let preempt = if t == "aarch64-darwin" {
-        text_replace(rt_platform_DARWIN_PREEMPT(), "{PC}", "272")
+        text_replace(text_replace(rt_platform_DARWIN_PREEMPT(), "{PC}", "272"), "{TRANSLATED}", "")
     } else if t == "x86_64-darwin" {
-        text_replace(rt_platform_DARWIN_PREEMPT(), "{PC}", "144")
+        text_replace(text_replace(rt_platform_DARWIN_PREEMPT(), "{PC}", "144"), "{TRANSLATED}", rt_platform_DARWIN_TRANSLATED())
     } else {
         rt_platform_NO_PREEMPT()
     }
@@ -780,6 +781,243 @@ pub fn emit_heap(limit: Int) -> Str ! {} {
         + text_replace(rt_heap_HEAP_RUNTIME(), "{LEN}", len) + "\n"
 }
 
+// --- WASI (`wasm-toolchain` W2) ------------------------------------------------------------------
+
+/// The name a `declare` or `define` line gives after its first `@`, up to its `(`
+/// (`without_declarations_of_definitions`'s `name`).
+fn declared_name(line: Str) -> Str {
+    match text_find(line, "@") {
+        Some(i) => {
+            let rest = str_slice(line, i + 1, str_len(line))
+            match text_find(rest, "(") {
+                Some(j) => str_slice(rest, 0, j),
+                None => rest,
+            }
+        },
+        None => "",
+    }
+}
+
+/// `text` without a `declare` of a function `text` also defines (`without_declarations_of_definitions`):
+/// the parts written for a hosted runtime declare the platform functions the WASI runtime defines itself.
+fn without_declarations_of_definitions(text: Str) -> Str {
+    let lines = text_lines(text)
+    let defined: HashMap[Str, Bool] = hashmap_new()
+    for line in lines {
+        if text_starts_with(line, "define ") && text_contains(line, "@") { hashmap_set(defined, declared_name(line), true) }
+    }
+    let out = strs_new()
+    for line in lines {
+        let drop = text_starts_with(line, "declare ") && text_contains(line, "@") && hashmap_has(defined, declared_name(line))
+        if !drop {
+            strs_push(out, line)
+            strs_push(out, "\n")
+        }
+    }
+    str_join(out, "")
+}
+
+/// The import attribute WASI's function `name` is declared with (`wasi::emit_runtime`).
+fn wasi_import_attribute(k: Int, name: Str) -> Str {
+    "attributes #" + int_to_str(k) + " = { \"wasm-import-module\"=\"" + rt_wasi_WASI_MODULE() + "\" \"wasm-import-name\"=\"" + name + "\" }\n"
+}
+
+/// The WASI runtime for a program that reaches `n` (`wasi::emit_runtime`; `n` as the units reached it, not
+/// settled): WASI's imports, the base, `__multi3`, the stack check, the parts a heap admits and their shims,
+/// input and output, the files part over WASI; none of what a definition here declares; the imports'
+/// attributes. With a stack check the toolchain's own (D3: it defines `nz.stack_limit`), else the seed's; a
+/// box's path in the release queue where the program has one (the `box` unit is beside it).
+pub fn emit_wasi_runtime(n: Needs) -> Str ! {} {
+    let out = strs_new()
+    strs_push(out, preamble("<nazm WASI runtime>"))
+    let imports = text_lines(rt_wasi_imports())
+    for k in 0..strs_len(imports) {
+        let f = text_split(strs_get(imports, k), "\t")
+        strs_push(out, "declare " + strs_get(f, 1) + " @wasi." + strs_get(f, 0) + "(" + strs_get(f, 2) + ") #" + int_to_str(k) + "\n")
+    }
+    strs_push(out, rt_wasi_BASE())
+    strs_push(out, rt_wasm_MULTI3())
+    let stack = rt_wasi_stack()
+    let keys = text_split("STACK_HEADROOM STACK", " ")
+    let vals = strs_new()
+    strs_push(vals, int_to_str(stack / 4))
+    strs_push(vals, int_to_str(stack))
+    strs_push(out, fill(if n.stack && !n.seed { rt_wasi_STACK_CHECK_FORMAT() } else { rt_seed_wasi_STACK_CHECK_FORMAT() }, keys, vals))
+    // The parts a board with a heap takes (`core::board_heap_parts`), then their shims (`core::heap_shims`).
+    for c in text_split("seq_allocated seq_reclaimed str_allocated str_reclaimed clo_allocated clo_reclaimed", " ") {
+        strs_push(out, "@nz." + c + " = hidden global i64 0\n")
+    }
+    if n.sequences {
+        strs_push(out, rt_core_SEQUENCE_RUNTIME())
+        strs_push(out, rt_core_SUM_RUNTIME())
+        strs_push(out, rt_core_SOA_RUNTIME())
+    }
+    if n.strings || n.join {
+        strs_push(out, rt_core_STRING_RUNTIME())
+        strs_push(out, rt_core_TEXT_RUNTIME())
+    }
+    if n.join { strs_push(out, rt_core_JOIN_RUNTIME()) }
+    if n.closures { strs_push(out, rt_core_CLOSURE_RUNTIME()) }
+    if n.sequences { strs_push(out, if n.boxes { rb_drain_with_boxes(rt_core_SHIM_SEQUENCE_RUNTIME()) } else { rt_core_SHIM_SEQUENCE_RUNTIME() }) }
+    if n.join { strs_push(out, rt_core_SHIM_JOIN_RUNTIME()) }
+    if n.io || n.files { strs_push(out, rt_wasi_IO()) }
+    if n.files {
+        strs_push(out, rt_files_FILES_RUNTIME())
+        strs_push(out, rt_files_FS_RUNTIME())
+        strs_push(out, rt_files_NET_STUBS())
+        strs_push(out, rt_wasi_OS())
+    }
+    let body = without_declarations_of_definitions(str_join(out, ""))
+    let attrs = strs_new()
+    strs_push(attrs, body)
+    for k in 0..strs_len(imports) { strs_push(attrs, wasi_import_attribute(k, strs_get(text_split(strs_get(imports, k), "\t"), 0))) }
+    str_join(attrs, "")
+}
+
+/// WASI's entry, `_start` (`wasi::emit_entry`): the arguments read, `main` run, its result the exit
+/// status or, under the result report's variable, printed; a failure reported with status 2.
+pub fn emit_wasi_entry(entry: Str, roots: Int) -> Str ! {} {
+    let tys = strs_new()
+    let zeros = strs_new()
+    for _ in 0..roots {
+        strs_push(tys, "i64")
+        strs_push(zeros, "i64 0")
+    }
+    let wanted = rt_core_RESULT_VARIABLE() + "="
+    let status = rt_core_RESULT_STATUS()
+    let keys = text_split("entry root_args wanted_len msg_len WASI_MODULE", " ")
+    let vals = strs_new()
+    strs_push(vals, entry)
+    strs_push(vals, str_join(zeros, ", "))
+    strs_push(vals, int_to_str(str_len(wanted)))
+    strs_push(vals, int_to_str(str_len(status) + 1))
+    strs_push(vals, rt_wasi_WASI_MODULE())
+    preamble("<nazm WASI entry>")
+            + "declare i64 " + entry + "(" + str_join(tys, ", ") + ")\n"
+            + rt_wasi_ENTRY_DECLARATIONS() + "\n"
+            + "@.resultvar = private unnamed_addr constant [" + int_to_str(str_len(wanted)) + " x i8] c\"" + escape(wanted) + "\"\n"
+            + "@.resultmsg = private unnamed_addr constant [" + int_to_str(str_len(status) + 1) + " x i8] c\"" + escape(status) + "\\0A\"\n"
+            + fill(rt_wasi_START_FORMAT(), keys, vals)
+            + fill(rt_wasi_ENTRY_ATTRIBUTES_FORMAT(), keys, vals) + "\n"
+}
+
+/// A symbol's name at the start of `rest` (`freestanding_refusals`'s `name`): letters, digits, `.`, `_`, `$`, `-`.
+fn symbol_at(rest: Str) -> Str {
+    let mut i = 0
+    while i < str_len(rest) {
+        let b = str_byte(rest, i)
+        let alnum = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+        if !(alnum || b == 46 || b == 95 || b == 36 || b == 45) { break }
+        i += 1
+    }
+    str_slice(rest, 0, i)
+}
+
+/// Whether `a` is before `b`, byte by byte.
+fn bytes_before(a: Str, b: Str) -> Bool {
+    let n = if str_len(a) < str_len(b) { str_len(a) } else { str_len(b) }
+    for i in 0..n {
+        if str_byte(a, i) != str_byte(b, i) { return str_byte(a, i) < str_byte(b, i) }
+    }
+    str_len(a) < str_len(b)
+}
+
+/// What a WASI program reaches that its runtime does not define (`freestanding_refusals`), over the program's
+/// units and the runtime's (`texts`): each part with its symbols, `part (\`a\`, \`b\`)`, joined by `, ` in the
+/// seed's order; `""` for nothing. A symbol a line other than a declaration names, declared and not defined,
+/// counts, but for LLVM's, WASI's imports and the program's foreign functions (`foreign`). Supervision's
+/// entries are the tasks'.
+pub fn wasi_unhosted(texts: Strs, foreign: Strs) -> Str ! {} {
+    let defined: HashMap[Str, Bool] = hashmap_new()
+    let declared: HashMap[Str, Bool] = hashmap_new()
+    let named: HashMap[Str, Bool] = hashmap_new()
+    let order = strs_new()
+    for t in texts {
+        for line in text_lines(t) {
+            if text_starts_with(line, "declare ") {
+                match text_find(line, "@") {
+                    Some(i) => {
+                        let s = symbol_at(str_slice(line, i + 1, str_len(line)))
+                        if !hashmap_has(declared, s) { strs_push(order, s) }
+                        hashmap_set(declared, s, true)
+                    },
+                    None => { },
+                }
+                continue
+            }
+            if text_starts_with(line, "define ") {
+                match text_find(line, "@") {
+                    Some(i) => { hashmap_set(defined, symbol_at(str_slice(line, i + 1, str_len(line))), true) },
+                    None => { },
+                }
+            }
+            let pieces = text_split(line, "@")
+            for k in 1..strs_len(pieces) { hashmap_set(named, symbol_at(strs_get(pieces, k)), true) }
+        }
+    }
+    let skip: HashMap[Str, Bool] = hashmap_new()
+    for f in foreign { hashmap_set(skip, f, true) }
+    let missing = strs_new()
+    for s in order {
+        if hashmap_has(named, s) && !hashmap_has(defined, s) && !text_starts_with(s, "llvm.") && !text_starts_with(s, "nz.host_")
+                && !text_starts_with(s, "wasi.") && s != "nz_board_on_failure" && !hashmap_has(skip, s) {
+            strs_push(missing, s)
+        }
+    }
+    // In the byte order of their names, as the seed's set keeps them.
+    let n = strs_len(missing)
+    for i in 1..n {
+        let mut j = i
+        while j > 0 && bytes_before(strs_get(missing, j), strs_get(missing, j - 1)) {
+            let t = strs_get(missing, j)
+            strs_set(missing, j, strs_get(missing, j - 1))
+            strs_set(missing, j - 1, t)
+            j -= 1
+        }
+    }
+    let part: HashMap[Str, Str] = hashmap_new()
+    for row in text_split(runtime_parts() + "\n" + rb_runtime_parts() + "\n" + rb_sv_parts(), "\n") {
+        match text_find(row, "|") {
+            Some(i) => {
+                let p = str_slice(row, i + 1, str_len(row))
+                hashmap_set(part, str_slice(row, 0, i), if p == "Supervise" { "Tasks" } else { p })
+            },
+            None => { },
+        }
+    }
+    let parts = text_split("Strings Sequences Io Tasks Channels Join Closures Numbers Files Net Wide Tls Foreign Libc Base", " ")
+    let labels = text_split("strings|sequences|input and output|tasks|channels|task joins|closures|numbers|files and handles|networking|128-bit integers|TLS|`c_errno()` (N0613: no C library keeps an `errno`)|C library|hosted base", "|")
+    let out = strs_new()
+    for k in 0..strs_len(parts) {
+        let these = strs_new()
+        for s in missing {
+            let p = match hashmap_get(part, s) { Some(q) => q, None => "Base" }
+            if p == strs_get(parts, k) { strs_push(these, "`" + s + "`") }
+        }
+        if strs_len(these) > 0 { strs_push(out, strs_get(labels, k) + " (" + str_join(these, ", ") + ")") }
+    }
+    str_join(out, ", ")
+}
+
+/// WASI's units (`wasm-toolchain` W2), as `nazm build --target wasm32-wasip1` makes them: `runtime`, the
+/// `box` unit where the program has a box (the toolchain's; the seed's builds have none), and `entry`.
+fn wasi_units(needs: Needs, entry: Str, roots: Int) -> Vec[Strs] !{} {
+    let names = strs_new()
+    let texts = strs_new()
+    strs_push(names, "runtime")
+    strs_push(texts, emit_wasi_runtime(needs))
+    if needs.boxes {
+        strs_push(names, "box")
+        strs_push(texts, rb_box_unit(false, needs.single))
+    }
+    strs_push(names, "entry")
+    strs_push(texts, emit_wasi_entry(entry, roots))
+    let out: Vec[Strs] = vec_new()
+    vec_push(out, names)
+    vec_push(out, texts)
+    out
+}
+
 // --- a program's units --------------------------------------------------------------------------
 
 /// The TLS engine unit for `t` (`tls::emit_tls`, C1): OpenSSL 3 over memory BIOs, with the
@@ -798,6 +1036,8 @@ pub fn emit_tls(t: Str) -> Str ! {} {
 /// `small` where the program calls no C (every unit but the stack's and the TLS engine's renamed),
 /// and `entry`. `heap` is the limit in bytes, `stack` the stack size (`-1` for none of either).
 pub fn runtime_units(needs: Needs, triple: Str, entry: Str, roots: Int, calls_c: Bool, stack: Int, heap: Int, small_ok: Bool) -> Vec[Strs] ! {} {
+    // WebAssembly with WASI: its own runtime and entry (`wasm-toolchain` W2), no stack size or heap limit.
+    if triple == "wasm32-wasip1" { return wasi_units(needs, entry, roots) }
     let names = strs_new()
     let texts = strs_new()
     let t = switch_target(triple)

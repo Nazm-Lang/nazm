@@ -57,7 +57,11 @@ use "@std/text"
 /// cancel their children (`nz.sv_scope_join_to`); its end is kind 3 (`nz.sv_end`; `nz.sv_end_plain` for a
 /// `spawn` task of such a program); the failure edge's deferred blocks ask `nz.sv_unwinds_defers` and
 /// set the failure aside with `nz.sv_defer_len`, `nz.sv_defer_begin` and `nz.sv_defer_end`.
-pub fn rb_abi_revision() -> Int ! {} { 59 }
+/// 60 (2026-12-02): an x86-64 macOS image under Rosetta 2 is never preempted — `nz.os_preempt_init`
+/// asks `sysctl.proc_translated` and, when it is 1, installs no `SIGURG` handler and sets
+/// `@nz.os_preempt_off`, which `nz.os_preempt` reads before it signals. A yield inside the handler
+/// that resumed on another worker's thread corrupted the program under Rosetta.
+pub fn rb_abi_revision() -> Int ! {} { 60 }
 
 /// The box entries LIR may import, as `runtime.nz`'s table spells a row: symbol, then signature.
 pub fn rb_runtime_table() -> Str ! {} {

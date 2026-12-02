@@ -22,7 +22,8 @@
 #   release-macos `build --release --target aarch64-apple-darwin`: refused (5), a Linux host hardens Linux
 #   release-nazm  `build --release --backend nazm`: refused (5), no stack canary
 #   windows       `build --target x86_64-pc-windows-gnu`: no linker here (4), `--objects` named
-#   wasm          `build --target wasm32-wasip1 --objects o`: not carried (6), the list naming both Linux triples
+#   wasm          `build --target wasm32-wasip1 --objects o`: WebAssembly objects, `link.txt` naming `wasm-ld`,
+#                 `wasi.mjs` and `bounds.json` (`wasm-toolchain` W3)
 #   nazm-wasm     `build --backend nazm --target wasm32-wasip1`: refused (5), the list naming both Linux triples
 #                 (the seed's list does not, so build.sh no longer compares this line, or its aarch64-unknown-none twin)
 #   runtime       `runtime build --out rt`: the hosted runtime for HOST, an archive whose index the ELF objects fill
@@ -133,10 +134,23 @@ nz windows build --target x86_64-pc-windows-gnu hello.nz
 why=$(refused windows 4 'this host has no linker for `x86_64-pc-windows-gnu`; build it with `--objects DIR`')
 if [ -z "$why" ]; then ok windows; else no windows "$why"; fi
 
-# wasm
+# wasm: WASI's objects (`wasm-toolchain` W3), each a WebAssembly object, and the files the seed writes beside them
 nz wasm build --target wasm32-wasip1 --objects o-wasm hello.nz
-why=$(refused wasm 6 'aarch64-unknown-linux-gnu and x86_64-unknown-linux-gnu; WebAssembly, WASI')
-if [ -z "$why" ]; then ok wasm; else no wasm "$why"; fi
+why=""
+if [ "$st" -ne 0 ]; then why="status $st: $(err wasm)"
+else
+    grep -qx 'target wasm32-wasip1' "$work/o-wasm/link.txt" 2> /dev/null || why="link.txt names no wasm32-wasip1"
+    grep -qx 'libraries none; wasm-ld --stack-first -z stack-size=1048576 --export=_start -o module.wasm' "$work/o-wasm/link.txt" 2> /dev/null || why="$why; link.txt has not wasm-ld's line"
+    grep -q "import { WASI } from 'node:wasi';" "$work/o-wasm/wasi.mjs" 2> /dev/null || why="$why; no wasi.mjs"
+    grep -q '"schema":"nazm.bounds/1","target":"wasm32-wasip1"' "$work/o-wasm/bounds.json" 2> /dev/null || why="$why; no bounds.json"
+    n=0
+    for o in "$work"/o-wasm/*.o; do
+        [ "$(head -c 4 "$o" | od -An -tx1 | tr -d ' \n')" = 0061736d ] || why="$why; $(basename "$o") is not a WebAssembly object"
+        n=$((n + 1))
+    done
+    [ "$n" -ge 3 ] || why="$why; $n objects"
+fi
+if [ -z "$why" ]; then ok "wasm (objects, link.txt, wasi.mjs, bounds.json)"; else no wasm "$why"; fi
 
 # nazm-wasm
 nz nazm-wasm build --backend nazm --target wasm32-wasip1 hello.nz

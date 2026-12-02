@@ -20141,10 +20141,30 @@ name = "pl-darwin-asks-for-the-wrong-processor-count"
 why = "Darwin's stack unit asks sysconf for _SC_PAGESIZE (29) rather than _SC_NPROCESSORS_ONLN (58), so the pool starts as many workers as a page has bytes, capped at 64"
 file = "crates/nazm-runtime/src/platform.rs"
 find = '''            posix_cpus(58),
-            DARWIN_PREEMPT.replace("{PC}", "272"),'''
+            DARWIN_PREEMPT
+                .replace("{PC}", "272")'''
 replace = '''            posix_cpus(29),
-            DARWIN_PREEMPT.replace("{PC}", "272"),'''
+            DARWIN_PREEMPT
+                .replace("{PC}", "272")'''
 killers = [{ package = "nazm-cli", test = "cli_s_z", name = "scheduler_default::ten_thousand_tasks_run_on_one_worker_per_processor_by_default" }]
+
+[[mutation]]
+name = "pl-rosetta-is-preempted-again"
+why = "the x86-64 Darwin stack unit leaves out the Rosetta check, so an image under Rosetta 2 installs SIGURG's handler and its tasks yield inside it, resuming on another worker's thread (programs of tasks corrupted, 2026-12-02)"
+file = "crates/nazm-runtime/src/platform.rs"
+find = '''                .replace("{TRANSLATED}", DARWIN_TRANSLATED),'''
+replace = '''                .replace("{TRANSLATED}", ""),'''
+killers = [{ package = "nazm-runtime", lib = true, name = "platform::tests::an_x86_64_mac_under_rosetta_is_never_preempted" }]
+
+[[mutation]]
+name = "pl-rosetta-preempt-sends-anyway"
+why = "nz.os_preempt no longer reads @nz.os_preempt_off, so the monitor still signals a translated image's workers"
+file = "crates/nazm-runtime/src/platform.rs"
+find = '''  %off = load i32, ptr @nz.os_preempt_off
+  %skip = icmp ne i32 %off, 0'''
+replace = '''  %off = load i32, ptr @nz.os_preempt_off
+  %skip = icmp ne i32 %off, %off'''
+killers = [{ package = "nazm-runtime", lib = true, name = "platform::tests::an_x86_64_mac_under_rosetta_is_never_preempted" }]
 
 # --- v1 track C, C2: @std/http, HTTP/1.1 over TCP (2026-10-16) ----------------------------------
 
