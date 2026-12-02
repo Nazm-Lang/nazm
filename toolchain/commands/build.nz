@@ -185,6 +185,9 @@ fn bd_host() -> Str {
     arch + "-unknown-linux-gnu"
 }
 
+// Whether `nazm run --target T` is the host's own.
+pub fn bd_run_host_target(t: Str) -> Bool { t == bd_host() }
+
 fn bd_os(t: Str) -> Str {
     if ut_contains(t, "-apple-darwin") { return "macos" }
     if ut_contains(t, "-windows-") { return "windows" }
@@ -326,7 +329,7 @@ fn bd_preflight(io: IoCap, proc: ProcessCap, sp: SpawnCap, o: Opts) -> Str {
     }
     // A target the host cannot link is built as objects, or refused before anything is compiled.
     let links_here = t == host || (bd_os(t) == "macos" && bd_os(host) == "macos") || (ut_contains(t, "-unknown-linux-gnu") && bd_os(host) == "linux")
-    if !links_here && !o.has_objects && !o.lib {
+    if !links_here && !o.has_objects && !o.lib && t != "wasm32-wasip1" {
         bd_early(io, o, "nazm: this host has no linker for `" + t + "`; build it with `--objects DIR`, which writes every object and `DIR/link.txt` for that target's own toolchain to link", 4)
     }
     // From here the Rust build builds; what this driver does not carry, it says so.
@@ -336,8 +339,19 @@ fn bd_preflight(io: IoCap, proc: ProcessCap, sp: SpawnCap, o: Opts) -> Str {
     // WASI (`wasm-toolchain` W3): built as objects for its own link (`--objects DIR`), its runtime generated
     // with each build, never a runtime artifact.
     if t == "wasm32-wasip1" {
-        if !o.has_objects { bd_refuse(io, o, "`wasm32-wasip1` without `--objects DIR` (a WASI module is built as objects for `wasm-ld`)") }
         if o.has_runtime { bd_refuse(io, o, "`--runtime` for `wasm32-wasip1` (a WASI module's runtime is generated with each build)") }
+        if !o.has_objects {
+            // `wasm-toolchain` W5: linked here, with `wasm-ld`, and for `nazm run` run under a runner; both are found before
+            // anything is compiled.
+            if o.lib { bd_refuse(io, o, "`--lib` for `wasm32-wasip1` (a WASI module is a command: `_start`)") }
+            if bd_wasm_ld(io, proc, sp) == "" {
+                bd_early(io, o, "nazm: `wasm-ld` was not found, and `nazm build --target wasm32-wasip1` needs it to link the module. Install LLVM's lld (Homebrew: `brew install lld`; Debian: `apt install lld`), "
+                        + "put `wasm-ld` on `PATH` or name it in `NAZM_WASM_LD`; or build with `--objects DIR`, which writes the objects and `DIR/link.txt` for a `wasm-ld` elsewhere", 4)
+            }
+            if o.run && bd_wasi_runner(io, proc, sp) == "" {
+                bd_early(io, o, "nazm: neither `wasmtime` nor `node` was found on `PATH`, and `nazm run --target wasm32-wasip1` needs one to run the module; build it with `nazm build --target wasm32-wasip1` and run it where one is installed", 4)
+            }
+        }
         return t
     }
     if !bd_carried(io, t) {
@@ -954,6 +968,81 @@ fn bd_workdir(io: IoCap, o: Opts, output: Str) -> Str {
 
 fn bd_copy(io: IoCap, from: Str, to: Str) -> Bool { write_file(to, read_file(from)) >= 0 }
 
+// --- WASI: the link and the runner (`wasm-toolchain` W5) -----------------------------------------------------------
+
+// The `wasm-ld` that links a WASI module: `NAZM_WASM_LD` when it is set, else the first that answers `--version` on `PATH`
+// (`wasm-ld`, `wasm-ld-19` to `wasm-ld-22`) or exists in a place LLVM's lld is installed (Homebrew's `lld` and `llvm`, which
+// are keg-only; Debian's `/usr/lib/llvm-19`). "" for none.
+fn bd_wasm_ld(io: IoCap, proc: ProcessCap, sp: SpawnCap) -> Str ! { io, spawn } {
+    let named = os_env_get("NAZM_WASM_LD")
+    if named != "" { return if ut_kind(io, named) == 0 { named } else { "" } }
+    // Literals, one by one: a name taken out of a `Strs` would be data the checker cannot vouch for as a program to start.
+    if bd_answers(io, proc, sp, "wasm-ld") { return "wasm-ld" }
+    if bd_answers(io, proc, sp, "wasm-ld-22") { return "wasm-ld-22" }
+    if bd_answers(io, proc, sp, "wasm-ld-21") { return "wasm-ld-21" }
+    if bd_answers(io, proc, sp, "wasm-ld-20") { return "wasm-ld-20" }
+    if bd_answers(io, proc, sp, "wasm-ld-19") { return "wasm-ld-19" }
+    if ut_kind(io, "/opt/homebrew/opt/lld/bin/wasm-ld") == 0 { return "/opt/homebrew/opt/lld/bin/wasm-ld" }
+    if ut_kind(io, "/opt/homebrew/opt/llvm/bin/wasm-ld") == 0 { return "/opt/homebrew/opt/llvm/bin/wasm-ld" }
+    if ut_kind(io, "/opt/homebrew/opt/lld@22/bin/wasm-ld") == 0 { return "/opt/homebrew/opt/lld@22/bin/wasm-ld" }
+    if ut_kind(io, "/usr/local/opt/lld/bin/wasm-ld") == 0 { return "/usr/local/opt/lld/bin/wasm-ld" }
+    if ut_kind(io, "/usr/local/opt/llvm/bin/wasm-ld") == 0 { return "/usr/local/opt/llvm/bin/wasm-ld" }
+    if ut_kind(io, "/usr/lib/llvm-19/bin/wasm-ld") == 0 { return "/usr/lib/llvm-19/bin/wasm-ld" }
+    ""
+}
+
+// Whether `program` starts and answers `--version`.
+fn bd_answers(io: IoCap, proc: ProcessCap, sp: SpawnCap, program: Str) -> Bool ! { io, spawn } {
+    let version = strs_new()
+    strs_push(version, "--version")
+    let r = bd_run(io, proc, sp, program, version, true, strs_new())
+    r.started && r.status == 0
+}
+
+// The runner of a WASI module (D6): "wasmtime" when it is on `PATH`, else "node", else "".
+fn bd_wasi_runner(io: IoCap, proc: ProcessCap, sp: SpawnCap) -> Str ! { io, spawn } {
+    if bd_answers(io, proc, sp, "wasmtime") { return "wasmtime" }
+    if bd_answers(io, proc, sp, "node") { return "node" }
+    ""
+}
+
+// The program and arguments that run `module` (with the reference host `host` beside it, for Node) with `args`, the working
+// directory preopened as `.`: `wasmtime run`, whose own stack for the module is raised past the module's 1 MiB so that the
+// module's check speaks first; or Node as W4 found it must be started: `--stack-size=16384` under a raised stack limit
+// (`ulimit -s`), which only a shell can set for a child, falling back to Node's default stack where the limit cannot be raised.
+fn bd_wasi_command(runner: Str, module: Str, host: Str, args: Strs, windows: Bool) -> Strs {
+    let a = strs_new()
+    if runner == "wasmtime" {
+        strs_push(a, "wasmtime")
+        strs_push(a, "run")
+        strs_push(a, "-W")
+        strs_push(a, "max-wasm-stack=16777216")
+        strs_push(a, "--dir")
+        strs_push(a, ".")
+        strs_push(a, module)
+        for i in 0..strs_len(args) { strs_push(a, strs_get(args, i)) }
+        return a
+    }
+    if windows {
+        strs_push(a, "node")
+        strs_push(a, "--no-warnings")
+        strs_push(a, host)
+        strs_push(a, module)
+        strs_push(a, ".")
+        for i in 0..strs_len(args) { strs_push(a, strs_get(args, i)) }
+        return a
+    }
+    strs_push(a, "/bin/sh")
+    strs_push(a, "-c")
+    strs_push(a, "if ulimit -s 65520 2> /dev/null; then exec node --no-warnings --stack-size=16384 \"$@\"; else exec node --no-warnings \"$@\"; fi")
+    strs_push(a, "nazm-wasi")
+    strs_push(a, host)
+    strs_push(a, module)
+    strs_push(a, ".")
+    for i in 0..strs_len(args) { strs_push(a, strs_get(args, i)) }
+    a
+}
+
 // --- clang ----------------------------------------------------------------------------------------
 
 // The driver's environment: nothing but what `backend::PASSED` hands over.
@@ -1176,6 +1265,7 @@ fn bd_plan(text: Str, key: Str) -> Strs {
 // `prog.exe` for a Windows executable named without an extension (`published_name`).
 fn bd_published(output: Str, target: Str, library: Bool, objects: Bool) -> Str {
     if bd_os(target) == "windows" && !library && !objects && ut_extension(output) == "" && ut_file_name(output) != "" { return output + ".exe" }
+    if target == "wasm32-wasip1" && !library && !objects && ut_extension(output) == "" && ut_file_name(output) != "" { return output + ".wasm" }
     output
 }
 
@@ -1764,13 +1854,18 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
     for k in 0..strs_len(units) { strs_push(ir_names, strs_get(units, k)) }
     for i in 0..strs_len(runtime) { strs_push(ir_names, strs_get(runtime, i)) }
 
-    // `--objects DIR`: every object in link order and `link.txt`, for the target's own toolchain.
-    if o.has_objects {
+    // `--objects DIR`: every object in link order and `link.txt`, for the target's own toolchain. A WASI module built without
+    // it is built the same way in a directory of the working directory's, and linked here (`wasm-toolchain` W5).
+    let wasi_link = target == "wasm32-wasip1" && !o.has_objects
+    let objdir = if wasi_link { work + "/wasi" } else { o.objects }
+    let mut wasi_libs = ""
+    let wasi_objects = strs_new()
+    if o.has_objects || wasi_link {
         if o.emit_ir { bd_write_ir(io, work, ir_names, output) }
         let why = strs_new()
-        if !ut_make_dirs(io, o.objects, why) {
+        if !ut_make_dirs(io, objdir, why) {
             bd_remove(io, work)
-            bd_fail(io, o, "nazm: cannot write " + o.objects + ": " + str_join(why, ""), 4)
+            bd_fail(io, o, "nazm: cannot write " + objdir + ": " + str_join(why, ""), 4)
         }
         let listed = strs_new()
         let all = strs_new()
@@ -1779,9 +1874,9 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
         for i in 0..strs_len(all) {
             let num = if i < 10 { "0" + int_to_str(i) } else { int_to_str(i) }
             let to = num + "-" + ut_file_name(strs_get(all, i))
-            if !bd_copy(io, strs_get(all, i), ut_join(o.objects, to)) {
+            if !bd_copy(io, strs_get(all, i), ut_join(objdir, to)) {
                 bd_remove(io, work)
-                bd_fail(io, o, "nazm: cannot write " + o.objects, 4)
+                bd_fail(io, o, "nazm: cannot write " + objdir, 4)
             }
             strs_push(listed, to)
         }
@@ -1799,9 +1894,9 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
         }
         let text = "# Written by nazm build --objects. Link these, in this order, with the target's toolchain." + nl()
                 + "target " + target + nl() + "objects " + str_join(listed, " ") + nl() + "libraries " + libs + nl()
-        if write_file(ut_join(o.objects, "link.txt"), text) < 0 {
+        if write_file(ut_join(objdir, "link.txt"), text) < 0 {
             bd_remove(io, work)
-            bd_fail(io, o, "nazm: cannot write " + o.objects, 4)
+            bd_fail(io, o, "nazm: cannot write " + objdir, 4)
         }
         // A WASI module (`wasm-toolchain` W3): its reference host, and its stack bound from `_start` over every
         // unit's text and the frames clang reported (`bounds.json`, `nazm.bounds/1`).
@@ -1810,21 +1905,25 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
             for i in 0..strs_len(ir_names) { strs_push(texts, read_file(work + "/" + strs_get(ir_names, i) + ".ll")) }
             let reserved = text_parse_count(strs_get(bd_plan(plan, "stack"), 0))
             let bounds = sb_report(target, "_start", frames, sb_calls(texts), reserved)
-            if !bd_copy(io, work + "/wasi.mjs", ut_join(o.objects, "wasi.mjs")) || write_file(ut_join(o.objects, "bounds.json"), bounds) < 0 {
+            if !bd_copy(io, work + "/wasi.mjs", ut_join(objdir, "wasi.mjs")) || write_file(ut_join(objdir, "bounds.json"), bounds) < 0 {
                 bd_remove(io, work)
-                bd_fail(io, o, "nazm: cannot write " + o.objects, 4)
+                bd_fail(io, o, "nazm: cannot write " + objdir, 4)
             }
         }
-        bd_remove(io, work)
-        if o.report {
-            print(bd_report(how, modules, tally_units, compiled, reused, rejected, stored, instances, compiled_instances, reused_instances, false) + nl())
+        if o.has_objects {
+            bd_remove(io, work)
+            if o.report {
+                print(bd_report(how, modules, tally_units, compiled, reused, rejected, stored, instances, compiled_instances, reused_instances, false) + nl())
+            }
+            if !o.summary { eprint("nazm: wrote " + int_to_str(strs_len(all)) + " objects for " + target + " to " + o.objects + "; link them as " + o.objects + "/link.txt says" + nl()) }
+            return bd_provenance(io, proc, sp, v, o, target, output, packages, nzcg)
         }
-        if !o.summary { eprint("nazm: wrote " + int_to_str(strs_len(all)) + " objects for " + target + " to " + o.objects + "; link them as " + o.objects + "/link.txt says" + nl()) }
-        return bd_provenance(io, proc, sp, v, o, target, output, packages, nzcg)
+        wasi_libs = libs
+        for i in 0..strs_len(listed) { strs_push(wasi_objects, ut_join(objdir, strs_get(listed, i))) }
     }
 
     // The link, in the working directory under the output's own name.
-    let exe = work + "/" + ut_file_name(output)
+    let exe = if wasi_link { objdir + "/module.wasm" } else { work + "/" + ut_file_name(output) }
     let mut linked = Ran(started: true, status: 0, out: "", err: "", peak: 0)
     if o.lib && !o.shared {
         // A static archive of the objects, and the foreign inputs after them, written by Nazm itself.
@@ -1835,6 +1934,18 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
         if said != "" {
             bd_remove(io, work)
             bd_fail(io, o, "nazm: the static archive was not written: " + said, 4)
+        }
+    } else if wasi_link {
+        // `link.txt`'s own line, `wasm-ld ... -o module.wasm`, with the objects after it: the module is written beside them.
+        let words = text_split_spaces(str_slice(wasi_libs, 6, str_len(wasi_libs)))
+        let a = strs_new()
+        for i in 1..strs_len(words) { strs_push(a, if strs_get(words, i) == "module.wasm" { exe } else { strs_get(words, i) }) }
+        for i in 0..strs_len(wasi_objects) { strs_push(a, strs_get(wasi_objects, i)) }
+        linked = bd_run(io, proc, sp, bd_wasm_ld(io, proc, sp), a, true, strs_new())
+        if !linked.started || linked.status != 0 {
+            bd_remove(io, work)
+            eprint(linked.err)
+            bd_fail(io, o, "nazm: `wasm-ld` failed linking the module (" + (if linked.started { "exit " + int_to_str(linked.status) } else { "it did not start: " + linked.err }) + "); its message is above", 4)
         }
     } else if o.lib {
         linked = bd_link_shared(io, proc, sp, target, cross, exe, objects, o.links, strs_new(), o.opt, ut_file_name(output))
@@ -1897,9 +2008,26 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
         }
     }
     // A build for `nazm run`: the program is run from the work directory, which is then removed, and `nazm` ends with its status.
+    if o.run && wasi_link {
+        // The module under its runner, from the working directory's reference host (`wasm-toolchain` W5, D6).
+        let runner = bd_wasi_runner(io, proc, sp)
+        let c = bd_wasi_command(runner, exe, objdir + "/wasi.mjs", o.run_args, bd_os(host) == "windows")
+        let rest = strs_new()
+        for i in 1..strs_len(c) { strs_push(rest, strs_get(c, i)) }
+        rx_run(io, proc, sp, strs_get(c, 0), rest, work)
+        return 0
+    }
     if o.run {
         rx_run(io, proc, sp, exe, o.run_args, work)
         return 0
+    }
+    // The reference host beside a WASI module, which `node wasi.mjs module.wasm .` runs.
+    if wasi_link {
+        let host_to = ut_join(ut_parent(output), "wasi.mjs")
+        if !bd_copy(io, objdir + "/wasi.mjs", host_to) {
+            bd_remove(io, work)
+            bd_fail(io, o, "nazm: cannot write " + host_to, 4)
+        }
     }
     // Published last, so an existing output survives every failure above.
     let moved = os_rename(exe, output)

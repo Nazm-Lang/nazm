@@ -27,8 +27,8 @@
 
 ## W5 — `nazm build` links and `nazm run` runs (only if the holder decides it)
 
-- [ ] 5.1 The spec's *WASI* section changed first (constitution before code)
-- [ ] 5.2 `nazm build --target wasm32-wasip1 -o app.wasm` links when `wasm-ld` is found; `nazm run --target wasm32-wasip1` runs under the runner (D6)
+- [x] 5.1 The spec's *WASI* section changed first (constitution before code) — 2026-12-02: `docs/user/spec.md`'s *WASI* "The target" row no longer says "never linked" and a new "Running it" row describes the `wasm-ld` link (found by `NAZM_WASM_LD`, `PATH`, Homebrew's and Debian's directories; a message naming `wasm-ld` when none), `nazm run --target wasm32-wasip1` under `wasmtime` else `node` with `wasi.mjs`, and Node started with `--stack-size=16384` under a raised `ulimit -s` by `/bin/sh`; written in the commit before the code's
+- [x] 5.2 `nazm build --target wasm32-wasip1 -o app.wasm` links when `wasm-ld` is found; `nazm run --target wasm32-wasip1` runs under the runner (D6) — 2026-12-02, macOS arm64 host, driver `toolchain/commands/build.nz` and `run.nz` (Nazm; no seed change), stages built by Homebrew's 0.11.0 `nazm` from this tree: `toolchain/commands/tests/wasi-link.sh`; wasm-ld Homebrew LLD 22.1.8 (keg-only, found by path), wasmtime 51.0.0, Node 24.13.0 (wasmtime hidden from `PATH` for the Node runs). Both runners: the tour (status 0, `args 2` ... `missing refused`, `data.bin` and `note.txt` in the working directory), `fail_stack.nz` and `fail_defer.nz` (status 2, `N0408`, as under W4); `NAZM_WASM_LD=/nonexistent` stops with status 4 naming `wasm-ld`, no runner stops with status 4 naming both. Not exercised: Linux (`wasm-ld` 19) through the driver (W4's by-hand link covers 19), Windows. The frozen Rust `nazm` still refuses a WASI build without `--objects`; `interactive.sh` counts the `run --help` difference as intended
 
 ## W6 — the claim
 
