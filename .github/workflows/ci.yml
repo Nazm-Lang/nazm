@@ -298,4 +298,4 @@ jobs:
       - name: Nazm TLS programs built and run here
         env:
           NAZM_REQUIRE_HOST_TOOLS: "1"
-        run: cargo test -p nazm-cli --locked --test cli_s_z -- tls:: http:: service_ops::a_drain
+        run: "cargo test -p nazm-cli --locked --test cli_s_z -- tls:: http:: service_ops::a_drain"
