@@ -347,6 +347,66 @@ pub(crate) fn run_contained(args: &[String]) -> ExitCode {
                 )),
             )
         }
+        // wasm-toolchain W4 (`toolchain/selfbuild/wasi-run.sh`): the Nazm toolchain builds WASI
+        // modules, `wasm-ld` (Debian's lld-19) links them and Node's `node:wasi` runs them under the
+        // reference host `wasi.mjs`, network none: the tour at -O0 and -O2, a failure's status 2 after
+        // a sleep, every import WASI's, the refusals by name, and the corpus against its native answers.
+        // The builder is the stage 3 of the passed `linux-selfbuild` record in `target/linux-selfbuild/`
+        // when that record is this tree's (read through the read-only mount; the script checks its
+        // digests), else stage 1, built here from the seed. The record and an archive of the answers
+        // go to `target/wasi-run/`; the supervisor exports only from a run that passed.
+        Some("wasi-run") => {
+            bounds.deadline = Duration::from_secs(3 * 3600);
+            if contained::image() == contained::IMAGE_AMD64 {
+                eprintln!(
+                    "contained: wasi-run runs in the aarch64 image, where its builder is native"
+                );
+                return ExitCode::FAILURE;
+            }
+            if let Some(a) = args.get(1) {
+                eprintln!("contained: wasi-run takes nothing after it, not {a:?}");
+                return ExitCode::FAILURE;
+            }
+            let Some((commit, clean)) = source_identity(&repo) else {
+                eprintln!(
+                    "contained: cannot establish the source commit and the tree's state with git"
+                );
+                return ExitCode::FAILURE;
+            };
+            let dest = repo.join("target").join("wasi-run");
+            if let Err(e) = make_dest(&dest, print_argv) {
+                eprintln!("contained: cannot prepare {}: {e}", dest.display());
+                return ExitCode::FAILURE;
+            }
+            bounds.export = Some(contained::ExportPolicy {
+                manifest: "/work/wrout/EXPORTS".to_owned(),
+                dest,
+                allowed: vec!["wasi-run.tar.gz".to_owned(), "wasi-run.txt".to_owned()],
+                // The answers, the modules and their objects, compressed; never the builder.
+                max_bytes: 200 * 1024 * 1024,
+            });
+            (
+                "wasi-run",
+                shell(&format!(
+                    "cargo build --locked -p nazm-cli --jobs {j} \
+                     && NAZM_SOURCE_COMMIT={commit} NAZM_SOURCE_TREE_CLEAN={clean} \
+                        bash toolchain/selfbuild/wasi-run.sh /src/target/linux-selfbuild /work/wr \
+                     && mkdir -p /work/wrout \
+                     && cp /work/wr/wasi-run.txt /work/wrout/ \
+                     && tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 \
+                            --transform 's,^wr,wasi-run,' \
+                            -czf /work/wrout/wasi-run.tar.gz -C /work \
+                            wr/wasi-run.txt wr/environment.txt wr/corpus.txt wr/tour.expected \
+                            wr/tour-O0 wr/tour-O2 wr/failure wr/refuse-tasks wr/refuse-channels \
+                            wr/refuse-networking wr/corpus \
+                     && cd /work/wrout \
+                     && for f in wasi-run.tar.gz wasi-run.txt; do \
+                            printf '%s %s\\n' \"$f\" \"$(wc -c < $f | tr -d ' ')\"; \
+                        done > EXPORTS \
+                     && cat EXPORTS"
+                )),
+            )
+        }
         // R9 6.3: the generator's ELF objects linked with the container's `cc` and run in the
         // container, each program compared with the same program built by the seed's LLVM
         // backend. The container's own architecture is the target (aarch64 natively; with
@@ -738,7 +798,7 @@ pub(crate) fn run_contained(args: &[String]) -> ExitCode {
         }
         other => {
             eprintln!(
-                "contained: unknown workload {:?}\n  probe | tests | selfhost | bootstrap | selfbuild | sched | linux-selfbuild | linux-x86-build [smoke] | linux-x86-run | elfrun | bench | mutate | fuzz [SECONDS] [TARGET...] | archive | run <command>",
+                "contained: unknown workload {:?}\n  probe | tests | selfhost | bootstrap | selfbuild | sched | linux-selfbuild | linux-x86-build [smoke] | linux-x86-run | wasi-run | elfrun | bench | mutate | fuzz [SECONDS] [TARGET...] | archive | run <command>",
                 other.unwrap_or("<none>")
             );
             return ExitCode::FAILURE;
@@ -1198,6 +1258,7 @@ mod tests {
             "linux-selfbuild",
             "linux-x86-build",
             "linux-x86-run",
+            "wasi-run",
             "bench",
             "release",
             "probe",

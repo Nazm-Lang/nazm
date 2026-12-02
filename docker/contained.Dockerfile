@@ -80,3 +80,12 @@ RUN if [ "$(dpkg --print-architecture)" = arm64 ]; then \
      && apt-get install -y --no-install-recommends libc6-dev-amd64-cross libgcc-14-dev-amd64-cross binutils-x86-64-linux-gnu \
      && rm -rf /var/lib/apt/lists/*; \
     fi
+
+# `lld-19` supplies `wasm-ld` (`/usr/lib/llvm-19/bin/wasm-ld`, `wasm-ld-19` on `PATH`) and `nodejs` (trixie's
+# 20.19.2) Node's `node:wasi`: what links the Nazm-built toolchain's `wasm32-wasip1` objects and runs the
+# module under the reference host `wasi.mjs` (`cargo xtask contained wasi-run`, `wasm-toolchain` W4; the
+# copyright holder's decision 2026-11-30). No WASI libc: the runtime defines every C function it calls, so
+# a module imports only `wasi_snapshot_preview1` (design D5). Debian's packages, nothing bundled; its own layer.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends lld-19 nodejs \
+ && rm -rf /var/lib/apt/lists/*
