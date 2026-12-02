@@ -20341,11 +20341,11 @@ replace = '''        Intrinsic::OsTlsClientConfig | Intrinsic::OsTlsServerConfig
 killers = [{ package = "nazm-cli", test = "cli_s_z", name = "tls::the_interpreter_refuses_tls_as_a_value" }]
 
 [[mutation]]
-name = "c1-windows-gets-the-openssl-unit"
-why = "a target without a TLS binding is given OpenSSL's engine, so a Windows build reaching @std/tls is not refused by name (N0830)"
+name = "c1-android-gets-the-openssl-unit"
+why = "a target without a TLS binding is given OpenSSL's engine, so an Android build reaching @std/tls is not refused by name (N0830)"
 file = "crates/nazm-runtime/src/tls.rs"
-find = '''        SwitchTarget::X86_64Windows | SwitchTarget::Aarch64Android => None,'''
-replace = '''        SwitchTarget::X86_64Windows | SwitchTarget::Aarch64Android => Some(OPENSSL.to_owned()),'''
+find = '''        SwitchTarget::Aarch64Android => None,'''
+replace = '''        SwitchTarget::Aarch64Android => Some(OPENSSL.to_owned()),'''
 killers = [{ package = "nazm-cli", test = "cli_s_z", name = "tls::a_target_without_a_tls_binding_refuses_the_build_by_name" }]
 
 # --- v1 track C, C1b: Windows' TLS engine, SChannel (2026-10-16) ------------------------------
@@ -20359,13 +20359,37 @@ replace = '''  %r = call i32 @DecryptMessageW(ptr %ctx, ptr %desc, i32 0, ptr nu
 killers = [{ package = "nazm-cli", test = "cli_s_z", name = "tls::the_windows_engine_compiles_and_links_with_mingw" }]
 
 [[mutation]]
-name = "c1b-windows-is-bound-before-a-windows-host-ran-it"
-why = "Windows is given the SChannel unit while it has only been compiled and linked, so a Windows build reaching TLS is no longer refused (N0830) on no run's evidence"
+name = "c1b-windows-loses-its-binding"
+why = "Windows is given no TLS unit after SChannel ran on a Windows host, so a Windows build reaching @std/tls is refused (N0830) again"
 file = "crates/nazm-runtime/src/tls.rs"
-find = '''        SwitchTarget::X86_64Windows | SwitchTarget::Aarch64Android => None,'''
-replace = '''        SwitchTarget::X86_64Windows => Some(SCHANNEL.to_owned()),
-        SwitchTarget::Aarch64Android => None,'''
-killers = [{ package = "nazm-cli", test = "cli_s_z", name = "tls::the_windows_engine_compiles_and_links_with_mingw" }]
+find = '''        SwitchTarget::X86_64Windows => Some(SCHANNEL.to_owned()),'''
+replace = '''        SwitchTarget::X86_64Windows => None,'''
+killers = [{ package = "nazm-cli", test = "cli_s_z", name = "tls::a_windows_build_reaching_tls_carries_the_schannel_unit" }]
+
+[[mutation]]
+name = "c1b-windows-gets-openssl-s-unit"
+why = "a Windows build reaching TLS is given OpenSSL's engine, which Windows does not have, instead of SChannel's"
+file = "crates/nazm-runtime/src/tls.rs"
+find = '''        SwitchTarget::X86_64Windows => Some(SCHANNEL.to_owned()),'''
+replace = '''        SwitchTarget::X86_64Windows => Some(format!("{OPENSSL}{OPENSSL_TRUST}")),'''
+killers = [{ package = "nazm-cli", test = "cli_s_z", name = "tls::a_windows_build_reaching_tls_carries_the_schannel_unit" }]
+
+[[mutation]]
+name = "c1b-windows-links-without-ncrypt"
+why = "a Windows program reaching TLS links without libncrypt, whose key storage SChannel's server configuration uses, so it does not link"
+file = "crates/nazm-cli/src/build/tls.rs"
+find = '''        Os::Windows => Ok(["-lsecur32", "-lcrypt32", "-lncrypt"]'''
+replace = '''        Os::Windows => Ok(["-lsecur32", "-lcrypt32", "-lcrypt32"]'''
+killers = [{ package = "nazm-cli", test = "cli_s_z", name = "tls::a_windows_build_reaching_tls_carries_the_schannel_unit" }]
+
+[[mutation]]
+name = "c1b-a-windows-runtime-artifact-links-without-schannel"
+why = "a Windows program built against a runtime artifact, whose SChannel member MinGW-w64's linker resolves, is given no TLS libraries unless it reaches TLS, so it does not link"
+file = "crates/nazm-cli/src/build/objects.rs"
+find = '''            || (choice.runtime.is_some() && target.os == nazm_lir::backend::Os::Windows))'''
+replace = '''            || (choice.runtime.is_some() && target.os == nazm_lir::backend::Os::Wasi))'''
+killers = [{ package = "nazm-cli", test = "cli_m_r", name = "runtime_artifact::every_object_format_archives_with_an_index_and_the_same_bytes_twice" }]
+
 # --- v1 track C, C4: calendar time, metrics, configuration, log fields, the drain (2026-10-16) ---
 
 [[mutation]]

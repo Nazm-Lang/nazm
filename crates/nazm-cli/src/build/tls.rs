@@ -6,8 +6,9 @@
 //! program built against it; and the Security framework, whose trust evaluation decides a client's
 //! verdict. `NAZM_OPENSSL_DIR` names another installation (its `lib` directory is searched). On
 //! Linux it is the distribution's `libssl.so.3`, linked dynamically by that name for the same
-//! reason, so no development package is needed. A target with no binding is refused by name
-//! (`N0830`) before anything is linked. Only an executable whose live code reaches the engine
+//! reason, so no development package is needed. On Windows it is SChannel, through MinGW-w64's
+//! import libraries. A target with no binding is refused by name (`N0830`) before anything is
+//! linked. Only an executable whose live code reaches the engine
 //! records the library: `link::linked` links without it first.
 
 use std::path::{Path, PathBuf};
@@ -33,8 +34,8 @@ pub(super) fn no_binding(triple: &str) -> nazm_diag::Diagnostic {
     )
     .help(
         "TLS is a runtime part with a binding per target: OpenSSL 3 on macOS (with the Security \
-         framework's trust) and on Linux. On WebAssembly the host terminates TLS; a board has \
-         none",
+         framework's trust) and on Linux, SChannel on Windows. On WebAssembly the host terminates \
+         TLS; a board has none",
     )
 }
 
@@ -96,8 +97,7 @@ pub(super) fn link_args(target: &Target) -> Result<Vec<String>, String> {
             args.extend(["-l:libssl.so.3".to_owned(), "-l:libcrypto.so.3".to_owned()]);
             Ok(args)
         }
-        // SChannel (C1b), through MinGW-w64's import libraries. Reached only once the target has
-        // the binding; until then the build is refused before anything is linked (`N0830`).
+        // SChannel (C1b), through MinGW-w64's import libraries.
         Os::Windows => Ok(["-lsecur32", "-lcrypt32", "-lncrypt"]
             .map(str::to_owned)
             .to_vec()),

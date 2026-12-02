@@ -9,7 +9,8 @@
 //! test CA's against the platform's store, each with its kind, the server seeing the refusal; a
 //! configuration refused for a key that is not the certificate's, for bytes that are not PEM and
 //! for an empty ALPN name; and `@std/http` served and fetched over TLS. The interpreter, which calls
-//! no C, refuses TLS as a value (`-ENOSYS`), and a target without a binding refuses the build.
+//! no C, refuses TLS as a value (`-ENOSYS`), and a target without a binding refuses the build. On
+//! Windows the same programs run over SChannel, which agrees TLS 1.2 where OpenSSL agrees 1.3.
 //!
 //! The engine's own sentences differ by platform (the Security framework's on macOS, OpenSSL's on
 //! Linux), so the programs print each failure's kind, never its text.
@@ -247,6 +248,21 @@ fn seen_as(n: Int) -> Str ! {} {
 }
 "#;
 
+/// The version a handshake on this host agrees: TLS 1.3 under OpenSSL 3; TLS 1.2 under SChannel,
+/// whose `SCHANNEL_CRED` has no TLS 1.3 (`tls::emit_schannel`).
+const V: &str = if cfg!(windows) { "TLSv1.2" } else { "TLSv1.3" };
+
+/// What a server sees when the client refuses its certificate. OpenSSL's client judges the chain
+/// inside the handshake, so the server's handshake fails. SChannel's (TLS 1.2, manual validation)
+/// can judge it only once its handshake has ended — the context answers no remote certificate
+/// before (`SEC_E_INVALID_HANDLE`, seen on the Windows host 2026-12-02) — so the server's
+/// handshake has finished and it sees the connection end without TLS's close.
+const REFUSED_SEEN: &str = if cfg!(windows) {
+    "the server failed"
+} else {
+    "the server's handshake failed"
+};
+
 fn prog(body: &str) -> String {
     format!("{PRE}{body}")
 }
@@ -378,10 +394,6 @@ fn main(io: IoCap, net: NetCap, tasks: SpawnCap, out: OutCap) -> Int ! { io, spa
 }
 "#;
 
-#[cfg_attr(
-    windows,
-    ignore = "N0830: a Windows build reaching TLS is refused until the SChannel binding has passed on a Windows host"
-)]
 #[test]
 fn a_server_and_a_client_agree_and_echo_over_loopback_on_every_backend() {
     let Some(d) = with_certificates() else {
@@ -390,8 +402,10 @@ fn a_server_and_a_client_agree_and_echo_over_loopback_on_every_backend() {
     compiled_agree(
         d.path(),
         &prog(LOOPBACK),
-        "TLSv1.3 [http/1.1]\n/CN=localhost\n49152 bytes echoed intact\nthe server echoed 49152 bytes\n\
-         TLSv1.3 []\n/CN=localhost\n16384 bytes echoed intact\nthe server echoed 16384 bytes\n0",
+        &format!(
+            "{V} [http/1.1]\n/CN=localhost\n49152 bytes echoed intact\nthe server echoed 49152 bytes\n\
+             {V} []\n/CN=localhost\n16384 bytes echoed intact\nthe server echoed 16384 bytes\n0"
+        ),
     );
 }
 
@@ -480,10 +494,6 @@ fn main(io: IoCap, net: NetCap, tasks: SpawnCap, out: OutCap) -> Int ! { io, spa
 }
 "#;
 
-#[cfg_attr(
-    windows,
-    ignore = "N0830: a Windows build reaching TLS is refused until the SChannel binding has passed on a Windows host"
-)]
 #[test]
 fn a_client_refuses_every_certificate_it_cannot_verify_and_says_why() {
     let Some(d) = with_certificates() else {
@@ -492,20 +502,22 @@ fn a_client_refuses_every_certificate_it_cannot_verify_and_says_why() {
     compiled_agree(
         d.path(),
         &prog(REFUSALS),
-        "trusted: ok TLSv1.3; the server echoed 0 bytes\n\
-         by address: ok TLSv1.3; the server echoed 0 bytes\n\
-         expired: Expired; the server's handshake failed\n\
-         another name: WrongHost; the server's handshake failed\n\
-         self-signed: Untrusted; the server's handshake failed\n\
-         untrusted root: Untrusted; the server's handshake failed\n\
-         platform store: Untrusted; the server's handshake failed\n\
+        &format!(
+            "trusted: ok {V}; the server echoed 0 bytes\n\
+         by address: ok {V}; the server echoed 0 bytes\n\
+         expired: Expired; {REFUSED_SEEN}\n\
+         another name: WrongHost; {REFUSED_SEEN}\n\
+         self-signed: Untrusted; {REFUSED_SEEN}\n\
+         untrusted root: Untrusted; {REFUSED_SEEN}\n\
+         platform store: Untrusted; {REFUSED_SEEN}\n\
          a key not the certificate's: BadKey\n\
          not PEM: BadKey\n\
          anchors not PEM: BadKey\n\
          an ALPN name too long: Io InvalidInput\n\
          a closed configuration: Closed\n\
          a made-up id: Closed\n\
-         another generation: -65536, the live one open\n0",
+         another generation: -65536, the live one open\n0"
+        ),
     );
 }
 
@@ -581,10 +593,6 @@ fn main(io: IoCap, net: NetCap, t: SpawnCap, out: OutCap) -> Int ! { io, spawn }
 }
 "#;
 
-#[cfg_attr(
-    windows,
-    ignore = "N0830: a Windows build reaching TLS is refused until the SChannel binding has passed on a Windows host"
-)]
 #[test]
 fn http_is_served_and_fetched_over_tls() {
     let Some(d) = with_certificates() else {
@@ -638,12 +646,12 @@ fn a_target_without_a_tls_binding_refuses_the_build_by_name() {
 "#,
     );
     std::fs::write(d.path().join("prog.nz"), src).unwrap();
-    // Windows' binding (SChannel) is not written yet: `N0830`, before anything is compiled.
+    // Android has no binding: `N0830`, before anything is compiled.
     let r = run_bounded(
         Command::new(NAZM).current_dir(d.path()).args([
             "build",
             "--target",
-            "x86_64-pc-windows-gnu",
+            "aarch64-linux-android",
             "--objects",
             "objs",
             "prog.nz",
@@ -651,7 +659,16 @@ fn a_target_without_a_tls_binding_refuses_the_build_by_name() {
         "nazm build",
     );
     assert_ne!(r.code, Some(0));
-    assert!(r.stderr.contains("N0830"), "{}", r.stderr);
+    assert!(
+        r.stderr
+            .contains("error[N0830]: TLS has no binding for `aarch64-linux-android`"),
+        "{}",
+        r.stderr
+    );
+    assert!(
+        !d.path().join("objs").exists(),
+        "objects written before the refusal"
+    );
     // A WebAssembly module: its host terminates TLS, and the runtime has no TLS part to give it.
     let r = run_bounded(
         Command::new(NAZM).current_dir(d.path()).args([
@@ -666,6 +683,49 @@ fn a_target_without_a_tls_binding_refuses_the_build_by_name() {
     );
     assert_ne!(r.code, Some(0));
     assert!(r.stderr.contains("TLS"), "{}", r.stderr);
+}
+
+/// A Windows build reaching TLS (C1b, since the engine ran on a Windows host): the `tls` unit is
+/// SChannel's, and the link names MinGW-w64's `libsecur32`, `libcrypt32` and `libncrypt`.
+#[test]
+fn a_windows_build_reaching_tls_carries_the_schannel_unit() {
+    let d = tempfile::tempdir().unwrap();
+    let src = prog(
+        r#"fn main(io: IoCap, out: OutCap) -> Int ! { io } {
+    match tls_client(bytes_new(0), names("", "")) {
+        Result.Ok(value: c) => 0,
+        Result.Err(error: e) => 1,
+    }
+}
+"#,
+    );
+    std::fs::write(d.path().join("prog.nz"), src).unwrap();
+    let r = run_bounded(
+        Command::new(NAZM).current_dir(d.path()).args([
+            "build",
+            "--target",
+            "x86_64-pc-windows-gnu",
+            "--objects",
+            "objs",
+            "--emit-ir",
+            "-o",
+            "prog",
+            "prog.nz",
+        ]),
+        "nazm build",
+    );
+    assert_eq!(r.code, Some(0), "{}", r.stderr);
+    let unit = std::fs::read_to_string(d.path().join("prog.tls.ll")).unwrap();
+    assert!(
+        unit.contains(&nazm_lir::runtime::tls::emit_schannel()),
+        "the tls unit is not SChannel's"
+    );
+    let link = std::fs::read_to_string(d.path().join("objs/link.txt")).unwrap();
+    assert!(
+        link.contains("-lsecur32 -lcrypt32 -lncrypt"),
+        "link.txt: {link}"
+    );
+    assert!(link.contains("-tls.o"), "link.txt: {link}");
 }
 
 // --- C1b: Windows' engine, SChannel ----------------------------------------------------------
@@ -727,8 +787,8 @@ fn engine_objects(dir: &Path, triple: &str, unit: &str) -> Vec<PathBuf> {
 /// The Windows engine (SChannel through SSPI) compiles for `x86_64-pc-windows-gnu` and links, with
 /// the runtime's TLS part and a driver calling every entry, against MinGW-w64's `libsecur32`,
 /// `libcrypt32` and `libncrypt` alone: every function the unit names is one Windows exports. That
-/// it *works* is a Windows host's to show (`the_windows_engine_runs_on_a_windows_host`); until it
-/// has, a Windows build reaching TLS is refused (`N0830`).
+/// it *works* a Windows host showed (`the_windows_engine_runs_on_this_windows_host`, 2026-12-02),
+/// and the unit is the Windows target's since.
 #[test]
 fn the_windows_engine_compiles_and_links_with_mingw() {
     if common::skip_without(tool_answers(MINGW_GCC), "MinGW-w64's gcc links for Windows") {
@@ -754,11 +814,11 @@ fn the_windows_engine_compiles_and_links_with_mingw() {
     for dll in ["secur32.dll", "crypt32.dll", "ncrypt.dll"] {
         assert!(names(dll), "drive.exe imports nothing from {dll}");
     }
-    // The unit is not yet the Windows target's: a build reaching TLS is still refused.
-    assert!(nazm_lir::runtime::tls::emit_tls(
-        nazm_lir::runtime::switch::SwitchTarget::X86_64Windows
-    )
-    .is_none());
+    // The unit is the Windows target's (since it ran on a Windows host, 2026-12-02).
+    assert_eq!(
+        nazm_lir::runtime::tls::emit_tls(nazm_lir::runtime::switch::SwitchTarget::X86_64Windows),
+        Some(nazm_lir::runtime::tls::emit_schannel())
+    );
 }
 
 /// The driver itself, against this host's engine: what a Windows host should print but its

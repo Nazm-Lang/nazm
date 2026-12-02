@@ -249,8 +249,7 @@ NAZM_LIBEXEC to that directory). The standard library and the runtime are inside
 
 \`nazm run --interpret\`, \`nazm check\`, \`nazm fmt\` and the language service need nothing more.
 \`nazm build\` writes native code through clang and a MinGW-w64 linker, which must be on PATH
-(llvm-mingw). Rust is never needed. TLS is refused on Windows (N0830) until its engine has run on a
-Windows host.
+(llvm-mingw). Rust is never needed. TLS uses Windows' own engine, SChannel.
 
 These executables are not hardened and not signed (docs/user/support.md)."
 else

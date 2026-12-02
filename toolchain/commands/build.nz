@@ -1592,8 +1592,8 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
             let mut end = 0
             while end < str_len(text) && str_byte(text, end) != 10 { end += 1 }
             bd_fail(io, o, "error[N0830]: " + why + nl() + "  --> " + o.file + ":1:1" + nl() + "  |" + nl() + "1 | " + str_slice(text, 0, end) + nl()
-                    + "  | ^ " + why + nl() + "  = help: TLS is a runtime part with a binding per target: OpenSSL 3 on macOS (with the Security framework's trust) and on Linux. "
-                    + "On WebAssembly the host terminates TLS; a board has none" + nl() + "nazm: 1 error", 1)
+                    + "  | ^ " + why + nl() + "  = help: TLS is a runtime part with a binding per target: OpenSSL 3 on macOS (with the Security framework's trust) and on Linux, "
+                    + "SChannel on Windows. On WebAssembly the host terminates TLS; a board has none" + nl() + "nazm: 1 error", 1)
         }
     }
     let foreign = bd_plan(plan, "foreign")
@@ -1738,7 +1738,9 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
         let mut libs = if bd_os(target) == "linux" { "-lpthread -lm" } else if bd_os(target) == "windows" {
             "-static -pthread -lws2_32 -lbcrypt -Wl,--stack,8388608 -Wl,--no-insert-timestamp"
         } else { "" }
-        let mut has_tls = false
+        // A Windows runtime artifact carries SChannel's unit (C1b), whose every reference MinGW-w64's linker
+        // resolves: its libraries are named whatever the program reaches (as the seed's `objects_for_target`).
+        let mut has_tls = o.has_runtime && bd_os(target) == "windows"
         for i in 0..strs_len(runtime) { if strs_get(runtime, i) == "tls" { has_tls = true } }
         if has_tls {
             let t = bd_tls_args(io, target)
@@ -1777,7 +1779,8 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
         linked = bd_link(io, proc, sp, target, cross, exe, objects, o.links, strs_new(), o.opt, whole, lto, o.release)
     }
     let mut result = linked
-    if (!linked.started || linked.status != 0) && tls && !(o.lib && !o.shared) {
+    let engine_libs = tls || (o.has_runtime && bd_os(target) == "windows")
+    if (!linked.started || linked.status != 0) && engine_libs && !(o.lib && !o.shared) {
         let t = bd_tls_args(io, target)
         if strs_len(t) > 0 && ut_starts(strs_get(t, 0), "!") {
             eprint("nazm: " + str_slice(strs_get(t, 0), 1, str_len(strs_get(t, 0))) + nl())

@@ -783,10 +783,12 @@ pub fn emit_heap(limit: Int) -> Str ! {} {
 // --- a program's units --------------------------------------------------------------------------
 
 /// The TLS engine unit for `t` (`tls::emit_tls`, C1): OpenSSL 3 over memory BIOs, with the
-/// Security framework's trust on macOS and OpenSSL's own on Linux; `""` where TLS has no binding.
+/// Security framework's trust on macOS and OpenSSL's own on Linux; SChannel on Windows (C1b, run
+/// on a Windows host 2026-12-02); `""` where TLS has no binding.
 pub fn emit_tls(t: Str) -> Str ! {} {
     if darwin(t) { return rt_tls_OPENSSL() + rt_tls_SECTRUST() }
     if t == "aarch64-linux" || t == "x86_64-linux" { return rt_tls_OPENSSL() + rt_tls_OPENSSL_TRUST() }
+    if t == "x86_64-windows" { return rt_tls_SCHANNEL() }
     ""
 }
 

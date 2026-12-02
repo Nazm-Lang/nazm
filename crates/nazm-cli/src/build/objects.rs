@@ -331,10 +331,11 @@ pub(super) fn objects_for_target(
                 })
                 .collect::<Vec<_>>(),
         );
-        // TLS's engine (C1): the platform's library, named for the target's toolchain.
-        let tls = artefacts
-            .iter()
-            .any(|a| a.name == "tls")
+        // TLS's engine (C1): the platform's library, named for the target's toolchain; and for a
+        // Windows runtime artifact, whose SChannel member MinGW-w64's linker resolves whether or
+        // not the program reaches it (C1b).
+        let tls = (artefacts.iter().any(|a| a.name == "tls")
+            || (choice.runtime.is_some() && target.os == nazm_lir::backend::Os::Windows))
             .then(|| super::tls::link_args(target).ok())
             .flatten();
         let mut written = write_objects(
