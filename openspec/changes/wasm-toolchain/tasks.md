@@ -32,5 +32,5 @@
 
 ## W6 — the claim
 
-- [ ] 6.1 `support.md`'s `wasm32-wasip1` row, `limitations.md`, the spec's *WASI* section, the capability matrix, from W1–W4's evidence
-- [ ] 6.2 `rewrite-in-nazm` 4.2b and `r3-pipeline` 8.3 updated; `release-0-12-0` 1.2 ticked when W4 has passed
+- [x] 6.1 `support.md`'s `wasm32-wasip1` row, `limitations.md`, the spec's *WASI* section, the capability matrix, from W1–W4's evidence — 2026-12-03: `docs/user/support.md` (the row and the WebAssembly feature line), `docs/user/limitations.md` (the WASI entry), `docs/user/spec.md` (*WASI*, "What it has not": atomics, 128-bit integers, Float printing) and `docs/internal/capability-matrix.md` (a dated update after Gate 3J) now state 4.3's and 5.2's figures and no more: 69 of 69 comparable agree, 0 differ, 31 refused by name, 1 stopped by the 1 MiB stack; Windows and Linux-through-`nazm run` not exercised; no timing claim
+- [ ] 6.2 `rewrite-in-nazm` 4.2b and `r3-pipeline` 8.3 updated; `release-0-12-0` 1.2 ticked when W4 has passed — 2026-12-03: 4.2b and 8.3 carry the WASI evidence and stay open for `wasm32-unknown-unknown`, Windows and the deferred targets; `release-0-12-0` is not under `openspec/changes/` on this branch (only in draft PR #58, `proposal-0-12-0`), so 1.2 is not ticked here
