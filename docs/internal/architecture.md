@@ -7857,6 +7857,11 @@ thread of a task does. A channel's wait record says whether a task waits on it; 
 delivery (`nz.chq_deliver`), which the senders' list holds in order and the channel's close and its
 release free. Runtime ABI 60 → 61.
 
+**Amended (supervision SV5, 2026-12-03): a long scope reaps its ended tasks.** In a program that
+supervises, a spawn into a full scope list first takes out of it the tasks that ended with nothing to
+report (`nz.sv_reap`) and joins and frees them; on the pool only a task whose record is done is taken,
+so that join waits for nothing and no wait of the spawner's is added. Runtime ABI 61 → 62.
+
 **Amended (supervision, 0.12.0, written before the code): tasks with a handle.** A task started by
 `task_spawn`, `task_spawn_linked` or `task_spawn_trapped` (spec, *Supervision*) has an exit block, and
 its task record one word more, a pointer to it (null for a plain `spawn` task, which pays those 8 bytes
@@ -9877,7 +9882,7 @@ generated `rtext.nz`.
   under a spin lock, and the functions are `noinline`. Chunks are never given back to C. Under a heap
   limit the pair is `malloc`/`free` renamed to the counted heap, so the limit and `N0406` are
   unchanged; elsewhere it is C's.
-- **The runtime ABI revision of the toolchain is 61** (`rb_abi_revision`; 52 the allocator's, 53 the scheduler's trace, fan-in-and-start-up FS0, 54 supervision's SV1, §7.122, 55 start-up's inbox, fan-in-and-start-up FS4, 56 the channel's cache lines, FS1, 57 its atomics and back-off, FS2, 58 a sleeping worker woken once, §7.84, 59 supervision's cancellation and the unwind's deferred blocks, SV2 + SV6, §7.122, 60 no preemption under Rosetta 2, 61 supervision's links, monitors and delivery, SV3 + SV4, §7.122), the seed's 51.
+- **The runtime ABI revision of the toolchain is 62** (`rb_abi_revision`; 52 the allocator's, 53 the scheduler's trace, fan-in-and-start-up FS0, 54 supervision's SV1, §7.122, 55 start-up's inbox, fan-in-and-start-up FS4, 56 the channel's cache lines, FS1, 57 its atomics and back-off, FS2, 58 a sleeping worker woken once, §7.84, 59 supervision's cancellation and the unwind's deferred blocks, SV2 + SV6, §7.122, 60 no preemption under Rosetta 2, 61 supervision's links, monitors and delivery, SV3 + SV4, §7.122, 62 supervision's reaping, SV5, §7.122), the seed's 51.
 
 **Evidence.** 2026-11-28, at 55900449 (clean tree): `cargo xtask contained --profile p4t4 selfbuild` (nazm backend) passed in 884.8 s and `cargo xtask contained --profile p4t4 linux-selfbuild` (llvm, `--release`) passed in 1160.5 s: stages 1 = 2 = 3 (9 of 9), Core IR 9/9, corpus 68 agree 0 disagree (with `boxes.nz` and `boxes_tasks.nz`), interpreter 70/70, `nazm-check` byte for byte, the 256 MiB probe stopped with N0406; and `toolchain/selfbuild/boxes.sh` in both: the box programs (a tree, a
 300,000-box chain, boxes of strings and records, in vectors, equality, a 264-byte box, eight tasks
@@ -10017,3 +10022,22 @@ same per task (`tlink`, `tpar`, `texits`, `tby`, `troot`, `trat`, the bits 4 and
 monitors and a list of deliveries held back per channel, moved in by a receive (`refill`) and dropped by
 a close or the channel's release. *Narrower than the design*: a monitor whose node cannot be allocated
 is dropped (the call answers true); a delivery with no memory for its record is lost.
+
+**As built (SV5, 2026-12-03): reaping.** Runtime ABI 61 → 62. A spawn into a full scope list — the one
+whose growth `nz.arr_grow` would make — first reaps it (`nz.sv_reap`, called by `nz.sv_spawn_link` and by
+`nz.sv_spawn_plain`, which every `spawn` of a program that supervises calls in place of `nz.spawn`). Under
+`nz.sv_sync`, the lock every walk of a scope list holds (`nz.sv_cancel_list`, `nz.sv_kill_links`, the
+join's entry), the list is compacted in place: a task whose block is marked ended (on the pool, whose
+record is also done, so its join waits for nothing and the spawner adds no wait that could see a
+cancellation) and that has nothing to report — a `spawn` task without a failure, a handle task whose kind
+is 1, 3 or 4, or 2 and observed — moves past the list's new length, and its exit block's `block` (56) is
+nulled; the rest keep their start order; the list doubles when more than half of it is kept, so a walk of n
+entries is paid for by at least n/2 spawns. The lock let go, each reaped task is joined
+(`nz.join_one`: a thread joined, a pool record freed), its block freed, the block's reference to its exit
+block given back (a handle still held keeps it, `task_wait`, the readers, `task_monitor` and `task_kill`
+answering as before: `nz.sv_kill` reads the kind first, and a null `block` too is an ended task) and counted
+in `@nz.sched_joined`, so the schedule report is unchanged. A failed `spawn` task and an unobserved
+handle failure stay listed, so the join still reports the first by start order; the join itself is
+unchanged. The interpreter drops the same tasks from its innermost scope (`sched.nz`, `reap`) when that
+scope holds a power of two of tasks, at least 16, and at least half of them can go, counting them joined.
+Plain programs are untouched: a program that does not supervise still calls `nz.spawn`.

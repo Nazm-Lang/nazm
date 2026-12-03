@@ -1,0 +1,9 @@
+# supervision §14 item 8 (design §8, reaping): 100,000 short handle tasks and 100,000 plain ones in one long
+# scope under a heap limit of 16 MiB, which without reaping their blocks, exit blocks and pool records alone
+# pass many times over (a thread per task only for 2,000: the runner's 512 pids)
+main prog.nz
+flags --heap-limit 16M
+builds llvm0 llvm2 nazm0 nazm2
+timeout 600
+run pool 1,2,4,default exact expect.1 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1
+run threads - exact expect.2 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1 ARGS=2000

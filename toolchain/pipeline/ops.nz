@@ -3697,7 +3697,8 @@ fn spawn_task(fx: Fx, list: Int, callee: Int, args: Vec[Operand]) {
     ints_push(fx.lo.tramp_copier, 0 - 1)
     let fa = addr_of(fx, tramp)
     let tids = get(fx, list)
-    let rc = rt_v(fx, "nz.spawn", ints_of3(tids, fa, blk), "i32")
+    // A program that supervises reaps its scope's ended tasks first, when the list would grow (SV5).
+    let rc = rt_v(fx, if sv { "nz.sv_spawn_plain" } else { "nz.spawn" }, ints_of3(tids, fa, blk), "i32")
     let started = cmp_imm(fx, "eq", rc, "i32", 0)
     let cleanup = new_lblock(fx.fb)
     let after = new_lblock(fx.fb)

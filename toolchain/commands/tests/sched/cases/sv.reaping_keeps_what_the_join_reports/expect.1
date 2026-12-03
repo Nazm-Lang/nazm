@@ -1,0 +1,17 @@
+--- status
+0
+--- stdout
+an unobserved failure first: kind 2 code [N0418] message [a task failed: unobserved 1 at prog.nz:13:16]
+a failed spawn task first: kind 2 code [N0401] message [division by zero at prog.nz:17:29]
+early: 1 2 3, killed yes
+normal, long after: kind 1 code [] message []
+observed, long after: kind 2 code [N0418] message [a task failed: unobserved 2 at prog.nz:13:16]
+killed, long after: kind 3 code [] message []
+killed again: no no no
+monitored after the end: yes
+its id delivered: yes
+main ends
+0
+--- stderr
+nazm-memory: sequences allocated=34 reclaimed=34 live=0 strings allocated=137 reclaimed=137 live=0 channels allocated=5 reclaimed=5 live=0 closures allocated=0 reclaimed=0 live=0
+nazm-sched: spawned=1867 joined=1867 selects=0 timeouts=0

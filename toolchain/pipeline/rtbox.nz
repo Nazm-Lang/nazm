@@ -72,7 +72,15 @@ use "@std/text"
 /// channel's wait record says at 8 whether a task waits on it (0, written by `nz.chq_park`) or it is a
 /// delivery (1): `nz.chq_deliver` leaves one on the senders' list, which `nz.chq_refill` moves in or puts
 /// back at the head, `nz.chq_wake` frees, and `nz.chq_free` frees if it is still there.
-pub fn rb_abi_revision() -> Int ! {} { 61 }
+///
+/// 62 is supervision's reaping (SV5, 2026-12-03): in a program that supervises, a spawn whose scope list
+/// is full first reaps it (`nz.sv_reap`, from `nz.sv_spawn_link` and from `nz.sv_spawn_plain`, which a
+/// `spawn` of such a program now calls in place of `nz.spawn`): under `nz.sv_sync`, the tasks that ended
+/// with nothing to report — on the pool, their records done — leave the list, which keeps the rest in
+/// start order and doubles when more than half is kept; each reaped exit block's `block` (56) is nulled,
+/// which `nz.sv_kill` tolerates; then each is joined, its block freed, its exit block's reference given
+/// back and `@nz.sched_joined` counted.
+pub fn rb_abi_revision() -> Int ! {} { 62 }
 
 /// The box entries LIR may import, as `runtime.nz`'s table spells a row: symbol, then signature.
 pub fn rb_runtime_table() -> Str ! {} {
@@ -304,7 +312,8 @@ pub fn rb_sv_table() -> Str ! {} {
         + "nz.sv_code_to|plain (ptr, ptr)\nnz.sv_message_to|plain (ptr, ptr)\nnz.sv_fail_with|plain (ptr, i64, ptr, i64, ptr, i64)\n"
         + "nz.sv_end_plain|plain (ptr)\nnz.sv_kill|plain (ptr) -> bit\nnz.sv_cancelled|plain () -> bit\nnz.sv_unwinds_defers|plain () -> bit\n"
         + "nz.sv_defer_len|plain () -> i64\nnz.sv_defer_begin|plain () -> i64\nnz.sv_defer_end|plain (i64, i64)\n"
-        + "nz.sv_spawn_link|plain (ptr, ptr, ptr, i64, ptr) -> i32\nnz.sv_monitor|plain (ptr, ptr) -> bit\nnz.sv_by|plain (ptr) -> i64"
+        + "nz.sv_spawn_link|plain (ptr, ptr, ptr, i64, ptr) -> i32\nnz.sv_monitor|plain (ptr, ptr) -> bit\nnz.sv_by|plain (ptr) -> i64\n"
+        + "nz.sv_spawn_plain|plain (ptr, ptr, ptr) -> i32"
 }
 
 /// The part each defines: `Supervise`, which a program reaching it needs (`Needs.supervise`).
@@ -355,6 +364,7 @@ pub fn rb_sv_unit(single: Bool) -> Str ! {} {
         + "@nz.sv_cancel_text = hidden constant [21 x i8] c\"nazm: task cancelled\\0A\"\n"
         + "declare void @nz.pool_park(ptr, ptr, ptr, i64)\ndeclare void @nz.task_wake(ptr)\ndeclare void @nz.timed_nap(ptr, ptr)\n"
         + "declare i32 @pthread_cond_wait(ptr, ptr)\ndeclare i32 @pthread_cond_timedwait(ptr, ptr, ptr)\ndeclare i32 @nz_os_clock(i32, ptr)\n"
+        + "declare ptr @nz.arr_grow(ptr, i64)\n@nz.sched_joined = external global i64\n"
         + "declare i64 @nz.chq_deliver(ptr, ptr)\ndeclare void @nz.chan_retain(ptr)\ndeclare void @nz.chanv_release(ptr)\ndeclare void @nz.sel_signal()\n"
         + rb_sv_text() + rb_sv_cancel_text() + rb_sv_link_text()
 }
@@ -525,6 +535,7 @@ entry:
 ; task starts, so the child never runs unlinked (SV3).
 define hidden i32 @nz.sv_spawn_link(ptr %list, ptr %s, ptr %out, i64 %link, ptr %exits) {
 entry:
+  call void @nz.sv_reap(ptr %list)
   %szp = getelementptr i8, ptr %s, i64 32
   %size = load i64, ptr %szp
   %blk = call ptr @malloc(i64 %size)
@@ -595,6 +606,142 @@ undo:
 started:
   store ptr %x, ptr %out
   ret i32 0
+}
+
+; A `spawn` task of a program that supervises: its scope's list reaped first (SV5), then `nz.spawn`.
+define hidden i32 @nz.sv_spawn_plain(ptr %list, ptr %fn, ptr %blk) {
+entry:
+  call void @nz.sv_reap(ptr %list)
+  %rc = call i32 @nz.spawn(ptr %list, ptr %fn, ptr %blk)
+  ret i32 %rc
+}
+
+; Reaping (SV5): when scope list `%h` is full, so a spawn would grow it, the tasks in it that have ended
+; with nothing to report are taken out of it and freed — a `spawn` task that did not fail, and a handle
+; task that ended normally, was cancelled or killed, or whose failure was observed. A failed `spawn` task
+; and a handle task's failure not yet observed stay, in start order, for the join. On the pool a task
+; counts as ended once its record is done, so the join of a reaped one waits for nothing; on a thread of
+; its own once its block is marked ended, its thread joined after the lock is let go.
+;
+; Under the lock: the list compacted in place, the reaped moved past its new length, each one's exit
+; block let go of its spawn block (`block`, at 56, nulled), and the list grown when more than half of it
+; is kept, so the walk is paid for by the spawns that refill it. Then each reaped task joined (its pool
+; record freed), its block freed and the block's reference to its exit block given back — a handle
+; still held keeps the exit block — and counted as joined.
+define hidden void @nz.sv_reap(ptr %h) {
+entry:
+  %n = load i64, ptr %h
+  %capp = getelementptr i8, ptr %h, i64 8
+  %cap = load i64, ptr %capp
+  %full = icmp sge i64 %n, %cap
+  %some = icmp sgt i64 %n, 0
+  %go = and i1 %full, %some
+  br i1 %go, label %lock, label %out
+lock:
+  %s = call ptr @nz.sv_sync_get()
+  %l = call i32 @pthread_mutex_lock(ptr %s)
+  %mode = load atomic i64, ptr @nz.pool_mode acquire, align 8
+  %pool = icmp eq i64 %mode, 2
+  %dp = getelementptr i8, ptr %h, i64 16
+  %data = load ptr, ptr %dp
+  br label %scan
+scan:
+  %i = phi i64 [ 0, %lock ], [ %inext, %step ]
+  %w = phi i64 [ 0, %lock ], [ %wnext, %step ]
+  %more = icmp slt i64 %i, %n
+  br i1 %more, label %body, label %compacted
+body:
+  %ep = getelementptr i64, ptr %data, i64 %i
+  %raw = load i64, ptr %ep
+  %blk = inttoptr i64 %raw to ptr
+  %stp = getelementptr i8, ptr %blk, i64 40
+  %st = load atomic i64, ptr %stp acquire, align 8
+  %e = and i64 %st, 4
+  %ended = icmp ne i64 %e, 0
+  br i1 %ended, label %look, label %keep
+look:
+  br i1 %pool, label %record, label %which
+record:
+  %rec = load ptr, ptr %blk
+  %rdp = getelementptr i8, ptr %rec, i64 72
+  %rd = load atomic i64, ptr %rdp acquire, align 8
+  %done = icmp ne i64 %rd, 0
+  br i1 %done, label %which, label %keep
+which:
+  %xp = getelementptr i8, ptr %blk, i64 32
+  %x = load ptr, ptr %xp
+  %ishandle = icmp ne ptr %x, null
+  br i1 %ishandle, label %handle, label %plain
+plain:
+  %emp = getelementptr i8, ptr %blk, i64 8
+  %em = load ptr, ptr %emp
+  %clean = icmp eq ptr %em, null
+  br i1 %clean, label %reap, label %keep
+handle:
+  %kp = getelementptr i8, ptr %x, i64 16
+  %k = load atomic i64, ptr %kp acquire, align 8
+  %obp = getelementptr i8, ptr %x, i64 40
+  %ob = load atomic i64, ptr %obp acquire, align 8
+  %hf = icmp eq i64 %k, 2
+  %unseen = icmp eq i64 %ob, 0
+  %report = and i1 %hf, %unseen
+  br i1 %report, label %keep, label %unlink
+unlink:
+  %xk = getelementptr i8, ptr %x, i64 56
+  store ptr null, ptr %xk
+  br label %reap
+reap:
+  br label %step
+keep:
+  ; Every entry in [w, i) was reaped: this one moves down to w, that one up to i.
+  %wp = getelementptr i64, ptr %data, i64 %w
+  %wv = load i64, ptr %wp
+  store i64 %raw, ptr %wp
+  store i64 %wv, ptr %ep
+  %w1 = add i64 %w, 1
+  br label %step
+step:
+  %wnext = phi i64 [ %w, %reap ], [ %w1, %keep ]
+  %inext = add i64 %i, 1
+  br label %scan
+compacted:
+  %kept2 = shl i64 %w, 1
+  %crowded = icmp sgt i64 %kept2, %cap
+  br i1 %crowded, label %grow, label %short
+grow:
+  ; `nz.arr_grow` doubles a full list; a failed growth leaves it as it was, and the spawn's own
+  ; growth then answers the out of memory.
+  store i64 %cap, ptr %h
+  %g = call ptr @nz.arr_grow(ptr %h, i64 8)
+  br label %short
+short:
+  store i64 %w, ptr %h
+  %data2 = load ptr, ptr %dp
+  %u = call i32 @pthread_mutex_unlock(ptr %s)
+  %reaped = sub i64 %n, %w
+  %any = icmp sgt i64 %reaped, 0
+  br i1 %any, label %counted, label %out
+counted:
+  %c = atomicrmw add ptr @nz.sched_joined, i64 %reaped monotonic
+  br label %free
+free:
+  %j = phi i64 [ %w, %counted ], [ %jn, %freebody ]
+  %fmore = icmp slt i64 %j, %n
+  br i1 %fmore, label %freebody, label %out
+freebody:
+  %fp = getelementptr i64, ptr %data2, i64 %j
+  %fraw = load i64, ptr %fp
+  %fblk = inttoptr i64 %fraw to ptr
+  %ftid = load ptr, ptr %fblk
+  %jrc = call i32 @nz.join_one(ptr %ftid)
+  %fxp = getelementptr i8, ptr %fblk, i64 32
+  %fx = load ptr, ptr %fxp
+  call void @free(ptr %fblk)
+  call void @nz.sv_handle_release(ptr %fx)
+  %jn = add i64 %j, 1
+  br label %free
+out:
+  ret void
 }
 
 ; A start's task has ended: how, into its exit block — a failure's text copied, and `fail_with`'s own
@@ -1277,6 +1424,10 @@ entry:
 kill:
   %bp = getelementptr i8, ptr %x, i64 56
   %blk = load ptr, ptr %bp
+  ; A reaped task's block is gone (SV5): only an ended task is reaped, so this is never taken.
+  %gone = icmp eq ptr %blk, null
+  br i1 %gone, label %ended, label %live
+live:
   ; Asked for by the task that spawned it: its end does not travel back along a link (SV3).
   %me = call ptr @nz.sv_cur()
   %spp = getelementptr i8, ptr %blk, i64 80

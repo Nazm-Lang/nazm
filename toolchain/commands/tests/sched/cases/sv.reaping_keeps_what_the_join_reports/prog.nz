@@ -1,0 +1,111 @@
+// supervision item 8 (design §8): a scope reaps its tasks that ended with nothing to report when its
+// list would grow, and nothing the join reports changes. A handle task's unobserved failure and a failed
+// `spawn` task, each started first and followed by hundreds of short tasks that end, are still the
+// failure their scope reports; handles to reaped tasks still read, monitor and kill as before.
+fn quick(n: Int) -> Int { n }
+
+fn signal(done: Chan[Int], n: Int) -> Int {
+    chan_send_of(done, n)
+    0
+}
+
+fn on_purpose(n: Int) -> Int {
+    if n > 0 { fail_with("unobserved " + int_to_str(n)) }
+    0
+}
+
+fn later(n: Int) -> Int { n / (n - n) }
+
+fn held(gate: Chan[Int]) -> Int {
+    let got = vec_new[Int]()
+    chan_recv_of(gate, got)
+    0
+}
+
+// A handle task's failure nothing observes, then `n` short tasks of each kind, each one's end waited for
+// through `done`: the failure is the scope's.
+fn unobserved_then_many(tasks: SpawnCap, n: Int) -> Int {
+    let done = chan_new_of[Int](8)
+    let got = vec_new[Int]()
+    scope {
+        let u = task_spawn(tasks, task_start(on_purpose, 1))
+        let mut i = 0
+        while i < n {
+            spawn signal(done, i)
+            let h = task_spawn(tasks, task_start(signal, done, i))
+            chan_recv_of(done, got)
+            chan_recv_of(done, got)
+            i += 1
+        }
+    }
+    0
+}
+
+// A `spawn` task that fails, then the same: its failure is the scope's.
+fn failed_plain_then_many(tasks: SpawnCap, n: Int) -> Int {
+    let done = chan_new_of[Int](8)
+    let got = vec_new[Int]()
+    scope {
+        spawn later(2)
+        let mut i = 0
+        while i < n {
+            spawn signal(done, i)
+            let h = task_spawn(tasks, task_start(signal, done, i))
+            chan_recv_of(done, got)
+            chan_recv_of(done, got)
+            i += 1
+        }
+    }
+    0
+}
+
+fn yes(b: Bool) -> Str { if b { "yes" } else { "no" } }
+
+fn show(name: Str, t: TaskHandle) -> Int {
+    let k = task_wait(t)
+    println(name + ": kind " + int_to_str(k) + " code [" + task_exit_code(t) + "] message [" + task_exit_message(t) + "]")
+    0
+}
+
+fn main(tasks: SpawnCap) -> Int {
+    let n = 300
+    let done = chan_new_of[Int](8)
+    let gate = chan_new_of[Int](1)
+    let mon = chan_new_of[Int](4)
+    let got = vec_new[Int]()
+    scope {
+        show("an unobserved failure first", task_spawn(tasks, task_start(unobserved_then_many, tasks, n)));
+        show("a failed spawn task first", task_spawn(tasks, task_start(failed_plain_then_many, tasks, n)));
+        // Ended early, each with nothing left to report: normally, a failure observed, a kill.
+        let a = task_spawn(tasks, task_start(quick, 1))
+        let b = task_spawn(tasks, task_start(on_purpose, 2))
+        let c = task_spawn(tasks, task_start(held, gate))
+        let killed = task_kill(c)
+        println("early: " + int_to_str(task_wait(a)) + " " + int_to_str(task_wait(b)) + " " + int_to_str(task_wait(c)) + ", killed " + yes(killed))
+        // Then many more in the same scope, a failure observed and a kill among every ten.
+        let mut i = 0
+        while i < n {
+            spawn signal(done, i)
+            let h = task_spawn(tasks, task_start(signal, done, i))
+            chan_recv_of(done, got)
+            chan_recv_of(done, got)
+            if i % 10 == 0 {
+                let f = task_spawn(tasks, task_start(on_purpose, i + 1))
+                let k = task_spawn(tasks, task_start(held, gate))
+                let asked = task_kill(k)
+                let seen = task_wait(f) + task_wait(k)
+            }
+            i += 1
+        }
+        // The early handles still answer: their exit blocks outlive their tasks' blocks.
+        show("normal, long after", a);
+        show("observed, long after", b);
+        show("killed, long after", c);
+        println("killed again: " + yes(task_kill(a)) + " " + yes(task_kill(b)) + " " + yes(task_kill(c)))
+        println("monitored after the end: " + yes(task_monitor(b, mon)))
+        chan_recv_of(mon, got)
+        println("its id delivered: " + yes(vec_get(got, vec_len(got) - 1) == task_id(b)));
+    }
+    println("main ends")
+    0
+}
