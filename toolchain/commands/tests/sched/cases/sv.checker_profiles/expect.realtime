@@ -1,0 +1,24 @@
+--- status
+1
+--- stdout
+--- stderr
+error[N0510]: the profile `realtime` refuses this program: rule `no-spawn`
+  --> prog.nz:6:17
+  |
+6 |         let t = task_spawn(tasks, task_start(work, 1))
+  |                 ^^^^^^^^^^ the built-in `task_spawn` exercises `spawn`
+  = help: the chain shows where the effect enters; a profile refuses, it never rewrites
+error[N0510]: the profile `realtime` refuses this program: rule `no-blocking`
+  --> prog.nz:7:17
+  |
+7 |         let r = task_wait(t)
+  |                 ^^^^^^^^^ this waits for another task or the scheduler
+  = help: this profile admits nothing whose latency is another task's or the scheduler's: no channel send, receive or select
+error[N0510]: the profile `realtime` refuses this program: rule `no-heap`
+  --> prog.nz:6:35
+  |
+6 |         let t = task_spawn(tasks, task_start(work, 1))
+  |                                   ^^^^^^^^^^^^^^^^^^^ `task_start` allocates here, in `main`
+  = at 6:17: `task_spawn` allocates here, in `main`
+  = help: each site allocates; under this profile a program holds its statics, its stack and its devices, so make the value a static, a fixed array or a local (`nazm explain-cost` lists every site)
+nazm: 3 errors

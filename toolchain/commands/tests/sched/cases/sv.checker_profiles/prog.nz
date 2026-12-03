@@ -1,0 +1,10 @@
+// `no-spawn` and `no-blocking` meet supervision's built-ins: starting a task is a spawn, waiting for one blocks.
+fn work(n: Int) -> Int { n }
+
+fn main(tasks: SpawnCap) -> Int {
+    scope {
+        let t = task_spawn(tasks, task_start(work, 1))
+        let r = task_wait(t)
+    }
+    0
+}

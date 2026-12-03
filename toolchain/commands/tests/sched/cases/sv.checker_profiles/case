@@ -1,0 +1,6 @@
+# supervision §14, the checker: no-spawn and no-blocking refuse the spawns and task_wait (N0510); --profile-report names the rule
+main prog.nz
+builds interp
+check expect.embedded --profile embedded
+check expect.realtime --profile realtime
+check expect.report --profile-report --profile realtime
