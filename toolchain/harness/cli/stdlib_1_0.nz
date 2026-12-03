@@ -114,8 +114,9 @@ fn surface(h: Caps, std_dir: Str) -> Result[Strs, Str] ! { io } {
     };
     let modules = strs_new();
     for n in names {
+        // `@std/supervise` is a preview in 0.12.0, outside the 1.0 surface until its API settles.
         match strip_suffix(n, ".nz") {
-            Option.Some(value: m) => strs_push(modules, m),
+            Option.Some(value: m) => if m == "supervise" { 0 } else { strs_push(modules, m) },
             Option.None() => 0,
         };
     }

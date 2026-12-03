@@ -10041,3 +10041,25 @@ handle failure stay listed, so the join still reports the first by start order; 
 unchanged. The interpreter drops the same tasks from its innermost scope (`sched.nz`, `reap`) when that
 scope holds a power of two of tasks, at least 16, and at least half of them can go, counting them joined.
 Plain programs are untouched: a program that does not supervise still calls `nz.spawn`.
+
+**As built (SV7, 2026-12-03): `@std/supervise`.** No runtime or checker change: `library/std/supervise.nz`
+is ordinary Nazm over the built-ins, a **preview** outside `API-1.0` (decisions log). `sup_run` keeps its
+children as four parallel lists in start order (`Kids`: spec, handle, id, running) and starts every spawn
+from one loop inside its own `scope`, since `task_spawn_trapped` must be written in the scope's function
+(`N0320`): the listed children, then whatever a restart or a `Start` request put on `pending`, in order.
+It then waits on one `Select` over its `exits` channel and `s.control`. A delivered id matching no running
+child is a child it stopped itself, already waited for, and is dropped; a matching one is waited for
+(`task_wait`, which observes a failure, so no child's failure reaches the scope's join), reported
+(`Exited`), and then forgotten (shifted out of the lists), or counted against the intensity — the times
+of the restarts with `now - t < period_ms` kept, one past `max_restarts` escalating — and restarted:
+one-for-one puts it alone on `pending`; one-for-all and rest-for-one first stop, newest first, every
+running child from index 0 or from it (`stop_from`: `task_kill`, `task_wait`, `Exited`), forget the
+temporary ones among them, and put the rest on `pending` in order. Escalation stops every child newest
+first, sends `Escalated`, closes `exits` and calls `fail_with`, whose `N0418` the parent supervisor sees
+as one failed child and `main` ends with (status 2). `Stop`, or a closed control channel, stops every
+child newest first and closes `control` and `exits`; `sup_run` returns 0. A supervisor's own kill or
+failure is the scope's (§5.4): its trapped children are killed and joined. The worked example is
+`examples/supervised-echo/` with a `drill` mode held by `sv.supervise_echo`; item 10 is
+`sv.supervise_strategies`, `sv.supervise_policies_and_dynamic`, `sv.supervise_intensity` and
+`sv.supervise_escalates_to_main`. The seed does not carry the module (`stdlib.rs` is frozen); the
+toolchain does (`stdlib_data.nz`, `load.nz`'s `std_names`).
