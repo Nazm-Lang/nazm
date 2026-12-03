@@ -67,6 +67,8 @@ list="$out/inputs.txt"
   ls compiler/*.nz
 ) | grep -v -e '^toolchain/commands/tests/sched/cases/sv\.' -e '^examples/supervised-echo/' -e '^library/std/supervise\.nz$' | LC_ALL=C sort > "$list"
 # R2_SAMPLE=N keeps every Nth input (a quick run while developing; the whole corpus is the one that counts).
+# R2_ONLY="FILE ..." runs just those inputs (to repeat a few that failed, or that needed a larger STAGE_MAX_OUTPUT_MIB).
+if [ -n "${R2_ONLY:-}" ]; then printf "%s\n" $R2_ONLY > "$list"; fi
 if [ -n "${R2_SAMPLE:-}" ]; then awk -v n="$R2_SAMPLE" 'NR % n == 0' "$list" > "$list.s" && mv "$list.s" "$list"; fi
 
 for mode in $modes; do
@@ -151,13 +153,13 @@ for mode in $modes; do
         mkdir -p "$units"
         while :; do
           R2_SEED_IDENTITY=1 "$R2_STAGE_RUN" "$R2_DEADLINE" "$R2_EXE" --units "$R2_ROOT/$f" "$R2_ROOT/library" "$R2_OS" "$R2_ARCH" "$units" > /dev/null 2> "$R2_DIR/$name.first" || true
-          grep -q "^host-run: refused .another-stage-running" "$R2_DIR/$name.first" 2>/dev/null || break
+          grep -qE "^host-run: refused .(another-stage-running|contained-workload-running)" "$R2_DIR/$name.first" 2>/dev/null || break
           sleep 5
         done
         rm -f "$R2_DIR/$name.first"
         while :; do
           R2_SEED_IDENTITY=1 "$R2_STAGE_RUN" "$R2_DEADLINE" "$R2_EXE" --units "$R2_ROOT/$f" "$R2_ROOT/library" "$R2_OS" "$R2_ARCH" "$units" > "$got" 2> "$R2_DIR/$name.reuse" || true
-          grep -q "^host-run: refused .another-stage-running" "$R2_DIR/$name.reuse" 2>/dev/null || break
+          grep -qE "^host-run: refused .(another-stage-running|contained-workload-running)" "$R2_DIR/$name.reuse" 2>/dev/null || break
           sleep 5
         done
         rm -rf "$units"
@@ -176,7 +178,7 @@ for mode in $modes; do
         "$R2_REF" keys "$R2_ROOT/$f" > "$want" 2>/dev/null || true
         while :; do
           R2_SEED_IDENTITY=1 "$R2_STAGE_RUN" "$R2_DEADLINE" "$R2_EXE" --keys "$R2_ROOT/$f" "$R2_ROOT/library" "$R2_OS" "$R2_ARCH" > "$got" 2> "$R2_DIR/$name.stop" || true
-          grep -q "^host-run: refused .another-stage-running" "$R2_DIR/$name.stop" 2>/dev/null || break
+          grep -qE "^host-run: refused .(another-stage-running|contained-workload-running)" "$R2_DIR/$name.stop" 2>/dev/null || break
           sleep 5
         done
         [ -s "$R2_DIR/$name.stop" ] || rm -f "$R2_DIR/$name.stop" ;;
