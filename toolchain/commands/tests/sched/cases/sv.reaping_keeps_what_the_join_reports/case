@@ -1,0 +1,5 @@
+# supervision §14 item 8 (design §8, reaping): a long scope reaps what ended with nothing to report, and
+# its join still reports the first unobserved failure by start order; a handle outlives its task's block
+main prog.nz
+builds llvm0 llvm2 nazm0 nazm2 interp
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1 NAZM_SCHED_REPORT=1

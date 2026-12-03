@@ -1,0 +1,37 @@
+// supervision item 8 (design §8): N short handle tasks and N plain ones (ARG 0, 100,000 by default) in
+// one long scope, each one's end waited for through a channel, so a few are alive at once. The scope reaps
+// them as its list would grow, so the counted heap stays flat: the build's heap limit is far below what
+// they would hold unreaped.
+use "@std/text"
+
+fn signal(done: Chan[Int], n: Int) -> Int {
+    chan_send_of(done, n)
+    0
+}
+
+fn main(io: IoCap, tasks: SpawnCap) -> Int ! { io, spawn } {
+    let n = if args_count() > 0 {
+        match text_parse_int(arg(0)) {
+            Result.Ok(value: v) => v,
+            Result.Err(error: e) => 100000,
+        }
+    } else {
+        100000
+    }
+    let done = chan_new_of[Int](16)
+    let got = vec_new[Int]()
+    let mut sum = 0
+    scope {
+        let mut i = 0
+        while i < n {
+            spawn signal(done, i)
+            let h = task_spawn(tasks, task_start(signal, done, i))
+            chan_recv_of(done, got)
+            chan_recv_of(done, got)
+            sum += vec_pop(got) + vec_pop(got)
+            i += 1
+        }
+    }
+    println(int_to_str(2 * n) + " tasks ended, their sum " + int_to_str(sum))
+    0
+}

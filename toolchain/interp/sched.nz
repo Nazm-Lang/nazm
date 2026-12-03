@@ -50,6 +50,7 @@ fn start_task(p: Prog, tasks: Vec[Vm], state: Ints, parent: Vm, f: Int, n: Int) 
     ints_set(child.st, ST_PC, ints_get(p.fentry, f))
     vec_push(tasks, child)
     ints_push(state, T_RUN)
+    reap(parent, state)
     ints_push(parent.kids, vec_len(tasks) - 1)
     // Its number, and how it ends (supervision): unknown until it does.
     ints_set(child.st, ST_SELF, vec_len(tasks) - 1)
@@ -73,6 +74,45 @@ fn start_task(p: Prog, tasks: Vec[Vm], state: Ints, parent: Vm, f: Int, n: Int) 
     let s = parent.heap.sched
     ints_set(s, SC_SPAWNED, ints_get(s, SC_SPAWNED) + 1)
     ints_set(s, SC_LIVE, ints_get(s, SC_LIVE) + 1)
+}
+
+/// Whether ended task `k`'s failure, if it has one, is contained: a handle task's that was observed, or
+/// that is a cancellation or a link's kill (supervision). The join reports any other.
+fn contained(h: Heap, k: Int) -> Bool {
+    ints_get(h.thand, k) == 1 && (ints_get(h.tobs, k) == 1 || ints_get(h.texit, k) >= 3)
+}
+
+/// Whether task `k` has ended with nothing left to report (SV5): normally, or with a contained failure.
+fn reapable(h: Heap, state: Ints, k: Int) -> Bool {
+    let s = ints_get(state, k)
+    s == T_DONE || (s == T_FAILED && contained(h, k))
+}
+
+/// Reaping (SV5): when the innermost open scope of `vm` holds a power of two of tasks, at least 16, and
+/// at least half of them have ended with nothing to report, those are dropped from it and counted as
+/// joined; the rest keep their start order, so the join reports what it would have. Otherwise the list
+/// grows to the next power of two first, so each look is paid for by the spawns before it.
+fn reap(vm: Vm, state: Ints) {
+    let ns = ints_len(vm.scopes)
+    if ns == 0 { return }
+    let from = ints_get(vm.scopes, ns - 1)
+    let n = ints_len(vm.kids) - from
+    if n < 16 || (n & (n - 1)) != 0 { return }
+    let h = vm.heap
+    let mut gone = 0
+    for i in from..ints_len(vm.kids) {
+        if reapable(h, state, ints_get(vm.kids, i)) { gone += 1 }
+    }
+    if gone * 2 < n { return }
+    let kept = ints_new()
+    for i in from..ints_len(vm.kids) {
+        let k = ints_get(vm.kids, i)
+        if !reapable(h, state, k) { ints_push(kept, k) }
+    }
+    while ints_len(vm.kids) > from { let x = ints_pop(vm.kids) }
+    for k in kept { ints_push(vm.kids, k) }
+    let c = h.sched
+    ints_set(c, SC_JOINED, ints_get(c, SC_JOINED) + gone)
 }
 
 fn ended(vm: Vm, state: Ints, t: Int, s: Int) {
@@ -217,8 +257,7 @@ fn join(p: Prog, tasks: Vec[Vm], state: Ints, t: Int) -> Bool {
         let k = ints_get(vm.kids, i)
         // A handle task's failure that was observed is contained: it ended that task alone
         // (supervision); an unobserved one is reported as a `spawn` task's is.
-        let contained = ints_get(vm.heap.thand, k) == 1 && (ints_get(vm.heap.tobs, k) == 1 || ints_get(vm.heap.texit, k) >= 3)
-        if first < 0 && ints_get(state, k) == T_FAILED && !contained { first = k }
+        if first < 0 && ints_get(state, k) == T_FAILED && !contained(vm.heap, k) { first = k }
     }
     while ints_len(vm.kids) > from { let x = ints_pop(vm.kids) }
     let x = ints_pop(vm.scopes)
