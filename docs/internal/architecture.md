@@ -9882,7 +9882,7 @@ generated `rtext.nz`.
   under a spin lock, and the functions are `noinline`. Chunks are never given back to C. Under a heap
   limit the pair is `malloc`/`free` renamed to the counted heap, so the limit and `N0406` are
   unchanged; elsewhere it is C's.
-- **The runtime ABI revision of the toolchain is 62** (`rb_abi_revision`; 52 the allocator's, 53 the scheduler's trace, fan-in-and-start-up FS0, 54 supervision's SV1, §7.122, 55 start-up's inbox, fan-in-and-start-up FS4, 56 the channel's cache lines, FS1, 57 its atomics and back-off, FS2, 58 a sleeping worker woken once, §7.84, 59 supervision's cancellation and the unwind's deferred blocks, SV2 + SV6, §7.122, 60 no preemption under Rosetta 2, 61 supervision's links, monitors and delivery, SV3 + SV4, §7.122, 62 supervision's reaping, SV5, §7.122), the seed's 51.
+- **The runtime ABI revision of the toolchain is 63** (`rb_abi_revision`; 52 the allocator's, 53 the scheduler's trace, fan-in-and-start-up FS0, 54 supervision's SV1, §7.122, 55 start-up's inbox, fan-in-and-start-up FS4, 56 the channel's cache lines, FS1, 57 its atomics and back-off, FS2, 58 a sleeping worker woken once, §7.84, 59 supervision's cancellation and the unwind's deferred blocks, SV2 + SV6, §7.122, 60 no preemption under Rosetta 2, 61 supervision's links, monitors and delivery, SV3 + SV4, §7.122, 62 supervision's reaping, SV5, §7.122, 63 deadlock detection, SV8, §7.122), the seed's 51.
 
 **Evidence.** 2026-11-28, at 55900449 (clean tree): `cargo xtask contained --profile p4t4 selfbuild` (nazm backend) passed in 884.8 s and `cargo xtask contained --profile p4t4 linux-selfbuild` (llvm, `--release`) passed in 1160.5 s: stages 1 = 2 = 3 (9 of 9), Core IR 9/9, corpus 68 agree 0 disagree (with `boxes.nz` and `boxes_tasks.nz`), interpreter 70/70, `nazm-check` byte for byte, the 256 MiB probe stopped with N0406; and `toolchain/selfbuild/boxes.sh` in both: the box programs (a tree, a
 300,000-box chain, boxes of strings and records, in vectors, equality, a 264-byte box, eight tasks
@@ -10063,3 +10063,34 @@ failure is the scope's (§5.4): its trapped children are killed and joined. The 
 `sv.supervise_strategies`, `sv.supervise_policies_and_dynamic`, `sv.supervise_intensity` and
 `sv.supervise_escalates_to_main`. The seed does not carry the module (`stdlib.rs` is frozen); the
 toolchain does (`stdlib_data.nz`, `load.nz`'s `std_names`).
+
+**As built (SV8, 2026-12-03): deadlock detection.** Runtime ABI 62 → 63. One process-wide word,
+`@nz.dl_live`, counts what could still make something happen — its low half the units awake, its high
+half a generation each step bumps: `main` (1 from the start), each pool worker (`nz.pool_start` adds
+them) not in an untimed sleep, and each thread not in an indefinite wait. A worker going to an untimed
+sleep (no timer: a timed one stays counted) marks its flag 2 and counts out; whoever clears that flag
+(`nz.pool_push`, `nz.pool_inbox`) counts it in **before** signalling, and a worker woken with the flag
+still 2 counts itself in. A thread's indefinite wait — `nz.cwait` on a thread (`nz.dl_cwait`), a join
+(`nz.join_one`'s thread path, `nz.dl_join`), a supervised wait's polling path (`nz.sv_wait_hook`) —
+registers a record `{next, key, state, site, who, block, kind}` in a 64-bucket registry (`@nz.dl_reg`)
+and counts out; `nz.cwake` takes and counts in every record on its condition variable before the
+broadcast. A thread of a task starts through `nz.dl_thread_main` (the spawner counts it in before
+`pthread_create`); at its end it hands its unit to a registered joiner or leaves an end marker a later
+join takes without waiting, and counts out. The reactor's untimed wait counts the reactor thread awake
+around it (a socket wait is never stuck). The step to zero runs `nz.dl_check`, one at a time: the
+registry is walked (a waiter whose block has a cancellation not yet seen stands the check down), then
+the pool's waiter table, every bucket's lock taken only if free and every task found parked (state 3)
+with no deadline; the word must then be unchanged, else something moved and the next step to zero
+checks again. A positive writes `nazm: error[N0417]: every task is waiting and nothing can wake one`
+and the waiters' lines, `  main|a task WHAT at FILE:LINE:COLUMN` sorted as bytes, the first 16 and
+`  and N more`, and exits 2. The site is a constant the generated code passes to the waits' sited
+entries (`nz.chan_send_at`, `nz.chan_recv_at`, `nz.chanv_send_at`, `nz.chanv_recv_at`,
+`nz.chanv_select_at`, `nz.sel_wait_at`, `nz.scope_join_at`, `nz.scope_join_to_at`, and a third argument
+to `nz.sv_scope_join_to` and `nz.sv_wait`), which leave it in the thread-local `@nz.dl_at` for the park
+(the task record's word at 176) or the registry record; `--seed-boxes` builds call the old entries,
+which pass none, so the seed comparison is unchanged. The lock-free channel path is untouched: the
+count moves only where a thread or worker was about to sleep anyway. A thread in C is awake; a delivery
+record (§7.2) is not a waiter, being on a channel's list and never in the registry or the waiter table.
+The interpreter, which already stopped when no task could run and none had a deadline, now writes the
+same report from each blocked task's instruction (`sched.nz`, `stuck`) and exits 2. Run-time item 11 is
+the `sv.deadlock_*` cases; the A/B (6.3, Q3) is the holder's.

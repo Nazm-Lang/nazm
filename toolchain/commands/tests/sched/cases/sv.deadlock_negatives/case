@@ -1,0 +1,4 @@
+# supervision §14 item 11: what must never end the program with N0417
+main prog.nz
+builds llvm0 llvm2 nazm0 nazm2 interp
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1

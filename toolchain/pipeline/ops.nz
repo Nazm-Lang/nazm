@@ -347,6 +347,27 @@ fn message(lo: Lo, code: Str, what: Str, at: Str) -> Ints {
     out
 }
 
+/// Whether a wait passes its site (SV8, runtime ABI 63): always but in the comparison with the seed
+/// (`--seed-boxes`), whose entries take none.
+fn sited(fx: Fx) -> Bool { !fx.lo.p.seed_boxes }
+
+/// A wait's site for `N0417`'s report: `what` it waits for and where, a constant ending in a zero byte,
+/// once per unit; its address.
+fn site(fx: Fx, what: Str) -> Int {
+    let at = here(fx)
+    let text = if at == "" { what } else { what + " at " + position(fx.lo, at) }
+    let key = "\tsite " + text
+    let d = match hashmap_get(fx.lo.messages, key) {
+        Some(d) => d,
+        None => {
+            let d = define_data(fx.lo, anonymous(fx.lo, "m"), hex_of(text) + "00", 1, "")
+            hashmap_set(fx.lo.messages, key, d)
+            d
+        },
+    }
+    addr_of(fx, d)
+}
+
 fn runtime_data(lo: Lo, name: Str, c: Str) -> Int {
     if name == "nz.argc" || name == "nz.argv" { hashmap_set(lo.needs, "io", true); }
     symbol(lo, name, "import", "data", c, "", false)
@@ -3177,7 +3198,7 @@ fn chan_primitive(fx: Fx, dst: Int, op: Str, elem: Str, args: Vec[Operand]) -> B
     if op == "chan_send" {
         let c = arg_value(fx, args, 0)
         let v = arg_value(fx, args, 1)
-        set(fx, dst, rt_v(fx, "nz.chan_send", ints_of2(c, v), "bit"));
+        set(fx, dst, if sited(fx) { rt_v(fx, "nz.chan_send_at", ints_of3(c, v, site(fx, "sends on a channel")), "bit") } else { rt_v(fx, "nz.chan_send", ints_of2(c, v), "bit") });
         return true
     }
     if op == "chan_recv" {
@@ -3187,7 +3208,11 @@ fn chan_primitive(fx: Fx, dst: Int, op: Str, elem: Str, args: Vec[Operand]) -> B
         let m = message(fx.lo, "N0406", "out of memory", here(fx))
         let p = addr_of(fx, ints_get(m, 0))
         let len = iconst(fx, ints_get(m, 1))
-        let ok = rt_v(fx, "nz.chan_recv", ints_of4(c, buf, p, len), "bit")
+        let ok = if sited(fx) {
+            let args5 = ints_of4(c, buf, p, len)
+            ints_push(args5, site(fx, "receives from a channel"))
+            rt_v(fx, "nz.chan_recv_at", args5, "bit")
+        } else { rt_v(fx, "nz.chan_recv", ints_of4(c, buf, p, len), "bit") }
         check_failed(fx);
         set(fx, dst, ok);
         return true
@@ -3218,7 +3243,7 @@ fn chan_primitive(fx: Fx, dst: Int, op: Str, elem: Str, args: Vec[Operand]) -> B
         let slot = scratch(fx, size_of(fx, t))
         // The channel's own reference, taken as the value goes into the slot.
         store_element(fx, slot, args, 1, t, false);
-        let ok = rt_v(fx, "nz.chanv_send", ints_of2(c, slot), "bit")
+        let ok = if sited(fx) { rt_v(fx, "nz.chanv_send_at", ints_of3(c, slot, site(fx, "sends on a channel")), "bit") } else { rt_v(fx, "nz.chanv_send", ints_of2(c, slot), "bit") }
         if owns_ty(fx, t) {
             let refused = new_lblock(fx.fb)
             let cont = new_lblock(fx.fb)
@@ -3236,7 +3261,7 @@ fn chan_primitive(fx: Fx, dst: Int, op: Str, elem: Str, args: Vec[Operand]) -> B
         let c = arg_value(fx, args, 0)
         let h = arg_value(fx, args, 1)
         let slot = scratch(fx, size_of(fx, t))
-        let got = rt_v(fx, "nz.chanv_recv", ints_of2(c, slot), "bit")
+        let got = if sited(fx) { rt_v(fx, "nz.chanv_recv_at", ints_of3(c, slot, site(fx, "receives from a channel")), "bit") } else { rt_v(fx, "nz.chanv_recv", ints_of2(c, slot), "bit") }
         let take = new_lblock(fx.fb)
         let cont = new_lblock(fx.fb)
         branch(fx, got, take, cont);
@@ -3263,7 +3288,11 @@ fn chan_primitive(fx: Fx, dst: Int, op: Str, elem: Str, args: Vec[Operand]) -> B
             timed = iconst(fx, 0)
         }
         let slot = scratch(fx, size_of(fx, t))
-        let r = rt_v(fx, "nz.chanv_select", ints_of4(cs, slot, ms, timed), "i64")
+        let r = if sited(fx) {
+            let args5 = ints_of4(cs, slot, ms, timed)
+            ints_push(args5, site(fx, "waits in a select"))
+            rt_v(fx, "nz.chanv_select_at", args5, "i64")
+        } else { rt_v(fx, "nz.chanv_select", ints_of4(cs, slot, ms, timed), "i64") }
         let oom = cmp_imm(fx, "eq", r, "i64", 0 - 9223372036854775807 - 1)
         guard(fx, oom, "N0406", "out of memory");
         let took = cmp_imm(fx, "ge", r, "i64", 0)
@@ -3331,7 +3360,7 @@ fn chan_primitive(fx: Fx, dst: Int, op: Str, elem: Str, args: Vec[Operand]) -> B
             ms = iconst(fx, 0)
             timed = iconst(fx, 0)
         }
-        let r = rt_v(fx, "nz.sel_wait", ints_of3(s, ms, timed), "i64")
+        let r = if sited(fx) { rt_v(fx, "nz.sel_wait_at", ints_of4(s, ms, timed, site(fx, "waits in a select")), "i64") } else { rt_v(fx, "nz.sel_wait", ints_of3(s, ms, timed), "i64") }
         let oom = cmp_imm(fx, "eq", r, "i64", 0 - 9223372036854775807 - 1)
         guard(fx, oom, "N0406", "out of memory");
         set(fx, dst, r);
@@ -3829,7 +3858,8 @@ fn sv_primitive(fx: Fx, dst: Int, op: Str, elem: Str, args: Vec[Operand]) -> Boo
     } else if op == "task_wait" || op == "task_exit_kind" || op == "task_id" {
         let x = arg_value(fx, args, 0)
         let name = if op == "task_wait" { "nz.sv_wait" } else if op == "task_exit_kind" { "nz.sv_kind" } else { "nz.sv_id" }
-        set(fx, dst, rt_v(fx, name, ints_of(x), "i64"));
+        // `task_wait` with its site (SV8).
+        set(fx, dst, rt_v(fx, name, if op == "task_wait" { ints_of2(x, site(fx, "waits for a task to end")) } else { ints_of(x) }, "i64"));
     } else if op == "task_self" {
         set(fx, dst, rt_v(fx, "nz.sv_self", ints_new(), "i64"));
     } else if op == "task_exit_by" {
@@ -4363,7 +4393,14 @@ fn statement(fx: Fx, s: Stmt) {
             let o = scratch(fx, 16)
             // Counted before the join, while the list still says how many (N54).
             rt(fx, "nz.sched_note_join", ints_of(t))
-            rt(fx, if supervises(fx.lo) { "nz.sv_scope_join_to" } else { "nz.scope_join_to" }, ints_of2(t, o))
+            // With the join's site (SV8), but in the comparison with the seed.
+            if supervises(fx.lo) {
+                rt(fx, "nz.sv_scope_join_to", ints_of3(t, o, site(fx, "waits for its scope's tasks")))
+            } else if sited(fx) {
+                rt(fx, "nz.scope_join_to_at", ints_of3(t, o, site(fx, "waits for its scope's tasks")))
+            } else {
+                rt(fx, "nz.scope_join_to", ints_of2(t, o))
+            }
             let msg = load(fx, "ptr", o, 0)
             let none = is_null(fx, msg)
             let take = new_lblock(fx.fb)
@@ -5590,14 +5627,14 @@ pub fn lir_texts_with(c: Cir, tt: TypeTable, p: MirProgram, needs: HashMap[Str, 
     if p.entry < 0 && !hashmap_has(needs, "@lib") { return Err("this program has no `main` to compile") }
     let lx = lx_new(c, tt, p)
     let runtime: HashMap[Str, Str] = hashmap_new()
-    for row in text_split(runtime_table() + "\n" + rb_runtime_table() + "\n" + rb_sv_table(), "\n") {
+    for row in text_split(runtime_table() + "\n" + rb_runtime_table() + "\n" + rb_sv_table() + "\n" + rb_dl_table(), "\n") {
         match text_find(row, "|") {
             Some(i) => { hashmap_set(runtime, str_slice(row, 0, i), str_slice(row, i + 1, str_len(row))); },
             None => {},
         }
     }
     let parts: HashMap[Str, Str] = hashmap_new()
-    for row in text_split(runtime_parts() + "\n" + rb_runtime_parts() + "\n" + rb_sv_parts(), "\n") {
+    for row in text_split(runtime_parts() + "\n" + rb_runtime_parts() + "\n" + rb_sv_parts() + "\n" + rb_dl_parts(), "\n") {
         match text_find(row, "|") {
             Some(i) => { hashmap_set(parts, str_slice(row, 0, i), str_slice(row, i + 1, str_len(row))); },
             None => {},

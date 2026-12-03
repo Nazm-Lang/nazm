@@ -80,7 +80,20 @@ use "@std/text"
 /// start order and doubles when more than half is kept; each reaped exit block's `block` (56) is nulled,
 /// which `nz.sv_kill` tolerates; then each is joined, its block freed, its exit block's reference given
 /// back and `@nz.sched_joined` counted.
-pub fn rb_abi_revision() -> Int ! {} { 62 }
+///
+/// 63 is supervision's deadlock detection (SV8, 2026-12-03): `@nz.dl_live` counts what could still make
+/// the program go on — `main`'s thread, each pool worker not in an untimed sleep (its sleeping flag 2),
+/// each thread of a task not in an indefinite wait, each wait on the reactor — and the step to none runs
+/// `nz.dl_check`, which ends the program with `N0417` and every waiter's site (status 2). A thread's
+/// indefinite wait registers in `@nz.dl_reg` and is counted in by its waker (`nz.dl_wake`, from
+/// `nz.cwake`); a thread of a task runs `nz.dl_thread_main` (its function left in the block's failure word
+/// by `nz.spawn`) and its end counts in a joiner (`nz.dl_thread_end`, `nz.dl_join`); `nz.join_one` takes
+/// the spawn block and the join's site. Generated code calls the entries with a site — `nz.chan_send_at`,
+/// `nz.chan_recv_at`, `nz.chanv_send_at`, `nz.chanv_recv_at`, `nz.chanv_select_at`, `nz.sel_wait_at`,
+/// `nz.scope_join_to_at`, and `nz.sv_scope_join_to` and `nz.sv_wait` gain one — which a wait records
+/// (`@nz.dl_at`; a pool task's at 176 of its record); a supervised thread's indefinite wait polls for a
+/// cancellation while it stays registered.
+pub fn rb_abi_revision() -> Int ! {} { 63 }
 
 /// The box entries LIR may import, as `runtime.nz`'s table spells a row: symbol, then signature.
 pub fn rb_runtime_table() -> Str ! {} {
@@ -305,15 +318,31 @@ fn rb_obj_small(single: Bool) -> Str {
 /// Supervision's entries LIR may import (SV1: starts, handles, exit reasons, `fail_with`; SV2: kills and
 /// the unwind's deferred blocks; SV3 + SV4: linked and trapped spawns, monitors, `task_exit_by`).
 pub fn rb_sv_table() -> Str ! {} {
-    "nz.sv_next_id|plain () -> i64\nnz.sv_begin|plain (ptr)\nnz.sv_end|plain (ptr)\nnz.sv_scope_join_to|plain (ptr, ptr)\n"
+    "nz.sv_next_id|plain () -> i64\nnz.sv_begin|plain (ptr)\nnz.sv_end|plain (ptr)\nnz.sv_scope_join_to|plain (ptr, ptr, ptr)\n"
         + "nz.sv_start_new|plain (ptr, ptr, ptr, i64) -> ptr\nnz.sv_start_retain|plain (ptr)\nnz.sv_start_release|plain (ptr)\n"
         + "nz.sv_handle_retain|plain (ptr)\nnz.sv_handle_release|plain (ptr)\nnz.sv_spawn|plain (ptr, ptr, ptr) -> i32\n"
-        + "nz.sv_wait|plain (ptr) -> i64\nnz.sv_kind|plain (ptr) -> i64\nnz.sv_id|plain (ptr) -> i64\nnz.sv_self|plain () -> i64\n"
+        + "nz.sv_wait|plain (ptr, ptr) -> i64\nnz.sv_kind|plain (ptr) -> i64\nnz.sv_id|plain (ptr) -> i64\nnz.sv_self|plain () -> i64\n"
         + "nz.sv_code_to|plain (ptr, ptr)\nnz.sv_message_to|plain (ptr, ptr)\nnz.sv_fail_with|plain (ptr, i64, ptr, i64, ptr, i64)\n"
         + "nz.sv_end_plain|plain (ptr)\nnz.sv_kill|plain (ptr) -> bit\nnz.sv_cancelled|plain () -> bit\nnz.sv_unwinds_defers|plain () -> bit\n"
         + "nz.sv_defer_len|plain () -> i64\nnz.sv_defer_begin|plain () -> i64\nnz.sv_defer_end|plain (i64, i64)\n"
         + "nz.sv_spawn_link|plain (ptr, ptr, ptr, i64, ptr) -> i32\nnz.sv_monitor|plain (ptr, ptr) -> bit\nnz.sv_by|plain (ptr) -> i64\n"
         + "nz.sv_spawn_plain|plain (ptr, ptr, ptr) -> i32"
+}
+
+/// The waits' entries with a site (SV8, runtime ABI 63): what the call waits for and where, a constant
+/// the generated code passes, which a wait records for `N0417`'s report. The entries without one are the
+/// seed's, which `--seed-boxes` still calls.
+pub fn rb_dl_table() -> Str ! {} {
+    "nz.chan_send_at|plain (ptr, i64, ptr) -> bit\nnz.chan_recv_at|plain (ptr, ptr, ptr, i64, ptr) -> bit\n"
+        + "nz.chanv_send_at|plain (ptr, ptr, ptr) -> bit\nnz.chanv_recv_at|plain (ptr, ptr, ptr) -> bit\n"
+        + "nz.chanv_select_at|plain (ptr, ptr, i64, i64, ptr) -> i64\nnz.sel_wait_at|plain (ptr, i64, i64, ptr) -> i64\n"
+        + "nz.scope_join_to_at|plain (ptr, ptr, ptr)"
+}
+
+/// The part each of `rb_dl_table`'s entries is defined in.
+pub fn rb_dl_parts() -> Str ! {} {
+    "nz.chan_send_at|Channels\nnz.chan_recv_at|Channels\nnz.chanv_send_at|Channels\nnz.chanv_recv_at|Channels\n"
+        + "nz.chanv_select_at|Channels\nnz.sel_wait_at|Channels\nnz.scope_join_to_at|Tasks"
 }
 
 /// The part each defines: `Supervise`, which a program reaching it needs (`Needs.supervise`).
@@ -358,7 +387,7 @@ pub fn rb_sv_unit(single: Bool) -> Str ! {} {
         + "declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)\n"
         + "declare i32 @pthread_mutex_init(ptr, ptr)\ndeclare i32 @pthread_cond_init(ptr, ptr)\ndeclare i32 @pthread_mutex_destroy(ptr)\n"
         + "declare i32 @pthread_cond_destroy(ptr)\ndeclare i32 @pthread_mutex_lock(ptr)\ndeclare i32 @pthread_mutex_unlock(ptr)\n"
-        + "declare i32 @nz.cwait(ptr, ptr)\ndeclare void @nz.cwake(ptr)\ndeclare i32 @nz.spawn(ptr, ptr, ptr)\ndeclare i32 @nz.join_one(ptr)\n"
+        + "declare i32 @nz.cwait(ptr, ptr)\ndeclare void @nz.cwake(ptr)\ndeclare i32 @nz.spawn(ptr, ptr, ptr)\ndeclare i32 @nz.join_one(ptr, ptr)\n"
         + "declare void @nz.fail(ptr, i64)\ndeclare ptr @nz.str_alloc(i64)\n"
         + "@nz.sv_hook = external global ptr\n@nz.pool_mode = external global i64\n"
         + "@nz.sv_cancel_text = hidden constant [21 x i8] c\"nazm: task cancelled\\0A\"\n"
@@ -366,6 +395,8 @@ pub fn rb_sv_unit(single: Bool) -> Str ! {} {
         + "declare i32 @pthread_cond_wait(ptr, ptr)\ndeclare i32 @pthread_cond_timedwait(ptr, ptr, ptr)\ndeclare i32 @nz_os_clock(i32, ptr)\n"
         + "declare ptr @nz.arr_grow(ptr, i64)\n@nz.sched_joined = external global i64\n"
         + "declare i64 @nz.chq_deliver(ptr, ptr)\ndeclare void @nz.chan_retain(ptr)\ndeclare void @nz.chanv_release(ptr)\ndeclare void @nz.sel_signal()\n"
+        + "@nz.dl_at = external thread_local global ptr\ndeclare i32 @nz.dl_cwait(ptr, ptr)\ndeclare void @nz.dl_enter(ptr, ptr, i64, ptr, ptr)\n"
+        + "declare i1 @nz.dl_leave(ptr)\ndeclare i1 @nz.dl_taken(ptr)\n"
         + rb_sv_text() + rb_sv_cancel_text() + rb_sv_link_text()
 }
 
@@ -733,7 +764,7 @@ freebody:
   %fraw = load i64, ptr %fp
   %fblk = inttoptr i64 %fraw to ptr
   %ftid = load ptr, ptr %fblk
-  %jrc = call i32 @nz.join_one(ptr %ftid)
+  %jrc = call i32 @nz.join_one(ptr %fblk, ptr null)
   %fxp = getelementptr i8, ptr %fblk, i64 32
   %fx = load ptr, ptr %fxp
   call void @free(ptr %fblk)
@@ -886,7 +917,7 @@ monitors:
 
 ; `task_wait`: the kind once the task has ended and its deliveries are made (`told`, SV4); a failure
 ; answered is observed.
-define hidden i64 @nz.sv_wait(ptr %x) {
+define hidden i64 @nz.sv_wait(ptr %x, ptr %at) {
 entry:
   %kp = getelementptr i8, ptr %x, i64 16
   %tp = getelementptr i8, ptr %x, i64 88
@@ -903,6 +934,7 @@ check:
   %done = icmp ne i64 %k, 0
   br i1 %done, label %unlock, label %sleep
 sleep:
+  store ptr %at, ptr @nz.dl_at
   %w = call i32 @nz.cwait(ptr %cv, ptr %s)
   %wc = icmp eq i32 %w, -7
   br i1 %wc, label %cancelled, label %check
@@ -1058,7 +1090,7 @@ fill:
 ; rest as before. The blocks are read and freed only after the list is off its block again. A
 ; cancellation asked for while it joined, and not seen by a wait, is seen at the end. `main` joins
 ; through its own block (`@nz.sv_main`) as a task does.
-define hidden void @nz.sv_scope_join_to(ptr %h, ptr %out) {
+define hidden void @nz.sv_scope_join_to(ptr %h, ptr %out, ptr %at) {
 entry:
   %n = load i64, ptr %h
   %dp = getelementptr i8, ptr %h, i64 16
@@ -1099,7 +1131,7 @@ joinbody:
   %jraw = load i64, ptr %jep
   %jblk = inttoptr i64 %jraw to ptr
   %jtid = load ptr, ptr %jblk
-  %rc = call i32 @nz.join_one(ptr %jtid)
+  %rc = call i32 @nz.join_one(ptr %jblk, ptr %at)
   %jn = add i64 %j, 1
   br label %joins
 joined:
@@ -1256,8 +1288,13 @@ entry:
   %nap = alloca [2 x i64], align 8
   %lim = alloca [2 x i64], align 8
   %now = alloca [2 x i64], align 8
+  %rec = alloca [56 x i8], align 8
   %seen0 = call i1 @nz.sv_observe()
-  br i1 %seen0, label %cancelled, label %wait
+  br i1 %seen0, label %early, label %wait
+early:
+  ; Not waiting after all: the site the caller left for the wait goes (SV8).
+  store ptr null, ptr @nz.dl_at
+  br label %cancelled
 cancelled:
   ret i32 -7
 wait:
@@ -1289,13 +1326,50 @@ thread:
 plain:
   br i1 %timed, label %ptimed, label %pforever
 pforever:
-  %r0 = call i32 @pthread_cond_wait(ptr %cv, ptr %m)
+  ; Registered and counted out while it waits (SV8).
+  %r0 = call i32 @nz.dl_cwait(ptr %cv, ptr %m)
   ret i32 %r0
 ptimed:
   call void @nz.timed_nap(ptr %ts, ptr %nap)
   %r1 = call i32 @pthread_cond_timedwait(ptr %cv, ptr %m, ptr %nap)
   ret i32 %r1
 poll:
+  br i1 %timed, label %ptick, label %pf
+pf:
+  ; An indefinite wait of a thread of a task (SV8): registered once and counted out, its block named so
+  ; a cancellation it has still to see keeps the program from being reported stuck; it naps 20 ms at a
+  ; time until a waker takes it or it sees a cancellation.
+  %at = load ptr, ptr @nz.dl_at
+  store ptr null, ptr @nz.dl_at
+  call void @nz.dl_enter(ptr %rec, ptr %cv, i64 0, ptr %b, ptr %at)
+  br label %pfnap
+pfnap:
+  %fc = call i32 @nz_os_clock(i32 4, ptr %now)
+  %fs = load i64, ptr %now
+  %fnp = getelementptr i8, ptr %now, i64 8
+  %fn = load i64, ptr %fnp
+  %fsn = mul i64 %fs, 1000000000
+  %fnow = add i64 %fsn, %fn
+  %fsoon = add i64 %fnow, 20000000
+  %fus = sdiv i64 %fsoon, 1000000000
+  %fun = srem i64 %fsoon, 1000000000
+  store i64 %fus, ptr %lim
+  %flnp = getelementptr i8, ptr %lim, i64 8
+  store i64 %fun, ptr %flnp
+  call void @nz.timed_nap(ptr %lim, ptr %nap)
+  %r3 = call i32 @pthread_cond_timedwait(ptr %cv, ptr %m, ptr %nap)
+  %tk = call i1 @nz.dl_taken(ptr %rec)
+  br i1 %tk, label %pfwoken, label %pflook
+pflook:
+  %seen2 = call i1 @nz.sv_observe()
+  br i1 %seen2, label %pfcancel, label %pfnap
+pfcancel:
+  %lc = call i1 @nz.dl_leave(ptr %rec)
+  br label %cancelled
+pfwoken:
+  %lw = call i1 @nz.dl_leave(ptr %rec)
+  br label %after
+ptick:
   %c0 = call i32 @nz_os_clock(i32 4, ptr %now)
   %ns = load i64, ptr %now
   %nnp = getelementptr i8, ptr %now, i64 8
@@ -1303,7 +1377,7 @@ poll:
   %nsn = mul i64 %ns, 1000000000
   %nowt = add i64 %nsn, %nn
   %soon = add i64 %nowt, 20000000
-  br i1 %timed, label %pick, label %set
+  br label %pick
 pick:
   %s2 = load i64, ptr %ts
   %np2 = getelementptr i8, ptr %ts, i64 8
@@ -1316,7 +1390,7 @@ pick:
   %pk = select i1 %earlier, i64 %e, i64 %soon
   br label %set
 set:
-  %until = phi i64 [ %soon, %poll ], [ %pk, %pick ]
+  %until = phi i64 [ %pk, %pick ]
   %us = sdiv i64 %until, 1000000000
   %un = srem i64 %until, 1000000000
   store i64 %us, ptr %lim

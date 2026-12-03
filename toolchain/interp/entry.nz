@@ -241,8 +241,9 @@ pub fn interp_exec(doc: Str, root: Str, std: Str, over: Str, has_over: Bool, max
     }
     let caps = Caps(out: out, io: io, time: time, net: net, proc: proc, rnd: rnd)
     let ran = run_program(p, vm, caps)
-    // The Rust interpreter's threads would wait for ever here; this one says so (`design.md`, open question 1).
-    if ran == 2 { return outcome(4, "") }
+    // The Rust interpreter's threads would wait for ever here; this one says so, as the compiled program
+    // does (`N0417`, supervision SV8).
+    if ran == 2 { return outcome(4, strs_get(vm.heap.ctx, 4)) }
     let memory = memory_line(vm.heap)
     let sched = sched_line(vm.heap)
     let result = if vec_len(vm.res) > 0 { vec_get(vm.res, 0) } else { V.Unset }
@@ -270,8 +271,8 @@ pub fn interp_run(doc: Str, root: Str, std: Str, over: Str, has_over: Bool, max_
         return 2
     }
     if r.kind == 4 {
-        eprint("interp: every task is waiting and none can proceed" + nl())
-        return 70
+        eprint(r.diag)
+        return 2
     }
     if memory { eprint(r.memory) }
     if sched_report { eprint(r.sched) }
@@ -315,7 +316,7 @@ pub fn interp_constant(doc: Str, root: Str, std: Str, max_iterations: Int, max_d
     let vm = vm_new(heap_new(), max_iterations, max_depth, strs_new())
     let caps = Caps(out: out, io: io, time: time, net: net, proc: proc, rnd: rnd)
     let ran = run_program(p, vm, caps)
-    if ran == 2 { return Err("interp: every task is waiting and none can proceed" + nl()) }
+    if ran == 2 { return Err(strs_get(vm.heap.ctx, 4)) }
     if failed(vm) { return Err(report(io, p, vm, root, std, "", false, false)) }
     let result = if vec_len(vm.res) > 0 { vec_get(vm.res, 0) } else { V.Unset }
     Ok(ie_show(vm.heap, result))

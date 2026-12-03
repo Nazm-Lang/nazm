@@ -252,6 +252,12 @@ OWN = [
     "rt_core_SELECT_RUNTIME",
     "rt_core_SLEEP_RUNTIME",
     "rt_net_NET_RUNTIME",
+    # supervision SV8 (runtime ABI 63): deadlock detection — a thread of a task started through
+    # `nz.dl_thread_main` and counted from before it starts until it ends; a scope's join with its site
+    # (`nz.scope_join_at`, `nz.scope_join_to_at`), joining by the spawn block. The pool's, the channels',
+    # the select's and the reactor's texts are named above.
+    "rt_core_TASK_RUNTIME",
+    "rt_core_SHIM_TASK_RUNTIME",
     # wasm-toolchain W2 (D3): WASI's stack check defines `nz.stack_limit`, which every unit with an inlined
     # check reads and the crate's WASI runtime never defined, and sets it at the first check.
     "rt_wasi_STACK_CHECK_FORMAT",
