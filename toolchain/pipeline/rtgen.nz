@@ -214,7 +214,11 @@ fn pool_hooked(text: Str) -> Str {
                 } else if text_contains(line, "call i32 @pthread_cond_timedwait(") {
                     strs_push(out, text_replace(line, "@pthread_cond_timedwait(", "@nz.ctimedwait("))
                 } else if line == "  %rc = call i32 @pthread_join(ptr %tid, ptr null)" {
+                    // The seed's join (`Needs.seed`), its pool's `nz.join_one` taking the thread or record.
                     strs_push(out, "  %rc = call i32 @nz.join_one(ptr %tid)")
+                } else if line == "  %jrc = call i32 @pthread_join(ptr %tid, ptr null)" {
+                    // The toolchain's (SV8): by the spawn block, with the join's site.
+                    strs_push(out, "  %jrc = call i32 @nz.join_one(ptr %blk, ptr %at)")
                 } else if line == "  %ai = call i32 @pthread_attr_init(ptr %attr)" {
                     strs_push(out, rt_core_POOL_SPAWN())
                     strs_push(out, line)
@@ -329,7 +333,8 @@ pub fn emit_runtime(needs: Needs) -> Str ! {} {
         strs_push(out, text_replace(text_replace(text_replace(base, "{RESTORE_LIMIT}", restore), "{SAVE_LIMIT}", save), "{SET_LIMIT}", set))
     }
     if n.tasks {
-        strs_push(out, if pooled { pool_hooked(rt_core_TASK_RUNTIME()) } else { rt_core_TASK_RUNTIME() })
+        let task_text = if n.seed { rt_seed_core_TASK_RUNTIME() } else { rt_core_TASK_RUNTIME() }
+        strs_push(out, if pooled { pool_hooked(task_text) } else { task_text })
         strs_push(out, rt_core_SCHED_RUNTIME())
     }
     if n.channels {
@@ -364,7 +369,7 @@ pub fn emit_runtime(needs: Needs) -> Str ! {} {
         if n.sequences { strs_push(out, if n.boxes { rb_drain_with_boxes(rt_core_SHIM_SEQUENCE_RUNTIME()) } else { rt_core_SHIM_SEQUENCE_RUNTIME() }) }
         if n.io { strs_push(out, rt_core_SHIM_IO_RUNTIME()) }
         if n.join { strs_push(out, rt_core_SHIM_JOIN_RUNTIME()) }
-        if n.tasks { strs_push(out, rt_core_SHIM_TASK_RUNTIME()) }
+        if n.tasks { strs_push(out, if n.seed { rt_seed_core_SHIM_TASK_RUNTIME() } else { rt_core_SHIM_TASK_RUNTIME() }) }
     }
     strs_push(out, "\n")
     // A program of one thread: its strings', closures' and channels' counts are plain.

@@ -515,6 +515,14 @@ entry:
   ret void
 }
 
+; With the join's site (SV8, runtime ABI 63).
+define hidden void @nz.scope_join_to_at(ptr %h, ptr %out, ptr %at) {
+entry:
+  %r = call { ptr, i64 } @nz.scope_join_at(ptr %h, ptr %at)
+  store { ptr, i64 } %r, ptr %out
+  ret void
+}
+
 define hidden void @nz.task_publish(ptr %a) {
 entry:
   %failed = load i1, ptr @nz.failed
@@ -995,10 +1003,20 @@ record:
   %sbtset = icmp ne i64 %sbt, 0
   %sbtsize = select i1 %sbtset, i64 %sbt, i64 8388608
   %as = call i32 @pthread_attr_setstacksize(ptr %attr, i64 %sbtsize)
-  %rc = call i32 @pthread_create(ptr %blk, ptr %attr, ptr %fn, ptr %blk)
+  ; A thread of a task counts as able to go on from before it starts until it ends (SV8): it runs
+  ; `nz.dl_thread_main`, which finds the task's function in the block's failure word, empty until the
+  ; task's own end writes it.
+  %fnp = getelementptr i8, ptr %blk, i64 8
+  store ptr %fn, ptr %fnp
+  call void @nz.dl_inc()
+  %rc = call i32 @pthread_create(ptr %blk, ptr %attr, ptr @nz.dl_thread_main, ptr %blk)
   %ad = call i32 @pthread_attr_destroy(ptr %attr)
   %bad = icmp ne i32 %rc, 0
-  br i1 %bad, label %undo, label %ok
+  br i1 %bad, label %tundo, label %ok
+tundo:
+  store ptr null, ptr %fnp
+  call void @nz.dl_dec()
+  br label %undo
 undo:
   store i64 %len, ptr %h
   ret i32 1
@@ -1020,6 +1038,13 @@ ok:
 ; it, which is a happens-before edge.
 define hidden { ptr, i64 } @nz.scope_join(ptr %h) {
 entry:
+  %r = call { ptr, i64 } @nz.scope_join_at(ptr %h, ptr null)
+  ret { ptr, i64 } %r
+}
+
+; With the join's site (SV8, runtime ABI 63), which a join that waits records.
+define hidden { ptr, i64 } @nz.scope_join_at(ptr %h, ptr %at) {
+entry:
   ; The count is read once. Nothing can be added while this runs: the scope's body has
   ; finished by every path that reaches here, and a task cannot spawn into its parent.
   %n = load i64, ptr %h
@@ -1037,7 +1062,7 @@ body:
   %raw = load i64, ptr %ep
   %blk = inttoptr i64 %raw to ptr
   %tid = load ptr, ptr %blk
-  %rc = call i32 @pthread_join(ptr %tid, ptr null)
+  %jrc = call i32 @pthread_join(ptr %tid, ptr null)
   ; Joined, so the thread has ended and nothing will read this block again. Its arguments
   ; were released by the trampoline on its way out; this is the block itself, one
   ; `malloc` per `spawn` that until N8 nothing ever gave back.
@@ -1157,6 +1182,13 @@ out:
 ; can be. The lowest ready index wins.
 define hidden i64 @nz.chanv_select(ptr %h, ptr %dst, i64 %ms, i64 %timed) noinline {
 entry:
+  %r = call i64 @nz.chanv_select_at(ptr %h, ptr %dst, i64 %ms, i64 %timed, ptr null)
+  ret i64 %r
+}
+
+; With its site (SV8, runtime ABI 63), recorded by a wait with no deadline.
+define hidden i64 @nz.chanv_select_at(ptr %h, ptr %dst, i64 %ms, i64 %timed, ptr %at) noinline {
+entry:
   %ts = alloca [2 x i64], align 8
   %now = alloca [2 x i64], align 8
   %count = load i64, ptr %h
@@ -1262,6 +1294,7 @@ tsleep:
   %twc = icmp eq i32 %tw, -7
   br i1 %twc, label %cancel, label %woke
 fsleep:
+  store ptr %at, ptr @nz.dl_at
   %fw = call i32 @pthread_cond_wait(ptr %wcv, ptr %s)
   %fwc = icmp eq i32 %fw, -7
   br i1 %fwc, label %cancel, label %recheck
@@ -1553,6 +1586,13 @@ fill:
 ; left; `-2` timed out; the most negative `i64` out of memory. The waiting is `nz.chanv_select`'s.
 define hidden i64 @nz.sel_wait(ptr %sel, i64 %ms, i64 %timed) noinline {
 entry:
+  %r = call i64 @nz.sel_wait_at(ptr %sel, i64 %ms, i64 %timed, ptr null)
+  ret i64 %r
+}
+
+; With its site (SV8, runtime ABI 63), recorded by a wait with no deadline.
+define hidden i64 @nz.sel_wait_at(ptr %sel, i64 %ms, i64 %timed, ptr %at) noinline {
+entry:
   %ts = alloca [2 x i64], align 8
   %now = alloca [2 x i64], align 8
   %np = getelementptr i8, ptr %sel, i64 8
@@ -1708,6 +1748,7 @@ tsleep:
   %twc = icmp eq i32 %tw, -7
   br i1 %twc, label %cancel, label %woke
 fsleep:
+  store ptr %at, ptr @nz.dl_at
   %fw = call i32 @pthread_cond_wait(ptr %wcv, ptr %s)
   %fwc = icmp eq i32 %fw, -7
   br i1 %fwc, label %cancel, label %recheck
@@ -2095,6 +2136,29 @@ pub fn rt_core_POOL_RUNTIME() -> Str ! {} {
 ; it before anything runs; then every `nz.cwait` and `nz.ctimedwait` is its, which answers -7 for a
 ; wait that observed a cancellation (recorded as the task's failure) and is otherwise a wait.
 @nz.sv_hook = hidden global ptr null
+; Deadlock detection (supervision SV8, runtime ABI 63; `openspec/changes/supervision/design.md` §11).
+; `@nz.dl_live`'s low 32 bits count what could still make the program go on — `main`'s thread (the 1 it
+; starts with), each pool worker not in an untimed sleep, each thread of a task (`threads`) not in an
+; indefinite wait, and each wait on the reactor — and its high 32 bits count every step either way, so
+; a check sees whether anything moved while it looked. A thread's indefinite wait registers in
+; `@nz.dl_reg` (64 buckets of a spin lock and a list, 64 bytes apart, by key) before it counts itself
+; out, and whoever wakes it counts it back in first (`nz.dl_wake`), as whoever wakes a worker from an
+; untimed sleep does (its flag 2): the count never reads 0 while a wake is in flight. The step that
+; reaches 0 runs `nz.dl_check`: every task is waiting and nothing can wake one (`N0417`).
+@nz.dl_live = hidden global i64 1
+@nz.dl_off = hidden global i64 0
+@nz.dl_checking = hidden global i64 0
+@nz.dl_reg = hidden global [4096 x i8] zeroinitializer, align 64
+; The site the next indefinite wait of this thread records (a constant the generated code passes: what
+; it waits for and where), and whether this thread is a task's (`nz.dl_thread_main`) or `main`'s.
+@nz.dl_at = hidden thread_local global ptr null
+@nz.dl_task = hidden thread_local global i64 0
+@.dl.head = private unnamed_addr constant [68 x i8] c"nazm: error[N0417]: every task is waiting and nothing can wake one\0A\00"
+@.dl.main = private unnamed_addr constant [5 x i8] c"main\00"
+@.dl.task = private unnamed_addr constant [7 x i8] c"a task\00"
+@.dl.waits = private unnamed_addr constant [6 x i8] c"waits\00"
+@.dl.line = private unnamed_addr constant [9 x i8] c"  %s %s\0A\00"
+@.dl.more = private unnamed_addr constant [17 x i8] c"  and %lld more\0A\00"
 @.pool.env.sched = private unnamed_addr constant [15 x i8] c"NAZM_SCHEDULER\00"
 @.pool.env.workers = private unnamed_addr constant [13 x i8] c"NAZM_WORKERS\00"
 @.pool.env.stack = private unnamed_addr constant [16 x i8] c"NAZM_TASK_STACK\00"
@@ -2322,6 +2386,8 @@ made:
 publish:
   store ptr %arr, ptr @nz.pool_workers
   store i64 %count, ptr @nz.pool_count
+  ; Each worker can make the program go on until it sleeps untimed (SV8): counted before any starts.
+  %dlw = atomicrmw add ptr @nz.dl_live, i64 %count seq_cst
   br label %spawnw
 spawnw:
   %j = phi i64 [ 0, %publish ], [ %jnext, %started ]
@@ -2519,8 +2585,15 @@ t9.signal.trace:
   br label %t9.signal.go
 t9.signal.go:
   ; Woken once: the flag is cleared with the signal, under the lock, so the tasks queued for it
-  ; before it runs again signal nothing more (the worker clears it too when it wakes).
+  ; before it runs again signal nothing more (the worker clears it too when it wakes). A worker in an
+  ; untimed sleep (2) was counted out (SV8): its waker counts it in first.
   store atomic i64 0, ptr %slp monotonic, align 8
+  %untimed = icmp eq i64 %sl, 2
+  br i1 %untimed, label %count_in, label %signal_now
+count_in:
+  call void @nz.dl_inc()
+  br label %signal_now
+signal_now:
   %cv = getelementptr i8, ptr %w, i64 128
   %b = call i32 @pthread_cond_broadcast(ptr %cv)
   br label %out
@@ -2585,6 +2658,13 @@ t9.wake.trace:
   br label %t9.wake.go
 t9.wake.go:
   store atomic i64 0, ptr %slp monotonic, align 8
+  ; Counted in by its waker when its sleep was untimed (SV8).
+  %untimed = icmp eq i64 %sl2, 2
+  br i1 %untimed, label %count_in, label %signal_now
+count_in:
+  call void @nz.dl_inc()
+  br label %signal_now
+signal_now:
   %cv = getelementptr i8, ptr %w, i64 128
   %b = call i32 @pthread_cond_broadcast(ptr %cv)
   br label %done
@@ -3063,7 +3143,18 @@ tw:
   store atomic i64 0, ptr %slp monotonic, align 8
   br label %look
 fw:
+  ; An untimed sleep (2) counts the worker out (SV8), which may find the program stuck; a waker counts
+  ; it in and clears the flag, so a flag still 2 on waking was no waker's, and the worker counts itself in.
+  store atomic i64 2, ptr %slp monotonic, align 8
+  call void @nz.dl_dec()
   %b = call i32 @pthread_cond_wait(ptr %cv, ptr %w)
+  %fl = load atomic i64, ptr %slp monotonic, align 8
+  %self = icmp eq i64 %fl, 2
+  br i1 %self, label %fwself, label %fwback
+fwself:
+  call void @nz.dl_inc()
+  br label %fwback
+fwback:
   store atomic i64 0, ptr %slp monotonic, align 8
   br label %look
 go:
@@ -3427,7 +3518,7 @@ plain:
   %isthread = icmp eq ptr %t, null
   br i1 %isthread, label %thread, label %task
 thread:
-  %r = call i32 @pthread_cond_wait(ptr %cv, ptr %m)
+  %r = call i32 @nz.dl_cwait(ptr %cv, ptr %m)
   ret i32 %r
 task:
   call void @nz.pool_park(ptr %t, ptr %cv, ptr %m, i64 0)
@@ -3522,6 +3613,11 @@ t8.entry.trace:
   call void @nz.trace_count(i64 8, i64 1)
   br label %t8.entry.go
 t8.entry.go:
+  ; What it waits for and where (SV8), for a report that every task is waiting.
+  %site = load ptr, ptr @nz.dl_at
+  store ptr null, ptr @nz.dl_at
+  %sitep = getelementptr i8, ptr %t, i64 176
+  store ptr %site, ptr %sitep
   %wl = call ptr @nz.pool_lock_of(ptr %cv)
   %l = call i32 @pthread_mutex_lock(ptr %wl)
   %slot = call ptr @nz.pool_bucket(ptr %cv)
@@ -3551,6 +3647,8 @@ t8.entry.go:
 ; on it.
 define hidden void @nz.cwake(ptr %cv) noinline {
 entry:
+  ; Threads registered on it counted in before they are woken (SV8).
+  call void @nz.dl_wake(ptr %cv, i64 0)
   %b = call i32 @pthread_cond_broadcast(ptr %cv)
   %mode = load atomic i64, ptr @nz.pool_mode acquire, align 8
   %pool = icmp eq i64 %mode, 2
@@ -3635,14 +3733,16 @@ out:
   ret void
 }
 
-; Wait for one task to end: its thread joined, or its pool record marked done and freed.
-define hidden i32 @nz.join_one(ptr %tid) noinline {
+; Wait for one task to end: its thread joined, or its pool record marked done and freed. `%blk` is
+; its spawn block, whose first word is the thread or the record; `%at` the join's site (SV8).
+define hidden i32 @nz.join_one(ptr %blk, ptr %at) noinline {
 entry:
+  %tid = load ptr, ptr %blk
   %mode = load atomic i64, ptr @nz.pool_mode acquire, align 8
   %pool = icmp eq i64 %mode, 2
   br i1 %pool, label %wait, label %thread
 thread:
-  %rc = call i32 @pthread_join(ptr %tid, ptr null)
+  %rc = call i32 @nz.dl_join(ptr %blk, ptr %tid, ptr %at)
   ret i32 %rc
 wait:
   ; Already done: no lock (6.3).
@@ -3668,6 +3768,7 @@ check:
   %done = icmp ne i64 %d, 0
   br i1 %done, label %free, label %sleep
 sleep:
+  store ptr %at, ptr @nz.dl_at
   %w = call i32 @nz.cwait(ptr %jcv, ptr %js)
   br label %check
 free:
@@ -3677,6 +3778,594 @@ free:
 freed:
   call void @free(ptr %tid)
   ret i32 0
+}
+
+; --- SV8: deadlock detection (supervision §11, runtime ABI 63) --------------------------------------
+declare void @qsort(ptr, i64, i64, ptr)
+declare i32 @strcmp(ptr, ptr)
+declare i32 @pthread_mutex_trylock(ptr)
+
+; The registry's bucket for `%key` (a condition variable, or a thread's spawn block).
+define hidden ptr @nz.dl_slot(ptr %key) {
+entry:
+  %a = ptrtoint ptr %key to i64
+  %h = lshr i64 %a, 4
+  %i = and i64 %h, 63
+  %off = shl i64 %i, 6
+  %b = getelementptr i8, ptr @nz.dl_reg, i64 %off
+  ret ptr %b
+}
+
+; A bucket's spin lock (its first word); held only to link or unlink a record.
+define hidden void @nz.dl_lock(ptr %b) noinline {
+entry:
+  br label %try
+try:
+  %old = atomicrmw xchg ptr %b, i64 1 acquire
+  %got = icmp eq i64 %old, 0
+  br i1 %got, label %done, label %spin
+spin:
+  call void @nz_os_relax()
+  %v = load atomic i64, ptr %b monotonic, align 8
+  %busy = icmp ne i64 %v, 0
+  br i1 %busy, label %spin, label %try
+done:
+  ret void
+}
+
+define hidden void @nz.dl_unlock(ptr %b) {
+entry:
+  store atomic i64 0, ptr %b release, align 8
+  ret void
+}
+
+; One more that could make the program go on (a wake counted by its waker, or a wait on the reactor).
+define hidden void @nz.dl_inc() noinline {
+entry:
+  %o = atomicrmw add ptr @nz.dl_live, i64 4294967297 seq_cst
+  ret void
+}
+
+; One fewer; the step to none checks.
+define hidden void @nz.dl_dec() noinline {
+entry:
+  %o = atomicrmw add ptr @nz.dl_live, i64 4294967295 seq_cst
+  %low = and i64 %o, 4294967295
+  %last = icmp eq i64 %low, 1
+  br i1 %last, label %check, label %out
+check:
+  call void @nz.dl_check()
+  br label %out
+out:
+  ret void
+}
+
+; A record `{next, key, state, site, who, block, kind}` (56 bytes, on the waiter's stack; an end marker
+; malloc'd) at the head of its key's bucket, the bucket's lock held. State 0 waiting, 1 taken; kind 0
+; a condition variable's waiter, 1 a thread's joiner, 2 a thread that ended with no joiner yet.
+define hidden void @nz.dl_fill(ptr %rec, ptr %key, i64 %kind, ptr %blk, ptr %at) {
+entry:
+  %kp = getelementptr i8, ptr %rec, i64 8
+  store ptr %key, ptr %kp
+  %sp = getelementptr i8, ptr %rec, i64 16
+  store i64 0, ptr %sp
+  %ap = getelementptr i8, ptr %rec, i64 24
+  store ptr %at, ptr %ap
+  %who = load i64, ptr @nz.dl_task
+  %wp = getelementptr i8, ptr %rec, i64 32
+  store i64 %who, ptr %wp
+  %bp = getelementptr i8, ptr %rec, i64 40
+  store ptr %blk, ptr %bp
+  %dp = getelementptr i8, ptr %rec, i64 48
+  store i64 %kind, ptr %dp
+  ret void
+}
+
+define hidden void @nz.dl_push(ptr %b, ptr %rec) {
+entry:
+  %hp = getelementptr i8, ptr %b, i64 8
+  %h = load ptr, ptr %hp
+  store ptr %h, ptr %rec
+  store atomic ptr %rec, ptr %hp release, align 8
+  ret void
+}
+
+; Take `%rec` off bucket `%b`'s list, the lock held.
+define hidden void @nz.dl_unlink(ptr %b, ptr %rec) {
+entry:
+  %hp = getelementptr i8, ptr %b, i64 8
+  br label %walk
+walk:
+  %link = phi ptr [ %hp, %entry ], [ %cur, %step ]
+  %cur = load ptr, ptr %link
+  %end = icmp eq ptr %cur, null
+  br i1 %end, label %out, label %test
+test:
+  %hit = icmp eq ptr %cur, %rec
+  br i1 %hit, label %cut, label %step
+step:
+  br label %walk
+cut:
+  %next = load ptr, ptr %rec
+  store atomic ptr %next, ptr %link release, align 8
+  br label %out
+out:
+  ret void
+}
+
+; Register an indefinite wait on `%key` and count this thread out (which may find the program stuck).
+define hidden void @nz.dl_enter(ptr %rec, ptr %key, i64 %kind, ptr %blk, ptr %at) noinline {
+entry:
+  call void @nz.dl_fill(ptr %rec, ptr %key, i64 %kind, ptr %blk, ptr %at)
+  %b = call ptr @nz.dl_slot(ptr %key)
+  call void @nz.dl_lock(ptr %b)
+  call void @nz.dl_push(ptr %b, ptr %rec)
+  call void @nz.dl_unlock(ptr %b)
+  call void @nz.dl_dec()
+  ret void
+}
+
+; Back from the wait: a record still registered (a spurious wake, a timeout, a cancellation seen)
+; leaves and counts itself in; one a waker took was counted in by it. True when taken.
+define hidden i1 @nz.dl_leave(ptr %rec) noinline {
+entry:
+  %kp = getelementptr i8, ptr %rec, i64 8
+  %key = load ptr, ptr %kp
+  %b = call ptr @nz.dl_slot(ptr %key)
+  call void @nz.dl_lock(ptr %b)
+  %sp = getelementptr i8, ptr %rec, i64 16
+  %st = load i64, ptr %sp
+  %still = icmp eq i64 %st, 0
+  br i1 %still, label %self, label %taken
+self:
+  call void @nz.dl_unlink(ptr %b, ptr %rec)
+  store i64 1, ptr %sp
+  call void @nz.dl_unlock(ptr %b)
+  call void @nz.dl_inc()
+  ret i1 false
+taken:
+  call void @nz.dl_unlock(ptr %b)
+  ret i1 true
+}
+
+; Whether a waker has taken `%rec` (a polling wait's look, SV8).
+define hidden i1 @nz.dl_taken(ptr %rec) {
+entry:
+  %kp = getelementptr i8, ptr %rec, i64 8
+  %key = load ptr, ptr %kp
+  %b = call ptr @nz.dl_slot(ptr %key)
+  call void @nz.dl_lock(ptr %b)
+  %sp = getelementptr i8, ptr %rec, i64 16
+  %st = load i64, ptr %sp
+  call void @nz.dl_unlock(ptr %b)
+  %t = icmp ne i64 %st, 0
+  ret i1 %t
+}
+
+; Before waking whatever waits on `%key` of `%kind`: every thread registered there taken off and
+; counted in. An empty bucket has none: a waiter registers under the lock its waker holds.
+define hidden void @nz.dl_wake(ptr %key, i64 %kind) noinline {
+entry:
+  %b = call ptr @nz.dl_slot(ptr %key)
+  %hp = getelementptr i8, ptr %b, i64 8
+  %h0 = load atomic ptr, ptr %hp acquire, align 8
+  %vacant = icmp eq ptr %h0, null
+  br i1 %vacant, label %out, label %lock
+lock:
+  call void @nz.dl_lock(ptr %b)
+  br label %walk
+walk:
+  %link = phi ptr [ %hp, %lock ], [ %cur, %skip ], [ %link, %take ]
+  %cur = load ptr, ptr %link
+  %end = icmp eq ptr %cur, null
+  br i1 %end, label %done, label %test
+test:
+  %kp = getelementptr i8, ptr %cur, i64 8
+  %k = load ptr, ptr %kp
+  %dp = getelementptr i8, ptr %cur, i64 48
+  %d = load i64, ptr %dp
+  %samekey = icmp eq ptr %k, %key
+  %samekind = icmp eq i64 %d, %kind
+  %mine = and i1 %samekey, %samekind
+  br i1 %mine, label %take, label %skip
+skip:
+  br label %walk
+take:
+  %next = load ptr, ptr %cur
+  store atomic ptr %next, ptr %link release, align 8
+  %sp = getelementptr i8, ptr %cur, i64 16
+  store i64 1, ptr %sp
+  call void @nz.dl_inc()
+  br label %walk
+done:
+  call void @nz.dl_unlock(ptr %b)
+  br label %out
+out:
+  ret void
+}
+
+; `nz.cwait` on a thread: registered under the condition variable, counted out, waiting, back.
+define hidden i32 @nz.dl_cwait(ptr %cv, ptr %m) noinline {
+entry:
+  %rec = alloca [56 x i8], align 8
+  %at = load ptr, ptr @nz.dl_at
+  store ptr null, ptr @nz.dl_at
+  call void @nz.dl_enter(ptr %rec, ptr %cv, i64 0, ptr null, ptr %at)
+  %r = call i32 @pthread_cond_wait(ptr %cv, ptr %m)
+  %t = call i1 @nz.dl_leave(ptr %rec)
+  ret i32 %r
+}
+
+; A thread of a task (`threads`): the task's function, then its end counted (SV8). The function was
+; left in the block's failure word, which the task's own end writes.
+define hidden ptr @nz.dl_thread_main(ptr %blk) noinline {
+entry:
+  store i64 1, ptr @nz.dl_task
+  %fp = getelementptr i8, ptr %blk, i64 8
+  %fn = load ptr, ptr %fp
+  store ptr null, ptr %fp
+  %r = call ptr %fn(ptr %blk)
+  call void @nz.dl_thread_end(ptr %blk)
+  ret ptr null
+}
+
+; A thread of a task ended: a joiner registered already is taken and counted in; otherwise a marker
+; tells the joiner to come that the thread is gone. Then the thread counts itself out.
+define hidden void @nz.dl_thread_end(ptr %blk) noinline {
+entry:
+  %b = call ptr @nz.dl_slot(ptr %blk)
+  %hp = getelementptr i8, ptr %b, i64 8
+  call void @nz.dl_lock(ptr %b)
+  br label %walk
+walk:
+  %link = phi ptr [ %hp, %entry ], [ %cur, %skip ]
+  %cur = load ptr, ptr %link
+  %end = icmp eq ptr %cur, null
+  br i1 %end, label %mark, label %test
+test:
+  %kp = getelementptr i8, ptr %cur, i64 8
+  %k = load ptr, ptr %kp
+  %dp = getelementptr i8, ptr %cur, i64 48
+  %d = load i64, ptr %dp
+  %sp = getelementptr i8, ptr %cur, i64 16
+  %s = load i64, ptr %sp
+  %samekey = icmp eq ptr %k, %blk
+  %joiner = icmp eq i64 %d, 1
+  %waiting = icmp eq i64 %s, 0
+  %j1 = and i1 %samekey, %joiner
+  %mine = and i1 %j1, %waiting
+  br i1 %mine, label %take, label %skip
+skip:
+  br label %walk
+take:
+  %next = load ptr, ptr %cur
+  store atomic ptr %next, ptr %link release, align 8
+  store i64 1, ptr %sp
+  call void @nz.dl_unlock(ptr %b)
+  call void @nz.dl_inc()
+  br label %out
+mark:
+  %mk = call ptr @malloc(i64 56)
+  %nomem = icmp eq ptr %mk, null
+  br i1 %nomem, label %blind, label %fill
+blind:
+  ; No marker: a joiner could not tell, so nothing is ever reported (never a report that is wrong).
+  store atomic i64 1, ptr @nz.dl_off monotonic, align 8
+  call void @nz.dl_unlock(ptr %b)
+  br label %out
+fill:
+  call void @nz.dl_fill(ptr %mk, ptr %blk, i64 2, ptr null, ptr null)
+  call void @nz.dl_push(ptr %b, ptr %mk)
+  call void @nz.dl_unlock(ptr %b)
+  br label %out
+out:
+  call void @nz.dl_dec()
+  ret void
+}
+
+; A join of a thread of a task (`threads`): a thread already ended left a marker, and the join takes
+; it without counting out; otherwise the joiner registers on the thread's block and is counted out
+; until the thread's end counts it in.
+define hidden i32 @nz.dl_join(ptr %blk, ptr %tid, ptr %at) noinline {
+entry:
+  %rec = alloca [56 x i8], align 8
+  %b = call ptr @nz.dl_slot(ptr %blk)
+  %hp = getelementptr i8, ptr %b, i64 8
+  call void @nz.dl_lock(ptr %b)
+  br label %walk
+walk:
+  %link = phi ptr [ %hp, %entry ], [ %cur, %skip ]
+  %cur = load ptr, ptr %link
+  %end = icmp eq ptr %cur, null
+  br i1 %end, label %wait, label %test
+test:
+  %kp = getelementptr i8, ptr %cur, i64 8
+  %k = load ptr, ptr %kp
+  %dp = getelementptr i8, ptr %cur, i64 48
+  %d = load i64, ptr %dp
+  %samekey = icmp eq ptr %k, %blk
+  %marker = icmp eq i64 %d, 2
+  %mine = and i1 %samekey, %marker
+  br i1 %mine, label %gone, label %skip
+skip:
+  br label %walk
+gone:
+  %next = load ptr, ptr %cur
+  store atomic ptr %next, ptr %link release, align 8
+  call void @nz.dl_unlock(ptr %b)
+  call void @free(ptr %cur)
+  %r0 = call i32 @pthread_join(ptr %tid, ptr null)
+  ret i32 %r0
+wait:
+  call void @nz.dl_fill(ptr %rec, ptr %blk, i64 1, ptr null, ptr %at)
+  call void @nz.dl_push(ptr %b, ptr %rec)
+  call void @nz.dl_unlock(ptr %b)
+  call void @nz.dl_dec()
+  %r1 = call i32 @pthread_join(ptr %tid, ptr null)
+  %t = call i1 @nz.dl_leave(ptr %rec)
+  ret i32 %r1
+}
+
+define hidden i32 @nz.dl_cmp(ptr %a, ptr %b) {
+entry:
+  %x = load ptr, ptr %a
+  %y = load ptr, ptr %b
+  %c = call i32 @strcmp(ptr %x, ptr %y)
+  ret i32 %c
+}
+
+; One line of the report, `  WHO WHAT`, appended to the list at `%ls` (`{lines, count, room}`); false
+; when no memory was left for it.
+define hidden i1 @nz.dl_line(ptr %ls, i64 %who, ptr %at) noinline {
+entry:
+  %istask = icmp ne i64 %who, 0
+  %wname = select i1 %istask, ptr @.dl.task, ptr @.dl.main
+  %none = icmp eq ptr %at, null
+  %what = select i1 %none, ptr @.dl.waits, ptr %at
+  %wl = call i64 @strlen(ptr %wname)
+  %al = call i64 @strlen(ptr %what)
+  %n0 = add i64 %wl, %al
+  %n = add i64 %n0, 5
+  %buf = call ptr @malloc(i64 %n)
+  %nb = icmp eq ptr %buf, null
+  br i1 %nb, label %fail, label %fmt
+fmt:
+  %k = call i32 (ptr, i64, ptr, ...) @snprintf(ptr %buf, i64 %n, ptr @.dl.line, ptr %wname, ptr %what)
+  %cp = getelementptr i8, ptr %ls, i64 8
+  %c = load i64, ptr %cp
+  %rp = getelementptr i8, ptr %ls, i64 16
+  %room = load i64, ptr %rp
+  %full = icmp sge i64 %c, %room
+  br i1 %full, label %grow, label %put
+grow:
+  %r2 = shl i64 %room, 1
+  %r3 = add i64 %r2, 64
+  %bytes = shl i64 %r3, 3
+  %old = load ptr, ptr %ls
+  %nl = call ptr @realloc(ptr %old, i64 %bytes)
+  %nn = icmp eq ptr %nl, null
+  br i1 %nn, label %fail, label %grown
+grown:
+  store ptr %nl, ptr %ls
+  store i64 %r3, ptr %rp
+  br label %put
+put:
+  %lines = load ptr, ptr %ls
+  %slot = getelementptr ptr, ptr %lines, i64 %c
+  store ptr %buf, ptr %slot
+  %c1 = add i64 %c, 1
+  store i64 %c1, ptr %cp
+  ret i1 true
+fail:
+  ret i1 false
+}
+
+; The count reached none: unless anything moved meanwhile or a waiter has a cancellation still to see
+; (a thread of a task looks every 20 ms), every task and `main` wait and nothing can wake one. Every
+; indefinite waiter is listed — the registry's threads and the pool's parked tasks — sorted, the first
+; 16 and then how many more, and the program ends with status 2. One check at a time; a check that
+; finds something moving leaves it to the next step to none.
+define hidden void @nz.dl_check() noinline {
+entry:
+  %off = load atomic i64, ptr @nz.dl_off monotonic, align 8
+  %isoff = icmp ne i64 %off, 0
+  br i1 %isoff, label %out, label %lock
+lock:
+  call void @nz.dl_lock(ptr @nz.dl_checking)
+  %w0 = load atomic i64, ptr @nz.dl_live seq_cst, align 8
+  %l0 = and i64 %w0, 4294967295
+  %zero = icmp eq i64 %l0, 0
+  br i1 %zero, label %look, label %done
+look:
+  call void @nz.dl_report(i64 %w0)
+  br label %done
+done:
+  call void @nz.dl_unlock(ptr @nz.dl_checking)
+  br label %out
+out:
+  ret void
+}
+
+define hidden void @nz.dl_report(i64 %w0) noinline {
+entry:
+  %ls = alloca [3 x i64], align 8
+  %mbuf = alloca [64 x i8], align 8
+  call void @llvm.memset.p0.i64(ptr %ls, i8 0, i64 24, i1 false)
+  br label %bucket
+bucket:
+  %i = phi i64 [ 0, %entry ], [ %inext, %bnext ]
+  %bmore = icmp slt i64 %i, 64
+  br i1 %bmore, label %btry, label %pool
+btry:
+  %boff = shl i64 %i, 6
+  %b = getelementptr i8, ptr @nz.dl_reg, i64 %boff
+  %bo = atomicrmw xchg ptr %b, i64 1 acquire
+  %bbusy = icmp ne i64 %bo, 0
+  br i1 %bbusy, label %abandon, label %bwalk0
+bwalk0:
+  %hp = getelementptr i8, ptr %b, i64 8
+  %h = load ptr, ptr %hp
+  br label %bwalk
+bwalk:
+  %r = phi ptr [ %h, %bwalk0 ], [ %rn, %rnext ]
+  %rend = icmp eq ptr %r, null
+  br i1 %rend, label %bdone, label %rlook
+rlook:
+  %rdp = getelementptr i8, ptr %r, i64 48
+  %rd = load i64, ptr %rdp
+  %rsp = getelementptr i8, ptr %r, i64 16
+  %rs = load i64, ptr %rsp
+  %marker = icmp eq i64 %rd, 2
+  %taken = icmp ne i64 %rs, 0
+  %pass = or i1 %marker, %taken
+  br i1 %pass, label %rnext, label %rblk
+rblk:
+  %rbp = getelementptr i8, ptr %r, i64 40
+  %rb = load ptr, ptr %rbp
+  %nob = icmp eq ptr %rb, null
+  br i1 %nob, label %rline, label %rcancel
+rcancel:
+  ; A cancellation asked for and not yet seen (supervision SV2): the waiter will see it.
+  %rstp = getelementptr i8, ptr %rb, i64 40
+  %rst = load atomic i64, ptr %rstp acquire, align 8
+  %rcu = and i64 %rst, 3
+  %pending = icmp eq i64 %rcu, 1
+  br i1 %pending, label %bunlock, label %rline
+rline:
+  %rwp = getelementptr i8, ptr %r, i64 32
+  %rw = load i64, ptr %rwp
+  %rap = getelementptr i8, ptr %r, i64 24
+  %ra = load ptr, ptr %rap
+  %rok = call i1 @nz.dl_line(ptr %ls, i64 %rw, ptr %ra)
+  br label %rnext
+rnext:
+  %rn = load ptr, ptr %r
+  br label %bwalk
+bunlock:
+  call void @nz.dl_unlock(ptr %b)
+  br label %abandon
+bdone:
+  call void @nz.dl_unlock(ptr %b)
+  br label %bnext
+bnext:
+  %inext = add i64 %i, 1
+  br label %bucket
+pool:
+  ; The pool's parked tasks, by its waiter table (6.4), each bucket's lock taken if free.
+  %mode = load atomic i64, ptr @nz.pool_mode acquire, align 8
+  %pooled = icmp eq i64 %mode, 2
+  br i1 %pooled, label %ptable, label %confirm
+ptable:
+  %bk = load ptr, ptr @nz.pool_buckets
+  %wl = load ptr, ptr @nz.pool_wait
+  br label %pb
+pb:
+  %j = phi i64 [ 0, %ptable ], [ %jnext, %pbnext ]
+  %pmore = icmp slt i64 %j, 256
+  br i1 %pmore, label %ptry, label %confirm
+ptry:
+  %li = and i64 %j, 63
+  %loff = mul i64 %li, 128
+  %lk = getelementptr i8, ptr %wl, i64 %loff
+  %tl = call i32 @pthread_mutex_trylock(ptr %lk)
+  %tbusy = icmp ne i32 %tl, 0
+  br i1 %tbusy, label %abandon, label %pwalk0
+pwalk0:
+  %slot = getelementptr ptr, ptr %bk, i64 %j
+  %t0 = load ptr, ptr %slot
+  br label %pwalk
+pwalk:
+  %t = phi ptr [ %t0, %pwalk0 ], [ %tn, %tnext ]
+  %tend = icmp eq ptr %t, null
+  br i1 %tend, label %pdone, label %tlook
+tlook:
+  %tstp = getelementptr i8, ptr %t, i64 24
+  %tst = load i64, ptr %tstp
+  %tdp = getelementptr i8, ptr %t, i64 112
+  %td = load i64, ptr %tdp
+  %parked = icmp eq i64 %tst, 3
+  %untimed = icmp eq i64 %td, 0
+  %still = and i1 %parked, %untimed
+  br i1 %still, label %tline, label %punlock
+tline:
+  %tap = getelementptr i8, ptr %t, i64 176
+  %ta = load ptr, ptr %tap
+  %tok = call i1 @nz.dl_line(ptr %ls, i64 1, ptr %ta)
+  br label %tnext
+tnext:
+  %tnp = getelementptr i8, ptr %t, i64 120
+  %tn = load ptr, ptr %tnp
+  br label %pwalk
+punlock:
+  %pu0 = call i32 @pthread_mutex_unlock(ptr %lk)
+  br label %abandon
+pdone:
+  %pu = call i32 @pthread_mutex_unlock(ptr %lk)
+  br label %pbnext
+pbnext:
+  %jnext = add i64 %j, 1
+  br label %pb
+confirm:
+  ; Nothing moved while it looked: the count is still none, and no step either way was taken.
+  %w1 = load atomic i64, ptr @nz.dl_live seq_cst, align 8
+  %same = icmp eq i64 %w1, %w0
+  br i1 %same, label %report, label %abandon
+report:
+  %lines = load ptr, ptr %ls
+  %cp = getelementptr i8, ptr %ls, i64 8
+  %count = load i64, ptr %cp
+  %any = icmp sgt i64 %count, 0
+  br i1 %any, label %sort, label %say
+sort:
+  call void @qsort(ptr %lines, i64 %count, i64 8, ptr @nz.dl_cmp)
+  br label %say
+say:
+  %hw = call i64 @write(i32 2, ptr @.dl.head, i64 67)
+  br label %each
+each:
+  %e = phi i64 [ 0, %say ], [ %enext, %eline ]
+  %emore = icmp slt i64 %e, %count
+  %eroom = icmp slt i64 %e, 16
+  %eboth = and i1 %emore, %eroom
+  br i1 %eboth, label %eline, label %tail
+eline:
+  %ep = getelementptr ptr, ptr %lines, i64 %e
+  %es = load ptr, ptr %ep
+  %el = call i64 @strlen(ptr %es)
+  %ew = call i64 @write(i32 2, ptr %es, i64 %el)
+  %enext = add i64 %e, 1
+  br label %each
+tail:
+  %over = icmp sgt i64 %count, 16
+  br i1 %over, label %more, label %end
+more:
+  %rest = sub i64 %count, 16
+  %mn = call i32 (ptr, i64, ptr, ...) @snprintf(ptr %mbuf, i64 64, ptr @.dl.more, i64 %rest)
+  %ml = sext i32 %mn to i64
+  %mw = call i64 @write(i32 2, ptr %mbuf, i64 %ml)
+  br label %end
+end:
+  call void @exit(i32 2)
+  unreachable
+abandon:
+  ; Something moved or holds a lock: whatever it is will count itself out again, and check then.
+  %al = load ptr, ptr %ls
+  %acp = getelementptr i8, ptr %ls, i64 8
+  %ac = load i64, ptr %acp
+  br label %afree
+afree:
+  %f = phi i64 [ 0, %abandon ], [ %fnext, %afreeone ]
+  %fmore = icmp slt i64 %f, %ac
+  br i1 %fmore, label %afreeone, label %agone
+afreeone:
+  %fp = getelementptr ptr, ptr %al, i64 %f
+  %fs = load ptr, ptr %fp
+  call void @free(ptr %fs)
+  %fnext = add i64 %f, 1
+  br label %afree
+agone:
+  call void @free(ptr %al)
+  ret void
 }
 ; --- FS0: the scheduler's trace (fan-in-and-start-up, runtime ABI 53) --------------------------------
 ; Under NAZM_SCHED_TRACE, counters per thread — a worker's named by its index, every other thread's
@@ -3986,7 +4675,14 @@ done:
 ; receiver now holds — or refuses, copying nothing, when closed (`nz.chq_send`).
 define hidden i1 @nz.chanv_send(ptr %c, ptr %src) noinline {
 entry:
-  %ok = call i1 @nz.chq_send(ptr %c, ptr %src)
+  %ok = call i1 @nz.chanv_send_at(ptr %c, ptr %src, ptr null)
+  ret i1 %ok
+}
+
+; With its site (SV8, runtime ABI 63), as `nz.chan_send_at`.
+define hidden i1 @nz.chanv_send_at(ptr %c, ptr %src, ptr %at) noinline {
+entry:
+  %ok = call i1 @nz.chq_send(ptr %c, ptr %src, ptr %at)
   br i1 %ok, label %sent, label %refused
 sent:
   call void @nz.sel_signal()
@@ -3999,7 +4695,13 @@ refused:
 ; channel closed and drained (`nz.chq_recv`).
 define hidden i1 @nz.chanv_recv(ptr %c, ptr %dst) noinline {
 entry:
-  %ok = call i1 @nz.chq_recv(ptr %c, ptr %dst)
+  %ok = call i1 @nz.chanv_recv_at(ptr %c, ptr %dst, ptr null)
+  ret i1 %ok
+}
+
+define hidden i1 @nz.chanv_recv_at(ptr %c, ptr %dst, ptr %at) noinline {
+entry:
+  %ok = call i1 @nz.chq_recv(ptr %c, ptr %dst, ptr %at)
   br i1 %ok, label %taken, label %drained
 taken:
   ; Room made, which a select's send case waits for (6.4).
@@ -4695,7 +5397,7 @@ entry:
 ; when closed — the value then not sent. Without the lock while nobody waits; otherwise under it,
 ; to the receiver parked longest when the ring is empty, else at the tail, else parked on a wait
 ; record of its own until a receiver moves its value into the ring (1) or it should look again (3).
-define hidden i1 @nz.chq_send(ptr %c, ptr %src) noinline {
+define hidden i1 @nz.chq_send(ptr %c, ptr %src, ptr %at) noinline {
 entry:
   %nwp = getelementptr i8, ptr %c, i64 512
   %nw = load atomic i64, ptr %nwp monotonic, align 8
@@ -4801,7 +5503,8 @@ t5.sleep.trace:
   call void @nz.trace_count(i64 5, i64 1)
   br label %t5.sleep.go
 t5.sleep.go:
-  ; Back with its record off the list and counted out by whoever took it.
+  ; Back with its record off the list and counted out by whoever took it. Its site first (SV8).
+  store ptr %at, ptr @nz.dl_at
   %st = call i64 @nz.chq_park(ptr %c, ptr %m, ptr %rec, ptr %sqp, ptr %sqtp)
   switch i64 %st, label %check [ i64 1, label %moved
                                  i64 7, label %refuse ]
@@ -4819,6 +5522,7 @@ old:
   %oput = icmp eq i64 %r3, 1
   br i1 %oput, label %owait, label %oback
 owait:
+  store ptr %at, ptr @nz.dl_at
   %ow = call i32 @pthread_cond_wait(ptr %cv, ptr %m)
   br label %oback
 oback:
@@ -4838,7 +5542,7 @@ refuse:
 ; channel rather than discard what is in it. Without the lock while nobody waits; otherwise under
 ; it, the slot freed taken at once by the sender parked longest, or parked on a wait record of its
 ; own until a sender hands it a value (1) or it should look again (3).
-define hidden i1 @nz.chq_recv(ptr %c, ptr %dst) noinline {
+define hidden i1 @nz.chq_recv(ptr %c, ptr %dst, ptr %at) noinline {
 entry:
   %nwp = getelementptr i8, ptr %c, i64 512
   %nw = load atomic i64, ptr %nwp monotonic, align 8
@@ -4933,7 +5637,8 @@ t6.sleep.trace:
   call void @nz.trace_count(i64 6, i64 1)
   br label %t6.sleep.go
 t6.sleep.go:
-  ; Back with its record off the list and counted out by whoever took it.
+  ; Back with its record off the list and counted out by whoever took it. Its site first (SV8).
+  store ptr %at, ptr @nz.dl_at
   %st = call i64 @nz.chq_park(ptr %c, ptr %m, ptr %rec, ptr %rqp, ptr %rqtp)
   switch i64 %st, label %check [ i64 1, label %given
                                  i64 7, label %drained ]
@@ -4953,6 +5658,7 @@ old:
   %oempty = icmp eq i64 %r3, 1
   br i1 %oempty, label %owait, label %oback
 owait:
+  store ptr %at, ptr @nz.dl_at
   %ow = call i32 @pthread_cond_wait(ptr %cv, ptr %m)
   br label %oback
 oback:
@@ -5263,16 +5969,30 @@ done:
 
 define hidden i1 @nz.chan_send(ptr %c, i64 %v) noinline {
 entry:
+  %ok = call i1 @nz.chan_send_at(ptr %c, i64 %v, ptr null)
+  ret i1 %ok
+}
+
+; The entries generated code calls since SV8 (runtime ABI 63): each with its site, a constant saying
+; what the call waits for and where, which a wait records for `N0417`'s report.
+define hidden i1 @nz.chan_send_at(ptr %c, i64 %v, ptr %at) noinline {
+entry:
   %slot = alloca i64, align 8
   store i64 %v, ptr %slot
-  %ok = call i1 @nz.chq_send(ptr %c, ptr %slot)
+  %ok = call i1 @nz.chq_send(ptr %c, ptr %slot, ptr %at)
   ret i1 %ok
 }
 
 define hidden i1 @nz.chan_recv(ptr %c, ptr %seq, ptr %msg, i64 %mn) noinline {
 entry:
+  %ok = call i1 @nz.chan_recv_at(ptr %c, ptr %seq, ptr %msg, i64 %mn, ptr null)
+  ret i1 %ok
+}
+
+define hidden i1 @nz.chan_recv_at(ptr %c, ptr %seq, ptr %msg, i64 %mn, ptr %at) noinline {
+entry:
   %slot = alloca i64, align 8
-  %got = call i1 @nz.chq_recv(ptr %c, ptr %slot)
+  %got = call i1 @nz.chq_recv(ptr %c, ptr %slot, ptr %at)
   br i1 %got, label %grow, label %ended
 ended:
   ret i1 false
@@ -7354,7 +8074,10 @@ clock:
   %bounded = icmp ne i64 %deadline, 0
   br i1 %bounded, label %timed, label %forever
 forever:
+  ; The reactor can wake it (SV8): counted as able to go on for as long as it waits.
+  call void @nz.dl_inc()
   %r0 = call i32 @nz.cwait(ptr %cv, ptr %w)
+  call void @nz.dl_dec()
   %c0 = icmp eq i32 %r0, -7
   br i1 %c0, label %closed, label %check
 timed:
@@ -20401,6 +21124,131 @@ declare i32 @llvm.ctlz.i32(i32, i1 immarg)
 declare i32 @llvm.umax.i32(i32, i32)
 
 declare i32 @llvm.umin.i32(i32, i32)
+"#
+}
+
+pub fn rt_seed_core_SHIM_TASK_RUNTIME() -> Str ! {} {
+    r#"
+define hidden void @nz.scope_join_to(ptr %h, ptr %out) {
+entry:
+  %r = call { ptr, i64 } @nz.scope_join(ptr %h)
+  store { ptr, i64 } %r, ptr %out
+  ret void
+}
+
+define hidden void @nz.task_publish(ptr %a) {
+entry:
+  %failed = load i1, ptr @nz.failed
+  br i1 %failed, label %publish, label %done
+publish:
+  %em = load ptr, ptr @nz.errmsg
+  %el = load i64, ptr @nz.errlen
+  %emp = getelementptr i8, ptr %a, i64 8
+  store ptr %em, ptr %emp
+  %elp = getelementptr i8, ptr %a, i64 16
+  store i64 %el, ptr %elp
+  br label %done
+done:
+  ret void
+}
+"#
+}
+
+pub fn rt_seed_core_TASK_RUNTIME() -> Str ! {} {
+    r#"
+define hidden i32 @nz.spawn(ptr %h, ptr %fn, ptr %blk) {
+entry:
+  ; Every task thread has 8 MiB of stack (N49): the size `nz.stack_check` budgets from, and
+  ; Linux's default already. The attribute object is opaque; 128 bytes covers every v1 target.
+  %attr = alloca [128 x i8], align 16
+  %data = call ptr @nz.arr_grow(ptr %h, i64 8)
+  %oom = icmp eq ptr %data, null
+  br i1 %oom, label %nomem, label %record
+nomem:
+  ret i32 -1
+record:
+  %len = load i64, ptr %h
+  %slot = getelementptr i64, ptr %data, i64 %len
+  %raw = ptrtoint ptr %blk to i64
+  store i64 %raw, ptr %slot
+  %next = add i64 %len, 1
+  store i64 %next, ptr %h
+  %ai = call i32 @pthread_attr_init(ptr %attr)
+  %sbt = load i64, ptr @nz.stack_bytes
+  %sbtset = icmp ne i64 %sbt, 0
+  %sbtsize = select i1 %sbtset, i64 %sbt, i64 8388608
+  %as = call i32 @pthread_attr_setstacksize(ptr %attr, i64 %sbtsize)
+  %rc = call i32 @pthread_create(ptr %blk, ptr %attr, ptr %fn, ptr %blk)
+  %ad = call i32 @pthread_attr_destroy(ptr %attr)
+  %bad = icmp ne i32 %rc, 0
+  br i1 %bad, label %undo, label %ok
+undo:
+  store i64 %len, ptr %h
+  ret i32 1
+ok:
+  ret i32 0
+}
+
+; Joins every task and reports the first failure any of them had, as { message, length },
+; or { null, 0 } if none did.
+;
+; **Every** task is joined before anything is reported, including after one has been found
+; to have failed — returning at the first would leave the rest running, and a scope that
+; does not contain its tasks is not a scope. The failure taken is the earliest by position
+; in the list, which is the order the tasks were spawned in, so which one is reported does
+; not depend on which thread happened to finish first.
+;
+; No lock is needed. A task writes its own diagnostic into its own argument block before
+; its thread ends, and this reads that block only after `pthread_join` has returned for
+; it, which is a happens-before edge.
+define hidden { ptr, i64 } @nz.scope_join(ptr %h) {
+entry:
+  ; The count is read once. Nothing can be added while this runs: the scope's body has
+  ; finished by every path that reaches here, and a task cannot spawn into its parent.
+  %n = load i64, ptr %h
+  %dp = getelementptr i8, ptr %h, i64 16
+  %data = load ptr, ptr %dp
+  br label %test
+test:
+  %i = phi i64 [ 0, %entry ], [ %next, %after ]
+  %msg = phi ptr [ null, %entry ], [ %msg2, %after ]
+  %len = phi i64 [ 0, %entry ], [ %len2, %after ]
+  %more = icmp slt i64 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %ep = getelementptr i64, ptr %data, i64 %i
+  %raw = load i64, ptr %ep
+  %blk = inttoptr i64 %raw to ptr
+  %tid = load ptr, ptr %blk
+  %rc = call i32 @pthread_join(ptr %tid, ptr null)
+  ; Joined, so the thread has ended and nothing will read this block again. Its arguments
+  ; were released by the trampoline on its way out; this is the block itself, one
+  ; `malloc` per `spawn` that until N8 nothing ever gave back.
+  ; The task's own diagnostic, at a fixed offset in the block it was given.
+  %emp = getelementptr i8, ptr %blk, i64 8
+  %em = load ptr, ptr %emp
+  %elp = getelementptr i8, ptr %blk, i64 16
+  %el = load i64, ptr %elp
+  %none = icmp eq ptr %msg, null
+  %this = icmp ne ptr %em, null
+  %take = and i1 %none, %this
+  ; Read before the block is freed, and the message itself is a constant in the object's
+  ; read-only data rather than anything the block owns — so what is carried out stays
+  ; valid after the free below.
+  call void @free(ptr %blk)
+  br i1 %take, label %first, label %after
+first:
+  br label %after
+after:
+  %msg2 = phi ptr [ %em, %first ], [ %msg, %body ]
+  %len2 = phi i64 [ %el, %first ], [ %len, %body ]
+  %next = add i64 %i, 1
+  br label %test
+done:
+  %r0 = insertvalue { ptr, i64 } undef, ptr %msg, 0
+  %r1 = insertvalue { ptr, i64 } %r0, i64 %len, 1
+  ret { ptr, i64 } %r1
+}
 "#
 }
 

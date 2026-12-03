@@ -1,0 +1,23 @@
+// twenty tasks receive from a channel nobody sends on while `main` joins them: the report lists the
+// first 16 and counts the rest; a delivery waiting for room in a full channel (a wait record with no
+// task) is not a waiter
+fn waits(c: Chan[Int]) -> Int {
+    let got = vec_new[Int]()
+    chan_recv_of(c, got)
+    0
+}
+
+fn ends() -> Int { 0 }
+
+fn main(tasks: SpawnCap) -> Int {
+    let c = chan_new_of[Int](1)
+    let full = chan_new_of[Int](1)
+    chan_send_of(full, 1)
+    scope {
+        let e = task_spawn(tasks, task_start(ends))
+        let m = task_monitor(e, full)
+        println("ended: kind " + int_to_str(task_wait(e)))
+        for i in 0..20 { spawn waits(c) }
+    }
+    0
+}
