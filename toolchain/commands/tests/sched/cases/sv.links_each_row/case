@@ -1,0 +1,4 @@
+# supervision §14 item 6: links, design §6.2's table row by row; trapped deliveries of every kind; a link joins only a task and the child it spawned
+main prog.nz
+builds llvm0 llvm2 nazm0 nazm2 interp
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1

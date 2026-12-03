@@ -1,0 +1,31 @@
+--- status
+0
+--- stdout
+row 1: the child's kind 1
+row 1: its spawner goes on
+row 1: the spawner: kind 1 code [] message [] by the expected task yes
+row 2: the spawner's deferred block runs
+row 2: the spawner: kind 4 code [N0418] message [a task failed: boom 2 at prog.nz:6:26] by the expected task yes
+row 2: the cancelled child: kind 3 code [] message [] by the expected task yes
+row 2: its spawner: kind 4 code [] message [] by the expected task yes
+row 2: the child its spawner killed, kind 3 by -1
+row 2: a spawner that killed its linked child goes on
+row 2: the spawner: kind 1 code [] message [] by the expected task yes
+row 3: normal, its id delivered yes
+row 3: failed, its id delivered yes
+row 3: cancelled, its id delivered yes, kind 3
+row 3: killed, its id delivered yes, kind 4
+row 3: the spawner goes on, the failure delivered and so observed
+row 3: the spawner: kind 1 code [] message [] by the expected task yes
+row 4: the failing spawner: kind 2 code [N0418] message [a task failed: the spawner fails at prog.nz:114:9] by the expected task yes
+row 4: its linked child: kind 4 code [N0418] message [a task failed: the spawner fails at prog.nz:114:9] by the expected task yes
+row 4: its trapped child: kind 4 code [N0418] message [a task failed: the spawner fails at prog.nz:114:9] by the expected task yes
+row 4: the trapped child's id delivered yes
+row 4: its other child: kind 1 code [] message [] by the expected task yes
+row 4: the cancelled spawner: kind 3 code [] message [] by the expected task yes
+row 4: its linked child: kind 4 code [] message [] by the expected task yes
+row 4: its other child: kind 3 code [] message [] by the expected task yes
+main goes on: no link reaches past a spawner
+0
+--- stderr
+nazm-memory: sequences allocated=15 reclaimed=15 live=0 strings allocated=174 reclaimed=174 live=0 channels allocated=6 reclaimed=6 live=0 closures allocated=0 reclaimed=0 live=0

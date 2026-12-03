@@ -1,0 +1,4 @@
+# supervision §14 item 6 (design §6.2, row 2): a `spawn` task killed by its linked child's failure unwinds, its deferred block runs, and its scope ends the program with the child's diagnostic, once
+main prog.nz
+builds llvm0 llvm2 nazm0 nazm2 interp
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1

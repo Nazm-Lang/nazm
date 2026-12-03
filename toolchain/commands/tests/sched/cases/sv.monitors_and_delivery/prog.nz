@@ -1,0 +1,83 @@
+// supervision item 7 (design §7): monitors, and a delivery that never waits.
+fn fine(n: Int) -> Int { n }
+
+fn wait_go(go: Chan[Int]) -> Int {
+    let got = vec_new[Int]()
+    chan_recv_of(go, got)
+    0
+}
+
+fn fail_on_go(go: Chan[Int]) -> Int {
+    let got = vec_new[Int]()
+    chan_recv_of(go, got)
+    fail_with("seen by its monitor alone")
+}
+
+fn watch(t: TaskHandle, c: Chan[Int]) -> Int {
+    if task_monitor(t, c) { 1 } else { 0 }
+}
+
+fn yes(b: Bool) -> Str { if b { "yes" } else { "no" } }
+
+fn main(tasks: SpawnCap) -> Int {
+    let go = chan_new_of[Int](1)
+    let mon = chan_new_of[Int](8)
+    let got = vec_new[Int]()
+    scope {
+        // Before the end: two monitors from `main`, one from another task.
+        let a = task_spawn(tasks, task_start(wait_go, go))
+        println("before the end, asked: " + yes(task_monitor(a, mon)) + " " + yes(task_monitor(a, mon)))
+        let w = task_spawn(tasks, task_start(watch, a, mon))
+        println("from another task, asked: " + yes(task_wait(w) == 1))
+        chan_send_of(go, 1)
+        chan_recv_of(mon, got)
+        chan_recv_of(mon, got)
+        chan_recv_of(mon, got)
+        let id = task_id(a)
+        println("three deliveries of its id: " + yes(vec_get(got, 0) == id && vec_get(got, 1) == id && vec_get(got, 2) == id))
+        // After the end: delivered at once.
+        println("ended: kind " + int_to_str(task_wait(a)) + ", asked: " + yes(task_monitor(a, mon)))
+        chan_recv_of(mon, got)
+        println("after the end, its id: " + yes(vec_get(got, 3) == id))
+        // A closed channel refuses the monitor.
+        let shut = chan_new_of[Int](1)
+        chan_close_of(shut)
+        println("a closed channel: " + yes(task_monitor(a, shut)))
+        // A failure a monitor's delivery observed is contained: nothing else reads it.
+        let f = task_spawn(tasks, task_start(fail_on_go, go))
+        let m = task_monitor(f, mon)
+        chan_send_of(go, 2)
+        chan_recv_of(mon, got)
+        println("a failure delivered: " + yes(vec_get(got, 4) == task_id(f)));
+    }
+    // A full channel of capacity 1: the deliveries do not wait, and arrive in order behind what is there.
+    let one = chan_new_of[Int](1)
+    chan_send_of(one, 100)
+    let order = vec_new[Int]()
+    scope {
+        let b = task_spawn(tasks, task_start(fine, 1))
+        let c = task_spawn(tasks, task_start(fine, 2))
+        let mb = task_monitor(b, one)
+        println("into a full channel, b ended without waiting: kind " + int_to_str(task_wait(b)))
+        println("c ended: kind " + int_to_str(task_wait(c)) + ", asked: " + yes(task_monitor(c, one)))
+        chan_recv_of(one, order)
+        chan_recv_of(one, order)
+        chan_recv_of(one, order)
+        println("in order: " + yes(vec_get(order, 0) == 100 && vec_get(order, 1) == task_id(b) && vec_get(order, 2) == task_id(c)));
+    }
+    // A close releases a delivery still waiting for room; what was queued stays.
+    let two = chan_new_of[Int](1)
+    chan_send_of(two, 7)
+    let rest = vec_new[Int]()
+    scope {
+        let d = task_spawn(tasks, task_start(fine, 3))
+        let md = task_monitor(d, two)
+        let kd = task_wait(d)
+        chan_close_of(two)
+        let first = chan_recv_of(two, rest)
+        let second = chan_recv_of(two, rest)
+        println("closed: queued " + int_to_str(vec_get(rest, 0)) + ", then " + yes(second) + ", received " + int_to_str(vec_len(rest)));
+    }
+    println("done")
+    0
+}

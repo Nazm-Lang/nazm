@@ -73,6 +73,7 @@ pub fn channel_builtin(p: Prog, vm: Vm, pc: Int, op: Int, n: Int, time: TimeCap)
         if vec_len(q) > 0 {
             // Moved out of the channel onto the vector (N53).
             vec_push(items(h, obj(argc(vm, n, 1))), take_front(q))
+            refill(h, c)
             return V.Bool(v: true)
         }
         if ints_get(h.flag, c) == 1 { return V.Bool(v: false) }
@@ -80,6 +81,8 @@ pub fn channel_builtin(p: Prog, vm: Vm, pc: Int, op: Int, n: Int, time: TimeCap)
     }
     if op == B_CHAN_CLOSE || op == B_CHAN_CLOSE_OF {
         ints_set(h.flag, obj(argc(vm, n, 0)), 1)
+        // A delivery held back is released by the close, never received (supervision SV4).
+        if ints_len(h.hdel) > 0 { undeliver(h, obj(argc(vm, n, 0))) }
         return V.Int(v: 0)
     }
     if op == B_CHAN_SELECT_OF || op == B_CHAN_SELECT_UNTIL {
@@ -99,6 +102,7 @@ pub fn channel_builtin(p: Prog, vm: Vm, pc: Int, op: Int, n: Int, time: TimeCap)
             let q = items(h, c)
             if vec_len(q) > 0 {
                 vec_push(items(h, obj(argc(vm, n, 1))), take_front(q))
+                refill(h, c)
                 done_waiting(vm)
                 return V.Int(v: i)
             }
@@ -157,6 +161,7 @@ pub fn channel_builtin(p: Prog, vm: Vm, pc: Int, op: Int, n: Int, time: TimeCap)
             if kind == 0 {
                 if vec_len(q) > 0 {
                     vec_push(items(h, obj(vec_get(cases, i * 3 + 2))), take_front(q))
+                    refill(h, c)
                     done_waiting(vm)
                     return V.Int(v: i)
                 }

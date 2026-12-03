@@ -1,0 +1,26 @@
+// supervision item 5 (design §5.6): `main` is killed only through a link. Its linked child fails; `main`
+// sees the kill at its next wait, unwinds — its deferred blocks run, innermost first, and the scope it
+// leaves kills its other linked child and cancels its plain one — and the program ends with status 2
+// and the child's diagnostic, printed once.
+fn boom(n: Int) -> Int { fail_with("the root " + int_to_str(n)) }
+
+fn hold(never: Chan[Int]) -> Int {
+    let got = vec_new[Int]()
+    chan_recv_of(never, got)
+    0
+}
+
+fn main(tasks: SpawnCap) -> Int {
+    let never = chan_new_of[Int](1)
+    defer { println("main: the outer deferred block") }
+    scope {
+        defer { println("main: the inner deferred block") }
+        let other = task_spawn_linked(tasks, task_start(hold, never))
+        spawn hold(never)
+        let c = task_spawn_linked(tasks, task_start(boom, 1))
+        hold(never)
+        println("main: never");
+    }
+    println("main: never either")
+    0
+}

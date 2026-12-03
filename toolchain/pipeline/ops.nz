@@ -3640,7 +3640,7 @@ fn spawn_task(fx: Fx, list: Int, callee: Int, args: Vec[Operand]) {
     // task's id and its exit block (null for a `spawn` task), which its scope's join reads, its
     // state (the cancel request, SV2) and the task list it is joining, which a cancellation follows.
     let sv = supervises(fx.lo)
-    let mut at_ = if sv { 56 } else { 24 }
+    let mut at_ = if sv { 88 } else { 24 }
     let tys = strs_new()
     let offs = ints_new()
     for a in args {
@@ -3666,6 +3666,12 @@ fn spawn_task(fx: Fx, list: Int, callee: Int, args: Vec[Operand]) {
         store(fx, blk, 32, zp);
         store(fx, blk, 40, zl);
         store(fx, blk, 48, zp);
+        // A link's kill (SV3): who killed it, the failure carried, and its spawner (none: not linked).
+        let none_by = iconst(fx, 0 - 1)
+        store(fx, blk, 56, none_by);
+        store(fx, blk, 64, zp);
+        store(fx, blk, 72, zl);
+        store(fx, blk, 80, zp);
     }
     // The block takes a reference of its own to each argument; the task gives it back.
     for i in 0..vec_len(args) {
@@ -3800,11 +3806,19 @@ fn sv_primitive(fx: Fx, dst: Int, op: Str, elem: Str, args: Vec[Operand]) -> Boo
     if !sv_op(op) { return false }
     if op == "task_start" {
         task_start_block(fx, dst, sv_int(elem), args)
-    } else if op == "task_spawn" {
+    } else if op == "task_spawn" || op == "task_spawn_linked" || op == "task_spawn_trapped" {
         let tids = get(fx, sv_int(elem))
         let s = arg_value(fx, args, 1)
         let out = scratch(fx, 8)
-        let rc = rt_v(fx, "nz.sv_spawn", ints_of3(tids, s, out), "i32")
+        // Linked (1) or trapped on `exits` (2), the link made before the task starts (SV3).
+        let rc = if op == "task_spawn" {
+            rt_v(fx, "nz.sv_spawn", ints_of3(tids, s, out), "i32")
+        } else {
+            let all = ints_of3(tids, s, out)
+            ints_push(all, iconst(fx, if op == "task_spawn_linked" { 1 } else { 2 }))
+            ints_push(all, if op == "task_spawn_trapped" { arg_value(fx, args, 2) } else { null(fx) })
+            rt_v(fx, "nz.sv_spawn_link", all, "i32")
+        }
         let oom = cmp_imm(fx, "eq", rc, "i32", 0 - 1)
         guard(fx, oom, "N0406", "out of memory");
         let bad = cmp_imm(fx, "gt", rc, "i32", 0)
@@ -3818,8 +3832,14 @@ fn sv_primitive(fx: Fx, dst: Int, op: Str, elem: Str, args: Vec[Operand]) -> Boo
     } else if op == "task_self" {
         set(fx, dst, rt_v(fx, "nz.sv_self", ints_new(), "i64"));
     } else if op == "task_exit_by" {
-        // No links before SV3: nothing kills a task on another's behalf.
-        set(fx, dst, iconst(fx, 0 - 1));
+        // The id of the task whose end killed this one by a link (SV3), else -1.
+        let x = arg_value(fx, args, 0)
+        set(fx, dst, rt_v(fx, "nz.sv_by", ints_of(x), "i64"));
+    } else if op == "task_monitor" {
+        // Its id delivered on the channel when it ends, never waiting (SV4).
+        let x = arg_value(fx, args, 0)
+        let c = arg_value(fx, args, 1)
+        set(fx, dst, rt_v(fx, "nz.sv_monitor", ints_of2(x, c), "bit"));
     } else if op == "task_kill" {
         let x = arg_value(fx, args, 0)
         set(fx, dst, rt_v(fx, "nz.sv_kill", ints_of(x), "bit"));
@@ -3867,17 +3887,18 @@ fn sv_primitive(fx: Fx, dst: Int, op: Str, elem: Str, args: Vec[Operand]) -> Boo
         switch_to(fx.fb, cont);
         set(fx, dst, iconst(fx, 0));
     } else {
-        defect(fx.lo, "the primitive `" + op + "` (supervision's links and monitors are a later slice)");
+        defect(fx.lo, "the primitive `" + op + "`, which supervision does not carry");
     }
     true
 }
 
 /// `task_start(f, args…)`: a start block for function `callee` — its trampoline, its copier, and an
-/// argument block laid out as a spawn's (the header two words longer: the id and the exit block,
-/// which `nz.sv_spawn` fills in its fresh copy), holding a reference to each argument. The block
+/// argument block laid out as a spawn's (the header eight words longer: the id, the exit block, the
+/// state, the list it joins and the link's four, which `nz.sv_spawn_link` fills in its fresh copy),
+/// holding a reference to each argument. The block
 /// itself is never run: each spawn runs a copy (`nz.sv_spawn`).
 fn task_start_block(fx: Fx, dst: Int, callee: Int, args: Vec[Operand]) {
-    let mut at_ = 56
+    let mut at_ = 88
     let tys = strs_new()
     let offs = ints_new()
     for a in args {
@@ -3902,6 +3923,10 @@ fn task_start_block(fx: Fx, dst: Int, callee: Int, args: Vec[Operand]) {
     store(fx, blk, 32, zp);
     store(fx, blk, 40, zl);
     store(fx, blk, 48, zp);
+    store(fx, blk, 56, zl);
+    store(fx, blk, 64, zp);
+    store(fx, blk, 72, zl);
+    store(fx, blk, 80, zp);
     for i in 0..vec_len(args) {
         let a = vec_get(args, i)
         let t = strs_get(tys, i)

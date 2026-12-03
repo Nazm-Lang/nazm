@@ -4204,11 +4204,26 @@ map:
 ; use: nothing holds a reference, so nobody sends, receives, closes or waits.
 define hidden void @nz.chq_free(ptr %c) {
 entry:
+  ; A delivery still waiting (supervision SV4, `nz.chq_deliver`): a task-less record on the senders'
+  ; list, which nobody else can now take; a task's record is never there, since its task holds a
+  ; reference while it waits.
+  %dq0 = getelementptr i8, ptr %c, i64 96
+  %d0 = load ptr, ptr %dq0
+  br label %deliveries
+deliveries:
+  %d = phi ptr [ %d0, %entry ], [ %dn, %delivery ]
+  %dnone = icmp eq ptr %d, null
+  br i1 %dnone, label %ownspares, label %delivery
+delivery:
+  %dn = load ptr, ptr %d
+  call void @free(ptr %d)
+  br label %deliveries
+ownspares:
   %spp = getelementptr i8, ptr %c, i64 112
   %sp0 = load ptr, ptr %spp
   br label %spares
 spares:
-  %sp = phi ptr [ %sp0, %entry ], [ %spn, %spare ]
+  %sp = phi ptr [ %sp0, %ownspares ], [ %spn, %spare ]
   %nomore = icmp eq ptr %sp, null
   br i1 %nomore, label %whole, label %spare
 spare:
@@ -4377,9 +4392,10 @@ nothing:
   ret i64 %why
 }
 
-; A wait record, for a sender or receiver that must block: `{ ptr next, pad, i64 state, pad,
+; A wait record, for a sender or receiver that must block: `{ ptr next, i64 taskless, i64 state, pad,
 ; cond, value }`, the condition variable at 32 and the value at 160; state 0 waiting, 1 done (a
-; value handed over), 3 look again. One of the channel's spares, or a new one, or null when there is
+; value handed over), 3 look again. `taskless` is 0 for a task's record and 1 for a delivery's
+; (supervision SV4, `nz.chq_deliver`): a value on the senders' list that no task waits for. One of the channel's spares, or a new one, or null when there is
 ; no memory for one; the channel's mutex held. A record lives on the heap, never on the waiter's
 ; stack: a parked pool task's frames are copied out and its stack's addresses reused while it waits.
 define hidden ptr @nz.chq_record(ptr %c) noinline {
@@ -4423,6 +4439,8 @@ entry:
 define hidden i64 @nz.chq_park(ptr %c, ptr %m, ptr %rec, ptr %qp, ptr %qtp) noinline {
 entry:
   store ptr null, ptr %rec
+  %rtl = getelementptr i8, ptr %rec, i64 8
+  store i64 0, ptr %rtl
   %rsp = getelementptr i8, ptr %rec, i64 16
   store i64 0, ptr %rsp
   %tail = load ptr, ptr %qtp
@@ -4513,9 +4531,18 @@ out:
   ret ptr %rec
 }
 
-; A record taken off its list given its state, and its waiter woken alone.
+; A record taken off its list given its state, and its waiter woken alone. A delivery's record has no
+; waiter (supervision SV4): its value was handed over (1) or refused by a close (3), and it is freed.
 define hidden void @nz.chq_wake(ptr %rec, i64 %st) noinline {
 entry:
+  %tlp = getelementptr i8, ptr %rec, i64 8
+  %tl = load i64, ptr %tlp
+  %taskless = icmp eq i64 %tl, 1
+  br i1 %taskless, label %drop, label %task
+drop:
+  call void @free(ptr %rec)
+  ret void
+task:
   %t7.entry.on = load i64, ptr @nz.trace_on
   %t7.entry.is = icmp ne i64 %t7.entry.on, 0
   br i1 %t7.entry.is, label %t7.entry.trace, label %t7.entry.go
@@ -4577,6 +4604,28 @@ move:
   %sv = getelementptr i8, ptr %srec, i64 160
   %put = call i64 @nz.chq_enq(ptr %c, ptr %sv)
   %queued = icmp eq i64 %put, 0
+  ; A delivery's record (supervision SV4) whose slot another sender took first has nobody to look
+  ; again: it goes back to the head of the list, still first in order.
+  %tlp = getelementptr i8, ptr %srec, i64 8
+  %tl = load i64, ptr %tlp
+  %taskless = icmp eq i64 %tl, 1
+  %full = icmp eq i64 %put, 1
+  %back = and i1 %taskless, %full
+  br i1 %back, label %requeue, label %tell
+requeue:
+  %head = load ptr, ptr %sqp
+  store ptr %head, ptr %srec
+  store ptr %srec, ptr %sqp
+  %alone = icmp eq ptr %head, null
+  br i1 %alone, label %retail, label %recount
+retail:
+  store ptr %srec, ptr %sqtp
+  br label %recount
+recount:
+  %nwp = getelementptr i8, ptr %c, i64 512
+  %nw = atomicrmw add ptr %nwp, i64 1 seq_cst
+  br label %old
+tell:
   %st = select i1 %queued, i64 1, i64 3
   call void @nz.chq_wake(ptr %srec, i64 %st)
   br i1 %queued, label %rouse, label %old
@@ -5068,6 +5117,111 @@ rest:
   %b = call i32 @pthread_cond_broadcast(ptr %cv)
   %u = call i32 @pthread_mutex_unlock(ptr %m)
   ret void
+}
+
+; Deliver the value at `%src` without waiting (supervision SV4: a monitor's or a trapped link's id): 1
+; handed to the receiver parked longest, queued, or — the ring full, or senders already parked ahead of
+; it — left on the senders' list in a task-less record (`taskless` 1) that a receiver moves in, in order,
+; as it would a parked sender's value, and that a close releases; 2 closed, nothing delivered; 0 no memory
+; for a record. Always under the lock: a delivery is rare, and the senders' list is the lock's.
+define hidden i64 @nz.chq_deliver(ptr %c, ptr %src) noinline {
+entry:
+  %mp = getelementptr i8, ptr %c, i64 40
+  %m = load ptr, ptr %mp
+  %eqp = getelementptr i8, ptr %c, i64 384
+  %rqp = getelementptr i8, ptr %c, i64 80
+  %rqtp = getelementptr i8, ptr %c, i64 88
+  %sqp = getelementptr i8, ptr %c, i64 96
+  %sqtp = getelementptr i8, ptr %c, i64 104
+  %nwp = getelementptr i8, ptr %c, i64 512
+  %stp = getelementptr i8, ptr %c, i64 64
+  %stride = load i64, ptr %stp
+  %l = call i32 @pthread_mutex_lock(ptr %m)
+  %e = load atomic i64, ptr %eqp seq_cst, align 8
+  %shutbit = and i64 %e, 4611686018427387904
+  %isclosed = icmp ne i64 %shutbit, 0
+  br i1 %isclosed, label %shut, label %receiver
+shut:
+  %u1 = call i32 @pthread_mutex_unlock(ptr %m)
+  ret i64 2
+receiver:
+  %rq = load ptr, ptr %rqp
+  %parked = icmp ne ptr %rq, null
+  br i1 %parked, label %emptyq, label %behind
+emptyq:
+  %empty = call i1 @nz.chq_empty(ptr %c)
+  br i1 %empty, label %hand, label %behind
+hand:
+  %hrec = call ptr @nz.chq_take(ptr %c, ptr %rqp, ptr %rqtp)
+  %hv = getelementptr i8, ptr %hrec, i64 160
+  call void @llvm.memcpy.p0.p0.i64(ptr %hv, ptr %src, i64 %stride, i1 false)
+  call void @nz.chq_wake(ptr %hrec, i64 1)
+  %u2 = call i32 @pthread_mutex_unlock(ptr %m)
+  ret i64 1
+behind:
+  ; Senders parked already: the delivery waits behind them, in order.
+  %sq = load ptr, ptr %sqp
+  %queue = icmp ne ptr %sq, null
+  br i1 %queue, label %record, label %put
+put:
+  %r1 = call i64 @nz.chq_enq(ptr %c, ptr %src)
+  switch i64 %r1, label %record [ i64 0, label %queued
+                                  i64 2, label %shut ]
+queued:
+  call void @nz.chq_rouse(ptr %c)
+  %u3 = call i32 @pthread_mutex_unlock(ptr %m)
+  ret i64 1
+record:
+  %full = phi i1 [ false, %behind ], [ true, %put ]
+  %size = add i64 %stride, 160
+  %rec = call ptr @malloc(i64 %size)
+  %norec = icmp eq ptr %rec, null
+  br i1 %norec, label %nomem, label %park
+nomem:
+  %u4 = call i32 @pthread_mutex_unlock(ptr %m)
+  ret i64 0
+park:
+  store ptr null, ptr %rec
+  %rtl = getelementptr i8, ptr %rec, i64 8
+  store i64 1, ptr %rtl
+  %rsp = getelementptr i8, ptr %rec, i64 16
+  store i64 0, ptr %rsp
+  %rv = getelementptr i8, ptr %rec, i64 160
+  call void @llvm.memcpy.p0.p0.i64(ptr %rv, ptr %src, i64 %stride, i1 false)
+  %tail = load ptr, ptr %sqtp
+  %first = icmp eq ptr %tail, null
+  br i1 %first, label %head, label %link
+head:
+  store ptr %rec, ptr %sqp
+  br label %linked
+link:
+  store ptr %rec, ptr %tail
+  br label %linked
+linked:
+  store ptr %rec, ptr %sqtp
+  %w0 = atomicrmw add ptr %nwp, i64 1 seq_cst
+  fence seq_cst
+  br i1 %full, label %again, label %left
+again:
+  ; Counted as waiting, one more look, as a parked sender takes: a receiver that went without the lock
+  ; has either freed a slot this look finds, or will see the count and come for this record.
+  %r2 = call i64 @nz.chq_enq(ptr %c, ptr %src)
+  switch i64 %r2, label %left [ i64 0, label %late
+                                i64 2, label %lateshut ]
+late:
+  call void @nz.chq_unpark(ptr %c, ptr %rec, ptr %sqp, ptr %sqtp)
+  call void @free(ptr %rec)
+  call void @nz.chq_rouse(ptr %c)
+  %u5 = call i32 @pthread_mutex_unlock(ptr %m)
+  ret i64 1
+lateshut:
+  call void @nz.chq_unpark(ptr %c, ptr %rec, ptr %sqp, ptr %sqtp)
+  call void @free(ptr %rec)
+  %u6 = call i32 @pthread_mutex_unlock(ptr %m)
+  ret i64 2
+left:
+  %u7 = call i32 @pthread_mutex_unlock(ptr %m)
+  ret i64 1
 }
 
 ; ---------- the `Int` channel ----------
