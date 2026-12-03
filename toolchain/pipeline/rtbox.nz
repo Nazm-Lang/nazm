@@ -684,6 +684,17 @@ marked:
   store atomic i64 %kind, ptr %kp release, align 8
   %stp = getelementptr i8, ptr %blk, i64 40
   %ended = atomicrmw or ptr %stp, i64 4 acq_rel
+  ; A link's kill made after the failure was read above, but before the end was marked, left a copy
+  ; of its failure on the block that nothing else frees: the task ended its own way, so the copy is
+  ; freed here, under the lock and with the end marked, after which no kill writes one.
+  %late = load ptr, ptr %rp
+  %haslate = icmp ne ptr %late, null
+  br i1 %haslate, label %lateroot, label %linkq
+lateroot:
+  call void @free(ptr %late)
+  store ptr null, ptr %rp
+  br label %linkq
+linkq:
   ; A linked child's abnormal end kills its spawner, unless the spawner caused it.
   %lp2 = getelementptr i8, ptr %x, i64 64
   %link = load i64, ptr %lp2
