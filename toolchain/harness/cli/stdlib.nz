@@ -51,7 +51,7 @@ const ORIGIN_THROUGH: Str = "use \"@std/text\";\nfn save(io: IoCap) -> Int ! { i
 const ORIGIN_COMPUTED: Str = "use \"@std/text\";\nfn save(io: IoCap) -> Int ! { io } { let p = text_trim(\"  out.txt \"); write_file(p, \"x\") }\nfn main(io: IoCap) -> Int { save(io) }\n";
 const CHAN_PROG: Str = "use \"@std/chan\";\nuse \"@std/option\";\nfn produce(c: Chan, n: Int) -> Int { let mut i = 1; while i <= n { chan_send(c, i); i = i + 1; } chan_close(c); 0 }\nfn main(t: SpawnCap) -> Int { let c = chan_new(2); let mut total = 0; let mut more = true;\nscope { spawn produce(c, 100); while more { match chan_take(c) { Option.Some(value: v) => { total = total + v; }, Option.None() => { more = false; } } } }\ntotal }\n";
 
-const MODULES: Str = "args binary bitset blake3 bytebuf chan deque env error file fmt fs hash hashmap hashset io ioerror json log map net num option ordmap path process random regex result seq sha256 show sort test text time toml";
+const MODULES: Str = "args binary bitset blake3 bytebuf chan deque env error file fmt fs hash hashmap hashset io ioerror json log map net num option ordmap path process random regex result seq sha256 show sort supervise test text time toml";
 
 /// A run's name and what it did.
 struct Run {

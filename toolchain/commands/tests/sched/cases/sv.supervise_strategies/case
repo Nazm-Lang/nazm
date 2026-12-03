@@ -1,0 +1,4 @@
+# supervision §14 item 10: @std/supervise's three strategies — who is restarted, in what order — and a stop in reverse start order, with events
+main prog.nz
+builds llvm0 llvm2 nazm0 nazm2 interp
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1

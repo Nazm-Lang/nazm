@@ -1,0 +1,4 @@
+# supervision §14 item 10: @std/supervise's three restart policies, dynamic children, sup_exit and sup_await, and the requests a stopped supervisor refuses, with events
+main prog.nz
+builds llvm0 llvm2 nazm0 nazm2 interp
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1

@@ -1,0 +1,28 @@
+--- status
+0
+--- stdout
+at most 2:
+  started f
+  started g
+ f fails:
+  exited f: failed N0418: a task failed: told to fail at prog.nz:10:28
+  started f
+ f fails:
+  exited f: failed N0418: a task failed: told to fail at prog.nz:10:28
+  started f
+ f fails once more:
+  exited f: failed N0418: a task failed: told to fail at prog.nz:10:28
+  exited g: cancelled
+  escalated: supervisor limited: more than 2 restarts in 600000 ms; last: f failed N0418: a task failed: told to fail at prog.nz:10:28
+ the supervisor: kind 2, failed N0418: a task failed: supervisor limited: more than 2 restarts in 600000 ms; last: f failed N0418: a task failed: told to fail at prog.nz:10:28 at @std/supervise:276:16
+at most 0:
+  started f
+  started g
+ f fails once more:
+  exited f: failed N0418: a task failed: told to fail at prog.nz:10:28
+  exited g: cancelled
+  escalated: supervisor limited: more than 0 restarts in 600000 ms; last: f failed N0418: a task failed: told to fail at prog.nz:10:28
+ the supervisor: kind 2, failed N0418: a task failed: supervisor limited: more than 0 restarts in 600000 ms; last: f failed N0418: a task failed: told to fail at prog.nz:10:28 at @std/supervise:276:16
+0
+--- stderr
+nazm-memory: sequences allocated=30 reclaimed=30 live=0 strings allocated=130 reclaimed=130 live=0 channels allocated=10 reclaimed=10 live=0 closures allocated=0 reclaimed=0 live=0

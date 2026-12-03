@@ -1,0 +1,66 @@
+// supervision item 10: one-for-one, one-for-all and rest-for-one. Three permanent children a, b, c,
+// each waiting on its own channel; b is told to fail. The events say who the supervisor stopped and
+// started again, and in what order; `sup_stop` then stops the children newest first.
+use "@std/supervise"
+
+fn worker(cmd: Chan[Int]) -> Int {
+    let got = vec_new[Int]()
+    if !chan_recv_of(cmd, got) { return 0 }
+    if vec_pop(got) == 1 { fail_with("told to fail") }
+    0
+}
+
+fn show(e: SupEvent) -> Str {
+    match e {
+        SupEvent.Started(id: i, task: t) => f"started {i}",
+        SupEvent.Exited(id: i, task: t, exit: x) => f"exited {i}: {sup_exit_show(x)}",
+        SupEvent.Escalated(reason: r) => f"escalated: {r}",
+    }
+}
+
+fn expect(ev: Chan[SupEvent], n: Int) -> Int {
+    let got = vec_new[SupEvent]()
+    let mut i = 0
+    while i < n {
+        chan_recv_of(ev, got)
+        println("  " + show(vec_pop(got)))
+        i += 1
+    }
+    0
+}
+
+fn run(tasks: SpawnCap, time: TimeCap, s: Supervisor, strategy: Strategy, ca: Chan[Int], cb: Chan[Int], cc: Chan[Int]) -> Int {
+    let kids = vec_new[ChildSpec]()
+    vec_push(kids, sup_child("a", task_start(worker, ca)))
+    vec_push(kids, sup_child("b", task_start(worker, cb)))
+    vec_push(kids, sup_child("c", task_start(worker, cc)))
+    sup_run(tasks, time, s, strategy, Intensity(max_restarts: 10, period_ms: 600000), kids)
+}
+
+fn trial(tasks: SpawnCap, time: TimeCap, name: Str, strategy: Strategy, after: Int) -> Int {
+    println(name)
+    let ev = chan_new_of[SupEvent](64)
+    let s = sup_reporting(sup_new(name), ev)
+    let ca = chan_new_of[Int](4)
+    let cb = chan_new_of[Int](4)
+    let cc = chan_new_of[Int](4)
+    scope {
+        let t = task_spawn(tasks, task_start(run, tasks, time, s, strategy, ca, cb, cc))
+        expect(ev, 3)
+        println(" b fails:")
+        chan_send_of(cb, 1)
+        expect(ev, after)
+        println(" stopped:")
+        sup_stop(s)
+        expect(ev, 3)
+        println(" the supervisor: " + sup_exit_show(sup_await(t)));
+    }
+    0
+}
+
+fn main(tasks: SpawnCap, time: TimeCap) -> Int {
+    trial(tasks, time, "one-for-one", Strategy.OneForOne(), 2)
+    trial(tasks, time, "one-for-all", Strategy.OneForAll(), 6)
+    trial(tasks, time, "rest-for-one", Strategy.RestForOne(), 4)
+    0
+}

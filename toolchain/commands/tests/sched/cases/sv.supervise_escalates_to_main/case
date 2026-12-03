@@ -1,0 +1,4 @@
+# supervision §14 item 10: an escalation through two levels of @std/supervise to main: status 2 and N0418, the inner failure carried in the message
+main prog.nz
+builds llvm0 llvm2 nazm0 nazm2 interp
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1

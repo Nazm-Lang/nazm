@@ -1,0 +1,12 @@
+--- status
+2
+--- stdout
+a: hello -> "hello"
+b: a malformed request -> end of file
+a: still here -> "still here"
+c: hello -> "hello"
+e: hello -> "hello"
+a: once the server has escalated -> end of file
+c: once the server has escalated -> end of file
+--- stderr
+nazm: error[N0418]: a task failed: supervisor server: more than 3 restarts in 600000 ms; last: acceptor failed N0418: a task failed: accept: the drill at supervised-echo.nz:57:38 at @std/supervise:276:16

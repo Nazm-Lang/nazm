@@ -1,0 +1,12 @@
+--- status
+2
+--- stdout
+inner starts
+boom
+boom
+inner starts
+boom
+boom
+--- stderr
+nazm-memory: sequences allocated=27 reclaimed=27 live=0 strings allocated=54 reclaimed=54 live=0 channels allocated=6 reclaimed=6 live=0 closures allocated=0 reclaimed=0 live=0
+nazm: error[N0418]: a task failed: supervisor outer: more than 1 restarts in 600000 ms; last: inner failed N0418: a task failed: supervisor inner: more than 1 restarts in 600000 ms; last: boom failed N0418: a task failed: boom at prog.nz:9:5 at @std/supervise:276:16 at @std/supervise:276:16

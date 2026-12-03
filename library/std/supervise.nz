@@ -1,0 +1,363 @@
+// `@std/supervise`: supervisors over *Supervision*'s built-ins (0.12.0, a preview: its API may
+// still change before 1.0, and it is not in `API-1.0`).
+//
+// Imported with `use "@std/supervise";`. A supervisor runs in the task that calls `sup_run`: it
+// starts its children in order, each `task_spawn_trapped` so that its end, of any kind, comes back
+// as a message, and restarts them by its strategy and their restart policies. More restarts than its
+// intensity allows stop it: it stops every child, newest first, and fails with `N0418`, which its own
+// supervisor sees as one failed child — escalation up the tree, to `main`. Children may be added
+// while it runs (`sup_start_child`), and it stops on `sup_stop`. Ordinary Nazm: everything here is
+// built from `task_start`, the spawns, `task_wait`, `task_kill` and the exit reasons.
+// `openspec/changes/supervision/design.md` §10 is the design record.
+
+/// Which children a restart starts again: the one that ended (`OneForOne`), all of them
+/// (`OneForAll`), or it and every child started after it (`RestForOne`).
+pub enum Strategy {
+    OneForOne,
+    OneForAll,
+    RestForOne,
+}
+
+/// When a child that ended is started again: always (`Permanent`), only when it ended abnormally
+/// (`Transient`), or never, being forgotten (`Temporary`).
+pub enum Restart {
+    Permanent,
+    Transient,
+    Temporary,
+}
+
+/// A child: an id for events and messages (several may share one), how it starts, when it restarts.
+pub struct ChildSpec {
+    id: Str,
+    start: TaskStart,
+    restart: Restart,
+}
+
+/// At most `max_restarts` restarts in any `period_ms` milliseconds; one more escalates.
+pub struct Intensity {
+    max_restarts: Int,
+    period_ms: Int,
+}
+
+/// How a task ended: the built-ins' exit kinds 1 to 4 as a type.
+pub enum TaskExit {
+    Normal,
+    Failed(code: Str, message: Str),
+    Cancelled,
+    Killed(by: Int, code: Str, message: Str),
+}
+
+/// What a supervisor that reports tells its observer.
+pub enum SupEvent {
+    Started(id: Str, task: Int),
+    Exited(id: Str, task: Int, exit: TaskExit),
+    Escalated(reason: Str),
+}
+
+/// What other tasks ask of a running supervisor.
+pub enum SupControl {
+    Start(spec: ChildSpec),
+    Stop,
+}
+
+/// A supervisor's value: its name, the channel it takes requests on, and where it reports, if it
+/// does. It may cross into a task, so its children and other tasks can be handed it.
+pub struct Supervisor {
+    name: Str,
+    control: Chan[SupControl],
+    events: Option[Chan[SupEvent]],
+}
+
+// The children of one run, in start order: parallel lists, each child's handle, its id while it
+// runs (`-1` before), and whether it is running and still the supervisor's to watch.
+struct Kids {
+    specs: Vec[ChildSpec],
+    handles: Vec[TaskHandle],
+    ids: Vec[Int],
+    live: Vec[Bool],
+}
+
+/// A permanent child: started again whenever it ends.
+pub fn sup_child(id: Str, start: TaskStart) -> ChildSpec ! {} {
+    ChildSpec(id: id, start: start, restart: Restart.Permanent())
+}
+
+/// A transient child: started again only when it ends abnormally (failed, cancelled or killed).
+pub fn sup_transient(id: Str, start: TaskStart) -> ChildSpec ! {} {
+    ChildSpec(id: id, start: start, restart: Restart.Transient())
+}
+
+/// A temporary child: never started again; its end is reported and it is forgotten.
+pub fn sup_temporary(id: Str, start: TaskStart) -> ChildSpec ! {} {
+    ChildSpec(id: id, start: start, restart: Restart.Temporary())
+}
+
+/// Elixir's default intensity: 3 restarts in 5,000 ms.
+pub fn sup_default_intensity() -> Intensity ! {} {
+    Intensity(max_restarts: 3, period_ms: 5000)
+}
+
+/// A supervisor named `name`, not yet running, that reports nothing.
+pub fn sup_new(name: Str) -> Supervisor ! {} {
+    Supervisor(name: name, control: chan_new_of[SupControl](64), events: Option[Chan[SupEvent]].None())
+}
+
+/// `s`, sending its events on `events`: each child's start and end, and an escalation.
+pub fn sup_reporting(s: Supervisor, events: Chan[SupEvent]) -> Supervisor ! {} {
+    Supervisor(name: s.name, control: s.control, events: Option[Chan[SupEvent]].Some(value: events))
+}
+
+/// Asks `s` to start `spec` as its newest child, from any task; waits while 64 requests are
+/// queued; `false` once `s` has stopped.
+pub fn sup_start_child(s: Supervisor, spec: ChildSpec) -> Bool ! {} {
+    chan_send_of(s.control, SupControl.Start(spec: spec))
+}
+
+/// Asks `s` to stop, from any task: it stops its children, newest first, and its `sup_run`
+/// returns `0`; `false` once it has stopped.
+pub fn sup_stop(s: Supervisor) -> Bool ! {} {
+    chan_send_of(s.control, SupControl.Stop())
+}
+
+fn exit_of(t: TaskHandle, kind: Int) -> TaskExit ! {} {
+    if kind == 1 { return TaskExit.Normal(); }
+    if kind == 2 { return TaskExit.Failed(code: task_exit_code(t), message: task_exit_message(t)); }
+    if kind == 3 { return TaskExit.Cancelled(); }
+    TaskExit.Killed(by: task_exit_by(t), code: task_exit_code(t), message: task_exit_message(t))
+}
+
+/// How `t` ended, or `None` while it runs.
+pub fn sup_exit(t: TaskHandle) -> Option[TaskExit] ! {} {
+    let kind = task_exit_kind(t);
+    if kind == 0 { Option[TaskExit].None() } else { Option[TaskExit].Some(value: exit_of(t, kind)) }
+}
+
+/// How `t` ended, waiting for it to end.
+pub fn sup_await(t: TaskHandle) -> TaskExit ! {} {
+    let kind = task_wait(t);
+    exit_of(t, kind)
+}
+
+/// A task's end in words: `normal`, `failed CODE: MESSAGE`, `cancelled`, or
+/// `killed by task ID` and the failure it carried, if any.
+pub fn sup_exit_show(e: TaskExit) -> Str ! {} {
+    match e {
+        TaskExit.Normal() => "normal",
+        TaskExit.Failed(code: c, message: m) => f"failed {c}: {m}",
+        TaskExit.Cancelled() => "cancelled",
+        TaskExit.Killed(by: b, code: c, message: m) => {
+            if c == "" { f"killed by task {b}" } else { f"killed by task {b}, {c}: {m}" }
+        },
+    }
+}
+
+fn tell(s: Supervisor, e: SupEvent) -> Int ! {} {
+    match s.events {
+        Option.Some(value: c) => {
+            chan_send_of(c, e);
+            0
+        },
+        Option.None() => 0,
+    }
+}
+
+// Whether a child that ended as `e` is started again.
+fn restarts(r: Restart, e: TaskExit) -> Bool ! {} {
+    match r {
+        Restart.Permanent() => true,
+        Restart.Transient() => {
+            match e {
+                TaskExit.Normal() => false,
+                TaskExit.Failed(code: c, message: m) => true,
+                TaskExit.Cancelled() => true,
+                TaskExit.Killed(by: b, code: c, message: m) => true,
+            }
+        },
+        Restart.Temporary() => false,
+    }
+}
+
+fn temporary(r: Restart) -> Bool ! {} {
+    match r {
+        Restart.Temporary() => true,
+        Restart.Permanent() => false,
+        Restart.Transient() => false,
+    }
+}
+
+// The index of the running child whose id is `id`, `-1` if none is: a delivery for a child the
+// supervisor stopped itself, already waited for.
+fn find_live(k: Kids, id: Int) -> Int ! {} {
+    let mut i = 0;
+    while i < vec_len(k.ids) {
+        if vec_get(k.live, i) && vec_get(k.ids, i) == id { return i; }
+        i += 1;
+    }
+    -1
+}
+
+// Takes child `i` out of the order.
+fn forget(k: Kids, i: Int) -> Int ! {} {
+    let n = vec_len(k.specs);
+    let mut j = i;
+    while j + 1 < n {
+        vec_set(k.specs, j, vec_get(k.specs, j + 1));
+        vec_set(k.handles, j, vec_get(k.handles, j + 1));
+        vec_set(k.ids, j, vec_get(k.ids, j + 1));
+        vec_set(k.live, j, vec_get(k.live, j + 1));
+        j += 1;
+    }
+    vec_pop(k.specs);
+    vec_pop(k.handles);
+    vec_pop(k.ids);
+    vec_pop(k.live);
+    0
+}
+
+// Stops every running child from the newest down to index `lo`, each killed and waited for, its end
+// reported. A child that had already ended is waited for and reported the same way.
+fn stop_from(s: Supervisor, k: Kids, lo: Int) -> Int ! {} {
+    let mut i = vec_len(k.ids) - 1;
+    while i >= lo {
+        if vec_get(k.live, i) {
+            let h = vec_get(k.handles, i);
+            task_kill(h);
+            let e = sup_await(h);
+            vec_set(k.live, i, false);
+            tell(s, SupEvent.Exited(id: vec_get(k.specs, i).id, task: vec_get(k.ids, i), exit: e));
+        }
+        i -= 1;
+    }
+    0
+}
+
+// Counts a restart against `limits`: `true` if it may be made, recording its time; `false` if it
+// would make more than `max_restarts` within the last `period_ms`.
+fn allowed(time: TimeCap, times: Vec[Int], limits: Intensity) -> Bool ! {} {
+    let now = time_now_ms();
+    let mut kept = 0;
+    let mut i = 0;
+    while i < vec_len(times) {
+        let t = vec_get(times, i);
+        if now - t < limits.period_ms {
+            vec_set(times, kept, t);
+            kept += 1;
+        }
+        i += 1;
+    }
+    while vec_len(times) > kept { vec_pop(times); }
+    if kept + 1 > limits.max_restarts { return false; }
+    vec_push(times, now);
+    true
+}
+
+// A child's end, delivered as its id: reported; then forgotten, or restarted by the strategy — the
+// children to start again put on `pending` in order — or, past the intensity, every child stopped
+// and the supervisor failed.
+fn ended(time: TimeCap, s: Supervisor, strategy: Strategy, limits: Intensity, k: Kids, times: Vec[Int], pending: Vec[Int], exits: Chan[Int], id: Int) -> Int ! {} {
+    let i = find_live(k, id);
+    if i < 0 { return 0; }
+    let spec = vec_get(k.specs, i);
+    let e = sup_await(vec_get(k.handles, i));
+    vec_set(k.live, i, false);
+    tell(s, SupEvent.Exited(id: spec.id, task: id, exit: e));
+    if !restarts(spec.restart, e) {
+        forget(k, i);
+        return 0;
+    }
+    if !allowed(time, times, limits) {
+        let name = s.name;
+        let max = limits.max_restarts;
+        let period = limits.period_ms;
+        let why = f"supervisor {name}: more than {max} restarts in {period} ms; last: {spec.id} {sup_exit_show(e)}";
+        stop_from(s, k, 0);
+        tell(s, SupEvent.Escalated(reason: why));
+        chan_close_of(exits);
+        return fail_with(why);
+    }
+    let lo = match strategy {
+        Strategy.OneForOne() => -1,
+        Strategy.OneForAll() => 0,
+        Strategy.RestForOne() => i,
+    };
+    if lo < 0 {
+        vec_push(pending, i);
+        return 0;
+    }
+    stop_from(s, k, lo);
+    // A temporary child stopped for a restart is forgotten, not started again.
+    let mut j = vec_len(k.specs) - 1;
+    while j >= lo {
+        if temporary(vec_get(k.specs, j).restart) { forget(k, j); }
+        j -= 1;
+    }
+    let mut n = lo;
+    while n < vec_len(k.specs) {
+        vec_push(pending, n);
+        n += 1;
+    }
+    0
+}
+
+fn add(k: Kids, pending: Vec[Int], spec: ChildSpec) -> Int ! {} {
+    vec_push(k.specs, spec);
+    vec_push(k.ids, -1);
+    vec_push(k.live, false);
+    vec_push(pending, vec_len(k.specs) - 1)
+}
+
+/// Runs `s` in the calling task until `sup_stop`: starts `children` in order, then each added by
+/// `sup_start_child` after them, and restarts them by `strategy` within `limits`. Returns `0` once
+/// stopped, its children stopped newest first; past `limits` it stops them the same way and fails
+/// with `N0418`. If its own task is killed or fails, its scope kills every child.
+pub fn sup_run(tasks: SpawnCap, time: TimeCap, s: Supervisor, strategy: Strategy, limits: Intensity, children: Vec[ChildSpec]) -> Int ! { spawn } {
+    let k = Kids(specs: vec_new[ChildSpec](), handles: vec_new[TaskHandle](), ids: vec_new[Int](), live: vec_new[Bool]());
+    let times = vec_new[Int]();
+    let pending = vec_new[Int]();
+    let mut c = 0;
+    while c < vec_len(children) {
+        add(k, pending, vec_get(children, c));
+        c += 1;
+    }
+    scope {
+        let exits = chan_new_of[Int](16);
+        let gone = vec_new[Int]();
+        let asked = vec_new[SupControl]();
+        let sel = sel_new();
+        let on_exit = sel_recv(sel, exits, gone);
+        let on_control = sel_recv(sel, s.control, asked);
+        let mut running = true;
+        while running {
+            // Start what is pending, in order: the listed children first, then restarts and additions.
+            let mut p = 0;
+            while p < vec_len(pending) {
+                let at = vec_get(pending, p);
+                let spec = vec_get(k.specs, at);
+                let h = task_spawn_trapped(tasks, spec.start, exits);
+                if at < vec_len(k.handles) { vec_set(k.handles, at, h); } else { vec_push(k.handles, h); }
+                vec_set(k.ids, at, task_id(h));
+                vec_set(k.live, at, true);
+                tell(s, SupEvent.Started(id: spec.id, task: task_id(h)));
+                p += 1;
+            }
+            while vec_len(pending) > 0 { vec_pop(pending); }
+            let w = sel_wait(sel);
+            if w == on_exit {
+                ended(time, s, strategy, limits, k, times, pending, exits, vec_pop(gone));
+            } else {
+                if w == on_control {
+                    match vec_pop(asked) {
+                        SupControl.Start(spec: spec) => { add(k, pending, spec); },
+                        SupControl.Stop() => { running = false; },
+                    };
+                } else {
+                    running = false;
+                }
+            }
+        }
+        stop_from(s, k, 0);
+        chan_close_of(s.control);
+        chan_close_of(exits);
+    }
+    0
+}

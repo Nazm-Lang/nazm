@@ -1,0 +1,95 @@
+// supervision item 10: restart policies and dynamic children, one-for-one. Listed: p permanent,
+// t transient, m temporary; added while running: d temporary and e transient. A permanent child is
+// started again even after a normal end, a transient one only after an abnormal end, a temporary one
+// never; what is not started again is forgotten, so the stop at the end stops only e and p.
+use "@std/supervise"
+
+fn worker(cmd: Chan[Int]) -> Int {
+    let got = vec_new[Int]()
+    if !chan_recv_of(cmd, got) { return 0 }
+    if vec_pop(got) == 1 { fail_with("told to fail") }
+    0
+}
+
+fn show(e: SupEvent) -> Str {
+    match e {
+        SupEvent.Started(id: i, task: t) => f"started {i}",
+        SupEvent.Exited(id: i, task: t, exit: x) => f"exited {i}: {sup_exit_show(x)}",
+        SupEvent.Escalated(reason: r) => f"escalated: {r}",
+    }
+}
+
+fn expect(ev: Chan[SupEvent], n: Int) -> Int {
+    let got = vec_new[SupEvent]()
+    let mut i = 0
+    while i < n {
+        chan_recv_of(ev, got)
+        println("  " + show(vec_pop(got)))
+        i += 1
+    }
+    0
+}
+
+fn yes(b: Bool) -> Str { if b { "yes" } else { "no" } }
+
+fn run(tasks: SpawnCap, time: TimeCap, s: Supervisor, cp: Chan[Int], ct: Chan[Int], cm: Chan[Int]) -> Int {
+    let kids = vec_new[ChildSpec]()
+    vec_push(kids, sup_child("p", task_start(worker, cp)))
+    vec_push(kids, sup_transient("t", task_start(worker, ct)))
+    vec_push(kids, sup_temporary("m", task_start(worker, cm)))
+    sup_run(tasks, time, s, Strategy.OneForOne(), sup_default_intensity(), kids)
+}
+
+fn main(tasks: SpawnCap, time: TimeCap) -> Int {
+    let ev = chan_new_of[SupEvent](64)
+    let s = sup_reporting(sup_new("policies"), ev)
+    let cp = chan_new_of[Int](4)
+    let ct = chan_new_of[Int](4)
+    let cm = chan_new_of[Int](4)
+    let cd = chan_new_of[Int](4)
+    let ce = chan_new_of[Int](4)
+    let i = sup_default_intensity()
+    println("the default intensity: " + int_to_str(i.max_restarts) + " in " + int_to_str(i.period_ms) + " ms")
+    scope {
+        let t = task_spawn(tasks, task_start(run, tasks, time, s, cp, ct, cm))
+        expect(ev, 3)
+        let running = match sup_exit(t) {
+            Option.Some(value: x) => sup_exit_show(x),
+            Option.None() => "none",
+        }
+        println("the supervisor's exit while it runs: " + running)
+        println("p ends normally:")
+        chan_send_of(cp, 2)
+        expect(ev, 2)
+        println("t ends normally:")
+        chan_send_of(ct, 2)
+        expect(ev, 1)
+        println("m fails:")
+        chan_send_of(cm, 1)
+        expect(ev, 1)
+        println("d and e added:")
+        println("  asked: " + yes(sup_start_child(s, sup_temporary("d", task_start(worker, cd)))) + " " + yes(sup_start_child(s, sup_transient("e", task_start(worker, ce)))))
+        expect(ev, 2)
+        println("e fails:")
+        chan_send_of(ce, 1)
+        expect(ev, 2)
+        println("d fails:")
+        chan_send_of(cd, 1)
+        expect(ev, 1)
+        println("p fails:")
+        chan_send_of(cp, 1)
+        expect(ev, 2)
+        println("stopped:")
+        println("  asked: " + yes(sup_stop(s)))
+        expect(ev, 2)
+        println("the supervisor: " + sup_exit_show(sup_await(t)))
+        let again = match sup_exit(t) {
+            Option.Some(value: x) => sup_exit_show(x),
+            Option.None() => "none",
+        }
+        println("and read again: " + again)
+        println("a child asked for after the stop: " + yes(sup_start_child(s, sup_child("late", task_start(worker, cd)))))
+        println("a stop asked for after the stop: " + yes(sup_stop(s)));
+    }
+    0
+}

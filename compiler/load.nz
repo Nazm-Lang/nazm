@@ -46,7 +46,8 @@ pub struct Loaded {
     implicit: Strs,
 }
 
-// The standard modules, by name (`nazm-sema/src/stdlib.rs`, `MODULES`, in its order).
+// The standard modules, by name (`nazm-sema/src/stdlib.rs`, `MODULES`, in its order), and 0.12.0's
+// `supervise`, which the frozen seed does not carry (its checker refuses supervision's built-ins).
 fn std_names() -> Strs {
     let s = strs_new();
     strs_push(s, "args");
@@ -89,6 +90,7 @@ fn std_names() -> Strs {
     strs_push(s, "sha256");
     strs_push(s, "show");
     strs_push(s, "sort");
+    strs_push(s, "supervise");
     strs_push(s, "test");
     strs_push(s, "text");
     strs_push(s, "time");
