@@ -1,0 +1,48 @@
+--- status
+0
+--- stdout
+one-for-one
+  started a
+  started b
+  started c
+ b fails:
+  exited b: failed N0418: a task failed: told to fail at prog.nz:9:28
+  started b
+ stopped:
+  exited c: cancelled
+  exited b: cancelled
+  exited a: cancelled
+ the supervisor: normal
+one-for-all
+  started a
+  started b
+  started c
+ b fails:
+  exited b: failed N0418: a task failed: told to fail at prog.nz:9:28
+  exited c: cancelled
+  exited a: cancelled
+  started a
+  started b
+  started c
+ stopped:
+  exited c: cancelled
+  exited b: cancelled
+  exited a: cancelled
+ the supervisor: normal
+rest-for-one
+  started a
+  started b
+  started c
+ b fails:
+  exited b: failed N0418: a task failed: told to fail at prog.nz:9:28
+  exited c: cancelled
+  started b
+  started c
+ stopped:
+  exited c: cancelled
+  exited b: cancelled
+  exited a: cancelled
+ the supervisor: normal
+0
+--- stderr
+nazm-memory: sequences allocated=51 reclaimed=51 live=0 strings allocated=150 reclaimed=150 live=0 channels allocated=18 reclaimed=18 live=0 closures allocated=0 reclaimed=0 live=0

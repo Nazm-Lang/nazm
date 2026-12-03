@@ -1,0 +1,151 @@
+// supervised-echo: an echo server under `@std/supervise` (supervision design §15).
+//
+//     supervised-echo          serve on 127.0.0.1:7070 until the process is stopped
+//     supervised-echo drill    the demonstration: the server on a port the system chooses, and a
+//                              client in the same process that makes every part of it fail
+//
+// The acceptor and the connection handlers are supervised separately. The acceptor is permanent:
+// restarted if accepting fails. Each handler is a temporary child added while `conns` runs:
+// contained, never restarted, forgotten when it ends — the peer has gone.
+//
+//     main ── sup_run "server" (one-for-one)
+//              ├── "conns"    sup_run (one-for-one, dynamic, temporary children) ── echo …
+//              └── "acceptor" acceptor(listener, conns, drill)
+//
+// The drill: an acceptor given `drill` above 0 fails after handing over that many connections, as a
+// failing accept would, and its supervisor starts a fresh one on the same listener. The client
+// meanwhile sees a handler fail while the others carry on, and, once the fourth acceptor failure
+// passes the intensity, every handler killed — its socket closed, so the peer reads end of file —
+// and the program ending with status 2 and `N0418`. Held by the scheduler suite's
+// `sv.supervise_echo` (`toolchain/commands/tests/sched/`), under every scheduler and the interpreter.
+
+use "@std/ioerror"
+use "@std/net"
+use "@std/supervise"
+
+// One connection. A request beginning with `!` is malformed and fails this task alone; the `defer`
+// closes the socket on every way out — a return, a failure contained by the supervisor, or a kill.
+fn echo(s: TcpStream) -> Int ! { io } {
+    defer { tcp_close(s); }
+    let buf = bytes_new(4096)
+    let mut open = true
+    while open {
+        match tcp_read(s, buf) {
+            Result.Ok(value: n) => {
+                if n == 0 {
+                    open = false
+                } else {
+                    if bytes_get(buf, 0) == 33 { fail_with("malformed request") }
+                    tcp_write(s, bytes_slice(buf, 0, n));
+                }
+            },
+            Result.Err(error: e) => { open = false },
+        };
+    }
+    0
+}
+
+// Accepts for ever, handing each connection to `conns` as a temporary child. A failing accept fails
+// this task, and its supervisor starts a fresh acceptor on the same listener.
+fn acceptor(l: TcpListener, conns: Supervisor, drill: Int) -> Int ! { io } {
+    let mut handed = 0
+    while true {
+        match tcp_accept(l) {
+            Result.Ok(value: s) => {
+                sup_start_child(conns, sup_temporary("conn", task_start(echo, s)))
+                handed += 1
+                if handed == drill { fail_with("accept: the drill") }
+            },
+            Result.Err(error: e) => { fail_with(f"accept: {io_error_show(e)}") },
+        };
+    }
+    0
+}
+
+// The connections' supervisor: no listed children, only those the acceptor adds.
+fn connections(tasks: SpawnCap, time: TimeCap, conns: Supervisor) -> Int ! { spawn } {
+    sup_run(tasks, time, conns, Strategy.OneForOne(), sup_default_intensity(), vec_new[ChildSpec]())
+}
+
+fn server(tasks: SpawnCap, time: TimeCap, l: TcpListener, drill: Int, limits: Intensity) -> Int ! { io, spawn } {
+    let conns = sup_new("conns")
+    let children = vec_new[ChildSpec]()
+    vec_push(children, sup_child("conns", task_start(connections, tasks, time, conns)))
+    vec_push(children, sup_child("acceptor", task_start(acceptor, l, conns, drill)))
+    sup_run(tasks, time, sup_new("server"), Strategy.OneForOne(), limits, children)
+}
+
+// --- the drill's client -------------------------------------------------------------------------
+
+// What the server answers to `text`: its echo, or end of file.
+fn say(c: TcpStream, text: Str) -> Str ! { io } {
+    if str_len(text) > 0 { tcp_write_str(c, text); }
+    let buf = bytes_new(4096)
+    match tcp_read(c, buf) {
+        Result.Ok(value: n) => if n == 0 { "end of file" } else { "\"" + bytes_to_str(bytes_slice(buf, 0, n)) + "\"" },
+        Result.Err(error: e) => io_error_show(e),
+    }
+}
+
+fn session(net: NetCap, addr: Str) -> Result[Int, IoError] ! { io } {
+    let a = tcp_connect(net, addr, 2000)?
+    println("a: hello -> " + say(a, "hello"))
+    // The first acceptor's second connection: it hands b over, then fails.
+    let b = tcp_connect(net, addr, 2000)?
+    println("b: a malformed request -> " + say(b, "!oops"))
+    println("a: still here -> " + say(a, "still here"))
+    // The second acceptor, on the same listener.
+    let c = tcp_connect(net, addr, 2000)?
+    println("c: hello -> " + say(c, "hello"))
+    // d is the second acceptor's second connection, f the third's: two more failures, each restarted.
+    // g and h go to the fourth acceptor, whose failure is the fourth restart within the period: the
+    // server escalates.
+    let d = tcp_connect(net, addr, 2000)?
+    let e = tcp_connect(net, addr, 2000)?
+    println("e: hello -> " + say(e, "hello"))
+    let f = tcp_connect(net, addr, 2000)?
+    let g = tcp_connect(net, addr, 2000)?
+    let h = tcp_connect(net, addr, 2000)?
+    println("a: once the server has escalated -> " + say(a, ""))
+    println("c: once the server has escalated -> " + say(c, ""))
+    tcp_close(a)
+    tcp_close(b)
+    tcp_close(c)
+    tcp_close(d)
+    tcp_close(e)
+    tcp_close(f)
+    tcp_close(g)
+    tcp_close(h)
+    Result[Int, IoError].Ok(value: 0)
+}
+
+fn client(net: NetCap, addr: Str) -> Int ! { io } {
+    match session(net, addr) {
+        Result.Ok(value: n) => n,
+        Result.Err(error: e) => fail_with(f"the client: {io_error_show(e)}"),
+    }
+}
+
+fn main(net: NetCap, tasks: SpawnCap, time: TimeCap, io: IoCap) -> Int {
+    let drill = args_count() == 1 && arg(0) == "drill"
+    let at = if drill { "127.0.0.1:0" } else { "127.0.0.1:7070" }
+    let l = match tcp_listen(net, at) {
+        Result.Ok(value: l) => l,
+        Result.Err(error: e) => {
+            eprint(f"listen: {io_error_show(e)}\n")
+            return 1
+        },
+    }
+    if !drill {
+        println("listening on " + tcp_listener_addr(l))
+        return server(tasks, time, l, 0, sup_default_intensity())
+    }
+    // The default intensity, 3 restarts, over a period no run comes near: a slow machine cannot let a
+    // restart fall out of the window.
+    let addr = tcp_listener_addr(l)
+    scope {
+        spawn client(net, addr)
+        server(tasks, time, l, 2, Intensity(max_restarts: 3, period_ms: 600000));
+    }
+    0
+}

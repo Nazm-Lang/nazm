@@ -1,0 +1,4 @@
+# supervision §14 item 10: @std/supervise's intensity — exactly max_restarts in the period allowed, one more escalates: the children stopped newest first, Escalated, the supervisor failed with N0418 and contained as a handle task's failure
+main prog.nz
+builds llvm0 llvm2 nazm0 nazm2 interp
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1

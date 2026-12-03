@@ -80,12 +80,14 @@ printf '1 \377 3\n' > "$OUT/fx/binary.txt"
 printf '# a ledger\n1 deposit 5\n1 withdraw 2\n2 nosuch 1\n' > "$OUT/fx/txs.txt"
 printf 'fn k(x: Int) -> Int { x + "a" }\nfn main() -> Int { 0 }\n' > "$OUT/fx/typeerror.nz"
 
+# `examples/supervised-echo/` supervises (`@std/supervise`), which the frozen seed refuses (epoch 91): it is the
+# scheduler suite's (`sched/cases/sv.supervise_echo`), not compared with the seed here.
 if [ ${#files[@]} -eq 0 ]; then
     cd "$ROOT" || exit 2
     while IFS= read -r f; do files+=("$f"); done < <(
         git ls-files 'examples/*.nz' 'examples/bad/*.nz' 'tests/compat/v1/*.nz' 'compiler/conformance/*.nz' \
             'toolchain/codegen/tests/programs/*.nz' 'crates/nazm-cli/tests/refusals/*.nz' 'crates/nazm-cli/tests/transfers/*.nz' \
-            'toolchain/frontend-tests/inputs/check/*.nz' 'toolchain/frontend-tests/inputs/modules/*.nz' | LC_ALL=C sort -u
+            'toolchain/frontend-tests/inputs/check/*.nz' 'toolchain/frontend-tests/inputs/modules/*.nz' | grep -v '^examples/supervised-echo/' | LC_ALL=C sort -u
     )
 fi
 

@@ -1,0 +1,38 @@
+--- status
+0
+--- stdout
+the default intensity: 3 in 5000 ms
+  started p
+  started t
+  started m
+the supervisor's exit while it runs: none
+p ends normally:
+  exited p: normal
+  started p
+t ends normally:
+  exited t: normal
+m fails:
+  exited m: failed N0418: a task failed: told to fail at prog.nz:10:28
+d and e added:
+  asked: yes yes
+  started d
+  started e
+e fails:
+  exited e: failed N0418: a task failed: told to fail at prog.nz:10:28
+  started e
+d fails:
+  exited d: failed N0418: a task failed: told to fail at prog.nz:10:28
+p fails:
+  exited p: failed N0418: a task failed: told to fail at prog.nz:10:28
+  started p
+stopped:
+  asked: yes
+  exited e: cancelled
+  exited p: cancelled
+the supervisor: normal
+and read again: normal
+a child asked for after the stop: no
+a stop asked for after the stop: no
+0
+--- stderr
+nazm-memory: sequences allocated=26 reclaimed=26 live=0 strings allocated=115 reclaimed=115 live=0 channels allocated=8 reclaimed=8 live=0 closures allocated=0 reclaimed=0 live=0
