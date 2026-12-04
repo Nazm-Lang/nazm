@@ -15,7 +15,7 @@
 - [ ] 2.1 R8 11.1 and 14.1: the open refusals and defects their text names
 - [ ] 2.2 R1.5 8.1 (a faster linker in the contained image) and 8.4 (the mutate baseline across `--resume`)
 - [ ] 2.3 Cheaper cold builds: the shared runtime units precompiled per optimisation level
-- [ ] 2.4 A program's own path: an installed `nazm` started by a full path finds its stages
+- [x] 2.4 A program's own path: an installed `nazm` started by a full path finds its stages (#97, a247bd11: `/proc/self/exe` on Linux, the shell's `_` elsewhere; a non-shell start on macOS/Windows still needs `NAZM_LIBEXEC`, limitations.md)
 
 ## 3. The five gaps (in 0.12.0, 0.1)
 
