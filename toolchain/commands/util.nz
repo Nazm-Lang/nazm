@@ -358,14 +358,28 @@ pub fn ut_read_error(io: IoCap, path: Str, utf8: Bool) -> Str {
 // An executable's file name on this host: `NAME.exe` on Windows (`os_family()` 2), `NAME` elsewhere (R8 slice 18).
 pub fn ut_exe_name(name: Str) -> Str { if os_family() == 2 { name + ".exe" } else { name } }
 
-// The directory the stages (`nazm-pipeline`, `nzcg`) are in: `NAZM_LIBEXEC`, else, as the archive lays them out
-// (`scripts/release-archive.sh`), `libexec/nazm` beside the `bin/` the first `nazm` on `PATH` is in, its links followed.
-// "" where neither names one. A program of this language cannot ask for its own path, so the archive's `INSTALL.txt`
-// says to put `bin/` on `PATH` (R8 slice 12). On Windows `PATH`'s entries are separated by `;` and the program is
-// `nazm.exe` (R8 slice 18, S18.6).
+// The directory the stages (`nazm-pipeline`, `nzcg`) are in, as the archive lays them out
+// (`scripts/release-archive.sh`): `libexec/nazm` beside the `bin/` this `nazm` is in, its links followed. A program of
+// this language cannot ask for its own path, so it is looked for, in order (`release-0-12-0` 2.4):
+//   1. `NAZM_LIBEXEC`, when set;
+//   2. on Linux, `/proc/self/exe`, which is this program;
+//   3. `_`, which a POSIX shell sets to the path of the command it runs, taken only when its file name is
+//      `nazm` (`nazm.exe`) and a `libexec/nazm` is beside its `bin/`: an installed `nazm` started by a full path;
+//   4. the first `nazm` on `PATH` (R8 slice 12; on Windows `PATH`'s entries are separated by `;` and the program is
+//      `nazm.exe`, R8 slice 18, S18.6).
+// "" where none names one; the archive's `INSTALL.txt` still says to put `bin/` on `PATH`.
 pub fn ut_libexec(io: IoCap) -> Str {
     let named = os_env_get("NAZM_LIBEXEC")
     if named != "" { return named }
+    if os_family() == 1 {
+        let own = ut_libexec_beside(io, "/proc/self/exe")
+        if own != "" { return own }
+    }
+    let shell = os_env_get("_")
+    if shell != "" && ut_file_name(shell) == ut_exe_name("nazm") {
+        let from = ut_libexec_beside(io, shell)
+        if from != "" { return from }
+    }
     let path = os_env_get("PATH")
     let n = str_len(path)
     let sep = if os_family() == 2 { 59 } else { 58 }
@@ -375,23 +389,28 @@ pub fn ut_libexec(io: IoCap) -> Str {
         while end < n && str_byte(path, end) != sep { end += 1 }
         let dir = str_slice(path, start, end)
         let exe = (if dir == "" { "." } else { dir }) + "/" + ut_exe_name("nazm")
-        if ut_kind(io, exe) == 0 {
-            let mut room = 4096
-            while room <= 1048576 {
-                let out = bytes_new(room)
-                let m = os_realpath(exe, out)
-                if m >= 0 {
-                    let real = bytes_to_str(bytes_slice(out, 0, m))
-                    let bin = ut_parent(real)
-                    let libexec = ut_parent(bin) + "/libexec/nazm"
-                    if ut_kind(io, libexec) == 1 { return libexec }
-                    room = 2000000
-                } else {
-                    room = room * 4
-                }
-            }
-        }
+        let found = ut_libexec_beside(io, exe)
+        if found != "" { return found }
         start = end + 1
+    }
+    ""
+}
+
+// `libexec/nazm` beside the `bin/` the executable `exe` is in, its links followed, or "" where `exe` is not a file or
+// no such directory is there.
+fn ut_libexec_beside(io: IoCap, exe: Str) -> Str {
+    if ut_kind(io, exe) != 0 { return "" }
+    let mut room = 4096
+    while room <= 1048576 {
+        let out = bytes_new(room)
+        let m = os_realpath(exe, out)
+        if m >= 0 {
+            let real = bytes_to_str(bytes_slice(out, 0, m))
+            let libexec = ut_parent(ut_parent(real)) + "/libexec/nazm"
+            if ut_kind(io, libexec) == 1 { return libexec }
+            return ""
+        }
+        room = room * 4
     }
     ""
 }

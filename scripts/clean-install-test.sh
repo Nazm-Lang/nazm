@@ -84,6 +84,12 @@ if [ -e "$work/$dir/libexec/nazm/nzcg" ]; then
     nazm build --backend nazm hello.nz -o hello-nzcg
     [ "$(./hello-nzcg)" = "HELLO FROM A PREBUILT NAZM" ] || { echo 'clean-install: the program nzcg built printed something else' >&2; exit 1; }
 fi
+# Started by its full path with its `bin/` NOT on PATH, `nazm` still finds its stages (`release-0-12-0` 2.4): on
+# Linux through /proc/self/exe, elsewhere through the `_` the shell sets to the command it runs.
+rm -f hello
+PATH="$clang_dir:/usr/bin:/bin" "$work/$dir/bin/nazm" build hello.nz -o hello \
+    || { echo 'clean-install: nazm started by its full path, bin/ not on PATH, did not find its stages' >&2; exit 1; }
+[ "$(./hello)" = "HELLO FROM A PREBUILT NAZM" ] || { echo 'clean-install: the full-path build printed something else' >&2; exit 1; }
 # On Linux, what INSTALL.txt promises there: the version, the formatter, and a release build that runs.
 if [ "$(uname -s)" = Linux ]; then
     v=$(nazm --version) || { echo 'clean-install: nazm --version failed' >&2; exit 1; }
