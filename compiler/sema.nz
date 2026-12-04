@@ -721,6 +721,15 @@ pub fn ck_diags(c: Ck) -> Diags {
     c.d
 }
 
+// `a` or `an` before a type's name as it is read aloud (the reference's `article`): a name starting with
+// `A`, `E`, `I` or `O` takes `an`.
+fn article(shown: Str) -> Str {
+    if str_len(shown) == 0 { return "a"; }
+    let b = str_byte(shown, 0);
+    if b == 65 || b == 69 || b == 73 || b == 79 { return "an"; }
+    "a"
+}
+
 fn cat3(a: Str, b: Str, x: Str) -> Str { str_concat(str_concat(a, b), x) }
 fn cat4(a: Str, b: Str, x: Str, y: Str) -> Str { str_concat(cat3(a, b, x), y) }
 fn cat5(a: Str, b: Str, x: Str, y: Str, z: Str) -> Str { str_concat(cat4(a, b, x, y), z) }
@@ -5523,7 +5532,7 @@ fn check_function(c: Ck, f: Int) -> Int {
     }
     if completion == unit() {
         let want = show(c, declared);
-        err(c, "N0300", fld(c, body, "span"), cat5("`", name, "` must produce a `", want, "`, but this body does not"),
+        err(c, "N0300", fld(c, body, "span"), cat5("`", name, cat3("` must produce ", article(want), " `"), want, "`, but this body does not"),
                 "a function's value is its final expression — one with no `;` after it — or it returns on every path");
         sec(c, rts, cat3("declared `", want, "` here"));
     }
@@ -5967,7 +5976,7 @@ fn check_let(c: Ck, l: Int) -> Int {
         let want = resolve_written(c, unwrap(c, l, "ty"), c.tsn, c.tst, c.d);
         let got = value_type(c, value, want);
         if assignable(c, got, want) == false {
-            err(c, "N0300", espan(c, value), cat5(cat3("`", name, "` is written `"), show(c, want), "`, but this is `", show(c, got), "`"), "");
+            err(c, "N0300", espan(c, value), cat5(cat3("`", name, "` is declared `"), show(c, want), "`, but this is `", show(c, got), "`"), "");
         }
         ty = want;
     } else {
@@ -6655,7 +6664,7 @@ fn check_closure(c: Ck, e: Int, expected: Int) -> Int {
         }
     }
     if completion == unit() {
-        err(c, "N0300", fld(c, body, "span"), cat3("this closure must produce a `", show(c, ret), "`, but its body does not"), "");
+        err(c, "N0300", fld(c, body, "span"), cat5("this closure must produce ", article(show(c, ret)), " `", show(c, ret), "`, but its body does not"), "");
         sec(c, rts, cat3("declared `", show(c, ret), "` here"));
     }
     close_scope(c);
@@ -8081,7 +8090,7 @@ fn check_spawn(c: Ck, s: Int) -> Int {
                 message = cat5(cat3("a `", shown, "` may not be passed to a task: its `"), derived_path(c, why), "` is a `", show(c, derived_type(c, why)), "`");
             }
             err(c, "N0321", espan(c, a), message,
-                    "`Ints`, `Strs` and every `Vec[T]` are handles to shared mutable storage with no synchronisation, and a record or enum containing one at any depth inherits that — as does a type parameter, about which nothing is known. For an enum it is every variant that counts, not the one the value currently holds: what a task is given is a value of a type, and the guarantee is about the type. Pass `Int`, `Bool` or `Str` values, a `Chan`, or a record or enum whose every field may cross");
+                    "a task cannot be given this, because the task and the code that started it could both change it at the same time. `Ints`, `Strs` and every `Vec[T]` are handles to shared mutable storage with no synchronisation, and a record or enum containing one at any depth inherits that — as does a type parameter, about which nothing is known. For an enum it is every variant that counts, not the one the value currently holds: what a task is given is a value of a type, and the guarantee is about the type. Pass `Int`, `Bool` or `Str` values, a `Chan`, or a record or enum whose every field may cross");
         }
         i = i + 1;
     }

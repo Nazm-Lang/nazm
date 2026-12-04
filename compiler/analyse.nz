@@ -103,6 +103,15 @@ pub fn build_children(nk: Ints, nar: Ints, kids: Ints, kid_first: Ints) -> Int {
 // truncates back to it. Innermost-first lookup is a backwards scan, which is what the
 // reference checker's `Scopes::lookup` does with a vector of maps.
 
+// `a` or `an` before a type's name as it is read aloud (the reference's `article`, as
+// `compiler/sema.nz` has it): a name starting with `A`, `E`, `I` or `O` takes `an`.
+fn an_article(shown: Str) -> Str {
+    if str_len(shown) == 0 { return "a"; }
+    let b = str_byte(shown, 0);
+    if b == 65 || b == 69 || b == 73 || b == 79 { return "an"; }
+    "a"
+}
+
 fn scope_enter(marks: Ints, names: Strs) -> Int {
     ints_push(marks, strs_len(names));
     ints_len(marks)
@@ -4272,8 +4281,8 @@ pub fn check_all(nk: Ints, nar: Ints, nst: Ints, nen: Ints, ntx: Strs, naux: Int
                 }
                 if bc == Completion.Unit() {
                     report(diags, "N0300", ints_get(nst, body), ints_get(nen, body),
-                            str_concat(str_concat("this closure must produce a `",
-                            show_type(declared, rnames)), "`, but its body does not"));
+                            str_concat(str_concat(str_concat("this closure must produce ", an_article(show_type(declared, rnames))),
+                            " `"), str_concat(show_type(declared, rnames), "`, but its body does not")));
                 }
                 let mut d = 0;
                 while d < arity { ints_pop(ts); d = d + 1; }
@@ -4362,8 +4371,8 @@ pub fn check_all(nk: Ints, nar: Ints, nst: Ints, nen: Ints, ntx: Strs, naux: Int
                     report(diags, "N0300",
                             ints_get(nst, body), ints_get(nen, body),
                             str_concat(str_concat(str_concat("`", before_colon(text)),
-                            "` must produce a `"), str_concat(show_type(declared, rnames),
-                            "`, but this body does not")));
+                            "` must produce "), str_concat(an_article(show_type(declared, rnames)), str_concat(" `", str_concat(show_type(declared, rnames),
+                            "`, but this body does not")))));
                 }
                 let mut d = 0;
                 while d < arity { ints_pop(ts); d = d + 1; }

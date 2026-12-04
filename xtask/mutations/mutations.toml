@@ -4392,7 +4392,7 @@ killers = [{ package = "nazm-syntax", test = "cst", name = "the_abstract_tree_ke
 name = "n15-a-cascade-is-reported"
 why = "diagnostics after a recovery in an item whose delimiters do not balance are reported, so one extra `}` is reported twice"
 file = "crates/nazm-syntax/src/parser.rs"
-find = "        if !self.muted {"
+find = "        if !self.muted && !self.invalid_before_cursor() {"
 replace = "        if true {"
 killers = [{ package = "nazm-syntax", test = "cst", name = "one_mistaken_token_is_one_diagnostic_wherever_it_is" }]
 

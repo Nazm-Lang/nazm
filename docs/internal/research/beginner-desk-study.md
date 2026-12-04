@@ -354,6 +354,9 @@ program and the source. Priority is by Blackbox rank and by the verdict (the fou
 | F14 | **documentation defect:** the guide denies a wildcard arm the checker accepts | reconcile `docs/user/guide.md`, `docs/user/spec.md` (lines 889 and 5180) and `N0343`'s help; a documentation change, no semantics | 20 and a probe (`_ => 9` gives `N0632`) | high (it contradicts itself in front of a beginner) |
 | F15 | the beginners' page leads with a source build | lead `getting-started.md` with `brew install nazm-lang/tap/nazm` and the release archive (both in README.md) and keep the source build as an alternative; the first program stays | section 3.3; P1 and D2 for what installation trouble looks like | medium |
 
+F1, F2, F3, F5, F12 and F13 are made (`openspec/changes/beginner-followups-wording`); F11, F14 and F15 are too.
+F4 and F6 to F10 stay open.
+
 The positive controls to keep: `N0310`, `N0320`, `N0334`, `N0343`, `N0369` and the `N0002` "right
 when" text.
 
@@ -370,6 +373,9 @@ when" text.
 
 The programs are in `docs/internal/research/beginner-mistakes/`. Output is exact, from the
 directory the file is in, with `nazm 0.10.0` (the 0.11.0 build gave the same `check` text).
+Programs 01, 03, 06, 07, 09, 12, 15 and 29 were run again after F1, F2, F3, F5, F12 and F13 were made
+(`openspec/changes/beginner-followups-wording`): their blocks below show the new text, from the branch's
+build; every other block is the 0.10.0 output.
 
 #### 01. = where == was meant, inside an if condition.
 
@@ -381,6 +387,7 @@ error[N0100]: expected `{` to start a block, found `=`
   |
 6 |     if a = b {
   |          ^ expected `{`
+  = help: `=` assigns; to compare two values, write `==`
 nazm: 1 error
 ```
 
@@ -409,12 +416,7 @@ error[N0002]: this string has no closing quote
   |             ^^^^^^^^^^^^^^ this string has no closing quote
   = suggestion: close the string -> `"`
     right when: the string was meant to end at the end of this line, rather than a quote being missing from somewhere earlier
-error[N0100]: expected an expression, found `}`
-  --> 03-unterminated-string.nz:5:1
-  |
-5 | }
-  | ^ expected an expression, found `}`
-nazm: 2 errors
+nazm: 1 error
 ```
 
 #### 04. & where && was meant (a short-circuit operator confused with a bitwise one).
@@ -450,18 +452,13 @@ nazm: 1 error
 `06-c-style-for.nz`; `nazm check` exit 1:
 
 ```text
-error[N0100]: expected a pattern, found `let`
+error[N0100]: a `for` loop is written `for NAME in …`, not with a counter, a test and a step
   --> 06-c-style-for.nz:5:10
   |
 5 |     for (let mut i = 0; i < 6; i++) {
-  |          ^^^ expected a pattern, found `let`
-  = help: a pattern is `_`, a name, a literal, `Enum.Variant(field: pattern)`, or several of them separated by `|`
-error[N0100]: expected an expression, found `+`
-  --> 06-c-style-for.nz:5:34
-  |
-5 |     for (let mut i = 0; i < 6; i++) {
-  |                                  ^ expected an expression, found `+`
-nazm: 2 errors
+  |          ^^^ not a Nazm `for` loop
+  = help: count with `for i in 0..6 { … }` or visit a sequence with `for x in items { … }`; to step by hand, use `while` and write `i += 1` (there is no `i++`)
+nazm: 1 error
 ```
 
 #### 07. a keyword used as a variable name.
@@ -474,13 +471,8 @@ error[N0100]: expected a pattern, found `match`
   |
 4 |     let match = 4;
   |         ^^^^^ expected a pattern, found `match`
-  = help: a pattern is `_`, a name, a literal, `Enum.Variant(field: pattern)`, or several of them separated by `|`
-error[N0100]: expected an expression, found `+`
-  --> 07-keyword-as-name.nz:5:11
-  |
-5 |     match + 1
-  |           ^ expected an expression, found `+`
-nazm: 2 errors
+  = help: `match` is a keyword and cannot be a name; choose another name
+nazm: 1 error
 ```
 
 #### 08. naming a function without calling it.
@@ -508,6 +500,7 @@ error[N0100]: expected `{` to start a block, found `=>`
   |
 5 |     if a => 3 {
   |          ^^ expected `{`
+  = help: there is no `=>` comparison; write `>=` for greater than or equal
 nazm: 1 error
 ```
 
@@ -542,11 +535,11 @@ nazm: 1 error
 `12-wrong-return-type.nz`; `nazm check` exit 1:
 
 ```text
-error[N0300]: `n` is written `Int`, but this is `Str`
+error[N0300]: `n` is declared `Int`, but this is `Str`
   --> 12-wrong-return-type.nz:8:18
   |
 8 |     let n: Int = name();
-  |                  ^^^^^^ `n` is written `Int`, but this is `Str`
+  |                  ^^^^^^ `n` is declared `Int`, but this is `Str`
 nazm: 1 error
 ```
 
@@ -575,11 +568,11 @@ ok
 `15-missing-return.nz`; `nazm check` exit 1:
 
 ```text
-error[N0300]: `double` must produce a `Int`, but this body does not
+error[N0300]: `double` must produce an `Int`, but this body does not
   --> 15-missing-return.nz:3:26
   |
 3 | fn double(x: Int) -> Int {
-  |                          ^ `double` must produce a `Int`, but this body does not
+  |                          ^ `double` must produce an `Int`, but this body does not
   = at 3:22: declared `Int` here
   = help: a function's value is its final expression — one with no `;` after it — or it returns on every path
 nazm: 1 error
@@ -777,7 +770,7 @@ error[N0321]: a `Ints` may not be passed to a task
    |
 10 |         spawn fill(xs);
    |                    ^^ a `Ints` may not be passed to a task
-   = help: `Ints`, `Strs` and every `Vec[T]` are handles to shared mutable storage with no synchronisation, and a record or enum containing one at any depth inherits that — as does a type parameter, about which nothing is known. For an enum it is every variant that counts, not the one the value currently holds: what a task is given is a value of a type, and the guarantee is about the type. Pass `Int`, `Bool` or `Str` values, a `Chan`, or a record or enum whose every field may cross
+   = help: a task cannot be given this, because the task and the code that started it could both change it at the same time. `Ints`, `Strs` and every `Vec[T]` are handles to shared mutable storage with no synchronisation, and a record or enum containing one at any depth inherits that — as does a type parameter, about which nothing is known. For an enum it is every variant that counts, not the one the value currently holds: what a task is given is a value of a type, and the guarantee is about the type. Pass `Int`, `Bool` or `Str` values, a `Chan`, or a record or enum whose every field may cross
 nazm: 1 error
 ```
 

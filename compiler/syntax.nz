@@ -574,8 +574,51 @@ fn kind_written(k: Int) -> Str {
 // Record a syntax diagnostic, unless it would be a cascade (the reference's `report`).
 fn report(p: Px, code: Str, span: Int, message: Str, primary: Str, help: Str) -> Bool {
     if flag(p, s_muted()) { return false; }
+    if invalid_before_cursor(p) { return false; }
     dg_error(p.d, code, sx_s(p.t, span), sx_e(p.t, span), message, primary, help);
     true
+}
+
+// Whether bytes the lexer reported as invalid lie between the token before the cursor and the one
+// at it (the reference's `invalid_before_cursor`): what the parser finds next is that mistake seen
+// from the following token, so it is not reported again.
+fn invalid_before_cursor(p: Px) -> Bool {
+    let i = pos(p) - 1;
+    if i < 0 { return false; }
+    let to = sat(p, pos(p));
+    let mut j = eat_at(p, i);
+    while j < to {
+        let b = str_byte(p.src, j);
+        if b == 32 || b == 9 || b == 10 || b == 12 || b == 13 {
+            j = j + 1;
+            continue;
+        }
+        if b == 47 && j + 1 < to && str_byte(p.src, j + 1) == 47 {
+            while j < to && str_byte(p.src, j) != 10 { j = j + 1; }
+            continue;
+        }
+        if b == 47 && j + 1 < to && str_byte(p.src, j + 1) == 42 {
+            let mut depth = 0;
+            while j < to {
+                let c = str_byte(p.src, j);
+                if c == 47 && j + 1 < to && str_byte(p.src, j + 1) == 42 {
+                    depth = depth + 1;
+                    j = j + 2;
+                    continue;
+                }
+                if c == 42 && j + 1 < to && str_byte(p.src, j + 1) == 47 {
+                    if depth > 0 { depth = depth - 1; }
+                    j = j + 2;
+                    if depth == 0 { break; }
+                    continue;
+                }
+                j = j + 1;
+            }
+            continue;
+        }
+        return true;
+    }
+    false
 }
 
 fn found_msg(p: Px, before: Str, i: Int) -> Str { str_concat(str_concat(before, ", found "), describe(p, i)) }
@@ -2393,8 +2436,27 @@ fn block(p: Px) -> Int {
     out
 }
 
+// A block is expected and the cursor is at `=`, `=>` or `=<`: a condition that meant a comparison
+// (the reference's `comparison_meant`). "" when it is not.
+fn comparison_meant(p: Px) -> Str {
+    if at(p, k_eq()) {
+        let next = pos(p) + 1;
+        if kat(p, next) == k_lt() && sat(p, next) == eat_at(p, pos(p)) {
+            return "there is no `=<`; write `<=` for less than or equal";
+        }
+        return "`=` assigns; to compare two values, write `==`";
+    }
+    if at(p, k_fatarrow()) { return "there is no `=>` comparison; write `>=` for greater than or equal"; }
+    ""
+}
+
 fn block_inner(p: Px) -> Int {
     let t = p.t;
+    let meant = comparison_meant(p);
+    if meant != "" {
+        report(p, "N0100", peek_span(p), str_concat("expected `{` to start a block, found ", describe(p, pos(p))), "expected `{`", meant);
+        return 0 - 1;
+    }
     let open = expect(p, k_lbrace(), "to start a block");
     if open < 0 { return 0 - 1; }
     let deepest = ints_new();
@@ -2797,7 +2859,22 @@ fn for_stmt(p: Px) -> Int {
     advance(p);
     let name_span = peek_span(p);
     let shaped = at(p, k_ident()) && word_at(p, pos(p) + 1, "in");
-    if at(p, k_lparen()) { return for_pattern(p, start); }
+    if at(p, k_lparen()) {
+        // `for (let i = 0; i < n; i += 1)`, or `for (i = 0; …)`: C's form, which Nazm has not. A tuple
+        // pattern never holds a `let`, or a name followed by `=`.
+        let k1 = kat(p, pos(p) + 1);
+        let mut c_style = k1 == k_let();
+        if k1 == k_ident() && kat(p, pos(p) + 2) == k_eq() { c_style = true; }
+        if c_style {
+            report(p, "N0100", span_at(p, pos(p) + 1), "a `for` loop is written `for NAME in …`, not with a counter, a test and a step",
+                    "not a Nazm `for` loop",
+                    "count with `for i in 0..6 { … }` or visit a sequence with `for x in items { … }`; to step by hand, use `while` and write `i += 1` (there is no `i++`)");
+            // The rest of the header is C's grammar read as Nazm's, not more mistakes.
+            setf(p, s_muted(), true);
+            return 0 - 1;
+        }
+        return for_pattern(p, start);
+    }
     if shaped == false {
         report(p, "N0101", start, "a `for` loop is written `for NAME in …`", "not a `for` loop of either form",
                 str_concat("iterate a sequence with `for x in xs { … }`, or integers with `for i in 0..n { … }`. In general, ", supported()));
@@ -3430,10 +3507,17 @@ fn pattern_one(p: Px) -> Int {
         fa(f, "span", span);
         return mk_struct(t, "Bind", f);
     }
-    report(p, "N0100", span, found_msg(p, "expected a pattern", pos(p)), "",
-            "a pattern is `_`, a name, a literal, `Enum.Variant(field: pattern)`, or several of them separated by `|`");
+    let keyword = is_keyword(kat(p, pos(p)));
+    let mut help = "a pattern is `_`, a name, a literal, `Enum.Variant(field: pattern)`, or several of them separated by `|`";
+    if keyword { help = str_concat(describe(p, pos(p)), " is a keyword and cannot be a name; choose another name"); }
+    report(p, "N0100", span, found_msg(p, "expected a pattern", pos(p)), "", help);
+    // What follows is the keyword's own grammar read over a name, not a second mistake.
+    if keyword { setf(p, s_muted(), true); }
     0 - 1
 }
+
+// Whether a token kind is a keyword: a word the language reserves, which no name may be.
+fn is_keyword(k: Int) -> Bool { k >= k_fn() && k <= k_impl() }
 
 fn variant_pattern(p: Px) -> Int {
     let t = p.t;

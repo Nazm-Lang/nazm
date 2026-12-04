@@ -181,7 +181,7 @@ for mode in $modes; do
         "$R2_STAGE_RUN" "$R2_DEADLINE" "$R2_EXE" --provenance "$R2_ROOT/$f" "$R2_ROOT/library" "$R2_OS" "$R2_ARCH" > "$got" 2> "$R2_DIR/$name.stop" || true
         [ -s "$R2_DIR/$name.stop" ] || rm -f "$R2_DIR/$name.stop" ;;
       effects)
-        # A function's effects (R8 slice 9): what it declares, requires and publishes, and the first reason for each effect it requires.
+        # The effects of a function (R8 slice 9): what it declares, requires and publishes, and the first reason for each effect it requires.
         "$R2_REF" effects "$R2_ROOT/$f" > "$want" 2>/dev/null || true
         "$R2_STAGE_RUN" "$R2_DEADLINE" "$R2_EXE" --effects "$R2_ROOT/$f" "$R2_ROOT/library" "$R2_OS" "$R2_ARCH" > "$got" 2> "$R2_DIR/$name.stop" || true
         [ -s "$R2_DIR/$name.stop" ] || rm -f "$R2_DIR/$name.stop" ;;

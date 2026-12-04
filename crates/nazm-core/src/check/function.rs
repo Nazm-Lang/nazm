@@ -108,8 +108,9 @@ impl Checker<'_> {
                         codes::TYPE_MISMATCH,
                         body.span,
                         format!(
-                            "`{}` must produce a `{declared}`, but this body does not",
-                            f.name
+                            "`{}` must produce {} `{declared}`, but this body does not",
+                            f.name,
+                            super::written::article(&declared)
                         ),
                     )
                     .secondary(f.return_type.span, format!("declared `{declared}` here"))
