@@ -4763,3 +4763,28 @@ Rust (the OS-thread languages join in batches of 1,000); fan-in from sixth to se
 (its median; its minimum, 32.6 ms, is below Go's, and its spread, σ 45 ms, is the bimodality above). Ping-pong is
 unchanged within its spread, as no fix touched it. Not claimed: any lead in spawn or fan-in; the 1,000,000-connection
 run (item 1's second half) is still to come, on Linux in Docker.
+
+## 2026-12-05: SV8's deadlock check, the A/B (`supervision` 6.3)
+
+A = `main` 33baca09, B = `supervise-slice8` b6f87be2 (PR #94, runtime ABI 63), each built by its own seed's stage 0
+(`--opt-level 2 --heap-limit 2G`), run through `cargo xtask host-run` on the holder's Mac in a quiet window (load
+under 3), interleaved A B A B after one warm-up. Medians of wall time in seconds (min–max); round 1 took 10 runs
+each, round 2 re-ran the short pool cells with 30 (fanin) or a longer input (pingpong 1,000,000), and `spawn` under
+`threads` at 10,000 (at 1,000,000 a thread per task passes the 900 s deadline).
+
+| scheduler | program | A | B | B/A |
+| --- | --- | ---: | ---: | ---: |
+| pool | spawn 1,000,000 | 0.461 (0.450–0.481) | 0.465 (0.455–0.482) | 1.008 |
+| threads | pingpong 100,000 | 0.443 (0.427–0.451) | 0.421 (0.411–0.430) | 0.952 |
+| threads | fanin 8 | 0.253 (0.233–0.262) | 0.246 (0.230–0.260) | 0.973 |
+| threads | spawn 10,000 | 0.631 (0.623–0.642) | 0.650 (0.642–0.656) | **1.031** |
+| pool | pingpong 1,000,000 | 0.956 (0.402–1.118) | 0.682 (0.411–1.112) | 0.713 |
+| pool | fanin 8 (30 runs) | 0.114 (0.031–0.256) | 0.099 (0.031–0.197) | 0.868 |
+| pool | fanin 1 (30 runs) | 0.047 (0.031–0.076) | 0.048 (0.035–0.063) | 1.030 |
+| pool | fanin 16 (30 runs) | 0.068 (0.031–0.150) | 0.074 (0.030–0.152) | 1.083 |
+
+**Verdict: not shipped.** `spawn` under `threads` is 3.1% slower with the check, and the two sides' ranges barely
+touch, so it is not noise. The pool's ping-pong and fan-in cells are bimodal (the known bimodality above: minima
+equal, medians set by which mode a run lands in) and decide nothing either way; pool `spawn`, the one steady pool
+cell, is within 1%. By the protocol the design stays and the check does not ship in this form; a cheaper check on
+the thread model's spawn path, then a new A/B, is what would let it ship. Records: `~/nazm-sv8ab` on the holder's Mac.

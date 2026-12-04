@@ -64,7 +64,7 @@ suite green on the platforms of `design.md` §14, `cargo xtask check`, `cargo li
   Done (SV8, runtime ABI 63): `nz.dl_live` counts `main`, untimed-sleeping workers and indefinitely waiting threads, the waker counting first; the check at zero walks the thread registry and the pool's waiter table, the sited entries carry `WHAT at FILE:L:C`; the interpreter's stuck state prints the same report; architecture §7.122 *As built (SV8)*
 - [x] 6.2 Tests: run-time item 11; mutants for timers and `main`'s wait
   Done: `sv.deadlock_two_tasks`, `_main_joins_a_task`, `_select`, `_many_waiters` (16 and a count; a delivery record not listed), `_negatives` (`chan_select_until`, sleep, accept, a child's wait, a delivery record, `main` joining a running task) and `_thread_in_c`; every build, scheduler and worker count, and the interpreter but for the C case; the 29 `sv.*` cases 695 of 695 agree. Mutants by hand, each killed: timers ignored (count and walk) by `_negatives` under the pool; `main` not counted by all six; the thread's end counting out before its joiner in (late waker) by `_negatives` under `threads`
-- [ ] 6.3 The A/B in the holder's quiet window (`fan-in-and-start-up` §8's protocol): `pingpong`, `fanin`, `spawn` under both schedulers; shipped only at 1% or less, recorded in `performance-log.md`
+- [x] 6.3 The A/B in the holder's quiet window (`fan-in-and-start-up` §8's protocol): `pingpong`, `fanin`, `spawn` under both schedulers; shipped only at 1% or less, recorded in `performance-log.md` — run 2026-12-05: **not shipped**, `spawn` under `threads` +3.1% (pool cells bimodal, undecided); see `performance-log.md`
 
 ## 7 — Authorities and evidence
 
