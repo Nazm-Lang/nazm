@@ -532,8 +532,9 @@ publish:
   %el = load i64, ptr @nz.errlen
   %emp = getelementptr i8, ptr %a, i64 8
   store ptr %em, ptr %emp
+  ; Atomic: a join may be reading the word for its end bit meanwhile (SV8, `nz.dl_join`).
   %elp = getelementptr i8, ptr %a, i64 16
-  store i64 %el, ptr %elp
+  store atomic i64 %el, ptr %elp monotonic, align 8
   br label %done
 done:
   ret void
@@ -2140,13 +2141,15 @@ pub fn rt_core_POOL_RUNTIME() -> Str ! {} {
 ; `@nz.dl_live`'s low 32 bits count what could still make the program go on — `main`'s thread (the 1 it
 ; starts with), each pool worker not in an untimed sleep, each thread of a task (`threads`) not in an
 ; indefinite wait, and each wait on the reactor — and its high 32 bits count every step either way, so
-; a check sees whether anything moved while it looked. A thread's indefinite wait registers in
-; `@nz.dl_reg` (64 buckets of a spin lock and a list, 64 bytes apart, by key) before it counts itself
-; out, and whoever wakes it counts it back in first (`nz.dl_wake`), as whoever wakes a worker from an
-; untimed sleep does (its flag 2): the count never reads 0 while a wake is in flight. The step that
-; reaches 0 runs `nz.dl_check`: every task is waiting and nothing can wake one (`N0417`).
+; a check sees whether anything moved while it looked. A thread about to block — on a condition
+; variable, or joining a thread that has not ended — registers in `@nz.dl_reg` (64 buckets of a spin
+; lock and a list, 64 bytes apart, by key) before it counts itself out, and whoever wakes a condition
+; variable's waiter counts it back in first (`nz.dl_wake`), as whoever wakes a worker from an untimed
+; sleep does (its flag 2): the count never reads 0 while such a wake is in flight. A thread's start, its
+; end and a join of a thread already ended touch no registry: the end is the top bit of the block's
+; failure length (`nz.dl_thread_end`), and a check that finds a joiner of an ended thread stands down.
+; The step that reaches 0 runs `nz.dl_check`: every task is waiting and nothing can wake one (`N0417`).
 @nz.dl_live = hidden global i64 1
-@nz.dl_off = hidden global i64 0
 @nz.dl_checking = hidden global i64 0
 @nz.dl_reg = hidden global [4096 x i8] zeroinitializer, align 64
 ; The site the next indefinite wait of this thread records (a constant the generated code passes: what
@@ -3840,9 +3843,10 @@ out:
   ret void
 }
 
-; A record `{next, key, state, site, who, block, kind}` (56 bytes, on the waiter's stack; an end marker
-; malloc'd) at the head of its key's bucket, the bucket's lock held. State 0 waiting, 1 taken; kind 0
-; a condition variable's waiter, 1 a thread's joiner, 2 a thread that ended with no joiner yet.
+; A record `{next, key, state, site, who, block, kind}` (56 bytes, on the waiter's stack) at the head of
+; its key's bucket, the bucket's lock held. State 0 waiting, 1 taken (a condition variable's waker; a
+; joiner's record is never taken, its thread's end being its block's bit); kind 0 a condition
+; variable's waiter, 1 a joiner of a thread of a task that had not ended.
 define hidden void @nz.dl_fill(ptr %rec, ptr %key, i64 %kind, ptr %blk, ptr %at) {
 entry:
   %kp = getelementptr i8, ptr %rec, i64 8
@@ -3905,39 +3909,41 @@ entry:
   ret void
 }
 
-; Back from the wait: a record still registered (a spurious wake, a timeout, a cancellation seen)
-; leaves and counts itself in; one a waker took was counted in by it. True when taken.
+; Back from the wait: a record still registered (a spurious wake, a timeout, a cancellation seen, a
+; join) leaves and counts itself in; one a waker took was counted in by it, off its list and its state
+; 1 last of all (`nz.dl_wake`), so a taken record is seen without the lock. True when taken.
 define hidden i1 @nz.dl_leave(ptr %rec) noinline {
 entry:
+  %sp = getelementptr i8, ptr %rec, i64 16
+  %st0 = load atomic i64, ptr %sp acquire, align 8
+  %gone = icmp ne i64 %st0, 0
+  br i1 %gone, label %done, label %look
+look:
   %kp = getelementptr i8, ptr %rec, i64 8
   %key = load ptr, ptr %kp
   %b = call ptr @nz.dl_slot(ptr %key)
   call void @nz.dl_lock(ptr %b)
-  %sp = getelementptr i8, ptr %rec, i64 16
-  %st = load i64, ptr %sp
+  %st = load atomic i64, ptr %sp monotonic, align 8
   %still = icmp eq i64 %st, 0
   br i1 %still, label %self, label %taken
 self:
   call void @nz.dl_unlink(ptr %b, ptr %rec)
-  store i64 1, ptr %sp
+  store atomic i64 1, ptr %sp monotonic, align 8
   call void @nz.dl_unlock(ptr %b)
   call void @nz.dl_inc()
   ret i1 false
 taken:
   call void @nz.dl_unlock(ptr %b)
+  br label %done
+done:
   ret i1 true
 }
 
-; Whether a waker has taken `%rec` (a polling wait's look, SV8).
+; Whether a waker has taken `%rec` (a polling wait's look, SV8): its state, which the waker writes last.
 define hidden i1 @nz.dl_taken(ptr %rec) {
 entry:
-  %kp = getelementptr i8, ptr %rec, i64 8
-  %key = load ptr, ptr %kp
-  %b = call ptr @nz.dl_slot(ptr %key)
-  call void @nz.dl_lock(ptr %b)
   %sp = getelementptr i8, ptr %rec, i64 16
-  %st = load i64, ptr %sp
-  call void @nz.dl_unlock(ptr %b)
+  %st = load atomic i64, ptr %sp acquire, align 8
   %t = icmp ne i64 %st, 0
   ret i1 %t
 }
@@ -3971,11 +3977,13 @@ test:
 skip:
   br label %walk
 take:
+  ; Off the list and counted in before its state says so: a waiter that sees 1 returns without the lock
+  ; and its record is gone, so 1 is the last this touches of it.
   %next = load ptr, ptr %cur
   store atomic ptr %next, ptr %link release, align 8
-  %sp = getelementptr i8, ptr %cur, i64 16
-  store i64 1, ptr %sp
   call void @nz.dl_inc()
+  %sp = getelementptr i8, ptr %cur, i64 16
+  store atomic i64 1, ptr %sp release, align 8
   br label %walk
 done:
   call void @nz.dl_unlock(ptr %b)
@@ -4009,101 +4017,48 @@ entry:
   ret ptr null
 }
 
-; A thread of a task ended: a joiner registered already is taken and counted in; otherwise a marker
-; tells the joiner to come that the thread is gone. Then the thread counts itself out.
+; A thread of a task ended: the end published, then the thread counted out. The end is the top bit of
+; the block's failure length (16), which only this thread writes until it ends — the task's own failure
+; was published before — and which its join clears once `pthread_join` has returned. No lock, no list,
+; no allocation: a joiner already registered on the block is not counted in from here, but a check that
+; finds it waiting on an ended thread stands down (`nz.dl_report`), and it counts itself in when its
+; `pthread_join` returns (`nz.dl_leave`). Published before the count-out, so a check that sees this
+; thread's step sees its end.
 define hidden void @nz.dl_thread_end(ptr %blk) noinline {
 entry:
-  %b = call ptr @nz.dl_slot(ptr %blk)
-  %hp = getelementptr i8, ptr %b, i64 8
-  call void @nz.dl_lock(ptr %b)
-  br label %walk
-walk:
-  %link = phi ptr [ %hp, %entry ], [ %cur, %skip ]
-  %cur = load ptr, ptr %link
-  %end = icmp eq ptr %cur, null
-  br i1 %end, label %mark, label %test
-test:
-  %kp = getelementptr i8, ptr %cur, i64 8
-  %k = load ptr, ptr %kp
-  %dp = getelementptr i8, ptr %cur, i64 48
-  %d = load i64, ptr %dp
-  %sp = getelementptr i8, ptr %cur, i64 16
-  %s = load i64, ptr %sp
-  %samekey = icmp eq ptr %k, %blk
-  %joiner = icmp eq i64 %d, 1
-  %waiting = icmp eq i64 %s, 0
-  %j1 = and i1 %samekey, %joiner
-  %mine = and i1 %j1, %waiting
-  br i1 %mine, label %take, label %skip
-skip:
-  br label %walk
-take:
-  %next = load ptr, ptr %cur
-  store atomic ptr %next, ptr %link release, align 8
-  store i64 1, ptr %sp
-  call void @nz.dl_unlock(ptr %b)
-  call void @nz.dl_inc()
-  br label %out
-mark:
-  %mk = call ptr @malloc(i64 56)
-  %nomem = icmp eq ptr %mk, null
-  br i1 %nomem, label %blind, label %fill
-blind:
-  ; No marker: a joiner could not tell, so nothing is ever reported (never a report that is wrong).
-  store atomic i64 1, ptr @nz.dl_off monotonic, align 8
-  call void @nz.dl_unlock(ptr %b)
-  br label %out
-fill:
-  call void @nz.dl_fill(ptr %mk, ptr %blk, i64 2, ptr null, ptr null)
-  call void @nz.dl_push(ptr %b, ptr %mk)
-  call void @nz.dl_unlock(ptr %b)
-  br label %out
-out:
+  %lp = getelementptr i8, ptr %blk, i64 16
+  %l = load atomic i64, ptr %lp monotonic, align 8
+  %e = or i64 %l, -9223372036854775808
+  store atomic i64 %e, ptr %lp release, align 8
   call void @nz.dl_dec()
   ret void
 }
 
-; A join of a thread of a task (`threads`): a thread already ended left a marker, and the join takes
-; it without counting out; otherwise the joiner registers on the thread's block and is counted out
-; until the thread's end counts it in.
+; A join of a thread of a task (`threads`). A thread already ended (its end bit set) is joined at once,
+; nothing counted and nothing registered. Otherwise the joiner registers on the thread's block, counts
+; itself out, and counts itself back in when `pthread_join` returns. Either way the end bit is cleared
+; before anything reads the failure length.
 define hidden i32 @nz.dl_join(ptr %blk, ptr %tid, ptr %at) noinline {
 entry:
   %rec = alloca [56 x i8], align 8
-  %b = call ptr @nz.dl_slot(ptr %blk)
-  %hp = getelementptr i8, ptr %b, i64 8
-  call void @nz.dl_lock(ptr %b)
-  br label %walk
-walk:
-  %link = phi ptr [ %hp, %entry ], [ %cur, %skip ]
-  %cur = load ptr, ptr %link
-  %end = icmp eq ptr %cur, null
-  br i1 %end, label %wait, label %test
-test:
-  %kp = getelementptr i8, ptr %cur, i64 8
-  %k = load ptr, ptr %kp
-  %dp = getelementptr i8, ptr %cur, i64 48
-  %d = load i64, ptr %dp
-  %samekey = icmp eq ptr %k, %blk
-  %marker = icmp eq i64 %d, 2
-  %mine = and i1 %samekey, %marker
-  br i1 %mine, label %gone, label %skip
-skip:
-  br label %walk
+  %lp = getelementptr i8, ptr %blk, i64 16
+  %l0 = load atomic i64, ptr %lp acquire, align 8
+  %ended = icmp slt i64 %l0, 0
+  br i1 %ended, label %gone, label %wait
 gone:
-  %next = load ptr, ptr %cur
-  store atomic ptr %next, ptr %link release, align 8
-  call void @nz.dl_unlock(ptr %b)
-  call void @free(ptr %cur)
   %r0 = call i32 @pthread_join(ptr %tid, ptr null)
-  ret i32 %r0
+  br label %clear
 wait:
-  call void @nz.dl_fill(ptr %rec, ptr %blk, i64 1, ptr null, ptr %at)
-  call void @nz.dl_push(ptr %b, ptr %rec)
-  call void @nz.dl_unlock(ptr %b)
-  call void @nz.dl_dec()
+  call void @nz.dl_enter(ptr %rec, ptr %blk, i64 1, ptr null, ptr %at)
   %r1 = call i32 @pthread_join(ptr %tid, ptr null)
   %t = call i1 @nz.dl_leave(ptr %rec)
-  ret i32 %r1
+  br label %clear
+clear:
+  %r = phi i32 [ %r0, %gone ], [ %r1, %wait ]
+  %l1 = load i64, ptr %lp
+  %l2 = and i64 %l1, 9223372036854775807
+  store i64 %l2, ptr %lp
+  ret i32 %r
 }
 
 define hidden i32 @nz.dl_cmp(ptr %a, ptr %b) {
@@ -4167,10 +4122,6 @@ fail:
 ; finds something moving leaves it to the next step to none.
 define hidden void @nz.dl_check() noinline {
 entry:
-  %off = load atomic i64, ptr @nz.dl_off monotonic, align 8
-  %isoff = icmp ne i64 %off, 0
-  br i1 %isoff, label %out, label %lock
-lock:
   call void @nz.dl_lock(ptr @nz.dl_checking)
   %w0 = load atomic i64, ptr @nz.dl_live seq_cst, align 8
   %l0 = and i64 %w0, 4294967295
@@ -4181,8 +4132,6 @@ look:
   br label %done
 done:
   call void @nz.dl_unlock(ptr @nz.dl_checking)
-  br label %out
-out:
   ret void
 }
 
@@ -4214,11 +4163,21 @@ rlook:
   %rdp = getelementptr i8, ptr %r, i64 48
   %rd = load i64, ptr %rdp
   %rsp = getelementptr i8, ptr %r, i64 16
-  %rs = load i64, ptr %rsp
-  %marker = icmp eq i64 %rd, 2
+  %rs = load atomic i64, ptr %rsp monotonic, align 8
   %taken = icmp ne i64 %rs, 0
-  %pass = or i1 %marker, %taken
-  br i1 %pass, label %rnext, label %rblk
+  br i1 %taken, label %rnext, label %rkind
+rkind:
+  %joiner = icmp eq i64 %rd, 1
+  br i1 %joiner, label %rjoin, label %rblk
+rjoin:
+  ; A join of a thread that has ended (its block's end bit, `nz.dl_thread_end`): the joiner is about to
+  ; return and count itself in, so nothing is stuck yet.
+  %rkp = getelementptr i8, ptr %r, i64 8
+  %rk = load ptr, ptr %rkp
+  %rlp = getelementptr i8, ptr %rk, i64 16
+  %rl = load atomic i64, ptr %rlp acquire, align 8
+  %rended = icmp slt i64 %rl, 0
+  br i1 %rended, label %bunlock, label %rblk
 rblk:
   %rbp = getelementptr i8, ptr %r, i64 40
   %rb = load ptr, ptr %rbp

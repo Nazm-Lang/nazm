@@ -85,12 +85,15 @@ use "@std/text"
 /// the program go on — `main`'s thread, each pool worker not in an untimed sleep (its sleeping flag 2),
 /// each thread of a task not in an indefinite wait, each wait on the reactor — and the step to none runs
 /// `nz.dl_check`, which ends the program with `N0417` and every waiter's site (status 2). A thread's
-/// indefinite wait registers in `@nz.dl_reg` and is counted in by its waker (`nz.dl_wake`, from
-/// `nz.cwake`); a thread of a task runs `nz.dl_thread_main` (its function left in the block's failure word
-/// by `nz.spawn`) and its end counts in a joiner (`nz.dl_thread_end`, `nz.dl_join`); `nz.join_one` takes
-/// the spawn block and the join's site. Generated code calls the entries with a site — `nz.chan_send_at`,
-/// `nz.chan_recv_at`, `nz.chanv_send_at`, `nz.chanv_recv_at`, `nz.chanv_select_at`, `nz.sel_wait_at`,
-/// `nz.scope_join_to_at`, and `nz.sv_scope_join_to` and `nz.sv_wait` gain one — which a wait records
+/// indefinite wait on a condition variable registers in `@nz.dl_reg` and is counted in by its waker
+/// (`nz.dl_wake`, from `nz.cwake`); a thread of a task runs `nz.dl_thread_main` (its function left in the
+/// block's failure word by `nz.spawn`), and its end sets the top bit of the block's failure length and
+/// counts it out, no registry touched (`nz.dl_thread_end`); a join of an ended thread waits for nothing,
+/// one of a running thread registers and counts itself out until `pthread_join` returns, and the join
+/// clears the bit (`nz.dl_join`); `nz.join_one` takes the spawn block and the join's site. Generated code
+/// calls the entries with a site — `nz.chan_send_at`, `nz.chan_recv_at`, `nz.chanv_send_at`,
+/// `nz.chanv_recv_at`, `nz.chanv_select_at`, `nz.sel_wait_at`, `nz.scope_join_to_at`, and
+/// `nz.sv_scope_join_to` and `nz.sv_wait` gain one — which a wait records
 /// (`@nz.dl_at`; a pool task's at 176 of its record); a supervised thread's indefinite wait polls for a
 /// cancellation while it stays registered.
 pub fn rb_abi_revision() -> Int ! {} { 63 }
@@ -1604,8 +1607,9 @@ publish:
   %el = load i64, ptr @nz.errlen
   %emp = getelementptr i8, ptr %blk, i64 8
   store ptr %em, ptr %emp
+  ; Atomic: a join may be reading the word for its end bit meanwhile (SV8, `nz.dl_join`).
   %elp = getelementptr i8, ptr %blk, i64 16
-  store i64 %el, ptr %elp
+  store atomic i64 %el, ptr %elp monotonic, align 8
   br label %mark
 mark:
   %s = call ptr @nz.sv_sync_get()

@@ -10071,17 +10071,21 @@ them) not in an untimed sleep, and each thread not in an indefinite wait. A work
 sleep (no timer: a timed one stays counted) marks its flag 2 and counts out; whoever clears that flag
 (`nz.pool_push`, `nz.pool_inbox`) counts it in **before** signalling, and a worker woken with the flag
 still 2 counts itself in. A thread's indefinite wait — `nz.cwait` on a thread (`nz.dl_cwait`), a join
-(`nz.join_one`'s thread path, `nz.dl_join`), a supervised wait's polling path (`nz.sv_wait_hook`) —
-registers a record `{next, key, state, site, who, block, kind}` in a 64-bucket registry (`@nz.dl_reg`)
-and counts out; `nz.cwake` takes and counts in every record on its condition variable before the
-broadcast. A thread of a task starts through `nz.dl_thread_main` (the spawner counts it in before
-`pthread_create`); at its end it hands its unit to a registered joiner or leaves an end marker a later
-join takes without waiting, and counts out. The reactor's untimed wait counts the reactor thread awake
-around it (a socket wait is never stuck). The step to zero runs `nz.dl_check`, one at a time: the
-registry is walked (a waiter whose block has a cancellation not yet seen stands the check down), then
-the pool's waiter table, every bucket's lock taken only if free and every task found parked (state 3)
-with no deadline; the word must then be unchanged, else something moved and the next step to zero
-checks again. A positive writes `nazm: error[N0417]: every task is waiting and nothing can wake one`
+of a thread that has not ended (`nz.join_one`'s thread path, `nz.dl_join`), a supervised wait's polling
+path (`nz.sv_wait_hook`) — registers a record `{next, key, state, site, who, block, kind}` in a
+64-bucket registry (`@nz.dl_reg`) and counts out; `nz.cwake` takes every record on its condition
+variable, counting each in, before the broadcast, and writes the record's state last, so a woken waiter
+sees it taken without the lock. A thread of a task starts through `nz.dl_thread_main` (the spawner
+counts it in before `pthread_create`); at its end it sets the top bit of its block's failure length
+(release) and then counts out — no lock, no list, no allocation (`nz.dl_thread_end`). A join reads that
+bit: set, it joins at once and counts nothing; clear, it registers on the block and counts out until
+`pthread_join` returns, then counts itself in; either way it clears the bit before the length is read.
+The reactor's untimed wait counts the reactor thread awake around it (a socket wait is never stuck).
+The step to zero runs `nz.dl_check`, one at a time: the registry is walked (a waiter whose block has a
+cancellation not yet seen, or a joiner whose thread's end bit is set, stands the check down: it will
+count itself in), then the pool's waiter table, every bucket's lock taken only if free and every task
+found parked (state 3) with no deadline; the word must then be unchanged, else something moved and the
+next step to zero checks again. A positive writes `nazm: error[N0417]: every task is waiting and nothing can wake one`
 and the waiters' lines, `  main|a task WHAT at FILE:LINE:COLUMN` sorted as bytes, the first 16 and
 `  and N more`, and exits 2. The site is a constant the generated code passes to the waits' sited
 entries (`nz.chan_send_at`, `nz.chan_recv_at`, `nz.chanv_send_at`, `nz.chanv_recv_at`,
@@ -10093,4 +10097,16 @@ count moves only where a thread or worker was about to sleep anyway. A thread in
 record (§7.2) is not a waiter, being on a channel's list and never in the registry or the waiter table.
 The interpreter, which already stopped when no task could run and none had a deadline, now writes the
 same report from each blocked task's instruction (`sched.nz`, `stuck`) and exits 2. Run-time item 11 is
-the `sv.deadlock_*` cases; the A/B (6.3, Q3) is the holder's.
+the `sv.deadlock_*` cases; the A/B (6.3, Q3) is the holder's. *Round 2 (2026-12-05), after the A/B found `spawn`
+under `threads` 3.1% slower*: as first built, a thread's end took its bucket's lock, walked the bucket for
+a joiner and, finding none (the usual case: a scope joins after its tasks end), `malloc`'d an end marker
+and pushed it, and the join took the lock again, walked to the marker, unlinked and freed it — two lock
+pairs, an allocation and a free per spawn, and walks over a bucket holding every unjoined marker (10,000
+tasks in one scope left about 156 to a bucket, and every `nz.cwake` on a key in such a bucket walked them
+too). Now a spawn, a start, an end and a join of an ended thread cost the two counting steps (the
+spawner's in, the end's out), one release store and one acquire load on the task's own block, and
+nothing else; the registry holds only threads about to block in the kernel. A woken condition-variable
+waiter no longer takes the lock to leave. The correctness argument is unchanged — the count never reads
+0 while something could still move, and a check confirms the word unchanged — with one more reason for
+the check to stand down in place of the waker's counting in: a joiner whose thread has ended, which
+returns and counts itself in.
