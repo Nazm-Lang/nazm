@@ -1,0 +1,5 @@
+# supervision §14 item 12: the worked example (design §15) on loopback, its drill: a handler fails and the others carry on; the acceptor failing is restarted on the same listener; the intensity reached kills every handler, each peer reading end of file, and ends the program with N0418
+main supervised-echo.nz
+from examples/supervised-echo/supervised-echo.nz
+builds llvm0 llvm2 nazm0 nazm2 interp
+run matrix - exact expect.1 ARGS=drill

@@ -66,6 +66,8 @@ for p in nazm:toolchain/commands/nazm.nz nazm-pipeline:toolchain/pipeline/main.n
 done
 PORT=${NAZM_PORT:-$OUT/bin/nazm}
 
+# `examples/supervised-echo/` supervises (`@std/supervise`), which the frozen seed refuses (epoch 91): it is the
+# scheduler suite's (`sched/cases/sv.supervise_echo`), not compared with the seed here.
 if [ ${#files[@]} -eq 0 ]; then
     cd "$ROOT" || exit 2
     # The tracked programs; where there is no `git` (the contained image) every `.nz` file of the same trees.
@@ -84,7 +86,7 @@ if [ ${#files[@]} -eq 0 ]; then
                 'toolchain/codegen/tests/programs/*.nz' 'crates/nazm-cli/tests/refusals/*.nz' 'crates/nazm-cli/tests/transfers/*.nz' \
                 'toolchain/frontend-tests/inputs/check/*.nz' 'toolchain/frontend-tests/inputs/modules/*.nz' 'bench/programs/*.nz'
             if [ "${BIG:-}" = 1 ]; then tracked 'compiler/*.nz' 'toolchain/commands/*.nz' 'toolchain/pipeline/*.nz'; fi
-        } | LC_ALL=C sort -u
+        } | grep -v '^examples/supervised-echo/' | LC_ALL=C sort -u
     )
 fi
 
@@ -172,6 +174,12 @@ case_in() {
     # Intended difference 1: a native refusal's help says "with Nazm's code generator" where the reference says "with Cranelift".
     sed "s/compiles, with Cranelift, and falls back/compiles, with Nazm's code generator, and falls back/" "$W/ref.err" > "$W/ref.err.said"
     if cmp -s "$W/ref.out" "$W/got.out" && cmp -s "$W/ref.err.said" "$W/got.err" && cmp -s "$W/ref.status" "$W/got.status"; then
+        intended=$((intended + 1))
+        return
+    fi
+    # Intended difference 3 (`wasm-toolchain` W5): `nazm run --target`, which the frozen Rust `nazm run` does not have, is in this side's help.
+    awk '/--target <TRIPLE>/ { skip = 1; next } skip == 1 && /Run the program built for this target/ { skip = 2; next } skip == 2 && /^$/ { skip = 0; next } { skip = 0; print }' "$W/got.err" > "$W/got.err.said"
+    if cmp -s "$W/ref.out" "$W/got.out" && cmp -s "$W/ref.err" "$W/got.err.said" && cmp -s "$W/ref.status" "$W/got.status"; then
         intended=$((intended + 1))
         return
     fi

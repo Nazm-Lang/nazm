@@ -101,8 +101,8 @@ abi_own=$(sed -n 's/^pub fn rb_abi_revision() -> Int ! {} { \([0-9]*\) }$/\1/p' 
 epoch_seed=$(sed -n 's/^pub const SEMANTIC_EPOCH: u32 = \([0-9]*\);$/\1/p' "$root/crates/nazm-cache/src/identity.rs")
 epoch_own=$(awk '/^pub fn bi_identity\(\)/ { on = 1; next } on && /strs_push/ { gsub(/[^0-9]/, ""); print; exit }' "$root/compiler/builtins.nz")
 [ -n "$epoch_seed" ] && [ -n "$epoch_own" ] || { echo "the semantic epochs could not be read from identity.rs and builtins.nz"; exit 2; }
-# Supervision's scheduler-suite cases (`toolchain/commands/tests/sched/cases/sv.*`) are programs the
-# frozen seed refuses by design (the toolchain's epoch is 92, the seed's 91): they are held to their own
+# Supervision's scheduler-suite cases (`toolchain/commands/tests/sched/cases/sv.*`), `@std/supervise` and its
+# example (`examples/supervised-echo/`) are programs the frozen seed refuses by design (the toolchain's epoch is 92, the seed's 91): they are held to their own
 # answers by `sched.sh`, not compared with the seed here.
 abi_repoint() { perl -pi -e "s/\"runtime_abi\":$abi_seed(?=[,}])/\"runtime_abi\":$abi_own/g; s/\"semantic_epoch\":$epoch_seed(?=[,}])/\"semantic_epoch\":$epoch_own/g" "$1"; }
 . "$root/toolchain/lib/stage.sh"
@@ -148,7 +148,7 @@ part_fmt() {
   if [ $# -gt 0 ]; then
     printf '%s\n' "$@" > "$list"
   else
-    (cd "$root" && { git ls-files '*.nz'; find toolchain/frontend-tests/inputs toolchain/commands -name '*.nz' -type f; } | grep -v '^toolchain/commands/tests/sched/cases/sv\.' | LC_ALL=C sort -u) > "$list"
+    (cd "$root" && { git ls-files '*.nz'; find toolchain/frontend-tests/inputs toolchain/commands -name '*.nz' -type f; } | grep -v -e '^toolchain/commands/tests/sched/cases/sv\.' -e '^examples/supervised-echo/' -e '^library/std/supervise\.nz$' | LC_ALL=C sort -u) > "$list"
   fi
   total=$(wc -l < "$list" | tr -d ' ')
 
@@ -690,7 +690,7 @@ part_check() {
   if [ $# -gt 0 ]; then
     printf '%s\n' "$@" > "$list"
   else
-    (cd "$root" && { git ls-files '*.nz'; find toolchain/frontend-tests/inputs toolchain/commands -name '*.nz' -type f; } | grep -v '^toolchain/commands/tests/sched/cases/sv\.' | LC_ALL=C sort -u) > "$list"
+    (cd "$root" && { git ls-files '*.nz'; find toolchain/frontend-tests/inputs toolchain/commands -name '*.nz' -type f; } | grep -v -e '^toolchain/commands/tests/sched/cases/sv\.' -e '^examples/supervised-echo/' -e '^library/std/supervise\.nz$' | LC_ALL=C sort -u) > "$list"
     # The packages, by their directories: a package's `main`, or a library's modules (N74).
     (cd "$root" && { git ls-files '*nazm.toml'; find toolchain/frontend-tests/inputs -name nazm.toml -type f; } \
       | grep -v '^crates/nazm-cli/templates/' | sed 's|/nazm.toml$||' | LC_ALL=C sort -u) >> "$list"
@@ -759,7 +759,7 @@ part_doc() {
   if [ $# -gt 0 ]; then
     printf '%s\n' "$@" > "$list"
   else
-    (cd "$root" && { git ls-files '*.nz'; find toolchain/frontend-tests/inputs toolchain/commands -name '*.nz' -type f; } | grep -v '^toolchain/commands/tests/sched/cases/sv\.' | LC_ALL=C sort -u) > "$list"
+    (cd "$root" && { git ls-files '*.nz'; find toolchain/frontend-tests/inputs toolchain/commands -name '*.nz' -type f; } | grep -v -e '^toolchain/commands/tests/sched/cases/sv\.' -e '^examples/supervised-echo/' -e '^library/std/supervise\.nz$' | LC_ALL=C sort -u) > "$list"
     # The repository's packages, by their directories, and a project of every template.
     (cd "$root" && git ls-files '*nazm.toml' | grep -v '^crates/nazm-cli/templates/' | sed 's|/nazm.toml$||') >> "$list"
     for t in cli library server embedded wasm contract; do
@@ -832,7 +832,7 @@ part_fix() {
   if [ $# -gt 0 ]; then
     printf '%s\n' "$@" > "$list"
   else
-    (cd "$root" && { git ls-files '*.nz'; find toolchain/frontend-tests/inputs toolchain/commands -name '*.nz' -type f; } | grep -v '^toolchain/commands/tests/sched/cases/sv\.' | LC_ALL=C sort -u) > "$list"
+    (cd "$root" && { git ls-files '*.nz'; find toolchain/frontend-tests/inputs toolchain/commands -name '*.nz' -type f; } | grep -v -e '^toolchain/commands/tests/sched/cases/sv\.' -e '^examples/supervised-echo/' -e '^library/std/supervise\.nz$' | LC_ALL=C sort -u) > "$list"
   fi
   total=$(wc -l < "$list" | tr -d ' ')
   mkdir -p "$work/xres"
@@ -941,7 +941,7 @@ part_lsp() {
   if [ $# -gt 0 ]; then
     printf '%s\n' "$@" > "$list"
   else
-    (cd "$root" && { git ls-files '*.nz'; find toolchain/frontend-tests/inputs toolchain/commands -name '*.nz' -type f; } | grep -v '^toolchain/commands/tests/sched/cases/sv\.' | LC_ALL=C sort -u) > "$list"
+    (cd "$root" && { git ls-files '*.nz'; find toolchain/frontend-tests/inputs toolchain/commands -name '*.nz' -type f; } | grep -v -e '^toolchain/commands/tests/sched/cases/sv\.' -e '^examples/supervised-echo/' -e '^library/std/supervise\.nz$' | LC_ALL=C sort -u) > "$list"
   fi
   total=$(wc -l < "$list" | tr -d ' ')
   mkdir -p "$work/lres"
@@ -1078,7 +1078,7 @@ part_interface() {
   if [ $# -gt 0 ]; then
     printf '%s\n' "$@" > "$list"
   else
-    (cd "$root" && { git ls-files '*.nz'; find toolchain/frontend-tests/inputs toolchain/commands -name '*.nz' -type f; } | grep -v '^toolchain/commands/tests/sched/cases/sv\.' | LC_ALL=C sort -u) > "$list"
+    (cd "$root" && { git ls-files '*.nz'; find toolchain/frontend-tests/inputs toolchain/commands -name '*.nz' -type f; } | grep -v -e '^toolchain/commands/tests/sched/cases/sv\.' -e '^examples/supervised-echo/' -e '^library/std/supervise\.nz$' | LC_ALL=C sort -u) > "$list"
   fi
   total=$(wc -l < "$list" | tr -d ' ')
   mkdir -p "$work/ires"
@@ -1287,7 +1287,7 @@ part_agent() {
   if [ $# -gt 0 ]; then
     printf '%s\n' "$@" > "$list"
   else
-    (cd "$root" && { git ls-files '*.nz'; find toolchain/frontend-tests/inputs toolchain/commands -name '*.nz' -type f; } | grep -v '^toolchain/commands/tests/sched/cases/sv\.' | LC_ALL=C sort -u) > "$list"
+    (cd "$root" && { git ls-files '*.nz'; find toolchain/frontend-tests/inputs toolchain/commands -name '*.nz' -type f; } | grep -v -e '^toolchain/commands/tests/sched/cases/sv\.' -e '^examples/supervised-echo/' -e '^library/std/supervise\.nz$' | LC_ALL=C sort -u) > "$list"
   fi
   total=$(wc -l < "$list" | tr -d ' ')
   mkdir -p "$work/ares" "$work/akeys"
@@ -1417,7 +1417,7 @@ part_mcp() {
   if [ $# -gt 0 ]; then
     printf '%s\n' "$@" > "$list"
   else
-    (cd "$root" && { git ls-files '*.nz'; find toolchain/frontend-tests/inputs toolchain/commands -name '*.nz' -type f; } | grep -v '^toolchain/commands/tests/sched/cases/sv\.' | LC_ALL=C sort -u) > "$list"
+    (cd "$root" && { git ls-files '*.nz'; find toolchain/frontend-tests/inputs toolchain/commands -name '*.nz' -type f; } | grep -v -e '^toolchain/commands/tests/sched/cases/sv\.' -e '^examples/supervised-echo/' -e '^library/std/supervise\.nz$' | LC_ALL=C sort -u) > "$list"
   fi
   total=$(wc -l < "$list" | tr -d ' ')
   mkdir -p "$work/mres"

@@ -8,7 +8,8 @@ pub fn heap_new() -> Heap {
     let h = Heap(kind: ints_new(), rc: ints_new(), room: ints_new(), items: vec_new[Vec[V]](),
             free: ints_new(), counts: [0, 0, 0, 0, 0, 0, 0, 0], work: vec_new[V](), busy: [0], none: vec_new[V](),
             flag: ints_new(), sched: [0, 0, 0, 0, 1, 0], reaped: ints_new(), socktime: [0], clock: [0 - 1, 0 - 1],
-            texit: [0], tobs: [0], thand: [0], tcan: [0], tcode: [""], tmsg: [""], terr: [0 - 1, 0, 0], ctx: ["", "", "", ""])
+            texit: [0], tobs: [0], thand: [0], tcan: [0], tcode: [""], tmsg: [""], terr: [0 - 1, 0, 0], ctx: ["", "", "", ""],
+            tlink: [0], tpar: [0], texits: [0], tby: [0 - 1], troot: ["", "", ""], trat: [0 - 1, 0, 0], hmon: ints_new(), hdel: ints_new())
             // Object 0 is never allocated: a `Str` whose `obj` is 0 is immortal.
             ints_push(h.kind, K_FREE)
     ints_push(h.rc, 0)
@@ -184,6 +185,8 @@ fn drop_ref(h: Heap, o: Int) {
     if c >= 0 {
         ints_set(h.counts, c + 1, ints_get(h.counts, c + 1) + 1)
     }
+    // A channel's deliveries still held back go with it (supervision SV4): nobody can receive them.
+    if kind == K_CHAN && ints_len(h.hdel) > 0 { undeliver(h, o) }
     let held = vec_get(h.items, o)
     vec_set(h.items, o, h.none)
     ints_set(h.kind, o, K_FREE)
@@ -199,6 +202,55 @@ fn drop_ref(h: Heap, o: Int) {
         release(h, vec_pop(h.work))
     }
     ints_set(h.busy, 0, 0)
+}
+
+/// Channel `c`'s deliveries held back, dropped (SV4): by its close, or when it goes.
+pub fn undeliver(h: Heap, c: Int) {
+    let keep = ints_new()
+    for i in 0..ints_len(h.hdel) / 2 {
+        if ints_get(h.hdel, 2 * i) != c {
+            ints_push(keep, ints_get(h.hdel, 2 * i))
+            ints_push(keep, ints_get(h.hdel, 2 * i + 1))
+        }
+    }
+    while ints_len(h.hdel) > 0 { let x = ints_pop(h.hdel) }
+    for x in keep { ints_push(h.hdel, x) }
+}
+
+/// Deliver task id `id` on channel `c` without waiting (SV4): false when closed; otherwise at the tail
+/// of its queue, or — the queue full, or deliveries already held back — held back in order, moved in as
+/// receives make room (`refill`).
+pub fn deliver(h: Heap, c: Int, id: Int) -> Bool {
+    if ints_get(h.flag, c) == 1 { return false }
+    let q = vec_get(h.items, c)
+    let mut behind = false
+    for i in 0..ints_len(h.hdel) / 2 {
+        if ints_get(h.hdel, 2 * i) == c { behind = true }
+    }
+    if behind || vec_len(q) >= ints_get(h.room, c) {
+        ints_push(h.hdel, c)
+        ints_push(h.hdel, id)
+    } else {
+        vec_push(q, V.Int(v: id))
+    }
+    true
+}
+
+/// A value was taken from channel `c`: the first delivery it holds back, if any, takes the room (SV4).
+pub fn refill(h: Heap, c: Int) {
+    if ints_len(h.hdel) == 0 { return }
+    for i in 0..ints_len(h.hdel) / 2 {
+        if ints_get(h.hdel, 2 * i) == c {
+            vec_push(vec_get(h.items, c), V.Int(v: ints_get(h.hdel, 2 * i + 1)))
+            let rest = ints_new()
+            for j in 0..ints_len(h.hdel) {
+                if j != 2 * i && j != 2 * i + 1 { ints_push(rest, ints_get(h.hdel, j)) }
+            }
+            while ints_len(h.hdel) > 0 { let x = ints_pop(h.hdel) }
+            for x in rest { ints_push(h.hdel, x) }
+            return
+        }
+    }
 }
 
 /// Whether `obj` has exactly one reference.

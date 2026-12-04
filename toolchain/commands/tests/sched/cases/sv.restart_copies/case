@@ -1,5 +1,5 @@
-# supervision §14 item 9: 1,000 spawns of one start, fresh copies, the memory report balanced
+# supervision §14 item 9: 1,000 spawns of one start, fresh copies (a Str, a channel, a capability; the memory a copy released too often would free is reused), the memory report balanced
 main prog.nz
 builds llvm0 llvm2 nazm0 nazm2 interp
-timeout 300
+timeout 30
 run matrix - exact expect.1 NAZM_MEMORY_REPORT=1

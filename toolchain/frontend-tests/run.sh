@@ -55,8 +55,8 @@ fi
 ref="$ref_target/release/nazm-r2-refdump"
 
 # The inputs, one path per line, sorted, relative to the root.
-# Supervision's scheduler-suite cases (`toolchain/commands/tests/sched/cases/sv.*`) are programs the
-# frozen seed refuses by design (the toolchain's epoch is 92, the seed's 91): they are held to their own
+# Supervision's scheduler-suite cases (`toolchain/commands/tests/sched/cases/sv.*`), `@std/supervise` and its
+# example (`examples/supervised-echo/`) are programs the frozen seed refuses by design (the toolchain's epoch is 92, the seed's 91): they are held to their own
 # answers by `sched.sh`, not compared with the seed here.
 list="$out/inputs.txt"
 (
@@ -65,7 +65,11 @@ list="$out/inputs.txt"
     crates/nazm-cli/tests crates/nazm-cli/templates \
     -name '*.nz' -type f 2>/dev/null
   ls compiler/*.nz
-) | grep -v '^toolchain/commands/tests/sched/cases/sv\.' | LC_ALL=C sort > "$list"
+) | grep -v -e '^toolchain/commands/tests/sched/cases/sv\.' -e '^examples/supervised-echo/' -e '^library/std/supervise\.nz$' | LC_ALL=C sort > "$list"
+# R2_SAMPLE=N keeps every Nth input (a quick run while developing; the whole corpus is the one that counts).
+# R2_ONLY="FILE ..." runs just those inputs (to repeat a few that failed, or that needed a larger STAGE_MAX_OUTPUT_MIB).
+if [ -n "${R2_ONLY:-}" ]; then printf "%s\n" $R2_ONLY > "$list"; fi
+if [ -n "${R2_SAMPLE:-}" ]; then awk -v n="$R2_SAMPLE" 'NR % n == 0' "$list" > "$list.s" && mv "$list.s" "$list"; fi
 
 for mode in $modes; do
   case $mode in
@@ -147,8 +151,17 @@ for mode in $modes; do
         units="$R2_DIR/$name.units"
         rm -rf "$units"
         mkdir -p "$units"
-        "$R2_STAGE_RUN" "$R2_DEADLINE" "$R2_EXE" --units "$R2_ROOT/$f" "$R2_ROOT/library" "$R2_OS" "$R2_ARCH" "$units" > /dev/null 2>&1 || true
-        "$R2_STAGE_RUN" "$R2_DEADLINE" "$R2_EXE" --units "$R2_ROOT/$f" "$R2_ROOT/library" "$R2_OS" "$R2_ARCH" "$units" > "$got" 2> "$R2_DIR/$name.reuse" || true
+        while :; do
+          R2_SEED_IDENTITY=1 "$R2_STAGE_RUN" "$R2_DEADLINE" "$R2_EXE" --units "$R2_ROOT/$f" "$R2_ROOT/library" "$R2_OS" "$R2_ARCH" "$units" > /dev/null 2> "$R2_DIR/$name.first" || true
+          grep -qE "^host-run: refused .(another-stage-running|contained-workload-running)" "$R2_DIR/$name.first" 2>/dev/null || break
+          sleep 5
+        done
+        rm -f "$R2_DIR/$name.first"
+        while :; do
+          R2_SEED_IDENTITY=1 "$R2_STAGE_RUN" "$R2_DEADLINE" "$R2_EXE" --units "$R2_ROOT/$f" "$R2_ROOT/library" "$R2_OS" "$R2_ARCH" "$units" > "$got" 2> "$R2_DIR/$name.reuse" || true
+          grep -qE "^host-run: refused .(another-stage-running|contained-workload-running)" "$R2_DIR/$name.reuse" 2>/dev/null || break
+          sleep 5
+        done
         rm -rf "$units"
         if python3 "$R2_ROOT/toolchain/frontend-tests/core-ir.py" compare "$want" "$got" "$want.json" > "$R2_DIR/$name.count"; then
           [ -n "${R2_KEEP:-}" ] || rm -f "$want" "$got" "$want.json"
@@ -160,8 +173,14 @@ for mode in $modes; do
       keys)
         # The keys of the cache (design D28): for each module its key, source fingerprint,
         # published interface, interface hash and check key, as the reference computes them.
+        # Printed under the frozen seed checker identity (R2_SEED_IDENTITY, see compiler/diagnose.nz):
+        # the toolchain identity moved at epoch 92 (supervision), the seed one did not.
         "$R2_REF" keys "$R2_ROOT/$f" > "$want" 2>/dev/null || true
-        "$R2_STAGE_RUN" "$R2_DEADLINE" "$R2_EXE" --keys "$R2_ROOT/$f" "$R2_ROOT/library" "$R2_OS" "$R2_ARCH" > "$got" 2> "$R2_DIR/$name.stop" || true
+        while :; do
+          R2_SEED_IDENTITY=1 "$R2_STAGE_RUN" "$R2_DEADLINE" "$R2_EXE" --keys "$R2_ROOT/$f" "$R2_ROOT/library" "$R2_OS" "$R2_ARCH" > "$got" 2> "$R2_DIR/$name.stop" || true
+          grep -qE "^host-run: refused .(another-stage-running|contained-workload-running)" "$R2_DIR/$name.stop" 2>/dev/null || break
+          sleep 5
+        done
         [ -s "$R2_DIR/$name.stop" ] || rm -f "$R2_DIR/$name.stop" ;;
       refs)
         # The reference index (R5 hand-back): every entity with its declaration and its uses, as
@@ -181,7 +200,7 @@ for mode in $modes; do
         "$R2_STAGE_RUN" "$R2_DEADLINE" "$R2_EXE" --provenance "$R2_ROOT/$f" "$R2_ROOT/library" "$R2_OS" "$R2_ARCH" > "$got" 2> "$R2_DIR/$name.stop" || true
         [ -s "$R2_DIR/$name.stop" ] || rm -f "$R2_DIR/$name.stop" ;;
       effects)
-        # A function's effects (R8 slice 9): what it declares, requires and publishes, and the first reason for each effect it requires.
+        # The effects of a function (R8 slice 9): what it declares, requires and publishes, and the first reason for each effect it requires.
         "$R2_REF" effects "$R2_ROOT/$f" > "$want" 2>/dev/null || true
         "$R2_STAGE_RUN" "$R2_DEADLINE" "$R2_EXE" --effects "$R2_ROOT/$f" "$R2_ROOT/library" "$R2_OS" "$R2_ARCH" > "$got" 2> "$R2_DIR/$name.stop" || true
         [ -s "$R2_DIR/$name.stop" ] || rm -f "$R2_DIR/$name.stop" ;;

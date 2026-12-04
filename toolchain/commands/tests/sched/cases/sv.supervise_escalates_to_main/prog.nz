@@ -1,0 +1,23 @@
+// supervision item 10: escalation through two levels to main. `inner` supervises a child that fails
+// at once, allowing one restart: its second failure makes `inner` fail. `outer`, run by main itself,
+// allows `inner` one restart too: the restarted `inner` escalates again, `outer` escalates, and main
+// ends with status 2 and N0418, the message carrying each level's reason.
+use "@std/supervise"
+
+fn boom() -> Int {
+    println("boom")
+    fail_with("boom")
+}
+
+fn inner(tasks: SpawnCap, time: TimeCap) -> Int {
+    println("inner starts")
+    let kids = vec_new[ChildSpec]()
+    vec_push(kids, sup_child("boom", task_start(boom)))
+    sup_run(tasks, time, sup_new("inner"), Strategy.OneForOne(), Intensity(max_restarts: 1, period_ms: 600000), kids)
+}
+
+fn main(tasks: SpawnCap, time: TimeCap) -> Int {
+    let kids = vec_new[ChildSpec]()
+    vec_push(kids, sup_child("inner", task_start(inner, tasks, time)))
+    sup_run(tasks, time, sup_new("outer"), Strategy.OneForOne(), Intensity(max_restarts: 1, period_ms: 600000), kids)
+}

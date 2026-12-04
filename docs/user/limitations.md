@@ -182,7 +182,15 @@ found only by reading all of it.
 - WebAssembly with WASI (`wasm32-wasip1`, Gate 3) is preview 1 on one thread: no tasks, channels
   or sockets (refused by name), no directory listing, an empty environment, permission bits
   reported as `0o644`, and a heap that is a bump arena never returned — a long-running module's
-  memory only grows. Verified under Node's `node:wasi` only; wasmtime is not installed here.
+  memory only grows. Also no C, no atomics, no 128-bit integers, and no Float printing yet: the
+  number formatters such as `nz.format_float` are missing from the WASI runtime, so the 16 corpus
+  programs that print a float are refused by name. The module's stack is 1 MiB, so a recursion
+  that a native 8 MiB stack survives ends with `N0408` (`fail_defer`); Node needs a larger
+  stack of its own, which `nazm run` provides. Evidence: built by the Nazm toolchain (stage 3),
+  linked by `wasm-ld` (LLD 19 contained, LLD 22 on macOS), run under wasmtime 51 or Node's
+  `node:wasi` (Node 20 contained, Node 24 on macOS); 69 of 69 comparable corpus programs agree
+  with native byte for byte, 0 differ, 31 are refused by name. Windows is not exercised through
+  the driver, nor Linux through `nazm run`; the frozen Rust `nazm` still requires `--objects`.
 - WebAssembly is the freestanding subset only: no heap, so strings built at run time, sequences,
   channels, tasks and closures are refused; imports are `nazm_host.write` and `.report` alone, no
   WASI; only `nazm_main` is exported; verified on Node's engine only, linked by `wasm-ld` outside
@@ -363,10 +371,13 @@ can, since R1.5 D11, from the system's libraries); one Nazm library per C progra
 
 ## Packages and builds
 
-- An installed `nazm` finds its stages (`libexec/nazm/nazm-pipeline` and `nzcg`) beside the `bin/` that `PATH`
-  names, or in `NAZM_LIBEXEC`: a Nazm program cannot yet ask for its own path, so `nazm build` and `nazm run`
-  started by a full path, with its `bin/` not on `PATH`, stop asking for `NAZM_LIBEXEC` (0.11.0; the archive's
-  `INSTALL.txt` says to put `bin/` on `PATH`). Planned for 0.12.0.
+- An installed `nazm` finds its stages (`libexec/nazm/nazm-pipeline` and `nzcg`) in `NAZM_LIBEXEC`, else beside
+  its own `bin/`: on Linux through `/proc/self/exe`, elsewhere through the `_` a POSIX shell sets to the command it
+  runs (taken only when its file name is `nazm`), else beside the first `nazm` on `PATH`. *Narrowed in 0.12.0:*
+  until then (0.11.0) only `PATH` was looked at, so `nazm` started by a full path asked for `NAZM_LIBEXEC`. Still
+  open: a Nazm program cannot ask for its own path, so on macOS and Windows a `nazm` started by a full path from
+  something other than a shell (another program's `exec`, an IDE) with its `bin/` not on `PATH` still needs
+  `NAZM_LIBEXEC`; the archive's `INSTALL.txt` keeps saying to put `bin/` on `PATH`.
 - A local registry and four requirement forms (N56); no remote registry or network source, no
   signatures, no features or pre-releases, one version per package, no multi-root workspaces
   (area 26). *Narrowed in N56:* until then, path dependencies only. *Narrowed in N90:* resolution

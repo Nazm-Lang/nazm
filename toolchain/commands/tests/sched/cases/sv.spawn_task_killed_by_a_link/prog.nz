@@ -1,0 +1,28 @@
+// supervision item 6 (design §6.2): a task started by `spawn` that a link kills ends as a `spawn` task's
+// failure does — its deferred block runs, since it was killed, and its scope ends the program with the
+// original failure's diagnostic, printed once; `main` reaches nothing after the scope.
+fn boom(n: Int) -> Int { fail_with("the root " + int_to_str(n)) }
+
+fn hold(never: Chan[Int]) -> Int {
+    let got = vec_new[Int]()
+    chan_recv_of(never, got)
+    0
+}
+
+fn plain(tasks: SpawnCap, never: Chan[Int]) -> Int {
+    defer { println("plain: its deferred block") }
+    scope {
+        let c = task_spawn_linked(tasks, task_start(boom, 2))
+        hold(never);
+    }
+    0
+}
+
+fn main(tasks: SpawnCap) -> Int {
+    let never = chan_new_of[Int](1)
+    scope {
+        spawn plain(tasks, never)
+    }
+    println("main: never")
+    0
+}

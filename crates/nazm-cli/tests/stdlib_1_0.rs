@@ -291,6 +291,8 @@ fn every_public_standard_item_is_in_the_1_0_manifest() {
             let n = e.file_name().to_string_lossy().into_owned();
             n.strip_suffix(".nz").map(str::to_owned)
         })
+        // A preview module, outside the 1.0 surface until it is listed (`@std/supervise`, 0.12.0).
+        .filter(|m| m != "supervise")
         .collect();
     modules.sort();
     let mut lines = Vec::new();

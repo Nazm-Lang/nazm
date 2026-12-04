@@ -51,6 +51,8 @@ for p in nazm:toolchain/commands/nazm.nz nazm-pipeline:toolchain/pipeline/main.n
 done
 PORT=${NAZM_PORT:-$OUT/bin/nazm}
 
+# `examples/supervised-echo/` supervises (`@std/supervise`), which the frozen seed refuses (epoch 91): it is the
+# scheduler suite's (`sched/cases/sv.supervise_echo`), not compared with the seed here.
 if [ ${#files[@]} -eq 0 ]; then
     cd "$ROOT" || exit 2
     while IFS= read -r f; do files+=("$f"); done < <(
@@ -59,7 +61,7 @@ if [ ${#files[@]} -eq 0 ]; then
                 'toolchain/codegen/tests/programs/*.nz' 'crates/nazm-cli/tests/refusals/*.nz' 'crates/nazm-cli/tests/transfers/*.nz' \
                 'toolchain/frontend-tests/inputs/check/*.nz' 'toolchain/frontend-tests/inputs/modules/*.nz'
             if [ "${BIG:-}" = 1 ]; then git ls-files 'compiler/*.nz' 'toolchain/commands/*.nz' 'toolchain/pipeline/*.nz'; fi
-        } | LC_ALL=C sort -u
+        } | grep -v '^examples/supervised-echo/' | LC_ALL=C sort -u
     )
 fi
 
@@ -105,6 +107,12 @@ case_run() {
         break
     done
     echo $rc > "$W/got.status"
+    # The built-in table lists the toolchain's own fifteen and two type names, which the frozen seed does not have
+    # (supervision, 0.12.0): they are taken out, the table padded as the seed pads it, before the comparison.
+    # An answer that does not list all fifteen is left as it is, and so differs.
+    if [ "$1" = capabilities ] && [ "$rc" = 0 ]; then
+        python3 -I "$ROOT/toolchain/commands/tests/cap-repoint.py" "$ROOT" < "$W/got.out" > "$W/got.repointed" && mv "$W/got.repointed" "$W/got.out"
+    fi
     if [ "$rc" = 6 ]; then
         refused=$((refused + 1))
         echo "refused  $label: $(head -c 200 "$W/got.err" | tr '\n' ' ')"

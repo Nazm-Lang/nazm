@@ -37,6 +37,8 @@ fn nl() -> Str { str_from_byte(10) }
 /// beside the root; a library module (`@std/seq`) is its key with `.nz`, read from `std` — the
 /// library the toolchain carries.
 fn report(io: IoCap, p: Prog, vm: Vm, root: Str, std: Str, over: Str, has_over: Bool, json: Bool) -> Str {
+    // `main` killed through a link that carried no failure (supervision SV3): the compiled program's line.
+    if strs_get(vm.err, 0) == "cancelled" { return "nazm: task cancelled" + nl() }
     let m = ints_get(vm.errat, 0)
     let key = if m >= 0 { strs_get(p.mods, m) } else { "" }
     let root_key = module_of(strs_get(p.fkey, p.entry))

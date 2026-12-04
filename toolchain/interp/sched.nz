@@ -50,6 +50,7 @@ fn start_task(p: Prog, tasks: Vec[Vm], state: Ints, parent: Vm, f: Int, n: Int) 
     ints_set(child.st, ST_PC, ints_get(p.fentry, f))
     vec_push(tasks, child)
     ints_push(state, T_RUN)
+    reap(parent, state)
     ints_push(parent.kids, vec_len(tasks) - 1)
     // Its number, and how it ends (supervision): unknown until it does.
     ints_set(child.st, ST_SELF, vec_len(tasks) - 1)
@@ -61,26 +62,79 @@ fn start_task(p: Prog, tasks: Vec[Vm], state: Ints, parent: Vm, f: Int, n: Int) 
     strs_push(h.tcode, "")
     strs_push(h.tmsg, "")
     for i in 0..3 { ints_push(h.terr, 0) }
+    // Its links (SV3): none yet, its spawner the task starting it.
+    ints_push(h.tlink, 0)
+    ints_push(h.tpar, ints_get(parent.st, ST_SELF))
+    ints_push(h.texits, 0)
+    ints_push(h.tby, 0 - 1)
+    for i in 0..3 {
+        strs_push(h.troot, "")
+        ints_push(h.trat, 0 - 1)
+    }
     let s = parent.heap.sched
     ints_set(s, SC_SPAWNED, ints_get(s, SC_SPAWNED) + 1)
     ints_set(s, SC_LIVE, ints_get(s, SC_LIVE) + 1)
+}
+
+/// Whether ended task `k`'s failure, if it has one, is contained: a handle task's that was observed, or
+/// that is a cancellation or a link's kill (supervision). The join reports any other.
+fn contained(h: Heap, k: Int) -> Bool {
+    ints_get(h.thand, k) == 1 && (ints_get(h.tobs, k) == 1 || ints_get(h.texit, k) >= 3)
+}
+
+/// Whether task `k` has ended with nothing left to report (SV5): normally, or with a contained failure.
+fn reapable(h: Heap, state: Ints, k: Int) -> Bool {
+    let s = ints_get(state, k)
+    s == T_DONE || (s == T_FAILED && contained(h, k))
+}
+
+/// Reaping (SV5): when the innermost open scope of `vm` holds a power of two of tasks, at least 16, and
+/// at least half of them have ended with nothing to report, those are dropped from it and counted as
+/// joined; the rest keep their start order, so the join reports what it would have. Otherwise the list
+/// grows to the next power of two first, so each look is paid for by the spawns before it.
+fn reap(vm: Vm, state: Ints) {
+    let ns = ints_len(vm.scopes)
+    if ns == 0 { return }
+    let from = ints_get(vm.scopes, ns - 1)
+    let n = ints_len(vm.kids) - from
+    if n < 16 || (n & (n - 1)) != 0 { return }
+    let h = vm.heap
+    let mut gone = 0
+    for i in from..ints_len(vm.kids) {
+        if reapable(h, state, ints_get(vm.kids, i)) { gone += 1 }
+    }
+    if gone * 2 < n { return }
+    let kept = ints_new()
+    for i in from..ints_len(vm.kids) {
+        let k = ints_get(vm.kids, i)
+        if !reapable(h, state, k) { ints_push(kept, k) }
+    }
+    while ints_len(vm.kids) > from { let x = ints_pop(vm.kids) }
+    for k in kept { ints_push(vm.kids, k) }
+    let c = h.sched
+    ints_set(c, SC_JOINED, ints_get(c, SC_JOINED) + gone)
 }
 
 fn ended(vm: Vm, state: Ints, t: Int, s: Int) {
     ints_set(state, t, s)
     // How it ended, for whoever holds its handle (supervision): normal, or failed with its failure.
     let h = vm.heap
+    let bylink = (ints_get(h.tcan, t) / 4) % 2 == 1
     if s == T_DONE {
         ints_set(h.texit, t, 1)
     } else if strs_get(vm.err, 0) == CANCELLED {
-        // Ended by a cancellation it saw (SV2): no code and no message.
-        ints_set(h.texit, t, 3)
+        // Ended by a cancellation it saw (SV2), or a link's kill that carried no failure (SV3): no code
+        // and no message.
+        ints_set(h.texit, t, if bylink { 4 } else { 3 })
     } else {
-        ints_set(h.texit, t, 2)
+        // A link's kill carrying a failure ends it as killed, with that failure (SV3); any other, a
+        // failure in a deferred block during the unwind among them, as failed.
+        ints_set(h.texit, t, if bylink && carried(vm, t) { 4 } else { 2 })
         strs_set(h.tcode, t, strs_get(vm.err, 0))
         strs_set(h.tmsg, t, strs_get(vm.err, 1))
         for i in 0..3 { ints_set(h.terr, 3 * t + i, ints_get(vm.errat, i)) }
     }
+    if t > 0 { links(vm, t) }
     let c = vm.heap.sched
     ints_set(c, SC_LIVE, ints_get(c, SC_LIVE) - 1)
     // A task's own value is not anyone's (`task.rs`: `.map(|_| ())`); `main`'s is the run's.
@@ -89,13 +143,95 @@ fn ended(vm: Vm, state: Ints, t: Int, s: Int) {
     }
 }
 
+/// Whether task `t`'s failure is the one a link's kill carried to it (SV3): the same code, message, help
+/// and span.
+fn carried(vm: Vm, t: Int) -> Bool {
+    let h = vm.heap
+    for i in 0..3 {
+        if strs_get(vm.err, i) != strs_get(h.troot, 3 * t + i) || ints_get(vm.errat, i) != ints_get(h.trat, 3 * t + i) { return false }
+    }
+    true
+}
+
+/// Task `t` has ended (SV3 + SV4): a linked child that ended abnormally kills its spawner, carrying its
+/// failure, unless its spawner asked it to stop; its id is delivered on a trapped child's channel and to
+/// each monitor, in the order asked for, never waiting. A failure carried or delivered is observed.
+fn links(vm: Vm, t: Int) {
+    let h = vm.heap
+    let kind = ints_get(h.texit, t)
+    if kind < 2 && ints_get(h.tlink, t) != 2 && ints_len(h.hmon) == 0 { return }
+    let mut seen = false
+    if ints_get(h.tlink, t) == 1 && kind >= 2 && (ints_get(h.tcan, t) / 8) % 2 == 0 {
+        link_kill(vm, ints_get(h.tpar, t), t, strs_get(h.tcode, t) != "" && kind != 3, 4)
+        seen = true
+    }
+    let exits = ints_get(h.texits, t)
+    if exits > 0 {
+        if deliver(h, exits, t) { seen = true }
+        ints_set(h.texits, t, 0)
+        release(h, V.Ref(obj: exits))
+    }
+    if ints_len(h.hmon) > 0 {
+        let rest = ints_new()
+        let mine = ints_new()
+        for i in 0..ints_len(h.hmon) / 2 {
+            let who = ints_get(h.hmon, 2 * i)
+            let c = ints_get(h.hmon, 2 * i + 1)
+            if who == t {
+                ints_push(mine, c)
+            } else {
+                ints_push(rest, who)
+                ints_push(rest, c)
+            }
+        }
+        while ints_len(h.hmon) > 0 { let x = ints_pop(h.hmon) }
+        for x in rest { ints_push(h.hmon, x) }
+        for c in mine {
+            if deliver(h, c, t) { seen = true }
+            release(h, V.Ref(obj: c))
+        }
+    }
+    if seen && kind == 2 { ints_set(h.tobs, t, 1) }
+}
+
+/// Kill task `k` by a link (SV3), `by` task `by`, carrying `vm`'s failure when `carry`, with state bits
+/// `bits` (4 a link's kill, 12 when its spawner asks); one that has ended or was asked to stop already
+/// is left as it is.
+fn link_kill(vm: Vm, k: Int, by: Int, carry: Bool, bits: Int) {
+    let h = vm.heap
+    let c = ints_get(h.tcan, k)
+    if c % 2 == 1 || (k > 0 && ints_get(h.texit, k) != 0) { return }
+    ints_set(h.tby, k, by)
+    for i in 0..3 {
+        strs_set(h.troot, 3 * k + i, if carry { strs_get(vm.err, i) } else { "" })
+        ints_set(h.trat, 3 * k + i, if carry { ints_get(vm.errat, i) } else { 0 - 1 })
+    }
+    ints_set(h.tcan, k, c + 1 + bits)
+}
+
+/// Task `t`, failing or asked to stop, leaves the scopes whose tasks start at `from` in `kids` (design
+/// §5.4): its linked and trapped children killed by a link, `by` it and carrying its failure (none for a
+/// cancellation); on a cancellation, every other child cancelled; on a failure, the others joined.
+fn leave(vm: Vm, state: Ints, t: Int, from: Int) {
+    let h = vm.heap
+    let asked = ints_get(h.tcan, t) % 2 == 1
+    let carry = strs_get(vm.err, 0) != CANCELLED
+    for i in from..ints_len(vm.kids) {
+        let k = ints_get(vm.kids, i)
+        if !finished(state, k) {
+            if ints_get(h.tlink, k) != 0 {
+                link_kill(vm, k, t, carry, 12)
+            } else if asked {
+                cancel(h, k)
+            }
+        }
+    }
+}
+
 /// A failed task waits for every task its open scopes started, then has failed (`exec.rs`, `Scope`).
 /// One asked to stop leaves its scopes by a cancellation, which cancels the tasks they started (SV2).
 fn failing(vm: Vm, state: Ints, t: Int) {
-    let h = vm.heap
-    if ints_get(h.tcan, t) % 2 == 1 {
-        for k in vm.kids { if !finished(state, k) { cancel(h, k) } }
-    }
+    leave(vm, state, t, 0)
     if all_finished(vm, state, 0) {
         let c = vm.heap.sched
         ints_set(c, SC_JOINED, ints_get(c, SC_JOINED) + ints_len(vm.kids))
@@ -121,8 +257,7 @@ fn join(p: Prog, tasks: Vec[Vm], state: Ints, t: Int) -> Bool {
         let k = ints_get(vm.kids, i)
         // A handle task's failure that was observed is contained: it ended that task alone
         // (supervision); an unobserved one is reported as a `spawn` task's is.
-        let contained = ints_get(vm.heap.thand, k) == 1 && (ints_get(vm.heap.tobs, k) == 1 || ints_get(vm.heap.texit, k) == 3)
-        if first < 0 && ints_get(state, k) == T_FAILED && !contained { first = k }
+        if first < 0 && ints_get(state, k) == T_FAILED && !contained(vm.heap, k) { first = k }
     }
     while ints_len(vm.kids) > from { let x = ints_pop(vm.kids) }
     let x = ints_pop(vm.scopes)
@@ -147,9 +282,10 @@ fn join(p: Prog, tasks: Vec[Vm], state: Ints, t: Int) -> Bool {
 // --- a failure's way out (supervision, SV6) -------------------------------------------------------
 
 /// Whether task `t`'s failure runs the deferred blocks it passes: a handle task's, and that of any task
-/// asked to stop; never `main`'s or a `spawn` task's that simply failed, which ends the program.
+/// asked to stop — `main` too, killed by a link (SV3); never `main`'s or a `spawn` task's that simply
+/// failed, which ends the program.
 fn unwinds_defers(vm: Vm, t: Int) -> Bool {
-    t > 0 && (ints_get(vm.heap.thand, t) == 1 || ints_get(vm.heap.tcan, t) % 2 == 1)
+    (t > 0 && ints_get(vm.heap.thand, t) == 1) || ints_get(vm.heap.tcan, t) % 2 == 1
 }
 
 /// Task `t` has failed: its way out — every frame's values released and its scopes joined, then
@@ -193,12 +329,7 @@ fn unwinding(p: Prog, vm: Vm, state: Ints, t: Int) -> Int {
         if np > 0 && ints_get(vm.pend, np - 3) == nf {
             if ints_get(vm.pend, np - 2) == 0 {
                 let from = ints_get(vm.scopes, ints_len(vm.scopes) - 1)
-                if ints_get(h.tcan, t) % 2 == 1 {
-                    for i in from..ints_len(vm.kids) {
-                        let k = ints_get(vm.kids, i)
-                        if !finished(state, k) { cancel(h, k) }
-                    }
-                }
+                leave(vm, state, t, from)
                 if !all_finished(vm, state, from) { return 1 }
                 for i in 0..3 { let x = ints_pop(vm.pend) }
                 let c = h.sched
@@ -308,6 +439,14 @@ fn spawn_from_start(p: Prog, tasks: Vec[Vm], state: Ints, vm: Vm) {
     start_task(p, tasks, state, vm, f, vec_len(held))
     let child = vec_len(tasks) - 1
     ints_set(h.thand, child, 1)
+    // Linked (1) or trapped (2), before it runs (SV3): a trapped child's channel, the last operand, kept.
+    let kind = ints_get(p.a, pc)
+    ints_set(h.tlink, child, kind)
+    if kind == 2 {
+        let exits = vec_get(taken, 0)
+        retain(h, exits)
+        ints_set(h.texits, child, match exits { V.Ref(obj: o) => o, _ => 0 })
+    }
     for x in taken { release(h, x) }
     vec_push(vm.ops, V.Ref(obj: alloc(h, K_TASK, child)))
     ints_set(vm.st, ST_PC, pc + 1)
@@ -338,6 +477,14 @@ fn sees_cancel(p: Prog, vm: Vm, t: Int) -> Bool {
     ints_set(vm.st, ST_DEADLINE, 0)
     ints_set(vm.st, ST_IOWAIT, 0)
     let x = fail(p, vm, pc, CANCELLED, "", "")
+    // A link's kill carrying a failure (SV3) fails with that failure, so `main` and a `spawn` task end with
+    // the original diagnostic.
+    if (c / 4) % 2 == 1 && strs_get(h.troot, 3 * t) != "" {
+        for i in 0..3 {
+            strs_set(vm.err, i, strs_get(h.troot, 3 * t + i))
+            ints_set(vm.errat, i, ints_get(h.trat, 3 * t + i))
+        }
+    }
     true
 }
 

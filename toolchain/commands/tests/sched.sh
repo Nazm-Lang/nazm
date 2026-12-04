@@ -2,7 +2,7 @@
 # The scheduler suite for the shipped runtime (`openspec/changes/fan-in-and-start-up/`, tasks 0.2 and
 # 0.3; design §7).
 #
-#     cargo xtask contained sched                      (the only way to run it)
+#     cargo xtask contained sched [CASE...]            (the only way to run it)
 #     toolchain/commands/tests/sched.sh OUT [CASE...]  (inside the contained runner)
 #
 # The 75 scheduler tests of `crates/nazm-cli/tests/` (`scheduler.rs`, `scheduler_pool.rs`,
@@ -17,12 +17,15 @@
 # check themselves, printing a fixed line. `case` says:
 #
 #     main FILE.nz                  the program
+#     from PATH                     a file of the repository copied in beside it (an example the case holds
+#                                   to its answer, so it is not kept twice)
 #     flags FLAG...                 more `nazm build` flags (`--heap-limit 256M`)
 #     timeout SECONDS               a run's deadline (120 by default)
 #     builds BUILD...               fewer of the five builds below (`seed llvm0 llvm2 nazm0 nazm2`), or
 #                                   `interp` too: the Nazm `nazm run --interpret`, run once a line,
 #                                   compared with EXPECT.interp where there is one, else EXPECT
-#     check EXPECT                  `nazm check FILE.nz` by the Nazm `nazm`: status, stdout, stderr
+#     check EXPECT [FLAG...]        `nazm check [FLAG...] FILE.nz` by the Nazm `nazm`: status, stdout, stderr
+#                                   (one `check` line may follow another)
 #     run MODES WORKERS HOW EXPECT [VAR=VALUE ...] [ARGS=x*N]
 #
 # MODES is `matrix` (every scheduler: `threads`, `pool` at NAZM_WORKERS 1, 2, 4 and unset, and the
@@ -132,12 +135,14 @@ one() {
     deadline=$(awk '$1 == "timeout" { print $2 }' "$src/case")
     deadline=${deadline:-120}
     cp -R "$src/." "$w/"
+    for p in $(awk '$1 == "from" { print $2 }' "$src/case"); do cp "$root/$p" "$w/"; done
     builds=$(awk '$1 == "builds" { $1 = ""; print }' "$src/case")
     builds=${builds:-seed llvm0 llvm2 nazm0 nazm2}
-    # `check EXPECT`: the Nazm `nazm`'s `nazm check` of the program.
-    ck=$(awk '$1 == "check" { print $2 }' "$src/case")
-    if [ -n "$ck" ]; then
-        (cd "$w" && NAZM_LIBRARY="$root/library" timeout "$deadline" "$stage/nazm" check "$main" > "$w/check.stdout" 2> "$w/check.stderr" < /dev/null; echo $? > "$w/check.status")
+    # `check EXPECT [FLAG...]`: the Nazm `nazm`'s `nazm check` of the program (with the flags), once per `check` line.
+    while read -r _ ck cargs; do
+        [ -n "$ck" ] || continue
+        # shellcheck disable=SC2086
+        (cd "$w" && NAZM_LIBRARY="$root/library" NAZM_PIPELINE="$stage/pl" timeout "$deadline" "$stage/nazm" check $cargs "$main" > "$w/check.stdout" 2> "$w/check.stderr" < /dev/null; echo $? > "$w/check.status")
         printf -- '--- status\n%s\n--- stdout\n' "$(cat "$w/check.status")" > "$w/check.got"
         cat "$w/check.stdout" >> "$w/check.got"
         printf -- '--- stderr\n' >> "$w/check.got"
@@ -146,7 +151,7 @@ one() {
             echo "check - - disagree" >> "$res"
             { echo "$c: nazm check differs from $ck"; diff "$w/$ck" "$w/check.got" | head -40 | cut -c1-400; } >> "$log"
         fi
-    fi
+    done < <(awk '$1 == "check"' "$src/case")
     for b in $builds; do
         case $b in
             interp) continue ;;
@@ -199,7 +204,7 @@ one() {
                     # Once a line: the scheduler means nothing to the interpreter.
                     [ "$r" = "${runs[0]}" ] || continue
                     o="$w/$n.interp"
-                    (cd "$w" && timeout "$deadline" "${env[@]}" NAZM_LIBRARY="$root/library" "$stage/nazm" run --interpret "$main" ${args[@]+"${args[@]}"} > "$o.stdout" 2> "$o.stderr" < /dev/null; echo $? > "$o.status")
+                    (cd "$w" && timeout "$deadline" "${env[@]}" NAZM_LIBRARY="$root/library" "$stage/nazm" run --interpret "$main" ${args[@]+-- "${args[@]}"} > "$o.stdout" 2> "$o.stderr" < /dev/null; echo $? > "$o.status")
                     want="$w/$expect"
                     [ -f "$w/$expect.interp" ] && want="$w/$expect.interp"
                     { printf -- '--- status\n%s\n--- stdout\n' "$(cat "$o.status")"; cat "$o.stdout"; printf -- '--- stderr\n'; cat "$o.stderr"; } > "$o.got"

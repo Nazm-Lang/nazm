@@ -1,0 +1,4 @@
+# supervision §14 item 7: monitors before and after the end, several on one task, from another task, a closed channel; a delivery into a full channel of capacity 1 never waits and arrives in order; a close releases it
+main prog.nz
+builds llvm0 llvm2 nazm0 nazm2 interp
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1
