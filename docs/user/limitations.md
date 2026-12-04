@@ -371,10 +371,13 @@ can, since R1.5 D11, from the system's libraries); one Nazm library per C progra
 
 ## Packages and builds
 
-- An installed `nazm` finds its stages (`libexec/nazm/nazm-pipeline` and `nzcg`) beside the `bin/` that `PATH`
-  names, or in `NAZM_LIBEXEC`: a Nazm program cannot yet ask for its own path, so `nazm build` and `nazm run`
-  started by a full path, with its `bin/` not on `PATH`, stop asking for `NAZM_LIBEXEC` (0.11.0; the archive's
-  `INSTALL.txt` says to put `bin/` on `PATH`). Planned for 0.12.0.
+- An installed `nazm` finds its stages (`libexec/nazm/nazm-pipeline` and `nzcg`) in `NAZM_LIBEXEC`, else beside
+  its own `bin/`: on Linux through `/proc/self/exe`, elsewhere through the `_` a POSIX shell sets to the command it
+  runs (taken only when its file name is `nazm`), else beside the first `nazm` on `PATH`. *Narrowed in 0.12.0:*
+  until then (0.11.0) only `PATH` was looked at, so `nazm` started by a full path asked for `NAZM_LIBEXEC`. Still
+  open: a Nazm program cannot ask for its own path, so on macOS and Windows a `nazm` started by a full path from
+  something other than a shell (another program's `exec`, an IDE) with its `bin/` not on `PATH` still needs
+  `NAZM_LIBEXEC`; the archive's `INSTALL.txt` keeps saying to put `bin/` on `PATH`.
 - A local registry and four requirement forms (N56); no remote registry or network source, no
   signatures, no features or pre-releases, one version per package, no multi-root workspaces
   (area 26). *Narrowed in N56:* until then, path dependencies only. *Narrowed in N90:* resolution
