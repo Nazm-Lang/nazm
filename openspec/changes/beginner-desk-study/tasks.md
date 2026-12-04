@@ -23,11 +23,11 @@
 - [ ] 3.8 F8: index and length in the run-time index failure
 - [ ] 3.9 F9: a type written in a call
 - [ ] 3.10 F10: a warning for a discarded result of a pure call
-- [ ] 3.11 F11: guide section "two names, one sequence"
-- [ ] 3.12 F12: a plain first sentence for `N0321`
-- [ ] 3.13 F13: `N0300` wording ("declared", "an `Int`")
-- [ ] 3.14 F14: reconcile the guide, the spec and `N0343` on the `_` match arm (documentation)
-- [ ] 3.15 F15: `getting-started.md` leads with `brew` and the release archive
+- [x] 3.11 F11: guide section "two names, one sequence" (done in `beginner-followups-wording`)
+- [ ] 3.12 F12: a plain first sentence for `N0321` (not done: the text is in the frozen seed; see `beginner-followups-wording`)
+- [ ] 3.13 F13: `N0300` wording ("declared", "an `Int`") (not done: the text is in the frozen seed; see `beginner-followups-wording`)
+- [x] 3.14 F14: reconcile the guide, the spec and `N0343` on the `_` match arm (documentation) (done in `beginner-followups-wording`)
+- [x] 3.15 F15: `getting-started.md` leads with `brew` and the release archive (done in `beginner-followups-wording`)
 
 ## 4. Not done, and whose
 
