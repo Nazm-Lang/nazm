@@ -798,10 +798,13 @@ No runtime trap substitutes for the check. A valid program's discriminant always
 statically known arm, so an unreachable default exists in the generated code as a structural
 requirement of the instruction set and never as language semantics.
 
-The absent wildcard is a decision about evolution, not an oversight. While the language is
-young, adding a variant *should* break every importer that believed it had handled the whole
-enum. A `non_exhaustive`-style opt-out, and the wildcard that goes with it, is a later
-design that must be made deliberately.
+The wildcard's absence was N10's decision about evolution, not an oversight: adding a variant
+*should* break every importer that believed it had handled the whole enum. *Corrected:* R1a added
+`_` and names as patterns (*Patterns*), and a `match` of an enum may end in one. What N10 protected
+is kept by a warning instead of a refusal: a `_` or a name that covers variants no arm names is
+`N0632`, listing them, and `--deny-warnings` refuses it. An enum matched variant by variant is
+still told when a variant is added. A `non_exhaustive`-style opt-out is a later design that must be
+made deliberately.
 
 #### `match` is the only elimination form
 
@@ -870,7 +873,7 @@ retyping a payload field — changes the module's interface fingerprint, which r
 importer, which rejects every `match` that is no longer exhaustive. A rename is a removal and
 an addition; no lineage is invented.
 
-That is the intended cost of a closed enum with no wildcard arm, and it is why the
+That is the intended cost of a closed enum matched variant by variant (a `_` arm gives it up, with `N0632`), and it is why the
 discriminant is not a stable identity: the *meaning* of a variant is its enum and its name,
 and the number the backend gives it is chosen fresh for each build.
 
