@@ -21381,3 +21381,357 @@ file = "xtask/src/host_run.rs"
 find = """& 0o111 == 0 {"""
 replace = """& 0o111 == 0o1000 {"""
 killers = [{ package = "xtask", bin = "xtask", name = "host_run::tests::a_missing_or_non_executable_file_is_refused_by_name" }]
+
+# --- supervision (0.12.0): mutants of the scheduler suite's `sv.*` cases -----------------------
+# Observed by `cargo xtask contained sched CASE`, not by a cargo test, so each says why it has no
+# killer; applied by hand and killed as recorded in openspec/changes/supervision/tasks.md.
+
+[[mutation]]
+name = "sv-the-copier-does-not-retain-a-string"
+why = "a start's copier copies a `Str` argument without taking a reference, so the first task's end frees the start's string under it and a later copy reads (and releases) a block another string reuses"
+file = "toolchain/pipeline/ops.nz"
+find = '''            copy(fx, to, from, size_of(fx, t));
+            retain_at(fx, to, t);'''
+replace = '''            copy(fx, to, from, size_of(fx, t));'''
+no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.restart_copy_keeps_its_string`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+
+[[mutation]]
+name = "sv-the-copier-does-not-retain-a-channel"
+why = "a start's copier copies a channel argument without taking a reference, so a task's end gives back the start's reference and the channel is gone before the next spawn"
+file = "toolchain/pipeline/ops.nz"
+find = '''            if owns_ty(fx, t) { retain_value(fx, v, t) }
+            store(fx, to, 0, v);'''
+replace = '''            store(fx, to, 0, v);'''
+no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.restart_copies`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+
+[[mutation]]
+name = "sv-the-copier-retains-a-channel-twice"
+why = "a start's copier takes two references to a channel for each copy, so the channel is never released and the memory report does not balance"
+file = "toolchain/pipeline/ops.nz"
+find = '''            if owns_ty(fx, t) { retain_value(fx, v, t) }
+            store(fx, to, 0, v);'''
+replace = '''            if owns_ty(fx, t) { retain_value(fx, v, t); retain_value(fx, v, t) }
+            store(fx, to, 0, v);'''
+no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.restart_copies`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+
+[[mutation]]
+name = "sv-task-start-accepts-a-closure"
+why = "`task_start` accepts a closure as its function, which no restart could copy"
+file = "compiler/sema.nz"
+find = '''if kind_of(c, a0) == "Closure" { what = "a closure"; } else { what = "an expression"; }'''
+replace = '''if kind_of(c, a0) == "Closure" { what = ""; } else { what = "an expression"; }'''
+no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.checker_refusals`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+
+[[mutation]]
+name = "sv-wait-does-not-observe-a-failure"
+why = "`task_wait` answering a failure does not mark it observed, so the scope's join reports a failure the program handled"
+file = "toolchain/pipeline/rtbox.nz"
+find = '''seen:
+  %kind = load atomic i64, ptr %kp acquire, align 8
+  %failed = icmp eq i64 %kind, 2
+  br i1 %failed, label %observe, label %out'''
+replace = '''seen:
+  %kind = load atomic i64, ptr %kp acquire, align 8
+  %failed = icmp eq i64 %kind, 2
+  br i1 false, label %observe, label %out'''
+no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.contained_when_observed`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+
+[[mutation]]
+name = "sv-the-scope-join-reports-an-observed-failure"
+why = "the scope's join takes a handle task's failure for its own even when it was observed"
+file = "toolchain/pipeline/rtbox.nz"
+find = '''  %unseen = icmp eq i64 %ob, 0
+  %report = and i1 %hf, %unseen
+  %none0 = icmp eq ptr %msg, null'''
+replace = '''  %unseen = icmp eq i64 %ob, 0
+  %report = and i1 %hf, true
+  %none0 = icmp eq ptr %msg, null'''
+no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.contained_when_observed`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+
+[[mutation]]
+name = "sv-the-interpreters-task-wait-does-not-mark-observed"
+why = "the interpreter's `task_wait` answering a failure does not mark it observed, so its scope reports it"
+file = "toolchain/interp/tasks.nz"
+find = '''        if kind == 2 { ints_set(h.tobs, t, 1) }
+'''
+replace = ''''''
+no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.contained_when_observed` (its mutant is run under `--interpret`: the case's interpreter line); verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+
+[[mutation]]
+name = "sv-the-reap-drops-an-unobserved-failure"
+why = "the reap treats a handle task's unobserved failure as nothing to report, so the join no longer reports it"
+file = "toolchain/pipeline/rtbox.nz"
+find = '''  %report = and i1 %hf, %unseen
+  br i1 %report, label %keep, label %unlink'''
+replace = '''  %report = and i1 %hf, false
+  br i1 %report, label %keep, label %unlink'''
+no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.reaping_keeps_what_the_join_reports`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+
+[[mutation]]
+name = "sv-the-interpreters-reap-drops-an-unobserved-failure"
+why = "the interpreter's reaping takes a handle task's unobserved failure as contained"
+file = "toolchain/interp/sched.nz"
+find = '''    s == T_DONE || (s == T_FAILED && contained(h, k))'''
+replace = '''    s == T_DONE || s == T_FAILED'''
+no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.reaping_keeps_what_the_join_reports` (its mutant is run under `--interpret`: the case's interpreter line); verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+
+[[mutation]]
+name = "sv-a-channel-park-ignores-a-cancellation"
+why = "a receiver parked on a channel does not see the cancel wake-up (-7), so a cancelled task waits for ever"
+file = "toolchain/pipeline/rtext.nz"
+find = '''  %w = call i32 @pthread_cond_wait(ptr %rcv, ptr %m)
+  %wc = icmp eq i32 %w, -7
+  br i1 %wc, label %cancel, label %look'''
+replace = '''  %w = call i32 @pthread_cond_wait(ptr %rcv, ptr %m)
+  %wc = icmp eq i32 %w, -9999
+  br i1 %wc, label %cancel, label %look'''
+no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.cancel_at_every_wait`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+
+[[mutation]]
+name = "sv-no-task-unwinds-its-defers"
+why = "no task runs its deferred blocks on a failure"
+file = "toolchain/pipeline/rtbox.nz"
+find = '''  %yes = or i1 %handle, %asked
+  ret i1 %yes'''
+replace = '''  %yes = or i1 false, false
+  ret i1 %yes'''
+no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.defers_on_the_way_out`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+
+[[mutation]]
+name = "sv-every-task-unwinds-its-defers"
+why = "every task, `spawn` tasks and `main` too, runs its deferred blocks on a failure that should end the program"
+file = "toolchain/pipeline/rtbox.nz"
+find = '''  %yes = or i1 %handle, %asked
+  ret i1 %yes'''
+replace = '''  %yes = or i1 true, %asked
+  ret i1 %yes'''
+no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.no_defer_when_the_program_fails`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+
+[[mutation]]
+name = "sv-a-deferred-block-does-not-set-the-failure-aside"
+why = "a deferred block runs with the failure still set, so a failure it makes is lost under the first"
+file = "toolchain/pipeline/rtbox.nz"
+find = '''define hidden i64 @nz.sv_defer_begin() {
+entry:
+  %m = load ptr, ptr @nz.errmsg
+  store i1 false, ptr @nz.failed'''
+replace = '''define hidden i64 @nz.sv_defer_begin() {
+entry:
+  %m = load ptr, ptr @nz.errmsg
+  store i1 true, ptr @nz.failed'''
+no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.defers_on_the_way_out`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+
+[[mutation]]
+name = "sv-a-copy-does-not-disarm-its-defer"
+why = "a `defer`'s copy on a way out leaves the `defer` armed, so the failure edge runs it a second time"
+file = "toolchain/pipeline/lower.nz"
+find = '''                ints_push(fx.sk, k_undefer())
+                ints_push(fx.sl, i)'''
+replace = '''                let nothing = 0'''
+no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.defers_on_the_way_out`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+
+[[mutation]]
+name = "sv-the-interpreters-waits-ignore-a-cancellation"
+why = "the interpreter's waits never see the cancel bit"
+file = "toolchain/interp/sched.nz"
+find = '''    if c % 4 != 1 { return false }'''
+replace = '''    if true { return false }'''
+no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.cancel_at_every_wait` (its mutant is run under `--interpret`: the case's interpreter line); verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+
+[[mutation]]
+name = "sv-the-interpreters-way-out-skips-deferred-blocks"
+why = "the interpreter's failure way out never runs deferred blocks"
+file = "toolchain/interp/sched.nz"
+find = '''    if ints_len(p.defers) > 0 && unwinds_defers(vm, t) {'''
+replace = '''    if false && unwinds_defers(vm, t) {'''
+no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.defers_on_the_way_out` (its mutant is run under `--interpret`: the case's interpreter line); verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+
+[[mutation]]
+name = "sv-a-linked-childs-end-does-not-kill-its-spawner"
+why = "a linked child's abnormal end kills nobody"
+file = "toolchain/pipeline/rtbox.nz"
+find = '''  %up = and i1 %up0, %notparent'''
+replace = '''  %up = and i1 false, %notparent'''
+no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.links_each_row`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+
+[[mutation]]
+name = "sv-a-failing-spawner-does-not-kill-its-linked-children"
+why = "a scope left by a failure leaves its linked children running"
+file = "toolchain/pipeline/rtbox.nz"
+find = '''  br i1 %fl, label %linkedkids, label %entered'''
+replace = '''  br i1 false, label %linkedkids, label %entered'''
+no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.links_each_row`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+
+[[mutation]]
+name = "sv-a-trapped-child-kills-its-spawner"
+why = "a trapped child's abnormal end kills its spawner as a linked one's does"
+file = "toolchain/pipeline/rtbox.nz"
+find = '''  %linked = icmp eq i64 %link, 1
+  %abnormal'''
+replace = '''  %linked = icmp sge i64 %link, 1
+  %abnormal'''
+no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.links_each_row`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+
+[[mutation]]
+name = "sv-a-spawners-kill-travels-back-to-it"
+why = "a child ended by its spawner's own kill kills the spawner again"
+file = "toolchain/pipeline/rtbox.nz"
+find = '''  %notparent = xor i1 %fromparent, true'''
+replace = '''  %notparent = xor i1 false, true'''
+no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.links_each_row`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+
+[[mutation]]
+name = "sv-a-monitor-on-an-ended-task-never-delivers"
+why = "a monitor asked for after the task has ended is never told"
+file = "toolchain/pipeline/rtbox.nz"
+find = '''  %d = call i1 @nz.sv_deliver(ptr %c, i64 %id)
+  %failed = icmp eq i64 %k, 2'''
+replace = '''  %d = icmp eq i64 0, 1
+  %failed = icmp eq i64 %k, 2'''
+no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.monitors_and_delivery`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+
+[[mutation]]
+name = "sv-a-delivery-waits-for-room"
+why = "a task's end is delivered with a blocking send, so a full channel its waiter drains later stops the end"
+file = "toolchain/pipeline/rtbox.nz"
+find = '''  %r = call i64 @nz.chq_deliver(ptr %c, ptr %slot)'''
+replace = '''  %rs = call i1 @nz.chq_send(ptr %c, ptr %slot)
+  %r = zext i1 %rs to i64'''
+no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.monitors_and_delivery`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+
+[[mutation]]
+name = "sv-main-has-no-block"
+why = "`main` has no task block, so a link cannot kill it"
+file = "toolchain/pipeline/rtbox.nz"
+find = '''  store ptr @nz.sv_main, ptr @nz.sv_blk
+'''
+replace = ''''''
+no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.main_killed_by_a_link`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+
+[[mutation]]
+name = "sv-the-interpreters-linked-child-does-not-kill-its-spawner"
+why = "the interpreter's linked child's abnormal end kills nobody"
+file = "toolchain/interp/sched.nz"
+find = '''    if ints_get(h.tlink, t) == 1 && kind >= 2 && (ints_get(h.tcan, t) / 8) % 2 == 0 {'''
+replace = '''    if ints_get(h.tlink, t) == 9 && kind >= 2 && (ints_get(h.tcan, t) / 8) % 2 == 0 {'''
+no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.links_each_row` (its mutant is run under `--interpret`: the case's interpreter line); verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+
+[[mutation]]
+name = "sv-the-interpreters-trapped-child-kills-its-spawner"
+why = "the interpreter's trapped child's abnormal end kills its spawner"
+file = "toolchain/interp/sched.nz"
+find = '''    if ints_get(h.tlink, t) == 1 && kind >= 2 && (ints_get(h.tcan, t) / 8) % 2 == 0 {'''
+replace = '''    if ints_get(h.tlink, t) >= 1 && kind >= 2 && (ints_get(h.tcan, t) / 8) % 2 == 0 {'''
+no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.links_each_row` (its mutant is run under `--interpret`: the case's interpreter line); verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+
+[[mutation]]
+name = "sv-the-interpreters-leaving-spawner-cancels-its-linked-children"
+why = "the interpreter's leaving spawner cancels its linked children instead of killing them by the link"
+file = "toolchain/interp/sched.nz"
+find = '''                link_kill(vm, k, t, carry, 12)
+'''
+replace = '''                cancel(h, k)
+'''
+no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.links_each_row` (its mutant is run under `--interpret`: the case's interpreter line); verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+
+[[mutation]]
+name = "sv-a-failed-spawn-task-is-reaped"
+why = "the reap drops a failed `spawn` task along with the clean ones, so the join no longer reports its failure"
+file = "toolchain/pipeline/rtbox.nz"
+find = '''  %clean = icmp eq ptr %em, null
+  br i1 %clean, label %reap, label %keep'''
+replace = '''  %clean = icmp eq ptr %em, %em
+  br i1 %clean, label %reap, label %keep'''
+no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.reaping_keeps_what_the_join_reports`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+
+[[mutation]]
+name = "sv-reaping-is-off"
+why = "a scope's list is never reaped, so 100,000 tasks in one scope pass the heap limit"
+file = "toolchain/pipeline/rtbox.nz"
+find = '''  %go = and i1 %full, %some'''
+replace = '''  %go = and i1 %full, false'''
+no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.reaping_keeps_a_long_scope_flat`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+
+[[mutation]]
+name = "sv-one-for-all-restarts-only-the-exited-child"
+why = "`one_for_all` restarts the child that exited alone"
+file = "library/std/supervise.nz"
+find = '''        Strategy.OneForAll() => 0,'''
+replace = '''        Strategy.OneForAll() => -1,'''
+no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.supervise_strategies`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+
+[[mutation]]
+name = "sv-rest-for-one-restarts-an-earlier-child"
+why = "`rest_for_one` restarts every child, the earlier ones too"
+file = "library/std/supervise.nz"
+find = '''        Strategy.RestForOne() => i,'''
+replace = '''        Strategy.RestForOne() => 0,'''
+no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.supervise_strategies`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+
+[[mutation]]
+name = "sv-one-for-one-restarts-the-later-children"
+why = "`one_for_one` restarts the exited child and every later one"
+file = "library/std/supervise.nz"
+find = '''        Strategy.OneForOne() => -1,'''
+replace = '''        Strategy.OneForOne() => i,'''
+no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.supervise_strategies`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+
+[[mutation]]
+name = "sv-the-stop-runs-in-start-order"
+why = "a supervisor stops its children oldest first, not newest first"
+file = "library/std/supervise.nz"
+find = '''    let mut i = vec_len(k.ids) - 1;
+    while i >= lo {
+        if vec_get(k.live, i) {
+            let h = vec_get(k.handles, i);
+            task_kill(h);
+            let e = sup_await(h);
+            vec_set(k.live, i, false);
+            tell(s, SupEvent.Exited(id: vec_get(k.specs, i).id, task: vec_get(k.ids, i), exit: e));
+        }
+        i -= 1;
+    }
+    0'''
+replace = '''    let mut i = lo;
+    while i < vec_len(k.ids) {
+        if vec_get(k.live, i) {
+            let h = vec_get(k.handles, i);
+            task_kill(h);
+            let e = sup_await(h);
+            vec_set(k.live, i, false);
+            tell(s, SupEvent.Exited(id: vec_get(k.specs, i).id, task: vec_get(k.ids, i), exit: e));
+        }
+        i += 1;
+    }
+    0'''
+no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.supervise_strategies`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+
+[[mutation]]
+name = "sv-the-intensity-escalates-at-the-limit"
+why = "the intensity limit is compared with `>=`, so a supervisor escalates at `max_restarts` rather than one past it"
+file = "library/std/supervise.nz"
+find = '''    if kept + 1 > limits.max_restarts { return false; }'''
+replace = '''    if kept + 1 >= limits.max_restarts { return false; }'''
+no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.supervise_intensity`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+
+[[mutation]]
+name = "sv-the-intensity-allows-one-more"
+why = "the intensity limit lets one more restart through than `max_restarts`"
+file = "library/std/supervise.nz"
+find = '''    if kept + 1 > limits.max_restarts { return false; }'''
+replace = '''    if kept > limits.max_restarts { return false; }'''
+no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.supervise_intensity`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+
+[[mutation]]
+name = "sv-the-interpreters-receive-does-not-refill-from-a-held-delivery"
+why = "the interpreter's receive does not move a held delivery into the room it made"
+file = "toolchain/interp/heap.nz"
+find = '''    if ints_len(h.hdel) == 0 { return }
+    for i in 0..ints_len(h.hdel) / 2 {
+        if ints_get(h.hdel, 2 * i) == c {
+            vec_push'''
+replace = '''    if true { return }
+    for i in 0..ints_len(h.hdel) / 2 {
+        if ints_get(h.hdel, 2 * i) == c {
+            vec_push'''
+no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.monitors_and_delivery` (its mutant is run under `--interpret`: the case's interpreter line); verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"

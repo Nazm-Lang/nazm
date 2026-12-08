@@ -1,0 +1,5 @@
+# supervision §14 item 9, the copier's `Str`: a start's string is retained by every copy, so a task that ends gives back only its own reference; a copy that took none would free the start's string under it, and the next task's copy would read memory its neighbours reuse
+main prog.nz
+builds llvm0 llvm2 nazm0 nazm2 interp
+timeout 30
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1
