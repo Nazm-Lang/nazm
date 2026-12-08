@@ -6377,9 +6377,11 @@ fn sd_m_json() -> Str {
     strs_push(l, "    json_add_float(doc, float_parse_raw(text))");
     strs_push(l, "}");
     strs_push(l, "");
+    strs_push(l, "// Nesting is read by recursion, two frames a level: 2048 levels is twice the deepest Core IR the Rust build's parser admits (about 1030),");
+    strs_push(l, "// and a 3000-level document was read on the default 8 MiB stack (a 4096-level one was not: N0408).");
     strs_push(l, "fn parse_value(p: Parser, doc: JsonDoc, depth: Int) -> Int ! {} {");
     strs_push(l, "    let s = skip_space(p);");
-    strs_push(l, "    if depth > 256 { fail(p, \"nesting deeper than 256\") } else {");
+    strs_push(l, "    if depth > 2048 { fail(p, \"nesting deeper than 2048\") } else {");
     strs_push(l, "        let b = peek(p);");
     strs_push(l, "        if b == 110 { if expect_word(p, \"null\") { json_add_null(doc) } else { 0 - 1 } } else {");
     strs_push(l, "        if b == 116 { if expect_word(p, \"true\") { json_add_bool(doc, true) } else { 0 - 1 } } else {");
