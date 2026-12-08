@@ -13,19 +13,19 @@
 
 ## 3. Follow-ups: each its own change and review (none is made here)
 
-- [ ] 3.1 F1: `=` for `==` and `=>` for `>=` after a condition (`N0100`): say what was meant
-- [ ] 3.2 F2: a C-style `for`: name Nazm's `for` forms and `i += 1`
-- [ ] 3.3 F3: a keyword used as a name: say it is a keyword
+- [x] 3.1 F1: `=` for `==` and `=>` for `>=` after a condition (`N0100`): say what was meant (done in `beginner-followups-wording`)
+- [x] 3.2 F2: a C-style `for`: name Nazm's `for` forms and `i += 1` (done in `beginner-followups-wording`)
+- [x] 3.3 F3: a keyword used as a name: say it is a keyword (done in `beginner-followups-wording`)
 - [ ] 3.4 F4: an unclosed `{`: a label at the opening brace
-- [ ] 3.5 F5: no misleading second `N0100` after a first parse or lexical error
+- [x] 3.5 F5: no misleading second `N0100` after a first parse or lexical error (done in `beginner-followups-wording`)
 - [ ] 3.6 F6: one help line each for `&`/`|` on `Bool`, `Str + Int`, a function used as a value, `Option` used as its inner type
 - [ ] 3.7 F7: nearest-name suggestion for an undefined name
 - [ ] 3.8 F8: index and length in the run-time index failure
 - [ ] 3.9 F9: a type written in a call
 - [ ] 3.10 F10: a warning for a discarded result of a pure call
 - [x] 3.11 F11: guide section "two names, one sequence" (done in `beginner-followups-wording`)
-- [ ] 3.12 F12: a plain first sentence for `N0321` (not done: the text is in the frozen seed; see `beginner-followups-wording`)
-- [ ] 3.13 F13: `N0300` wording ("declared", "an `Int`") (not done: the text is in the frozen seed; see `beginner-followups-wording`)
+- [x] 3.12 F12: a plain first sentence for `N0321` (done in `beginner-followups-wording`, seed exempted by the holder 2026-12-05)
+- [x] 3.13 F13: `N0300` wording ("declared", "an `Int`") (done in `beginner-followups-wording`, seed exempted by the holder 2026-12-05)
 - [x] 3.14 F14: reconcile the guide, the spec and `N0343` on the `_` match arm (documentation) (done in `beginner-followups-wording`)
 - [x] 3.15 F15: `getting-started.md` leads with `brew` and the release archive (done in `beginner-followups-wording`)
 

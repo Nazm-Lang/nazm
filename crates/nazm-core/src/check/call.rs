@@ -634,7 +634,10 @@ impl Checker<'_> {
                     Diagnostic::error(
                         codes::TYPE_MISMATCH,
                         body.span,
-                        format!("this closure must produce a `{declared}`, but its body does not"),
+                        format!(
+                            "this closure must produce {} `{declared}`, but its body does not",
+                            super::written::article(&declared)
+                        ),
                     )
                     .secondary(return_type.span, format!("declared `{declared}` here")),
                 );
