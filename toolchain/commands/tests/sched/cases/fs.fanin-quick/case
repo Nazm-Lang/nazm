@@ -1,0 +1,6 @@
+# design §7.2 in short (20 rounds, 1,000 shapes), with a short deadline: the killer of the channel's mutants
+# (the fence before `waiting`, the slot map; tasks 1.5), which end by a wrong count or by the deadline
+main stress.nz
+timeout 60
+builds llvm2 nazm2
+run pool 2,10 exact expect.1 NAZM_MEMORY_REPORT=1 ARGS=20

@@ -317,7 +317,9 @@ can, since R1.5 D11, from the system's libraries); one Nazm library per C progra
 ## Runtime and concurrency
 
 - A native program's tasks run on a bounded pool of workers by default (N83, the default since
-  N106), pinned, without work stealing or preemption — a task that computes without waiting holds its
+  N106), a started task on one worker for life; an idle worker steals tasks that have never run, and
+  where a monitor preempts (macOS and Windows, with more than one worker) a task that computes while
+  others wait is interrupted — elsewhere a task that computes without waiting holds its
   worker, and a task's stack is fixed (`NAZM_TASK_STACK`, 256 KiB). A program that calls C runs a
   thread per task unless `NAZM_SCHEDULER=pool`, because nothing hands a blocking foreign call off
   its worker. The interpreter and the compiler written in Nazm keep a thread per task. *Narrowed in
