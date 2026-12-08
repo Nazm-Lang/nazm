@@ -3243,16 +3243,23 @@ each other as well, at both optimisation levels.
 
 Every one of the following is *not* claimed, because none of it is implemented:
 
-- No work stealing and no preemption. A native program's tasks run on `NAZM_WORKERS` threads by
-  default — one per processor online unless the variable says otherwise, at most 64 (four before
-  2026-10-15) — (N83's pool, the default since N106, `architecture.md` §7.107), each task pinned
-  to the worker `spawn` gave it, round robin: a task that waits is parked
-  and its worker freed; a task that computes without waiting holds its worker. `NAZM_SCHEDULER` is
-  `pool` or `threads`; any other value starts no task (`N0404`). A program that calls C runs a thread
-  per task unless the pool is asked for, because a task blocked in C would hold its worker and every
-  task on it. The scheduler changes how tasks are carried, never what a program means: the same
-  output, ending and memory report. A pool task's stack is `NAZM_TASK_STACK` bytes (256 KiB by
-  default), and recursion past it is `N0408`. The interpreter runs a thread per task.
+- Little scheduling is promised: no priorities, and a fairness only among one worker's runnable tasks. A
+  native program's tasks run on `NAZM_WORKERS` threads by default — one per processor online unless the
+  variable says otherwise, at most 64 (four before 2026-10-15) — (N83's pool, the default since N106,
+  `architecture.md` §7.107). A task that waits is parked and its worker freed. Each worker runs its
+  runnable tasks first in, first out. A task started by another task goes to its worker, one started
+  from outside a worker (`main`) goes round robin to a worker's inbox, and a worker with nothing to run
+  takes half (at most 64) of another worker's tasks that have never run; a task that has run stays on
+  its worker for life. With more than one worker, a task that computes without waiting while others wait
+  behind it on its worker is asked to yield by an interrupt, as the runtime's monitor sees it every
+  10 ms (macOS and Windows; Linux and Android preempt nothing yet, and nor does a program of one
+  worker, which is why `NAZM_WORKERS=1` always runs in the same order). Where nothing preempts, a task
+  that computes without waiting holds its worker. `NAZM_SCHEDULER` is `pool` or `threads`; any other
+  value starts no task (`N0404`). A program that calls C runs a thread per task unless the pool is
+  asked for, because a task blocked in C would hold its worker and every task on it. The scheduler
+  changes how tasks are carried, never what a program means: the same output, ending and memory report.
+  A pool task's stack is `NAZM_TASK_STACK` bytes (256 KiB by default), and recursion past it is
+  `N0408`. The interpreter runs a thread per task.
 - **No deadlock freedom.** Two tasks that each wait for the other wait forever. Nothing in
   the capture rules prevents it, and no ownership discipline implies it. Neither does a
   scope: it waits for its tasks unconditionally, so a body that blocks on a task that
@@ -3265,10 +3272,11 @@ Every one of the following is *not* claimed, because none of it is implemented:
   `task_cancelled()`; a task that computes without waiting is not interrupted. There is no
   cancellation token and no interruption, and a failure elsewhere unblocks nobody unless the two
   tasks are linked.
-- No fairness guarantee between tasks blocked on the same channel.
+- No fairness guarantee between tasks blocked on the same channel. (The runtime serves the one parked
+  longest first; a program must not rely on it.)
 - No memory-ordering guarantees beyond what the channel operations themselves provide.
   There is no shared mutable state to order, because the capture rule removes it.
-- No priorities, no timeouts, no `select`.
+- No priorities, and no timer beyond a `sleep` in a task and a `select`'s deadline.
 
 The interface is deliberately separable from the runtime: `scope`, `spawn` and the four
 channel operations say nothing about threads, so a different runtime strategy could
