@@ -10073,3 +10073,10 @@ failure is the scope's (§5.4): its trapped children are killed and joined. The 
 `sv.supervise_strategies`, `sv.supervise_policies_and_dynamic`, `sv.supervise_intensity` and
 `sv.supervise_escalates_to_main`. The seed does not carry the module (`stdlib.rs` is frozen); the
 toolchain does (`stdlib_data.nz`, `load.nz`'s `std_names`).
+
+**Not built (SV8, 2026-12-08): deadlock detection.** `N0417` is declared and nothing raises it: the check
+at the last sleeper, with the thread model's and the interpreter's counting, is designed
+(`openspec/changes/supervision/design.md`) and sits in a draft pull request, because its A/B (decisions log,
+2026-12-05) cost 3.1% on `spawn` under `threads`, over the 1% it was allowed. A program in which every
+task waits therefore hangs, as before, and the runtime ABI stays 62. The waits not observed by a
+cancellation are those listed above (a child's exit, standard input and files, C).
