@@ -24,7 +24,8 @@
 #     builds BUILD...               fewer of the five builds below (`seed llvm0 llvm2 nazm0 nazm2`), or
 #                                   `interp` too: the Nazm `nazm run --interpret`, run once a line,
 #                                   compared with EXPECT.interp where there is one, else EXPECT
-#     check EXPECT                  `nazm check FILE.nz` by the Nazm `nazm`: status, stdout, stderr
+#     check EXPECT [FLAG...]        `nazm check [FLAG...] FILE.nz` by the Nazm `nazm`: status, stdout, stderr
+#                                   (one `check` line may follow another)
 #     run MODES WORKERS HOW EXPECT [VAR=VALUE ...] [ARGS=x*N]
 #
 # MODES is `matrix` (every scheduler: `threads`, `pool` at NAZM_WORKERS 1, 2, 4 and unset, and the
@@ -137,10 +138,11 @@ one() {
     for p in $(awk '$1 == "from" { print $2 }' "$src/case"); do cp "$root/$p" "$w/"; done
     builds=$(awk '$1 == "builds" { $1 = ""; print }' "$src/case")
     builds=${builds:-seed llvm0 llvm2 nazm0 nazm2}
-    # `check EXPECT`: the Nazm `nazm`'s `nazm check` of the program.
-    ck=$(awk '$1 == "check" { print $2 }' "$src/case")
-    if [ -n "$ck" ]; then
-        (cd "$w" && NAZM_LIBRARY="$root/library" timeout "$deadline" "$stage/nazm" check "$main" > "$w/check.stdout" 2> "$w/check.stderr" < /dev/null; echo $? > "$w/check.status")
+    # `check EXPECT [FLAG...]`: the Nazm `nazm`'s `nazm check` of the program (with the flags), once per `check` line.
+    while read -r _ ck cargs; do
+        [ -n "$ck" ] || continue
+        # shellcheck disable=SC2086
+        (cd "$w" && NAZM_LIBRARY="$root/library" NAZM_PIPELINE="$stage/pl" timeout "$deadline" "$stage/nazm" check $cargs "$main" > "$w/check.stdout" 2> "$w/check.stderr" < /dev/null; echo $? > "$w/check.status")
         printf -- '--- status\n%s\n--- stdout\n' "$(cat "$w/check.status")" > "$w/check.got"
         cat "$w/check.stdout" >> "$w/check.got"
         printf -- '--- stderr\n' >> "$w/check.got"
@@ -149,7 +151,7 @@ one() {
             echo "check - - disagree" >> "$res"
             { echo "$c: nazm check differs from $ck"; diff "$w/$ck" "$w/check.got" | head -40 | cut -c1-400; } >> "$log"
         fi
-    fi
+    done < <(awk '$1 == "check"' "$src/case")
     for b in $builds; do
         case $b in
             interp) continue ;;

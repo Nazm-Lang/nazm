@@ -1228,12 +1228,15 @@ fn builtin_names() -> Strs {
 
 fn is_builtin_name(name: Str) -> Bool { strs_find(builtin_names(), name) >= 0 }
 
+// The types N0305's help lists: the seed's, not `TaskHandle` and `TaskStart` (supervision 1.5), which a program
+// meets as the results of `task_start` and the spawns and which N0331 and N0370 name; so every comparison of a
+// refusal with the seed's stays byte for byte.
 fn all_names() -> Str {
     let names = builtin_names();
     let out = strs_new();
     let mut i = 0;
     while i < strs_len(names) {
-        strs_push(out, tick(strs_get(names, i)));
+        if strs_get(names, i) != "TaskHandle" && strs_get(names, i) != "TaskStart" { strs_push(out, tick(strs_get(names, i))); }
         i = i + 1;
     }
     str_join(out, ", ")
