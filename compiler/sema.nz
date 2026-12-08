@@ -2997,7 +2997,11 @@ fn resolve_written_inner(c: Ck, w: Int, pnames: Strs, ptys: Ints, d: Diags) -> I
         }
         return t;
     }
-    if some(c, w, "length") || str_len(name) == 0 || starts_upper(name) == false {
+    // A lowercase name is a type where one is declared under it (`extern "C" struct point`, which
+    // bindgen writes in the C header's case; the reference's `resolve_name` has no case rule) or a
+    // type parameter of that name; any other lowercase name stays a stop, not a guess.
+    let declared_lower = starts_upper(name) == false && (strs_find(pnames, name) >= 0 || type_named(c, name) >= 0);
+    if some(c, w, "length") || str_len(name) == 0 || (starts_upper(name) == false && declared_lower == false) {
         stop(c, cat3("the type `", name, "`"));
         return t_int();
     }
