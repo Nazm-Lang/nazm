@@ -660,6 +660,22 @@ fn expect(p: Px, k: Int, context: Str) -> Int {
     0 - 1
 }
 
+// The `)` that closes an argument list. When the argument just read is a capitalised name and
+// another value follows (`add(Int 1, Int 2)`), the help says types are written in the declaration.
+fn expect_call_close(p: Px) -> Int {
+    let i = pos(p);
+    if i >= 2 && kat(p, i - 1) == k_ident() && capitalised(tat(p, i - 1)) && (kat(p, i - 2) == k_lparen() || kat(p, i - 2) == k_comma()) {
+        let k = kat(p, i);
+        if k == k_int() || k == k_wide() || k == k_float() || k == k_str() || k == k_fstr() || k == k_ident() || k == k_true() || k == k_false() {
+            let name = tat(p, i - 1);
+            report(p, "N0100", peek_span(p), str_concat("expected `)` to close the argument list, found ", describe(p, i)), "expected `)`",
+                    str_concat(str_concat("`", name), "` is a type, and types are written where a function is declared, not in a call: pass the value alone"));
+            return 0 - 1;
+        }
+    }
+    expect(p, k_rparen(), "to close the argument list")
+}
+
 // Whether a result type follows: `:` (R1.5, D1) or `->`, still read until 1.0.
 fn at_result(p: Px) -> Bool { at(p, k_colon()) || at(p, k_arrow()) }
 
@@ -2464,6 +2480,13 @@ fn block_inner(p: Px) -> Int {
     let items = block_items(p, deepest);
     if items < 0 { return 0 - 1; }
     let tail = g(p, s_r1());
+    if at(p, k_eof()) {
+        // The file ends inside the block: say which `{` was never closed.
+        if report(p, "N0100", peek_span(p), "expected `}` to close the block, found end of file", "expected `}`", "") {
+            dg_secondary(p.d, sx_s(p.t, open), sx_e(p.t, open), "this `{` is never closed");
+        }
+        return 0 - 1;
+    }
     let close = expect(p, k_rbrace(), "to close the block");
     if close < 0 { return 0 - 1; }
     if built(p, ints_get(deepest, 0) + 1) == false { return 0 - 1; }
@@ -3269,7 +3292,7 @@ fn method_call(p: Px, qualifier: Int, receiver: Int, method: Str, method_span: I
         }
         if eat(p, k_comma()) == false { break; }
     }
-    let close = expect(p, k_rparen(), "to close the argument list");
+    let close = expect_call_close(p);
     if close < 0 { return 0 - 1; }
     if built(p, deepest + 1) == false { return 0 - 1; }
     let f = fs();
@@ -3894,7 +3917,7 @@ fn ident_primary(p: Px, name0: Str, span0: Int) -> Int {
             }
             if eat(p, k_comma()) == false { break; }
         }
-        let close = expect(p, k_rparen(), "to close the argument list");
+        let close = expect_call_close(p);
         if close < 0 { return 0 - 1; }
         if built(p, deepest + 1) == false { return 0 - 1; }
         let parens = sx_span(t, sx_e(t, span), sx_e(t, close));

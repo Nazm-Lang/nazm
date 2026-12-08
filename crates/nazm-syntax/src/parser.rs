@@ -1005,6 +1005,57 @@ impl<'a> Parser<'a> {
 
     /// The `:` or `->` before a result type (R1.5, D1): either is taken, and `nazm fmt` writes
     /// `:`. Reported as a missing `:` when neither is there.
+    /// The `)` that closes an argument list. When the argument just read is a capitalised name
+    /// and another value follows (`add(Int 1, Int 2)`), the help says types are written in the
+    /// declaration, not in the call.
+    fn expect_call_close(&mut self) -> Option<Span> {
+        let type_named = match (
+            self.pos.checked_sub(1).and_then(|i| self.tokens.get(i)),
+            self.pos.checked_sub(2).and_then(|i| self.tokens.get(i)),
+        ) {
+            (Some(name), Some(before)) => match &name.kind {
+                TokenKind::Ident(n)
+                    if capitalised(n)
+                        && matches!(before.kind, TokenKind::LParen | TokenKind::Comma) =>
+                {
+                    Some(n.clone())
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(name) = type_named {
+            if matches!(
+                self.peek(),
+                TokenKind::Int(_)
+                    | TokenKind::IntTooLarge(_)
+                    | TokenKind::Float(_)
+                    | TokenKind::Str(_)
+                    | TokenKind::FStr(_)
+                    | TokenKind::Ident(_)
+                    | TokenKind::True
+                    | TokenKind::False
+            ) {
+                let found = self.peek().describe();
+                let span = self.peek_span();
+                self.report(
+                    Diagnostic::error(
+                        codes::UNEXPECTED_TOKEN,
+                        span,
+                        format!("expected `)` to close the argument list, found {found}"),
+                    )
+                    .primary_label("expected `)`")
+                    .help(format!(
+                        "`{name}` is a type, and types are written where a function is declared, \
+                         not in a call: pass the value alone"
+                    )),
+                );
+                return None;
+            }
+        }
+        self.expect(&TokenKind::RParen, "to close the argument list")
+    }
+
     fn expect_result(&mut self, context: &str) -> Option<Span> {
         if self.at(&TokenKind::Arrow) {
             return self.expect(&TokenKind::Arrow, context);
@@ -3440,6 +3491,20 @@ impl<'a> Parser<'a> {
         let open = self.expect(&TokenKind::LBrace, "to start a block")?;
         let mut deepest = 0;
         let (statements, tail) = self.block_items(&mut deepest)?;
+        if self.at(&TokenKind::Eof) {
+            // The file ends inside the block: say which `{` was never closed.
+            let span = self.peek_span();
+            self.report(
+                Diagnostic::error(
+                    codes::UNEXPECTED_TOKEN,
+                    span,
+                    "expected `}` to close the block, found end of file",
+                )
+                .primary_label("expected `}`")
+                .secondary(open, "this `{` is never closed"),
+            );
+            return None;
+        }
         let close = self.expect(&TokenKind::RBrace, "to close the block")?;
         self.built(deepest + 1)?;
         self.wrap(at, SyntaxKind::Block);
@@ -4404,7 +4469,7 @@ impl<'a> Parser<'a> {
                 break;
             }
         }
-        let close = self.expect(&TokenKind::RParen, "to close the argument list")?;
+        let close = self.expect_call_close()?;
         self.wrap(args_at, SyntaxKind::ArgList);
         self.built(deepest + 1)?;
         self.wrap(at, SyntaxKind::MethodCallExpr);
@@ -5343,7 +5408,7 @@ impl<'a> Parser<'a> {
                     break;
                 }
             }
-            let close = self.expect(&TokenKind::RParen, "to close the argument list")?;
+            let close = self.expect_call_close()?;
             self.wrap(args_at, SyntaxKind::ArgList);
             self.built(deepest + 1)?;
             self.wrap(at, SyntaxKind::CallExpr);

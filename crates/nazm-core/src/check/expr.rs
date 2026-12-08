@@ -69,11 +69,15 @@ impl Checker<'_> {
                     }
                 }
                 None => {
-                    self.errors.push(Diagnostic::error(
+                    let mut d = Diagnostic::error(
                         codes::UNDEFINED_VARIABLE,
                         *span,
                         format!("`{name}` is not defined"),
-                    ));
+                    );
+                    if let Some(near) = self.scopes.nearest(name) {
+                        d = d.help(format!("did you mean `{near}`?"));
+                    }
+                    self.errors.push(d);
                     Completion::Value(expected.unwrap_or(Type::Int))
                 }
             },

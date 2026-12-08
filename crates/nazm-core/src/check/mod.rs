@@ -41,6 +41,7 @@ mod function;
 mod generic;
 mod infer;
 mod layout;
+mod near;
 mod operators;
 mod pattern;
 mod reexport;

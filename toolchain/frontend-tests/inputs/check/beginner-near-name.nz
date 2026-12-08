@@ -1,0 +1,12 @@
+// A name one slip away from a name in scope (beginner-desk-study F7); a far one gets no guess.
+fn main() {
+    let total = 3
+    let count = 4
+    print(totl)
+    print(nothing_close)
+    print(cuont)
+    print(x)
+}
+fn other(items: Int, limit: Int) -> Int {
+    items + limt
+}
