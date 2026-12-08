@@ -47,6 +47,7 @@ use "stackbound.nz"
 use "cli.nz"
 use "summary.nz"
 use "stagerun.nz"
+use "boardonly.nz"
 use "lockcheck.nz"
 use "group.nz"
 use "archive.nz"
@@ -828,7 +829,30 @@ fn bd_front(io: IoCap, proc: ProcessCap, sp: SpawnCap, o: Opts, packages: Packag
     // A C pointer crosses as a 64-bit word (N85), C's pointer only where pointers are 64 bits: on wasm32 a
     // foreign declaration that would pass one is refused by name (`N0381`, `narrow_pointer_refusal`), after a
     // device register (`bd_started`) as the Rust build's lowering asks them.
-    if ut_starts(target, "wasm32-") && bd_machine_only(doc) == "" {
+    let reg = bd_machine_only(doc)
+    // Nor a placement only a board's image has (`@section`, `@interrupt`, `@on_failure`, `@task`; `N0392`): the Rust build's lowering
+    // asks it after the register, written at the name as it writes it.
+    if !bd_is_board(target) && reg == "" {
+        let idents = strs_new()
+        for m in 0..fx_modules(f) { strs_push(idents, fx_module_identity(f, m)) }
+        let found = bo_find(doc, idents, fe_texts(f), fe_bases(f))
+        if strs_len(found) == 3 {
+            let why = "a build for `" + target + "` cannot honour " + strs_get(found, 0) + ": only a board's image has sections and interrupts"
+            let k = dg_len(d)
+            let s = text_parse_count(strs_get(found, 1))
+            let e = text_parse_count(strs_get(found, 2))
+            dg_error(d, "N0392", s, e, why, "a board's alone",
+                    "sections exist only in a board's build: `nazm build --target aarch64-unknown-none` or `--target riscv64gc-unknown-none-elf`")
+            let which = ints_new()
+            ints_push(which, k)
+            if o.summary { bd_summary_facts(io, o, f, which, "rejected", 1, true) }
+            let shown = strs_new()
+            bd_emit(f, names, which, o.json, shown)
+            eprint(str_join(shown, ""))
+            bd_fail(io, o, "nazm: 1 error", 1)
+        }
+    }
+    if ut_starts(target, "wasm32-") && reg == "" {
         let found = ck_narrow_pointer(fx_checker(f))
         if strs_len(found) == 2 {
             let i = text_parse_count(strs_get(found, 0))
