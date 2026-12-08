@@ -442,6 +442,14 @@ else
     bad=$((bad + 1)); say "L1, the driver: FAILED (toolchain/commands/tests/linux-build.sh):"; sed 's/^/  /' "$l1/driver.txt"
 fi
 
+# The precompiled runtime units (`precompiled-runtime` task 4): a build that links the units the toolchain ships
+# writes the bytes a build that compiles them writes; a stale, missing or other-level unit falls back.
+if bash "$root/toolchain/commands/tests/precompiled.sh" "$last" "$l1/precompiled" > "$l1/precompiled.txt" 2>&1; then
+    say "L1, the precompiled units: $(tail -1 "$l1/precompiled.txt") (toolchain/commands/tests/precompiled.sh)"
+else
+    bad=$((bad + 1)); say "L1, the precompiled units: FAILED (toolchain/commands/tests/precompiled.sh):"; sed 's/^/  /' "$l1/precompiled.txt"
+fi
+
 # --- (7): memory, from peaks.txt (KiB), per stage and program, MiB (sum, largest step) --------------------
 say "memory (the kernel's ru_maxrss, peaks.txt, KiB): per stage and kind, MiB (sum, largest step):"
 awk '{ p = $(NF - 1); k = $1 " " $2; sum[k] += p; if (p > mx[k]) mx[k] = p }
