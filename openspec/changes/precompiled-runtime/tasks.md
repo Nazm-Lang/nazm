@@ -16,10 +16,12 @@
 
 ## 3. Tests
 
-- [ ] 3.1 `toolchain/commands/tests/precompiled.sh`: byte-identical executable with and without the shipped units,
+- [x] 3.1 `toolchain/commands/tests/precompiled.sh`: byte-identical executable with and without the shipped units,
       fewer units compiled, a changed entry refused and compiled, another level and a services set the store lacks
       compiled, a missing store, `--no-cache`; run by `linux-selfbuild.sh`
-- [ ] 3.2 The Linux self-build still reaches its fixpoint with the change (`cargo xtask contained linux-selfbuild`)
+  - Done 2026-12-08: `cargo xtask contained --profile p4t4 run` (seed-built nazm, pl, cg): 9 passed, 0 failed (fresh, make, shipped byte-identical with 2 of 4 units reused, stale, level, services, services-shipped, missing, off).
+- [x] 3.2 The Linux self-build still reaches its fixpoint with the change (`cargo xtask contained linux-selfbuild`)
+  - Done 2026-12-08: `cargo xtask contained linux-selfbuild` passed (1286 s): stages 1 to 3 byte-identical, 68 corpus programs agree, 70 interpreter agreements, nazm-check agrees, L1 user builds pass.
 - [ ] 3.3 The macOS self-build and the archive's `verify-selfbuild.sh` with a real store — at release
 
 ## 4. Measurement (a quiet window the copyright holder chooses; never by the building agent)
