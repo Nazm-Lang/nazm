@@ -123,6 +123,23 @@ pub fn runtime_digest_of(seed: Bool) -> Str ! {} {
     blake3_hex(bytes_from_str(str_join(parts, "")))
 }
 
+// --- shipped units (precompiled-runtime) ---------------------------------------------------------
+
+/// The identity and configuration a shipped runtime unit is filed under (`precompiled-runtime`
+/// design D2): not the machine's compiler, which differs from the builder's, but the target and
+/// the arguments the unit is compiled with (`args`, as `nazm build` passes them) and the runtime's
+/// ABI revision and digest. The unit's own text is the key's input, as for every object, so a unit
+/// whose text changed, or one compiled for another level or target, is another key.
+pub fn shipped_identity(target: Str, args: Strs) -> Strs ! {} {
+    let all = strs_new()
+    for a in args { strs_push(all, a) }
+    strs_push(all, runtime_abi())
+    let out = strs_new()
+    strs_push(out, framed("nazm.shipped-tool/1", one(target)))
+    strs_push(out, codegen_config(all))
+    out
+}
+
 // --- the store ----------------------------------------------------------------------------------
 
 /// An entry's file under a derived-data root: `ROOT/native/KE/KEY.nzo`.
