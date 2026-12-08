@@ -47,6 +47,10 @@
 //     pipeline llvm-put TOOL CONFIG DIR ROOT NAME [ROOT NAME]...
 //                                  each unit's object DIR/NAME.o filed under ROOT by its unit's key:
 //                                  `stored NAME`, or `failed NAME`
+//     pipeline --target T shipped ARG...
+//                                  the tool identity and configuration a precompiled runtime unit
+//                                  is filed under (`precompiled-runtime` D2), for the compile
+//                                  arguments ARG... (`TOOL CONFIG` on one line)
 //     (`build` also takes `--lib` before it: a library, no `main` and no entry unit, one failure state per
 //     thread; the plan then has an `export SYMBOL RET PARAMS...` line for each export, by symbol)
 //     pipeline runtime-abi         print the runtime's ABI revision and digest
@@ -191,10 +195,18 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
         print(strs_get(tc, 0) + " " + strs_get(tc, 1) + "\n")
         return 0
     }
+    // `pipeline --target T shipped ARG...`: the identity and configuration a shipped runtime unit is filed under.
+    if strs_len(args) >= 1 && strs_get(args, 0) == "shipped" {
+        let compile = strs_new()
+        for i in 1..strs_len(args) { strs_push(compile, strs_get(args, i)) }
+        let sid = shipped_identity(target, compile)
+        print(strs_get(sid, 0) + " " + strs_get(sid, 1) + "\n")
+        return 0
+    }
     if strs_len(args) == 4 && strs_get(args, 0) == "put" {
         return put(io, v, target, strs_get(args, 1), strs_get(args, 2), strs_get(args, 3))
     }
-    if strs_len(args) >= 7 && (strs_get(args, 0) == "llvm-get" || strs_get(args, 0) == "llvm-put") {
+    if strs_len(args) >= 6 && (strs_get(args, 0) == "llvm-get" || strs_get(args, 0) == "llvm-put") {
         return llvm_store(io, v, args)
     }
     if strs_len(args) == 3 && strs_get(args, 0) == "entry-check" {

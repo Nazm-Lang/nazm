@@ -7540,6 +7540,16 @@ or ends. There is no preemption and no work stealing: a task that computes witho
 worker until it does, and only its own worker's tasks wait for it. That is the fairness this pool
 promises — first in, first out among a worker's runnable tasks — and no more.
 
+*Status (2026-12-08).* "There is no preemption and no work stealing" above, and "pinned … for its
+whole life", are the pool as first built. As shipped: a worker with nothing to run steals half (at most 64) of another's
+tasks that have never run, and a task that has run never leaves its worker (the 6.3 stealing
+amendment); with more than one worker a monitor interrupts a task that computes while others wait
+(macOS and Windows; the 6.3 interrupt amendment; Linux and Android none yet); a spawn from outside a
+worker goes round robin to its worker's inbox (FS4). What stays promised is the one fairness above, and
+that `NAZM_WORKERS=1` has no stealing, no monitor and so the same order every run. The channel's
+atomics, their two fences and the slot map are the FS1 and FS2 amendments; user-facing
+text is `spec.md`, *What this model does not promise*.
+
 **Failure, cancellation and shutdown.** Unchanged in meaning: a failure is the task's own, its scope
 joins every task and reports the first by start order; cancellation is a closed channel. Workers never
 exit; the process ends as it does today, when `main` returns.
@@ -10063,3 +10073,10 @@ failure is the scope's (§5.4): its trapped children are killed and joined. The 
 `sv.supervise_strategies`, `sv.supervise_policies_and_dynamic`, `sv.supervise_intensity` and
 `sv.supervise_escalates_to_main`. The seed does not carry the module (`stdlib.rs` is frozen); the
 toolchain does (`stdlib_data.nz`, `load.nz`'s `std_names`).
+
+**Not built (SV8, 2026-12-08): deadlock detection.** `N0417` is declared and nothing raises it: the check
+at the last sleeper, with the thread model's and the interpreter's counting, is designed
+(`openspec/changes/supervision/design.md`) and sits in a draft pull request, because its A/B (decisions log,
+2026-12-05) cost 3.1% on `spawn` under `threads`, over the 1% it was allowed. A program in which every
+task waits therefore hangs, as before, and the runtime ABI stays 62. The waits not observed by a
+cancellation are those listed above (a child's exit, standard input and files, C).

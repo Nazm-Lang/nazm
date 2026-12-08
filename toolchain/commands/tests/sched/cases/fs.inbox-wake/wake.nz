@@ -1,0 +1,22 @@
+// Start-up's wake (fan-in-and-start-up, design §7.5): `main` starts tasks from outside a worker onto its
+// inbox, and a worker that has just run out of work is asleep or about to be. 3,000 scopes of 3 tasks
+// each (ARG 0 changes the count): a task lost to a sleeping worker is a scope that never joins, so the
+// case ends by its deadline.
+fn work(done: Atomic) -> Int {
+    atomic_add(done, 1)
+}
+
+fn main(io: IoCap, tasks: SpawnCap) -> Int ! { io, spawn } {
+    let done = atomic_new(0)
+    let mut r = 0
+    while r < 3000 {
+        scope {
+            spawn work(done)
+            spawn work(done)
+            spawn work(done)
+        }
+        r += 1
+    }
+    println(int_to_str(atomic_load(done)) + " tasks counted")
+    0
+}
