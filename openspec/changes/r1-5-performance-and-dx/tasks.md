@@ -108,7 +108,7 @@
 - [x] 8.3a Mutants scheduled by the package that owns the mutated file, then by killer target (`bucket_order`, `xtask/src/mutate.rs`, a5177059)
 - [ ] 8.3b (planned for 0.12.0 (measure first), split recorded 2026-11-07) Leaf crates together, so consecutive mutants rebuild less: not evidenced (the grouping is by owning package, not by
       dependency depth). Does not block 0.11.0; when: after 0.11.0 before 1.0
-- [ ] 8.4 (planned for 0.11.0 (harness change only; not under compiler/ or library/), split recorded 2026-11-07) The baseline suite a contained mutate session runs before its suite tier is kept across `--resume`, so a mutant its
+- [x] 8.4 (planned for 0.11.0 (harness change only; not under compiler/ or library/), split recorded 2026-11-07) The baseline suite a contained mutate session runs before its suite tier is kept across `--resume`, so a mutant its Done 2026-12-08: a green baseline is recorded as `baseline.json` beside the campaign journal and a `--resume` reuses it when the tree digest, tier and profile match; otherwise (changed tree, missing, corrupt or empty record) it runs again, and a failing baseline is never recorded. Unit-tested; the contained path itself was not run.
       killers miss costs one suite run, not a whole session per resume. `baseline_suite` still runs in each session
       (`xtask/src/mutate.rs`, 848 and 972); whether a resume skips it was not verified. Does not block 0.11.0; when: after
       0.11.0 before 1.0
