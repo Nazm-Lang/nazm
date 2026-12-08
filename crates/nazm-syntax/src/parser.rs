@@ -676,6 +676,33 @@ fn returning_nothing(mut b: Block) -> Block {
 }
 
 /// Whether a name begins with a capital letter, as a type's and a variant's do (R1, 5b.14).
+/// Whether a token is a keyword: a word the language reserves, which no name may be.
+fn is_keyword(kind: &TokenKind) -> bool {
+    matches!(
+        kind,
+        TokenKind::Fn
+            | TokenKind::Let
+            | TokenKind::If
+            | TokenKind::Else
+            | TokenKind::True
+            | TokenKind::False
+            | TokenKind::Mut
+            | TokenKind::Pub
+            | TokenKind::While
+            | TokenKind::Break
+            | TokenKind::Continue
+            | TokenKind::Return
+            | TokenKind::Use
+            | TokenKind::Scope
+            | TokenKind::Spawn
+            | TokenKind::Struct
+            | TokenKind::Enum
+            | TokenKind::Match
+            | TokenKind::Trait
+            | TokenKind::Impl
+    )
+}
+
 fn capitalised(name: &str) -> bool {
     name.bytes().next().is_some_and(|b| b.is_ascii_uppercase())
 }
@@ -797,9 +824,54 @@ impl<'a> Parser<'a> {
     /// the next item begins. The first is never withheld: it is reported before recovery
     /// decides. The concrete tree is unaffected: it holds every byte either way.
     fn report(&mut self, d: Diagnostic) {
-        if !self.muted {
+        if !self.muted && !self.invalid_before_cursor() {
             self.errors.push(d);
         }
+    }
+
+    /// Whether bytes the lexer reported as invalid lie between the token before the cursor
+    /// and the one at it: a string with no closing quote, a character no token starts with.
+    /// The lexer has already said what is wrong there, and what the parser finds next is that
+    /// mistake seen from the following token, so it is not reported again.
+    fn invalid_before_cursor(&self) -> bool {
+        let Some(prev) = self.pos.checked_sub(1).and_then(|i| self.tokens.get(i)) else {
+            return false;
+        };
+        let from = prev.span.end as usize;
+        let to = self.peek_span().start as usize;
+        let Some(gap) = self.text.get(from..to) else {
+            return false;
+        };
+        let bytes = gap.as_bytes();
+        let mut i = 0;
+        while let Some(&b) = bytes.get(i) {
+            if b.is_ascii_whitespace() {
+                i += 1;
+            } else if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
+                while bytes.get(i).is_some_and(|&c| c != b'\n') {
+                    i += 1;
+                }
+            } else if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
+                let mut depth = 0usize;
+                while let Some(&c) = bytes.get(i) {
+                    if c == b'/' && bytes.get(i + 1) == Some(&b'*') {
+                        depth += 1;
+                        i += 2;
+                    } else if c == b'*' && bytes.get(i + 1) == Some(&b'/') {
+                        depth = depth.saturating_sub(1);
+                        i += 2;
+                        if depth == 0 {
+                            break;
+                        }
+                    } else {
+                        i += 1;
+                    }
+                }
+            } else {
+                return true;
+            }
+        }
+        false
     }
 
     /// Whether the delimiters of the current item balance — braces, parentheses and
@@ -3319,6 +3391,27 @@ impl<'a> Parser<'a> {
         })
     }
 
+    /// A block is expected and the cursor is at `=`, `=>` or `=<`: a condition that meant a
+    /// comparison. The help says which one (`=` assigns; `=>` and `=<` are not operators).
+    fn comparison_meant(&self) -> Option<&'static str> {
+        match self.peek() {
+            TokenKind::Eq => {
+                let here = self.peek_span();
+                let next = self.tokens.get(self.pos + 1);
+                if next.is_some_and(|t| matches!(t.kind, TokenKind::Lt) && t.span.start == here.end)
+                {
+                    Some("there is no `=<`; write `<=` for less than or equal")
+                } else {
+                    Some("`=` assigns; to compare two values, write `==`")
+                }
+            }
+            TokenKind::FatArrow => {
+                Some("there is no `=>` comparison; write `>=` for greater than or equal")
+            }
+            _ => None,
+        }
+    }
+
     fn block(&mut self) -> Option<Block> {
         if !self.enter() {
             return None;
@@ -3330,6 +3423,20 @@ impl<'a> Parser<'a> {
 
     fn block_inner(&mut self) -> Option<Block> {
         let at = self.checkpoint();
+        if let Some(help) = self.comparison_meant() {
+            let found = self.peek().describe();
+            let span = self.peek_span();
+            self.report(
+                Diagnostic::error(
+                    codes::UNEXPECTED_TOKEN,
+                    span,
+                    format!("expected `{{` to start a block, found {found}"),
+                )
+                .primary_label("expected `{`")
+                .help(help),
+            );
+            return None;
+        }
         let open = self.expect(&TokenKind::LBrace, "to start a block")?;
         let mut deepest = 0;
         let (statements, tail) = self.block_items(&mut deepest)?;
@@ -3826,6 +3933,35 @@ impl<'a> Parser<'a> {
             );
         // `for (a, b) in e` (L5): a tuple pattern, which must match every element.
         if self.at(&TokenKind::LParen) {
+            // `for (let i = 0; i < n; i += 1)`, or `for (i = 0; …)`: C's form, which Nazm has
+            // not. A tuple pattern never holds a `let`, or a name followed by `=`.
+            let c_style = match self.tokens.get(self.pos + 1).map(|t| &t.kind) {
+                Some(TokenKind::Let) => true,
+                Some(TokenKind::Ident(_)) => matches!(
+                    self.tokens.get(self.pos + 2).map(|t| &t.kind),
+                    Some(TokenKind::Eq)
+                ),
+                _ => false,
+            };
+            if c_style {
+                let inner = self.tokens.get(self.pos + 1).map_or(start, |t| t.span);
+                self.report(
+                    Diagnostic::error(
+                        codes::UNEXPECTED_TOKEN,
+                        inner,
+                        "a `for` loop is written `for NAME in …`, not with a counter, a test and a step",
+                    )
+                    .primary_label("not a Nazm `for` loop")
+                    .help(
+                        "count with `for i in 0..6 { … }` or visit a sequence with \
+                         `for x in items { … }`; to step by hand, use `while` and write `i += 1` \
+                         (there is no `i++`)",
+                    ),
+                );
+                // The rest of the header is C's grammar read as Nazm's, not more mistakes.
+                self.muted = true;
+                return None;
+            }
             return self.for_pattern(at, start);
         }
         if !shaped {
@@ -4549,17 +4685,30 @@ impl<'a> Parser<'a> {
                 Some(Pattern::Bind { name, span })
             }
             other => {
+                let keyword = is_keyword(&other);
+                let help = if keyword {
+                    format!(
+                        "{} is a keyword and cannot be a name; choose another name",
+                        other.describe()
+                    )
+                } else {
+                    "a pattern is `_`, a name, a literal, `Enum.Variant(field: pattern)`, \
+                     or several of them separated by `|`"
+                        .to_owned()
+                };
                 self.report(
                     Diagnostic::error(
                         codes::UNEXPECTED_TOKEN,
                         span,
                         format!("expected a pattern, found {}", other.describe()),
                     )
-                    .help(
-                        "a pattern is `_`, a name, a literal, `Enum.Variant(field: pattern)`, \
-                         or several of them separated by `|`",
-                    ),
+                    .help(help),
                 );
+                if keyword {
+                    // What follows is the keyword's own grammar read over a name, not a
+                    // second mistake: the rest of the item is not reported.
+                    self.muted = true;
+                }
                 None
             }
         }
