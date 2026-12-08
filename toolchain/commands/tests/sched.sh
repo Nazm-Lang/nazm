@@ -60,6 +60,8 @@
 #           `wait4`) gives the bytes per blocked task, which must stay at most SCHED_TASK_BYTES
 #           (design §7.6: 1,215, the macOS figure). A memory, not a timing.
 #
+# Named cases skip the memory step (it runs 100,000 tasks, and a hang there would cost its 300 s).
+#
 # Prints a line per disagreement and a summary per build; exits 1 on any disagreement, failed build or
 # memory over the bound. SCHED_JOBS cases run at once (3, at most 3). Takes no timings.
 
@@ -269,7 +271,10 @@ printf '%s\n' "${list[@]}" | xargs -P "$jobs" -I{} bash -c 'one "$1"' _ {}
 mem=ok
 mw="$out/memory"
 mkdir -p "$mw"
-if NAZM_LIBRARY="$root/library" NAZM_PIPELINE="$stage/pl" NAZM_NZCG="$stage/cg" \
+if [ $# -gt 0 ]; then
+    # Named cases only (a mutant's killer, a quick look): the memory step waits for the whole suite.
+    mem=ok; echo "memory: skipped, cases named"
+elif NAZM_LIBRARY="$root/library" NAZM_PIPELINE="$stage/pl" NAZM_NZCG="$stage/cg" \
     "$stage/nazm" build --no-cache --opt-level 2 "$root/bench/compare/nazm/idle.nz" -o "$mw/idle" > "$mw/build" 2>&1 < /dev/null; then
     for n in 1000 100000; do
         env -u NAZM_WORKERS NAZM_SCHEDULER=pool timeout 300 "$out/peak" "$mw/$n.kib" "$mw/idle" "$n" > "$mw/$n.out" 2>&1 < /dev/null \

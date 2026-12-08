@@ -2,7 +2,7 @@
 # The release archive of a cut-over target, from the Nazm-built binaries (R8 slice 18, the cut-over;
 # `openspec/changes/r8-cut-over/design.md`, S18.1-S18.5).
 #
-#   scripts/release-archive.sh [--allow-dirty] [--builder-record DIR] TRIPLE RECORD_DIR OUTDIR
+#   scripts/release-archive.sh [--allow-dirty] [--builder-record DIR] [--precompiled DIR] TRIPLE RECORD_DIR OUTDIR
 #
 # TRIPLE is one of the three targets 0.11.0 shipped, aarch64-apple-darwin, x86_64-apple-darwin,
 # x86_64-pc-windows-gnu, or one of the two Linux ones (linux-toolchain L4), aarch64-unknown-linux-gnu,
@@ -27,6 +27,11 @@
 # scripts/reproducible-tar.py. Their images are checked by scripts/elf-image.py, which reads the ELF
 # headers itself (this host has no readelf): the macOS and Windows paths are unchanged.
 #
+# --precompiled DIR ships the runtime units scripts/precompile-runtime.sh made (`precompiled-runtime` D5) as
+# libexec/nazm/objects/: DIR/PRECOMPILED.txt must be a nazm.precompiled-runtime/1 for this TRIPLE, commit and
+# build-input digest, and every entry in it the file's digest on disk. Without it the archive has none and
+# `nazm build` compiles the shared units as before.
+#
 # The Rust seed is never packaged here: it is stage 0, and it is named in the record by its digest only.
 # Nothing here runs a Nazm-built program (the version is read from the source), and nothing is uploaded,
 # tagged or signed: signing is the copyright holder's step (scripts/sign-release.sh), after the gates.
@@ -43,15 +48,16 @@ set -euo pipefail
 say() { printf 'release-archive: %s\n' "$*"; }
 refuse() { printf 'release-archive: refused [%s]: %s\n' "$1" "$2" >&2; exit 2; }
 
-allow_dirty=no builder_rec=
+allow_dirty=no builder_rec= precompiled=
 while [ $# -gt 0 ]; do
     case $1 in
         --allow-dirty) allow_dirty=yes; shift ;;
+        --precompiled) [ $# -ge 2 ] || refuse usage "--precompiled needs a directory"; precompiled=$2; shift 2 ;;
         --builder-record) [ $# -ge 2 ] || refuse usage "--builder-record needs a directory"; builder_rec=$2; shift 2 ;;
         *) break ;;
     esac
 done
-[ $# -eq 3 ] || { printf 'usage: %s [--allow-dirty] [--builder-record DIR] TRIPLE RECORD_DIR OUTDIR\n' "$0" >&2; exit 2; }
+[ $# -eq 3 ] || { printf 'usage: %s [--allow-dirty] [--builder-record DIR] [--precompiled DIR] TRIPLE RECORD_DIR OUTDIR\n' "$0" >&2; exit 2; }
 triple=$1 rec_dir=$2 outdir=$3
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 
@@ -227,8 +233,37 @@ while read -r path n; do
     lines="${lines}shipped $path $from $n$exe $(sha256_of "$dir/$path")
 "
 done <<< "$shipped"
+# The precompiled runtime units (`precompiled-runtime` D5), checked against their manifest before they are copied.
+if [ -n "$precompiled" ]; then
+    pm="$precompiled/PRECOMPILED.txt"
+    [ -f "$pm" ] || refuse no-precompiled "$pm is missing: scripts/precompile-runtime.sh writes it"
+    [ "$(head -1 "$pm")" = "schema nazm.precompiled-runtime/1" ] || refuse bad-precompiled "$pm is not a nazm.precompiled-runtime/1"
+    [ "$(field source-commit "$pm")" = "$commit" ] || refuse wrong-precompiled "$pm was made from $(field source-commit "$pm"); this checkout is $commit"
+    [ "$(field build-input-digest "$pm")" = "$digest" ] || refuse wrong-precompiled "the build-input digest in $pm is not this tree's"
+    want_triple=${triple}
+    [ "$(field triple "$pm")" = "$want_triple" ] || refuse wrong-precompiled "$pm is for $(field triple "$pm"), not $triple"
+    n=0
+    while read -r _ rel want; do
+        [ -f "$precompiled/$rel" ] || refuse tampered "$pm names $rel, which is missing"
+        [ "$(sha256_of "$precompiled/$rel")" = "$want" ] || refuse tampered "$rel is not the file $pm names"
+        n=$((n + 1))
+    done < <(grep '^sha256 ' "$pm")
+    [ "$n" -gt 0 ] && [ "$n" = "$(field entries "$pm")" ] || refuse bad-precompiled "$pm lists $n entries, not the $(field entries "$pm") it says"
+    [ "$(find "$precompiled/native" -type f | wc -l | tr -d ' ')" = "$n" ] || refuse tampered "$precompiled/native holds files $pm does not list"
+fi
+
 cp "$root/README.md" "$root"/LICENSE* "$root/NOTICE" "$root/THIRD-PARTY-NOTICES.md" "$dir/"
 cp "$root/docs/user/getting-started.md" "$root/docs/user/support.md" "$dir/docs/user/"
+if [ -n "$precompiled" ]; then
+    mkdir -p "$dir/libexec/nazm/objects"
+    cp -R "$precompiled/native" "$dir/libexec/nazm/objects/native"
+    cp "$pm" "$dir/libexec/nazm/objects/PRECOMPILED.txt"
+    find "$dir/libexec/nazm/objects" -type f -exec chmod 0644 {} +
+    while read -r _ rel want; do
+        lines="${lines}precompiled libexec/nazm/objects/$rel $want
+"
+    done < <(grep '^sha256 ' "$pm")
+fi
 
 if [ $kind = macos ]; then
     install_text="Unpack anywhere and put bin/ on PATH: \`nazm\` finds its stages, libexec/nazm/, beside the bin/

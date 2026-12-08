@@ -1312,6 +1312,17 @@ fn bd_user_root(io: IoCap) -> Str {
     home + "/.cache/nazm"
 }
 
+// Where the shipped runtime units are (`precompiled-runtime` D1): `NAZM_PRECOMPILED` when set (empty turns them off),
+// else `objects` in the `libexec/nazm` the stages are in. "" for none.
+fn bd_precompiled_root(io: IoCap) -> Str {
+    if bd_env_has(io, "NAZM_PRECOMPILED") { return os_env_get("NAZM_PRECOMPILED") }
+    let dir = ut_libexec(io)
+    if dir == "" { return "" }
+    let p = ut_join(dir, "objects")
+    if ut_kind(io, p) == 1 { return p }
+    ""
+}
+
 // The arguments that turn one LLVM file into one object (`compile_args`), without the file names.
 fn bd_compile_args(opt: Int, target: Str, cross: Str, whole: Bool) -> Strs {
     let a = strs_new()
@@ -1407,6 +1418,50 @@ fn bd_llvm_objects(io: IoCap, o: Opts, proc: ProcessCap, sp: SpawnCap, pipeline:
             ints_set(tally, 2, ints_get(tally, 2) + strs_len(bad))
         }
     }
+    // The shared units no store had, looked up among the units the toolchain ships precompiled for this target and
+    // level, under an identity of the target and the arguments, not of this machine's compiler (`precompiled-runtime` D2).
+    // A unit that is not there, or whose entry is not exactly this unit's, is compiled as before.
+    let shipped_root = if !o.no_cache && target != "wasm32-wasip1" { bd_precompiled_root(io) } else { "" }
+    let mut sid = strs_new()
+    if shipped_root != "" || bd_env_has(io, "NAZM_PRECOMPILE_TO") {
+        let a = strs_new()
+        strs_push(a, "--target")
+        strs_push(a, target)
+        strs_push(a, "shipped")
+        let flags = bd_compile_args(opt, target, cross, whole)
+        for i in 0..strs_len(flags) { strs_push(a, strs_get(flags, i)) }
+        let r = bd_stage_run(io, o, proc, sp, pipeline, pipeline_limit, a)
+        if r.started && r.status == 0 {
+            let words = text_split_spaces(ut_trim(r.out))
+            if strs_len(words) == 2 { sid = words }
+        }
+    }
+    if shipped_root != "" && strs_len(sid) == 2 {
+        let want = strs_new()
+        for i in 0..strs_len(names) {
+            let name = strs_get(names, i)
+            if bd_in(shared, name) && !bd_in(hits, name) { strs_push(want, name) }
+        }
+        if strs_len(want) > 0 {
+            let g = strs_new()
+            strs_push(g, "--target")
+            strs_push(g, target)
+            strs_push(g, "llvm-get")
+            strs_push(g, strs_get(sid, 0))
+            strs_push(g, strs_get(sid, 1))
+            strs_push(g, work)
+            for i in 0..strs_len(want) {
+                strs_push(g, shipped_root)
+                strs_push(g, strs_get(want, i))
+            }
+            let got = bd_stage_run(io, o, proc, sp, pipeline, pipeline_limit, g)
+            if got.started && got.status == 0 {
+                let found = bd_said(got.out, "hit")
+                for i in 0..strs_len(found) { strs_push(hits, strs_get(found, i)) }
+                ints_set(tally, 2, ints_get(tally, 2) + strs_len(bd_said(got.out, "rejected")))
+            }
+        }
+    }
     let made = strs_new()
     for i in 0..strs_len(names) {
         let name = strs_get(names, i)
@@ -1438,6 +1493,27 @@ fn bd_llvm_objects(io: IoCap, o: Opts, proc: ProcessCap, sp: SpawnCap, pipeline:
         }
         let put = bd_stage_run(io, o, proc, sp, pipeline, pipeline_limit, p)
         if put.started && put.status == 0 { ints_set(tally, 3, ints_get(tally, 3) + strs_len(bd_said(put.out, "stored"))) }
+    }
+    // `NAZM_PRECOMPILE_TO=DIR` (the toolchain's release step, `precompiled-runtime` D5): the shared units this build compiled
+    // are also filed under the shipped identity in DIR.
+    let to = os_env_get("NAZM_PRECOMPILE_TO")
+    if to != "" && strs_len(sid) == 2 {
+        let p = strs_new()
+        strs_push(p, "--target")
+        strs_push(p, target)
+        strs_push(p, "llvm-put")
+        strs_push(p, strs_get(sid, 0))
+        strs_push(p, strs_get(sid, 1))
+        strs_push(p, work)
+        let mut any = false
+        for i in 0..strs_len(made) {
+            if bd_in(shared, strs_get(made, i)) {
+                strs_push(p, to)
+                strs_push(p, strs_get(made, i))
+                any = true
+            }
+        }
+        if any { bd_stage_run(io, o, proc, sp, pipeline, pipeline_limit, p) }
     }
     ints_set(tally, 6, if usable { 1 } else { 0 })
     0
