@@ -3263,10 +3263,12 @@ Every one of the following is *not* claimed, because none of it is implemented:
 - **No deadlock freedom.** Two tasks that each wait for the other wait forever. Nothing in
   the capture rules prevents it, and no ownership discipline implies it. Neither does a
   scope: it waits for its tasks unconditionally, so a body that blocks on a task that
-  cannot proceed hangs the program. *(0.12.0, once its cost is measured at 1% or less — until
-  then such a program hangs:)* when every task and `main` wait and nothing — no timer, socket,
-  child process or C code — could wake one, the program fails with `N0417`, naming where each
-  waits; a cycle among some tasks while others run is not detected.
+  cannot proceed hangs the program. *(0.12.0)* Detection is designed and **not shipped**: it would
+  fail with `N0417`, naming where each waits, when every task and `main` wait and nothing — no timer,
+  socket, child process or C code — could wake one, but its measured cost on the thread model was
+  over the 1% it was allowed (2026-12-05), so such a program still hangs, and `N0417` is declared and
+  never raised. Were it shipped, a cycle among some tasks while others run would still not be
+  detected.
 - **Cancellation is cooperative.** Closing a channel, and *(0.12.0)* `task_kill` on a task's
   handle (*Supervision*). A cancelled task stops at its next wait or when it asks
   `task_cancelled()`; a task that computes without waiting is not interrupted. There is no
@@ -4083,10 +4085,11 @@ supervisors from them.
 | **`task_spawn_linked(tasks, s)`** | The same, **linked** to the spawner: the child ending abnormally kills the spawner, unless the spawner caused it; the spawner leaving the child's scope abnormally kills the child |
 | **`task_spawn_trapped(tasks, s, exits: Chan[Int])`** | Linked, the child side trapped: the spawner leaving abnormally kills the child; the child's end, of any kind, is its id sent on `exits` |
 | **`TaskHandle`** | A built-in type: a counted handle to a task and, after it ends, to how it ended. May cross into a task; no equality; nothing constructs one. Holding it is the authority to wait for, monitor and kill the task |
-| **Exit reasons** | `task_exit_kind(t)`: `0` running, `1` normal (its function returned), `2` failed (`task_exit_code`, `task_exit_message`: the failure's code and text), `3` cancelled, `4` killed by a link (`task_exit_by`: the linked task's id; the code and text are the original failure's). `task_wait(t)` waits and answers the kind. `@std/supervise`'s `TaskExit` is the enum over them |
+| **Exit reasons** | `task_exit_kind(t)`: `0` running, `1` normal (its function returned), `2` failed (`task_exit_code`, `task_exit_message`: the failure's code, as `N0418`, and text, both `Str`), `3` cancelled, `4` killed by a link (`task_exit_by`: the linked task's id; the code and text are the original failure's). `task_wait(t)` waits and answers the kind. `@std/supervise`'s `TaskExit` is the enum over them |
 | **Containment** | A handle task's failure ends that task. If nothing observed it — `task_wait`, `task_exit_kind`, a monitor's or a trapped link's delivery, or a link that carried it to the spawner it killed — by the closing brace, the scope reports it as a `spawn` task's failure: the program ends with it |
-| **`task_kill(t) -> Bool`** | Cancels `t`, `false` if it had ended. Observed at its next wait — a channel operation, a select, a join, `task_wait`, a sleep, a socket, file or child wait — or by `task_cancelled()`. The task unwinds: values released, deferred blocks run, every scope it leaves kills its linked children and cancels the others before joining them. A wait during that unwind is not cancelled again; a failure during it makes the exit *failed* |
+| **`task_kill(t) -> Bool`** | Cancels `t`, `false` if it had ended. Observed at its next wait — a channel operation, a select, a join, `task_wait`, a sleep, a socket's accept or read — or by `task_cancelled()` (held by `sv.cancel_at_every_wait`). Not observed: a child process's exit, a read of standard input or of a file, and a wait in C (`limitations.md`). The task unwinds: values released, deferred blocks run, every scope it leaves kills its linked children and cancels the others before joining them. A wait during that unwind is not cancelled again; a failure during it makes the exit *failed* |
 | **`task_monitor(t, c: Chan[Int]) -> Bool`** | `task_id(t)` is sent on `c` once when `t` ends, at once if it has; `false` if `c` is closed. A delivery never waits: when `c` is full it waits in `c`'s order, and closing `c` drops it |
+| **`task_cancelled() -> Bool`** | `true` once the calling task has been asked to stop, by `task_kill` or a link, or while it unwinds from one; `main` too. A task that computes between waits asks it to stop early. No effect, no capability |
 | **Ids** | `task_id(t)`, `task_self()`: unique for the life of the process, never reused; `main` is `0`. An id is data, not authority |
 | **`fail_with(message: Str) -> Int`** | Fails the calling task, or `main`, with `N0418` and `message`. Never returns |
 | **Scopes** | No task outlives the scope it was started in, linked or not. A scope frees a task that ended with nothing to report, so a scope that lives as long as the program holds only its live tasks and its unreported failures |

@@ -645,13 +645,13 @@ given another meaning.
 
 | Code | Constant | What it reports |
 | --- | --- | --- |
-| `N0417` | `DEADLOCK` | Every task and `main` wait, and nothing — a timer, a socket, a child process, C code — could wake one: each waiter's wait and place (supervision, 0.12.0, `docs/user/spec.md`, *What this model does not promise*; shipped only once its cost is measured at 1% or less) |
+| `N0417` | `DEADLOCK` | Reserved for deadlock detection, **declared and never raised in 0.12.0**: every task and `main` wait, and nothing — a timer, a socket, a child process, C code — could wake one; it would name each waiter's wait and place. Not shipped: its measured cost on the thread model was over the 1% it was allowed (supervision, `docs/user/spec.md`, *What this model does not promise*; decisions log 2026-12-05) |
 | `N0418` | `TASK_FAILED` | A task, or `main`, failed on purpose: `fail_with(message)`, the message the program's (supervision, 0.12.0, *Supervision*) |
 | `N0638` | `TASK_START_CALLEE` | `task_start`'s first argument is not a named function written by name — a binding, a closure, an expression, a built-in, a foreign, generic or effect-polymorphic function (supervision, 0.12.0, *Supervision*) |
 
 **Applied to supervision (0.12.0).** Three codes appeared, all compatible: `N0638`, a checker refusal
 of a start that does not name its function; `N0418`, the run-time failure `fail_with` makes; and
-`N0417`, the deadlock report, which ships only if its cost is measured at 1% or less. Existing codes
+`N0417`, the deadlock report, reserved and not raised (a program that deadlocks still hangs). Existing codes
 keep their meanings and are reused where the rule is theirs: `N0320` for a spawn built-in outside a
 `scope`, `N0321` for a start's argument that may not cross into a task, `N0300` for an argument of
 the wrong type (a `Chan[Str]` given where the task ids' `Chan[Int]` goes), `N0303` for the wrong
