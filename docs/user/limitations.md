@@ -365,8 +365,26 @@ can, since R1.5 D11, from the system's libraries); one Nazm library per C progra
   signals a group through the system's `kill`, so a refusal there is `EPERM` when `kill` says so and
   `ESRCH` otherwise. On Android (API level 30) a child cannot be given a directory (`ENOSYS`); on
   Windows a group is its leader alone. A child's standard output and errors are still pipes.
-- Logging (Gate 2): `@std/log` writes records to standard error only; there is no `task_id()` or
-  `runtime_stats()` built-in, and no trace context carried between tasks.
+- Logging (Gate 2): `@std/log` writes records to standard error only; there is no
+  `runtime_stats()` built-in, and no trace context carried between tasks (`task_id()` and `task_self()`
+  exist since 0.12.0, *Supervision*, but `@std/log` does not write them).
+- Supervision (0.12.0, `spec.md`, *Supervision*; `@std/supervise` is a preview, outside `API-1.0`):
+  - **A kill is cooperative.** `task_kill` takes effect at the task's next wait or `task_cancelled()`;
+    a task that computes without waiting is not stopped, and a supervisor's shutdown waits for it
+    (`sv.cancel_at_every_wait` holds the waits that are observed). Not observed: a child process's
+    exit (`os_wait`), a read of standard input or of a file, and a wait in C. A pool task holding its
+    worker in one of those stays there until the system answers.
+  - **Deadlocks are still not detected.** `N0417` is declared and never raised: detection cost more
+    than its 1% allowance on the thread model (decisions log, 2026-12-05), so tasks that wait on
+    each other, wholly or in part, hang.
+  - **A failure cancels no plain task.** A scope whose body fails still waits for the tasks `spawn`
+    started, which may hang forever (`sv.failure_joins_plain_children`); only linked and trapped
+    children are killed, by a scope left by a failure, a cancellation or a kill. Holder's answer to
+    Q5, 2026-11-29.
+  - A handle task's failure that nothing observed still ends the program at the scope's closing
+    brace (`sv.unobserved_ends_program`); `main` is killed only through a link.
+  - The Rust seed refuses the built-ins and does not carry `@std/supervise` (it is frozen at epoch
+    91); the toolchain written in Nazm does, and `nazm.interface/13` is unchanged.
 - The runtime is its own crate (`nazm-runtime`, N53) but still LLVM text both backends link,
   tested through a C harness; no Rust implementation, no runtime shared across programs as a
   library (area 13).
