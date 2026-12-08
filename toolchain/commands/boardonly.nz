@@ -1,0 +1,151 @@
+// The placements only a board's image has, found in a Core IR document (R8 14.1, defect 2): `@section`, `@interrupt`,
+// `@on_failure` and `@task`. A hosted build refuses the first of them with `N0392`, as the Rust build's lowering does
+// (`nazm_core::board_only`, `board_only_refused`): the first function with a `@section`, else the first with an
+// `@interrupt`, `@on_failure` or `@task`, else the first static with a `@section`; the refusal is written at the name.
+
+use "util.nz"
+use "@std/json"
+
+// Whether the document spells the key `"KEY":` with a value that is not `null` (and, for `on_failure`, is `true`): a
+// cheap look that lets a program with no placement skip the parse. A string constant cannot spell it (its quotes are escaped).
+fn bo_set(doc: Str, key: Str) -> Bool {
+    let pat = "\"" + key + "\":"
+    let mut from = 0
+    while true {
+        let at = ut_find(doc, pat, from)
+        if at < 0 { return false }
+        let mut p = at + str_len(pat)
+        while p < str_len(doc) && (str_byte(doc, p) == 32 || str_byte(doc, p) == 10) { p += 1 }
+        if p < str_len(doc) {
+            let b = str_byte(doc, p)
+            if key == "on_failure" { if b == 116 { return true } } else { if b != 110 { return true } }
+        }
+        from = p
+    }
+    false
+}
+
+pub fn bo_candidate(doc: Str) -> Bool {
+    bo_set(doc, "section") || bo_set(doc, "interrupt") || bo_set(doc, "task") || bo_set(doc, "on_failure")
+}
+
+fn bo_str(d: JsonDoc, n: Int, key: Str) -> Str {
+    match json_get(d, n, key) {
+        Some(k) => match json_str(d, k) { Some(s) => s, None => "" },
+        None => "",
+    }
+}
+
+// Whether `key` of object `n` is present and not `null` (`true` for a `true`).
+fn bo_get(d: JsonDoc, n: Int, key: Str) -> Int {
+    match json_get(d, n, key) { Some(k) => k, None => 0 - 1 }
+}
+
+fn bo_nth(d: JsonDoc, n: Int, i: Int) -> Int {
+    match json_at(d, n, i) { Some(k) => k, None => 0 - 1 }
+}
+
+fn bo_has(d: JsonDoc, n: Int, key: Str) -> Bool {
+    match json_get(d, n, key) {
+        Some(k) => {
+            let kind = json_kind(d, k)
+            if kind == "null" { false } else if kind == "bool" { match json_bool(d, k) { Some(b) => b, None => false } } else { true }
+        },
+        None => false,
+    }
+}
+
+// A span written `MODULE:LO..HI`: the module, LO and HI (`-1` for LO when it is not one).
+fn bo_span(s: Str) -> (Str, Int, Int) {
+    let mut colon = 0 - 1
+    let mut i = str_len(s) - 1
+    while i >= 0 {
+        if str_byte(s, i) == 58 {
+            colon = i
+            break
+        }
+        i -= 1
+    }
+    if colon < 0 { return ("", 0 - 1, 0) }
+    let mut j = colon + 1
+    let mut lo = 0
+    while j < str_len(s) && str_byte(s, j) != 46 {
+        lo = lo * 10 + (str_byte(s, j) - 48)
+        j += 1
+    }
+    j += 2
+    let mut hi = 0
+    while j < str_len(s) {
+        hi = hi * 10 + (str_byte(s, j) - 48)
+        j += 1
+    }
+    (str_slice(s, 0, colon), lo, hi)
+}
+
+// What the refusal is about and where, as `[what, start, end]` (offsets over the modules' texts laid end to end, as a
+// diagnostic's are): `idents`, `texts` and `bases` are the modules', in order. Empty when the document holds none (or is
+// not one this can read: the pipeline then says so itself).
+pub fn bo_find(doc: Str, idents: Strs, texts: Strs, bases: Ints) -> Strs {
+    let out = strs_new()
+    if !bo_candidate(doc) { return out }
+    let parsed = json_parse(doc)
+    let d = match parsed {
+        Ok(v) => v,
+        Err(e) => { return out },
+    }
+    let root = json_root(d)
+    let fs = bo_get(d, root, "functions")
+    if fs < 0 { return out }
+    let n = json_len(d, fs)
+    // The four kinds in the order the Rust build asks them; a function of the kind, the first by position.
+    let keys = ["section", "interrupt", "on_failure", "task"]
+    for k in 0..4 {
+        for i in 0..n {
+            let f = bo_nth(d, fs, i)
+            let a = bo_get(d, f, "attributes")
+            if a < 0 || !bo_has(d, a, keys[k]) { continue }
+            let name = bo_str(d, f, "name")
+            let (m, lo, hi) = bo_span(bo_str(d, f, "at"))
+            let mut s = 0 - 1
+            let mut e = 0 - 1
+            for x in 0..strs_len(idents) {
+                if strs_get(idents, x) == m && lo >= 0 {
+                    // The name follows the keyword `fn`, after any attribute that spells it.
+                    let at = ut_find(strs_get(texts, x), "fn " + name, lo)
+                    let b = ints_get(bases, x)
+                    if at >= 0 && at < hi { s = b + at + 3; e = s + str_len(name) } else { s = b + lo; e = b + hi }
+                    break
+                }
+            }
+            if s < 0 { s = 0; e = 0 }
+            strs_push(out, "`@" + keys[k] + "` on `" + name + "`")
+            strs_push(out, int_to_str(s))
+            strs_push(out, int_to_str(e))
+            return out
+        }
+    }
+    let ss = bo_get(d, root, "statics")
+    if ss >= 0 {
+            for i in 0..json_len(d, ss) {
+                let st = bo_nth(d, ss, i)
+                if st < 0 || !bo_has(d, st, "section") { continue }
+                let name = bo_str(d, st, "name")
+                let (m, lo, hi) = bo_span(bo_str(d, st, "at"))
+                let mut s = 0 - 1
+                let mut e = 0 - 1
+                for x in 0..strs_len(idents) {
+                    if strs_get(idents, x) == m && lo >= 0 {
+                        s = ints_get(bases, x) + lo
+                        e = ints_get(bases, x) + hi
+                        break
+                    }
+                }
+                if s < 0 { s = 0; e = 0 }
+                strs_push(out, "`@section` on `" + name + "`")
+                strs_push(out, int_to_str(s))
+                strs_push(out, int_to_str(e))
+                return out
+            }
+    }
+    out
+}
