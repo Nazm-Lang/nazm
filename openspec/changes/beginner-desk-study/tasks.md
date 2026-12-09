@@ -22,7 +22,7 @@
 - [x] 3.7 F7: nearest-name suggestion for an undefined name (done 2026-12-08 for an undefined variable, `N0200`, over the names in scope; a misspelt function in a call, `N0201`, is not done: it needs the built-in and imported function tables in both checkers)
 - [ ] 3.8 F8: index and length in the run-time index failure
 - [x] 3.9 F9: a type written in a call (done 2026-12-08, for a capitalised name followed by another value in an argument list; seed exempted by the holder 2026-12-05)
-- [ ] 3.10 F10: a warning for a discarded result of a pure call
+- [x] 3.10 F10: a warning for a discarded result of a pure call (done 2026-12-09, `N0639`, a warning, for a statement call of a `! {}` function or a read-only built-in with a value; seed exempted by the holder 2026-12-05)
 - [x] 3.11 F11: guide section "two names, one sequence" (done in `beginner-followups-wording`)
 - [x] 3.12 F12: a plain first sentence for `N0321` (done in `beginner-followups-wording`, seed exempted by the holder 2026-12-05)
 - [x] 3.13 F13: `N0300` wording ("declared", "an `Int`") (done in `beginner-followups-wording`, seed exempted by the holder 2026-12-05)

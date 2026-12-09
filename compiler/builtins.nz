@@ -1590,7 +1590,7 @@ pub fn bi_identity() -> Strs {
     strs_push(s, "Select");
     strs_push(s, "TaskHandle");
     strs_push(s, "TaskStart");
-    strs_push(s, "110");
+    strs_push(s, "111");
     strs_push(s, "ALIAS_COLLIDES");
     strs_push(s, "ALREADY_DEFINED_IN_SCOPE");
     strs_push(s, "AMBIGUOUS_IMPORT");
@@ -1616,6 +1616,7 @@ pub fn bi_identity() -> Strs {
     strs_push(s, "CONSTANT_FAILS");
     strs_push(s, "CONTRACT_SHAPE");
     strs_push(s, "DEFER_LEAVES");
+    strs_push(s, "DISCARDED_PURE_RESULT");
     strs_push(s, "DUPLICATE_EFFECT");
     strs_push(s, "DUPLICATE_FIELD");
     strs_push(s, "DUPLICATE_FUNCTION");
@@ -2950,7 +2951,7 @@ pub fn bi_seed_identity() -> Strs {
     strs_push(s, "Int128");
     strs_push(s, "UInt128");
     strs_push(s, "Select");
-    strs_push(s, "109");
+    strs_push(s, "110");
     strs_push(s, "ALIAS_COLLIDES");
     strs_push(s, "ALREADY_DEFINED_IN_SCOPE");
     strs_push(s, "AMBIGUOUS_IMPORT");
@@ -2976,6 +2977,7 @@ pub fn bi_seed_identity() -> Strs {
     strs_push(s, "CONSTANT_FAILS");
     strs_push(s, "CONTRACT_SHAPE");
     strs_push(s, "DEFER_LEAVES");
+    strs_push(s, "DISCARDED_PURE_RESULT");
     strs_push(s, "DUPLICATE_EFFECT");
     strs_push(s, "DUPLICATE_FIELD");
     strs_push(s, "DUPLICATE_FUNCTION");
