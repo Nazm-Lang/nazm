@@ -102,3 +102,41 @@ fn deny_warnings_refuses_what_the_checker_warns_of() {
     );
     assert!(r.stdout.starts_with('3'), "{r:?}");
 }
+
+const DISCARDED: &str = "fn twice(n: Int) -> Int ! {} { n * 2 }
+fn fill(v: Ints) -> Int ! {} { ints_push(v, 1) }
+fn main() -> Int {
+    let s = \"hello\";
+    str_len(s);
+    twice(3);
+    let v = ints_new();
+    fill(v);
+    ints_push(v, 2);
+    ints_len(v);
+    twice(4)
+}
+";
+
+#[test]
+fn a_discarded_pure_result_is_a_warning_and_the_program_runs() {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::write(d.path().join("d.nz"), DISCARDED).unwrap();
+    let r = nazm(d.path(), &["check", "d.nz"]);
+    assert_eq!(r.code, Some(0), "{r:?}");
+    // `str_len`, `twice` and `ints_len`; not `fill` (it changes its argument), not `ints_push`
+    // (it changes one), and not the tail `twice(4)`, which is the value.
+    assert_eq!(
+        r.stderr.matches("warning[N0639]").count(),
+        3,
+        "{}",
+        r.stderr
+    );
+    assert!(
+        r.stderr
+            .contains("the result of `str_len` is discarded, and `str_len` does nothing else"),
+        "{}",
+        r.stderr
+    );
+    let w = nazm(d.path(), &["check", "--deny-warnings", "d.nz"]);
+    assert_ne!(w.code, Some(0), "{w:?}");
+}

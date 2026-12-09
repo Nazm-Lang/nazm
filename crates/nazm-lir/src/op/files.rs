@@ -258,7 +258,7 @@ impl Fx<'_, '_> {
             Intrinsic::OsEnvAt => {
                 let i = self.arg(args, 0);
                 let count = self.rt_v("nz.os_env_count", &[], Class::I64);
-                self.within(i, 1, count, "this index is outside the environment");
+                self.within_index(i, count, "this index is outside the environment");
                 let lenp = self.scratch(8);
                 let p = self.rt_v("nz.os_env_at", &[i, lenp], Class::Ptr);
                 let len = self.load(Class::I64, lenp, 0);

@@ -347,6 +347,25 @@ fn message(lo: Lo, code: Str, what: Str, at: Str) -> Ints {
     out
 }
 
+/// A failure's text with an index and a length put in (F8; `Lw::message_parts`): the data before
+/// the index, between the two numbers and after the length, each with its length, as
+/// `[before, before_len, middle, middle_len, after, after_len]`.
+fn message_parts(lo: Lo, code: Str, what: Str, at: Str) -> Ints {
+    let before = "nazm: error[" + code + "]: " + what + " (index "
+    let after = ") at " + position(lo, at) + "\n"
+    let b = blob(lo, before)
+    let m = blob(lo, ", length ")
+    let a = blob(lo, after)
+    let out = ints_new()
+    ints_push(out, b);
+    ints_push(out, str_len(before));
+    ints_push(out, m);
+    ints_push(out, 9);
+    ints_push(out, a);
+    ints_push(out, str_len(after));
+    out
+}
+
 fn runtime_data(lo: Lo, name: Str, c: Str) -> Int {
     if name == "nz.argc" || name == "nz.argv" { hashmap_set(lo.needs, "io", true); }
     symbol(lo, name, "import", "data", c, "", false)
@@ -994,6 +1013,51 @@ fn guard(fx: Fx, bad: Int, code: Str, what: Str) {
     switch_to(fx.fb, cont);
 }
 
+/// Record the failure of an index outside its sequence, array or string, saying which index and
+/// how long (F8; `Fx::fail_index`): the text is built in memory the failure owns and handed to
+/// `nz.fail`; then leave along the failure edge.
+fn fail_index(fx: Fx, code: Str, what: Str, i: Int, len: Int) {
+    let parts = message_parts(fx.lo, code, what, here(fx))
+    let bn = ints_get(parts, 1)
+    let mn = ints_get(parts, 3)
+    let an = ints_get(parts, 5)
+    let room = iconst(fx, bn + mn + an + 40)
+    let buf = rt_v(fx, "malloc", ints_of(room), "ptr")
+    let none = is_null(fx, buf)
+    guard(fx, none, "N0406", "out of memory");
+    let pb = addr_of(fx, ints_get(parts, 0))
+    let nb = iconst(fx, bn)
+    rt(fx, "memcpy", ints_of3(buf, pb, nb));
+    let at_i = ptr_add(fx, buf, nb)
+    let ni = rt_v(fx, "nz.format_int", ints_of2(at_i, i), "i64")
+    let mid = ptr_add(fx, at_i, ni)
+    let pm = addr_of(fx, ints_get(parts, 2))
+    let nm = iconst(fx, mn)
+    rt(fx, "memcpy", ints_of3(mid, pm, nm));
+    let at_n = ptr_add(fx, mid, nm)
+    let nl = rt_v(fx, "nz.format_int", ints_of2(at_n, len), "i64")
+    let end = ptr_add(fx, at_n, nl)
+    let pa = addr_of(fx, ints_get(parts, 4))
+    let na = iconst(fx, an)
+    rt(fx, "memcpy", ints_of3(end, pa, na));
+    let sum = bin(fx, "add", nb, ni)
+    let sum2 = bin(fx, "add", sum, nm)
+    let sum3 = bin(fx, "add", sum2, nl)
+    let total = bin(fx, "add", sum3, na)
+    rt(fx, "nz.fail", ints_of2(buf, total));
+    leave(fx);
+}
+
+/// `guard` for an index: when `bad`, fail with the index `i` and the length `len` in the text.
+fn guard_index(fx: Fx, bad: Int, code: Str, what: Str, i: Int, len: Int) {
+    let failing = new_lblock(fx.fb)
+    let cont = new_lblock(fx.fb)
+    branch(fx, bad, failing, cont);
+    switch_to(fx.fb, failing);
+    fail_index(fx, code, what, i, len);
+    switch_to(fx.fb, cont);
+}
+
 fn leave_if(fx: Fx, failed: Int) {
     let cont = new_lblock(fx.fb)
     let u = unwind_block(fx)
@@ -1248,7 +1312,7 @@ fn soa_bounds(fx: Fx, h: Int, i: Int) {
     let neg = cmp_imm(fx, "lt", i, "i64", 0)
     let past = cmp(fx, "ge", i, len)
     let bad = bin(fx, "or", neg, past)
-    guard(fx, bad, "N0405", "this index is outside the sequence");
+    guard_index(fx, bad, "N0405", "this index is outside the sequence", i, len);
 }
 
 /// A `Vec[R]` operation over the field-by-field layout; false for one that is the same in both
@@ -1393,7 +1457,7 @@ fn primitive_base(fx: Fx, dst: Int, op: Str, elem: Str, args: Vec[Operand]) {
         let neg = cmp_imm(fx, "lt", i, "i64", 0)
         let past = cmp(fx, "ge", i, ints_get(pn, 1))
         let bad = bin(fx, "or", neg, past)
-        guard(fx, bad, "N0405", "this byte index is outside the `Str`");
+        guard_index(fx, bad, "N0405", "this byte index is outside the `Str`", i, ints_get(pn, 1));
         let a = ptr_add(fx, ints_get(pn, 0), i)
         let byte = load(fx, "i8", a, 0)
         set(fx, dst, ext(fx, "i64", byte, false));
@@ -1417,7 +1481,7 @@ fn primitive_base(fx: Fx, dst: Int, op: Str, elem: Str, args: Vec[Operand]) {
         let neg = cmp_imm(fx, "lt", i, "i64", 0)
         let past = cmp(fx, "ge", i, n)
         let bad = bin(fx, "or", neg, past)
-        guard(fx, bad, "N0405", "this index is outside the arguments");
+        guard_index(fx, bad, "N0405", "this index is outside the arguments", i, n);
         let d = runtime_data(fx.lo, "nz.argv", "ptr")
         let a = addr_of(fx, d)
         let base = load(fx, "ptr", a, 0)
@@ -1483,7 +1547,7 @@ fn sequence_slot(fx: Fx, h: Int, i: Int, t: Str) -> Int {
     let neg = cmp_imm(fx, "lt", i, "i64", 0)
     let past = cmp(fx, "ge", i, len)
     let bad = bin(fx, "or", neg, past)
-    guard(fx, bad, "N0405", "this index is outside the sequence");
+    guard_index(fx, bad, "N0405", "this index is outside the sequence", i, len);
     let data = load(fx, "ptr", h, 16)
     let stride = iconst(fx, size_of(fx, t))
     let off = bin(fx, "mul", i, stride)
@@ -2597,6 +2661,15 @@ fn within(fx: Fx, i: Int, width: Int, len: Int, what: Str) {
     guard(fx, bad, "N0405", what);
 }
 
+/// `within` for one position, naming the index and the length in the failure (F8).
+fn within_index(fx: Fx, i: Int, len: Int, what: Str) {
+    let neg = cmp_imm(fx, "lt", i, "i64", 0)
+    let last = add_imm(fx, len, 0 - 1)
+    let past = cmp(fx, "gt", i, last)
+    let bad = bin(fx, "or", neg, past)
+    guard_index(fx, bad, "N0405", what, i, len);
+}
+
 /// Stop with `N0405` unless `0 <= from <= to <= len`.
 fn in_range(fx: Fx, from: Int, to: Int, len: Int, what: Str) {
     let neg = cmp_imm(fx, "lt", from, "i64", 0)
@@ -2692,7 +2765,7 @@ fn bytes_text(fx: Fx, dst: Int, op: Str, elem: Str, args: Vec[Operand]) -> Bool 
         let b = arg_place(fx, args, 0)
         let i = arg_value(fx, args, 1)
         let pn = str_parts(fx, b)
-        within(fx, i, 1, ints_get(pn, 1), "this index is outside the `Bytes`");
+        within_index(fx, i, ints_get(pn, 1), "this index is outside the `Bytes`");
         let at_ = ptr_add(fx, ints_get(pn, 0), i)
         set(fx, dst, load(fx, "i8", at_, 0));
         return true
@@ -2702,7 +2775,7 @@ fn bytes_text(fx: Fx, dst: Int, op: Str, elem: Str, args: Vec[Operand]) -> Bool 
         let i = arg_value(fx, args, 1)
         let v = arg_value(fx, args, 2)
         let pn = str_parts(fx, b)
-        within(fx, i, 1, ints_get(pn, 1), "this index is outside the `Bytes`");
+        within_index(fx, i, ints_get(pn, 1), "this index is outside the `Bytes`");
         let at_ = ptr_add(fx, ints_get(pn, 0), i)
         store(fx, at_, 0, v);
         set(fx, dst, iconst(fx, 0));
@@ -2839,7 +2912,7 @@ fn bytes_text(fx: Fx, dst: Int, op: Str, elem: Str, args: Vec[Operand]) -> Bool 
         let pn = str_parts(fx, t)
         let p = ints_get(pn, 0)
         let len = ints_get(pn, 1)
-        within(fx, i, 1, len, "this index is outside the `Text`");
+        within_index(fx, i, len, "this index is outside the `Text`");
         let at_ = boundary(fx, p, len, i)
         let bad = cmp_imm(fx, "eq", at_, "bit", 0)
         guard(fx, bad, "N0413", "this is not UTF-8");
@@ -3046,7 +3119,7 @@ fn files(fx: Fx, dst: Int, op: Str, args: Vec[Operand]) -> Bool {
     } else if op == "os_env_at" {
         let i = arg_value(fx, args, 0)
         let count = rt_v(fx, "nz.os_env_count", ints_new(), "i64")
-        within(fx, i, 1, count, "this index is outside the environment");
+        within_index(fx, i, count, "this index is outside the environment");
         let lenp = scratch(fx, 8)
         let p = rt_v(fx, "nz.os_env_at", ints_of2(i, lenp), "ptr")
         let len = load(fx, "i64", lenp, 0)
@@ -3527,7 +3600,7 @@ fn element_at(fx: Fx, base: Int, i: Int, stride: Int) -> Int {
 
 fn check_index(fx: Fx, i: Int, len: Int) {
     let outside = cmp_imm(fx, "uge", i, "i64", len)
-    guard(fx, outside, "N0405", "this index is outside the array");
+    guard_index(fx, outside, "N0405", "this index is outside the array", i, iconst(fx, len));
 }
 
 /// Write operand `o`, an element of type `t`, at `a`: its bytes, and a reference of its own.

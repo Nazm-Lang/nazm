@@ -355,7 +355,7 @@ program and the source. Priority is by Blackbox rank and by the verdict (the fou
 | F15 | the beginners' page leads with a source build | lead `getting-started.md` with `brew install nazm-lang/tap/nazm` and the release archive (both in README.md) and keep the source build as an alternative; the first program stays | section 3.3; P1 and D2 for what installation trouble looks like | medium |
 
 F1, F2, F3, F5, F12 and F13 are made (`openspec/changes/beginner-followups-wording`); F11, F14 and F15 are too.
-F4, F6, F7 (for an undefined variable) and F9 are made too (2026-12-08). F8 and F10 stay open.
+F4, F6, F7 (for an undefined variable) and F9 are made too (2026-12-08). F8 is made (2026-12-09): a run-time index failure says "index 2, length 2". F10 stays open.
 
 The positive controls to keep: `N0310`, `N0320`, `N0334`, `N0343`, `N0369` and the `N0002` "right
 when" text.

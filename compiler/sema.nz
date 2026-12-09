@@ -8063,7 +8063,41 @@ fn check_call(c: Ck, e: Int, expected: Int, unwanted: Bool) -> Int {
     }
     if target >= 0 { check_callbacks(c, target, args, formals); }
     prove_preconditions(c, cs, target, args);
+    // `N0639`, a warning (F10): a pure call written as a statement does nothing.
+    if unwanted && is_pure_callee(c, target) && (target < 0 || ints_get(c.fnnores, target) == 0) && plain_formals(c, target, formals) {
+        dg_push(c.w, "N0639", "warning", sps(c, span), spe(c, span),
+                cat5("the result of `", callee, "` is discarded, and `", callee, "` does nothing else"), "",
+                "use the value, as in `let x = …;`, or remove the call");
+    }
     ret
+}
+
+// Whether a call of `target` is pure: a function declaring `! {}` that is not foreign, or a built-in
+// that only reads (the contract clause's rule, `impure_clause`).
+fn is_pure_callee(c: Ck, target: Int) -> Bool {
+    if target >= 0 { return ints_get(c.fneff, target) == 0 && ints_get(c.fnfor, target) == 0; }
+    let b = strs_get(c.bname, 0 - 2 - target);
+    b == "str_len" || b == "str_byte" || b == "ints_len" || b == "ints_get" || b == "strs_len" || b == "vec_len" || b == "vec_get"
+}
+
+// Whether a pure callee can change nothing it is given: a read-only built-in, or a function whose
+// every parameter is a number, a `Bool` or a `Str`. One declaring `! {}` may still change what it is
+// given through a handle (`lock(s);`) or an `Atomic` (`bump();`), which is not a discarded result.
+fn plain_formals(c: Ck, target: Int, formals: Ints) -> Bool {
+    if target < 0 { return true; }
+    // …in a program with no static `Atomic`, which a function declaring `! {}` can change.
+    let mut a = 0;
+    while a < ints_len(c.kkind) {
+        if ints_get(c.kkind, a) == k_atomic() { return false; }
+        a = a + 1;
+    }
+    let mut i = 0;
+    while i < ints_len(formals) {
+        let t = ints_get(formals, i);
+        if t != t_int() && t != t_bool() && t != t_str() && is_num(c, t) == false { return false; }
+        i = i + 1;
+    }
+    true
 }
 
 // A call of a foreign function passes each callback as an export's name (`check_callbacks`, N85):
