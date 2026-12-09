@@ -1,0 +1,15 @@
+// What a refused operator most likely meant (beginner-desk-study F6).
+fn five() -> Int { 5 }
+fn main() {
+    let a = true
+    let b = false
+    let c = a & b
+    let d = a | b
+    let n = 3
+    let s = "n = " + n
+    let m = five + 1
+    let o: Option[Int] = Some(1)
+    let p = o + 1
+    let q = 1 + o
+    print(s)
+}

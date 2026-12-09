@@ -6459,8 +6459,74 @@ fn check_var_named(c: Ck, name: Str, span: Int, expected: Int) -> Int {
         if t < 0 { return or_int(expected); }
         return t;
     }
-    err(c, "N0200", span, cat3("`", name, "` is not defined"), "");
+    let near = nearest_name(c, name);
+    let mut hint = "";
+    if near != "" { hint = cat3("did you mean `", near, "`?"); }
+    err(c, "N0200", span, cat3("`", name, "` is not defined"), hint);
     or_int(expected)
+}
+
+// The fewest single-byte insertions, deletions and substitutions that turn `a` into `b`.
+fn edit_distance(a: Str, b: Str) -> Int {
+    let row = ints_new();
+    let mut j = 0;
+    while j <= str_len(b) { ints_push(row, j); j = j + 1; }
+    let mut i = 0;
+    while i < str_len(a) {
+        let mut diagonal = ints_get(row, 0);
+        ints_set(row, 0, i + 1);
+        j = 0;
+        while j < str_len(b) {
+            let above = ints_get(row, j + 1);
+            let mut best = diagonal;
+            if str_byte(a, i) != str_byte(b, j) { best = diagonal + 1; }
+            if above + 1 < best { best = above + 1; }
+            if ints_get(row, j) + 1 < best { best = ints_get(row, j) + 1; }
+            ints_set(row, j + 1, best);
+            diagonal = above;
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    ints_get(row, str_len(b))
+}
+
+fn plain_name(name: Str) -> Bool {
+    if str_len(name) == 0 { return false; }
+    let mut i = 0;
+    while i < str_len(name) {
+        let b = str_byte(name, i);
+        let letter = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95;
+        let digit = b >= 48 && b <= 57;
+        if letter == false && (digit == false || i == 0) { return false; }
+        i = i + 1;
+    }
+    true
+}
+
+// The name in scope nearest to `name`, when one is close enough to be a slip of the keys, or "": at most
+// two single-byte edits and at most half the written name's length; the nearest wins, and among equals
+// the smaller name by bytes (the reference's `Scopes::nearest`).
+fn nearest_name(c: Ck, name: Str) -> Str {
+    let mut max = str_len(name) / 2;
+    if max > 2 { max = 2; }
+    let mut best = "";
+    let mut best_d = 0;
+    let mut i = 0;
+    while i < strs_len(c.sname) {
+        let cand = strs_get(c.sname, i);
+        let mut gap = str_len(cand) - str_len(name);
+        if gap < 0 { gap = 0 - gap; }
+        if cand != name && gap <= max && plain_name(cand) {
+            let d = edit_distance(name, cand);
+            if d <= max && (best == "" || d < best_d || (d == best_d && cand < best)) {
+                best = cand;
+                best_d = d;
+            }
+        }
+        i = i + 1;
+    }
+    best
 }
 
 // A named function written as a value (N50, `function_value`): non-generic and not a built-in.
@@ -7458,6 +7524,7 @@ fn check_binary(c: Ck, e: Int, expected: Int) -> Int {
         help = cat5("`", p, "` is not known to have equality, because its declaration does not require it; a definition that compares one declares `",
                 p, ": Equality`");
     }
+    if help == "" { help = operand_help(c, op, lt, rt, lhs, rhs); }
     err(c, "N0304", op_span, detail, help);
     sec(c, espan(c, lhs), cat3("this is `", slt, "`"));
     sec(c, espan(c, rhs), cat3("this is `", srt, "`"));
@@ -7465,6 +7532,31 @@ fn check_binary(c: Ck, e: Int, expected: Int) -> Int {
     if is_comparison(op) || is_logical(op) { return t_bool(); }
     if is_num(c, lt) { return lt; }
     t_int()
+}
+
+// What a refused operator most likely meant, in one line: `&` or `|` on two `Bool`s, a `Str` added to an
+// `Int`, a function written without its call, an `Option` used as the type it holds.
+fn operand_help(c: Ck, op: Str, lt: Int, rt: Int, lhs: Int, rhs: Int) -> Str {
+    if lt == t_bool() && rt == t_bool() {
+        if op == "BitAnd" { return "to combine two `Bool`s with and, write `&&`; `&` works on the bits of integers"; }
+        if op == "BitOr" { return "to combine two `Bool`s with or, write `||`; `|` works on the bits of integers"; }
+        return "";
+    }
+    if op == "Add" && ((lt == t_str() && rt == t_int()) || (lt == t_int() && rt == t_str())) {
+        return "`+` does not turn a number into text: build text with an interpolated string, `f\"n = {n}\"`, or join two `Str`s with `str_concat`";
+    }
+    if tag(c, lt) == tag_fn() && kind_of(c, lhs) == "Var" {
+        let name = fname_of(c, lhs, "name");
+        return cat5("`", name, "` is a function, not a value: call it, with its arguments in parentheses (`", name, "()` when it takes none)");
+    }
+    if tag(c, rt) == tag_fn() && kind_of(c, rhs) == "Var" {
+        let name = fname_of(c, rhs, "name");
+        return cat5("`", name, "` is a function, not a value: call it, with its arguments in parentheses (`", name, "()` when it takes none)");
+    }
+    if (prelude_enum(c, lt, "Option") && targc(c, lt) == 1 && targ(c, lt, 0) == rt) || (prelude_enum(c, rt, "Option") && targc(c, rt) == 1 && targ(c, rt, 0) == lt) {
+        return "this may be absent: take it apart with `match`, or give a fallback with `.unwrap_or(0)`";
+    }
+    ""
 }
 
 fn takes_literal(c: Ck, t: Int) -> Bool { is_num(c, t) || bname_of(c, t) == "Text" }

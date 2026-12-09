@@ -16,12 +16,12 @@
 - [x] 3.1 F1: `=` for `==` and `=>` for `>=` after a condition (`N0100`): say what was meant (done in `beginner-followups-wording`)
 - [x] 3.2 F2: a C-style `for`: name Nazm's `for` forms and `i += 1` (done in `beginner-followups-wording`)
 - [x] 3.3 F3: a keyword used as a name: say it is a keyword (done in `beginner-followups-wording`)
-- [ ] 3.4 F4: an unclosed `{`: a label at the opening brace
+- [x] 3.4 F4: an unclosed `{`: a label at the opening brace (done 2026-12-08, for a block the file ends inside; seed exempted by the holder 2026-12-05)
 - [x] 3.5 F5: no misleading second `N0100` after a first parse or lexical error (done in `beginner-followups-wording`)
-- [ ] 3.6 F6: one help line each for `&`/`|` on `Bool`, `Str + Int`, a function used as a value, `Option` used as its inner type
-- [ ] 3.7 F7: nearest-name suggestion for an undefined name
+- [x] 3.6 F6: one help line each for `&`/`|` on `Bool`, `Str + Int`, a function used as a value, `Option` used as its inner type (done 2026-12-08, where an operator refuses them as `N0304`; seed exempted by the holder 2026-12-05)
+- [x] 3.7 F7: nearest-name suggestion for an undefined name (done 2026-12-08 for an undefined variable, `N0200`, over the names in scope; a misspelt function in a call, `N0201`, is not done: it needs the built-in and imported function tables in both checkers)
 - [ ] 3.8 F8: index and length in the run-time index failure
-- [ ] 3.9 F9: a type written in a call
+- [x] 3.9 F9: a type written in a call (done 2026-12-08, for a capitalised name followed by another value in an argument list; seed exempted by the holder 2026-12-05)
 - [ ] 3.10 F10: a warning for a discarded result of a pure call
 - [x] 3.11 F11: guide section "two names, one sequence" (done in `beginner-followups-wording`)
 - [x] 3.12 F12: a plain first sentence for `N0321` (done in `beginner-followups-wording`, seed exempted by the holder 2026-12-05)
