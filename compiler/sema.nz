@@ -12202,107 +12202,218 @@ fn analyse_effects(c: Ck, m: Int) -> Int {
         if ints_get(c.fnmod, f) == m { ints_push(nodes, f); }
         f = f + 1;
     }
+    // Each function's place among the nodes (-1: another module's), and each node's call sites, a
+    // run of `sol` (`sof`, `soc`) in recorded order: every pass below reads a node's own sites, not
+    // every site of the compilation, so a long call chain costs its length, not its square.
+    let pos = ints_new();
+    f = 0;
+    while f < strs_len(c.fnname) {
+        ints_push(pos, 0 - 1);
+        f = f + 1;
+    }
+    let mut n = 0;
+    while n < ints_len(nodes) {
+        ints_set(pos, ints_get(nodes, n), n);
+        n = n + 1;
+    }
+    let soc = zeros(ints_len(nodes));
+    let mut x = 0;
+    while x < ints_len(c.sfn) {
+        let p = node_at(pos, ints_get(c.sfn, x));
+        if p >= 0 { ints_set(soc, p, ints_get(soc, p) + 1); }
+        x = x + 1;
+    }
+    let sof = ints_new();
+    let fill = ints_new();
+    let mut total = 0;
+    n = 0;
+    while n < ints_len(nodes) {
+        ints_push(sof, total);
+        ints_push(fill, total);
+        total = total + ints_get(soc, n);
+        n = n + 1;
+    }
+    let sol = zeros(total);
+    x = 0;
+    while x < ints_len(c.sfn) {
+        let p = node_at(pos, ints_get(c.sfn, x));
+        if p >= 0 {
+            ints_set(sol, ints_get(fill, p), x);
+            ints_set(fill, p, ints_get(fill, p) + 1);
+        }
+        x = x + 1;
+    }
     // Round zero, each body's own effects; then rounds over the edges until nothing changes.
     let sets = ints_new();
     let rs = c.fnrs;
-    let mut n = 0;
+    n = 0;
     while n < ints_len(nodes) {
         let me = ints_get(nodes, n);
         let mut set = 0;
-        let mut s = 0;
-        while s < ints_len(c.sfn) {
-            if ints_get(c.sfn, s) == me {
-                let b = ints_get(c.sbuiltin, s);
-                let g = ints_get(c.suser, s);
-                let ind = ints_get(c.sind, s);
-                // `spawn` starts a task, which requires `spawn`.
-                if ints_get(c.sspawn, s) == 1 && has_bit(set, 1) == false {
-                    set = with_bit(set, 1);
-                    add_reason(rs, me, 1, ints_get(c.sstart, s), ints_get(c.send, s), 6, 0);
-                }
-                if b >= 0 {
-                    let e = builtin_effect(c, b);
-                    if e >= 0 && has_bit(set, e) == false {
-                        set = with_bit(set, e);
-                        add_reason(rs, me, e, ints_get(c.sstart, s), ints_get(c.send, s), 1, b);
-                    }
-                }
-                // What a function value may do is its type's (N50): a contract.
-                if ind >= 0 {
-                    let mut e = 0;
-                    while e < 4 {
-                        if has_bit(ta(c, ind), e) && has_bit(set, e) == false {
-                            set = with_bit(set, e);
-                            add_reason(rs, me, e, ints_get(c.sstart, s), ints_get(c.send, s), 5, ind);
-                        }
-                        e = e + 1;
-                    }
-                }
-                // A callee's declared set is its contract; another module's undeclared one is
-                // assumed to do everything the bridge covers, and `foreign` if it can be handed
-                // the authority for it.
-                let mut contract = 0 - 1;
-                let mut source = 2;
-                if g >= 0 {
-                    contract = ints_get(c.fneff, g);
-                    if contract < 0 && ints_get(c.fnmod, g) != m {
-                        contract = 3;
-                        if receives_foreign(c, g) { contract = 7; }
-                        source = 4;
-                    }
-                }
-                // A callee's effect parameter, as this call bound it (N51): the empty set where
-                // it has none to bind.
-                if contract >= 0 && source == 2 { contract = bound_effects(contract, ints_get(c.sbind, s)); }
-                if contract >= 0 {
-                    let mut e = 0;
-                    while e < 4 {
-                        if has_bit(contract, e) && has_bit(set, e) == false {
-                            set = with_bit(set, e);
-                            add_reason(rs, me, e, ints_get(c.sstart, s), ints_get(c.send, s), source, g);
-                        }
-                        e = e + 1;
-                    }
+        let mut j = 0;
+        while j < ints_get(soc, n) {
+            let s = ints_get(sol, ints_get(sof, n) + j);
+            let b = ints_get(c.sbuiltin, s);
+            let g = ints_get(c.suser, s);
+            let ind = ints_get(c.sind, s);
+            // `spawn` starts a task, which requires `spawn`.
+            if ints_get(c.sspawn, s) == 1 && has_bit(set, 1) == false {
+                set = with_bit(set, 1);
+                add_reason(rs, me, 1, ints_get(c.sstart, s), ints_get(c.send, s), 6, 0);
+            }
+            if b >= 0 {
+                let e = builtin_effect(c, b);
+                if e >= 0 && has_bit(set, e) == false {
+                    set = with_bit(set, e);
+                    add_reason(rs, me, e, ints_get(c.sstart, s), ints_get(c.send, s), 1, b);
                 }
             }
-            s = s + 1;
+            // What a function value may do is its type's (N50): a contract.
+            if ind >= 0 {
+                let mut e = 0;
+                while e < 4 {
+                    if has_bit(ta(c, ind), e) && has_bit(set, e) == false {
+                        set = with_bit(set, e);
+                        add_reason(rs, me, e, ints_get(c.sstart, s), ints_get(c.send, s), 5, ind);
+                    }
+                    e = e + 1;
+                }
+            }
+            // A callee's declared set is its contract; another module's undeclared one is
+            // assumed to do everything the bridge covers, and `foreign` if it can be handed
+            // the authority for it.
+            let mut contract = 0 - 1;
+            let mut source = 2;
+            if g >= 0 {
+                contract = ints_get(c.fneff, g);
+                if contract < 0 && ints_get(c.fnmod, g) != m {
+                    contract = 3;
+                    if receives_foreign(c, g) { contract = 7; }
+                    source = 4;
+                }
+            }
+            // A callee's effect parameter, as this call bound it (N51): the empty set where
+            // it has none to bind.
+            if contract >= 0 && source == 2 { contract = bound_effects(contract, ints_get(c.sbind, s)); }
+            if contract >= 0 {
+                let mut e = 0;
+                while e < 4 {
+                    if has_bit(contract, e) && has_bit(set, e) == false {
+                        set = with_bit(set, e);
+                        add_reason(rs, me, e, ints_get(c.sstart, s), ints_get(c.send, s), source, g);
+                    }
+                    e = e + 1;
+                }
+            }
+            j = j + 1;
         }
         ints_push(sets, set);
         n = n + 1;
     }
-    let mut changed = true;
-    while changed {
-        changed = false;
-        let before = ints_new();
-        n = 0;
-        while n < ints_len(sets) {
-            ints_push(before, ints_get(sets, n));
-            n = n + 1;
+    // Who reads each node's set: per call of an undeclared function of this module, the caller, a
+    // run of `cll` (`clf`, `clc`).
+    let clc = zeros(ints_len(nodes));
+    n = 0;
+    while n < ints_len(nodes) {
+        let mut j = 0;
+        while j < ints_get(soc, n) {
+            let p = inferred_callee(c, m, pos, ints_get(sol, ints_get(sof, n) + j));
+            if p >= 0 { ints_set(clc, p, ints_get(clc, p) + 1); }
+            j = j + 1;
         }
-        n = 0;
-        while n < ints_len(nodes) {
+        n = n + 1;
+    }
+    let clf = ints_new();
+    let cfill = ints_new();
+    total = 0;
+    n = 0;
+    while n < ints_len(nodes) {
+        ints_push(clf, total);
+        ints_push(cfill, total);
+        total = total + ints_get(clc, n);
+        n = n + 1;
+    }
+    let cll = zeros(total);
+    n = 0;
+    while n < ints_len(nodes) {
+        let mut j = 0;
+        while j < ints_get(soc, n) {
+            let p = inferred_callee(c, m, pos, ints_get(sol, ints_get(sof, n) + j));
+            if p >= 0 {
+                ints_set(cll, ints_get(cfill, p), n);
+                ints_set(cfill, p, ints_get(cfill, p) + 1);
+            }
+            j = j + 1;
+        }
+        n = n + 1;
+    }
+    // Each round reads every callee's set as the previous round left it, so a set grows by one
+    // call a round, as it always has; only a node that calls one whose set grew last round can
+    // grow, so only those are visited, in node order. A round's growth is applied at its end.
+    let dirty = ints_new();
+    let seen = ints_new();
+    n = 0;
+    while n < ints_len(nodes) {
+        ints_push(dirty, n);
+        ints_push(seen, 0 - 1);
+        n = n + 1;
+    }
+    let mut round = 0;
+    while ints_len(dirty) > 0 {
+        let grew = ints_new();
+        let grown = ints_new();
+        let mut d = 0;
+        while d < ints_len(dirty) {
+            n = ints_get(dirty, d);
             let me = ints_get(nodes, n);
-            let mut s = 0;
-            while s < ints_len(c.sfn) {
-                let g = ints_get(c.suser, s);
-                if ints_get(c.sfn, s) == me && g >= 0 {
-                    if ints_get(c.fneff, g) < 0 && ints_get(c.fnmod, g) == m {
-                        let theirs = ints_get(before, index_of(nodes, g));
-                        let mut e = 0;
-                        while e < 4 {
-                            if has_bit(theirs, e) && has_bit(ints_get(sets, n), e) == false {
-                                ints_set(sets, n, with_bit(ints_get(sets, n), e));
-                                add_reason(rs, me, e, ints_get(c.sstart, s), ints_get(c.send, s), 3, g);
-                                changed = true;
-                            }
-                            e = e + 1;
+            let mut mine = ints_get(sets, n);
+            let mut j = 0;
+            while j < ints_get(soc, n) {
+                let s = ints_get(sol, ints_get(sof, n) + j);
+                let p = inferred_callee(c, m, pos, s);
+                if p >= 0 {
+                    let g = ints_get(c.suser, s);
+                    let theirs = ints_get(sets, p);
+                    let mut e = 0;
+                    while e < 4 {
+                        if has_bit(theirs, e) && has_bit(mine, e) == false {
+                            mine = with_bit(mine, e);
+                            add_reason(rs, me, e, ints_get(c.sstart, s), ints_get(c.send, s), 3, g);
                         }
+                        e = e + 1;
                     }
                 }
-                s = s + 1;
+                j = j + 1;
             }
-            n = n + 1;
+            if mine != ints_get(sets, n) {
+                ints_push(grew, n);
+                ints_push(grown, mine);
+            }
+            d = d + 1;
         }
+        round = round + 1;
+        while ints_len(dirty) > 0 { ints_pop(dirty); }
+        d = 0;
+        while d < ints_len(grew) {
+            ints_set(sets, ints_get(grew, d), ints_get(grown, d));
+            d = d + 1;
+        }
+        // The next round's nodes: the callers of what grew, each once, in node order.
+        d = 0;
+        while d < ints_len(grew) {
+            let p = ints_get(grew, d);
+            let mut j = 0;
+            while j < ints_get(clc, p) {
+                let k = ints_get(cll, ints_get(clf, p) + j);
+                if ints_get(seen, k) != round {
+                    ints_set(seen, k, round);
+                    ints_push(dirty, k);
+                }
+                j = j + 1;
+            }
+            d = d + 1;
+        }
+        in_node_order(dirty);
     }
     // Every function's requirement (`record_effects`): a foreign one's is its contract, `foreign`;
     // one with a body, what the rounds found.
@@ -12323,7 +12434,7 @@ fn analyse_effects(c: Ck, m: Int) -> Int {
     let mut v = 0;
     while v < ints_len(c.vfn) {
         let f = ints_get(c.vfn, v);
-        let at = index_of(nodes, f);
+        let at = node_at(pos, f);
         if at >= 0 && ints_get(c.fneff, f) < 0 {
             let missing = without(ints_get(sets, at), ints_get(c.vassumed, v));
             if missing != 0 {
@@ -12351,7 +12462,7 @@ fn analyse_effects(c: Ck, m: Int) -> Int {
     n = 0;
     while n < ints_len(nodes) {
         let me = ints_get(nodes, n);
-        check_authority(c, me, ints_get(c.mstd, m) == 0);
+        check_authority(c, me, ints_get(c.mstd, m) == 0, sol, ints_get(sof, n), ints_get(soc, n));
         let declared = ints_get(c.fneff, me);
         if declared >= 0 {
             let missing = without(ints_get(sets, n), declared);
@@ -12364,11 +12475,12 @@ fn analyse_effects(c: Ck, m: Int) -> Int {
     n = 0;
     while n < ints_len(nodes) {
         let me = ints_get(nodes, n);
-        let mut s = 0;
+        let mut j = 0;
         let mut done = false;
-        while s < ints_len(c.sfn) && done == false {
+        while j < ints_get(soc, n) && done == false {
+            let s = ints_get(sol, ints_get(sof, n) + j);
             let g = ints_get(c.suser, s);
-            if ints_get(c.sfn, s) == me && g >= 0 {
+            if g >= 0 {
                 if ints_get(c.fnfor, g) == 1 && has_bit(ints_get(c.sheld, s), cap_bit("ForeignCap")) == false {
                     done = true;
                     let who = fn_label(c, me);
@@ -12382,7 +12494,7 @@ fn analyse_effects(c: Ck, m: Int) -> Int {
                     }
                 }
             }
-            s = s + 1;
+            j = j + 1;
         }
         n = n + 1;
     }
@@ -12446,24 +12558,73 @@ fn without(a: Int, b: Int) -> Int {
 
 // Every kind the body exercises without holding it, once each, at the first call that needs it
 // (`authority` and `missing_authority`).
-fn check_authority(c: Ck, me: Int, program: Bool) -> Int {
+fn check_authority(c: Ck, me: Int, program: Bool, sol: Ints, first: Int, count: Int) -> Int {
     let who = fn_label(c, me);
     let mut reported = 0;
-    let mut s = 0;
-    while s < ints_len(c.sfn) {
-        if ints_get(c.sfn, s) == me {
-            // A module of the program holds `main`'s output authority (R1.5, D8); an `IoCap`
-            // gives an `OutCap`.
-            let mut held = ints_get(c.sheld, s);
-            if program || has_bit(held, cap_bit("IoCap")) { held = with_bit(held, cap_bit("OutCap")); }
-            // A `spawn` needs the authority to start a task, before what its callee needs.
-            if ints_get(c.sspawn, s) == 1 {
-                reported = missing_authority(c, me, who, s, without(without(with_bit(0, cap_bit("SpawnCap")), held), reported), reported, 0 - 1);
-            }
-            let b = ints_get(c.sbuiltin, s);
-            if b >= 0 { reported = missing_authority(c, me, who, s, without(without(builtin_caps(c, b), held), reported), reported, b); }
+    let mut j = 0;
+    while j < count {
+        let s = ints_get(sol, first + j);
+        // A module of the program holds `main`'s output authority (R1.5, D8); an `IoCap`
+        // gives an `OutCap`.
+        let mut held = ints_get(c.sheld, s);
+        if program || has_bit(held, cap_bit("IoCap")) { held = with_bit(held, cap_bit("OutCap")); }
+        // A `spawn` needs the authority to start a task, before what its callee needs.
+        if ints_get(c.sspawn, s) == 1 {
+            reported = missing_authority(c, me, who, s, without(without(with_bit(0, cap_bit("SpawnCap")), held), reported), reported, 0 - 1);
         }
-        s = s + 1;
+        let b = ints_get(c.sbuiltin, s);
+        if b >= 0 { reported = missing_authority(c, me, who, s, without(without(builtin_caps(c, b), held), reported), reported, b); }
+        j = j + 1;
+    }
+    0
+}
+
+// Where function `f` is among a module's nodes (`pos`), or -1: another module's, or none.
+fn node_at(pos: Ints, f: Int) -> Int {
+    if f < 0 || f >= ints_len(pos) { return 0 - 1; }
+    ints_get(pos, f)
+}
+
+// The node a call site `s` reads the inferred set of — an undeclared function of module `m` it
+// calls — or -1.
+fn inferred_callee(c: Ck, m: Int, pos: Ints, s: Int) -> Int {
+    let g = ints_get(c.suser, s);
+    if g < 0 { return 0 - 1; }
+    if ints_get(c.fneff, g) >= 0 || ints_get(c.fnmod, g) != m { return 0 - 1; }
+    node_at(pos, g)
+}
+
+// `xs` sorted ascending, in place: a bottom-up merge sort, so a long round costs n log n.
+fn in_node_order(xs: Ints) -> Int {
+    let n = ints_len(xs);
+    let tmp = zeros(n);
+    let mut width = 1;
+    while width < n {
+        let mut lo = 0;
+        while lo < n {
+            let mid = imin(lo + width, n);
+            let hi = imin(lo + 2 * width, n);
+            let mut a = lo;
+            let mut b = mid;
+            let mut k = lo;
+            while k < hi {
+                if a < mid && (b >= hi || ints_get(xs, a) <= ints_get(xs, b)) {
+                    ints_set(tmp, k, ints_get(xs, a));
+                    a = a + 1;
+                } else {
+                    ints_set(tmp, k, ints_get(xs, b));
+                    b = b + 1;
+                }
+                k = k + 1;
+            }
+            lo = hi;
+        }
+        let mut k = 0;
+        while k < n {
+            ints_set(xs, k, ints_get(tmp, k));
+            k = k + 1;
+        }
+        width = width * 2;
     }
     0
 }
@@ -14215,106 +14376,214 @@ fn ps_values(ps: Ps, pf: Pf, k: Int) -> Int {
 
 fn ps_reach(ps: Ps, g: Int, class: Int) -> Int { ints_get(ps.reach, 4 * g + class) }
 
-// Summaries to their least fixed point (`settle`), whole passes until none grows.
-fn ps_settle(ps: Ps, pf: Pf) -> Int {
+// Who depends on whom, by fact (`callers`): a changed summary or reach re-queues the facts that
+// call it, directly or through a target, and the makers of a closure; a run of `dl` per fact
+// (`df`, `dc`).
+pub struct Dep {
+    df: Ints,
+    dc: Ints,
+    dl: Ints,
+}
+
+fn ps_dependants(ps: Ps, pf: Pf) -> Dep {
     let count = ints_len(pf.ffn);
-    let mut changed = true;
-    while changed {
-        changed = false;
-        let mut k = count - 1;
-        while k >= 0 {
-            ps_values(ps, pf, k);
-            let r = ps_eval(ps, vec_get(pf.fres, k));
-            let g = ints_get(pf.ffn, k);
-            if r.o != ints_get(ps.so, g) || r.p != ints_get(ps.sp, g) {
-                ints_set(ps.so, g, r.o);
-                ints_set(ps.sp, g, r.p);
-                changed = true;
+    let to = ints_new();
+    let from = ints_new();
+    let mut k = 0;
+    while k < count {
+        let mut i = 0;
+        while i < ints_get(pf.fcc, k) {
+            dep_edge(to, from, ints_get(ps.at, ints_get(pf.ccal, ints_get(pf.fcf, k) + i)), k);
+            i = i + 1;
+        }
+        i = 0;
+        while i < ints_get(pf.fic, k) {
+            let x = ints_get(pf.fif, k) + i;
+            let mut q = 0;
+            while q < ints_get(ps.icc, x) {
+                dep_edge(to, from, ints_get(ps.at, ints_get(ps.tv, ints_get(ps.icf, x) + q)), k);
+                q = q + 1;
             }
-            k = k - 1;
+            i = i + 1;
+        }
+        i = 0;
+        while i < ints_get(pf.fmc, k) {
+            dep_edge(to, from, ints_get(ps.at, ints_get(pf.mfn, ints_get(pf.fmf, k) + i)), k);
+            i = i + 1;
+        }
+        k = k + 1;
+    }
+    let dc = zeros(count);
+    let mut e = 0;
+    while e < ints_len(to) {
+        ints_set(dc, ints_get(to, e), ints_get(dc, ints_get(to, e)) + 1);
+        e = e + 1;
+    }
+    let df = ints_new();
+    let fill = ints_new();
+    let mut total = 0;
+    k = 0;
+    while k < count {
+        ints_push(df, total);
+        ints_push(fill, total);
+        total = total + ints_get(dc, k);
+        k = k + 1;
+    }
+    let dl = zeros(total);
+    e = 0;
+    while e < ints_len(to) {
+        let j = ints_get(to, e);
+        ints_set(dl, ints_get(fill, j), ints_get(from, e));
+        ints_set(fill, j, ints_get(fill, j) + 1);
+        e = e + 1;
+    }
+    Dep(df: df, dc: dc, dl: dl)
+}
+
+fn dep_edge(to: Ints, from: Ints, j: Int, k: Int) -> Int {
+    if j >= 0 {
+        ints_push(to, j);
+        ints_push(from, k);
+    }
+    0
+}
+
+// The facts that depend on fact `k` queued, each once while it waits (`queued`).
+fn dep_requeue(dep: Dep, queue: Ints, queued: Ints, k: Int) -> Int {
+    let mut i = 0;
+    while i < ints_get(dep.dc, k) {
+        let c = ints_get(dep.dl, ints_get(dep.df, k) + i);
+        if ints_get(queued, c) == 0 {
+            ints_set(queued, c, 1);
+            ints_push(queue, c);
+        }
+        i = i + 1;
+    }
+    0
+}
+
+// Every fact queued, the last first (the reference's order).
+fn dep_queue_all(count: Int, queue: Ints, queued: Ints) -> Int {
+    let mut k = count - 1;
+    while k >= 0 {
+        ints_push(queue, k);
+        ints_set(queued, k, 1);
+        k = k - 1;
+    }
+    0
+}
+
+// Summaries to their least fixed point (`settle`): a worklist, a fact again only when one it
+// depends on grew, so a long call chain costs its length, not its square.
+fn ps_settle(ps: Ps, pf: Pf, dep: Dep) -> Int {
+    let count = ints_len(pf.ffn);
+    let queue = ints_new();
+    let queued = zeros(count);
+    dep_queue_all(count, queue, queued);
+    let mut head = 0;
+    while head < ints_len(queue) {
+        let k = ints_get(queue, head);
+        head = head + 1;
+        ints_set(queued, k, 0);
+        ps_values(ps, pf, k);
+        let r = ps_eval(ps, vec_get(pf.fres, k));
+        let g = ints_get(pf.ffn, k);
+        if r.o != ints_get(ps.so, g) || r.p != ints_get(ps.sp, g) {
+            ints_set(ps.so, g, r.o);
+            ints_set(ps.sp, g, r.p);
+            dep_requeue(dep, queue, queued, k);
         }
     }
     0
 }
 
-// Which parameters reach a sink of each class (`settle_reach`).
-fn ps_settle_reach(ps: Ps, pf: Pf) -> Int {
+// Which parameters reach a sink of each class (`settle_reach`): a worklist over the settled
+// values, since reaching a sink changes no value.
+fn ps_settle_reach(ps: Ps, pf: Pf, dep: Dep) -> Int {
     let count = ints_len(pf.ffn);
-    let mut changed = true;
-    while changed {
-        changed = false;
-        let mut k = 0;
-        while k < count {
-            let g = ints_get(pf.ffn, k);
-            let mut i = 0;
-            while i < ints_get(pf.fsc, k) {
-                let s = ints_get(pf.fsf, k) + i;
-                let slot = 4 * g + ints_get(pf.kcl, s);
-                let grown = bor(ints_get(ps.reach, slot), ps_eval(ps, vec_get(pf.kfl, s)).p);
-                if grown != ints_get(ps.reach, slot) {
-                    ints_set(ps.reach, slot, grown);
-                    changed = true;
-                }
-                i = i + 1;
-            }
-            let mut class = 0;
-            while class < 4 {
-                let mut add = 0;
-                i = 0;
-                while i < ints_get(pf.fcc, k) {
-                    let x = ints_get(pf.fcf, k) + i;
-                    let rs = bits_of(ps_reach(ps, ints_get(pf.ccal, x), class));
-                    let mut j = 0;
-                    while j < ints_len(rs) {
-                        let a = ints_get(rs, j);
-                        if a < ints_get(pf.cac, x) { add = bor(add, ps_eval(ps, vec_get(pf.args, ints_get(pf.caf, x) + a)).p); }
-                        j = j + 1;
-                    }
-                    i = i + 1;
-                }
-                i = 0;
-                while i < ints_get(pf.fic, k) {
-                    let x = ints_get(pf.fif, k) + i;
-                    let mut q = 0;
-                    while q < ints_get(ps.icc, x) {
-                        let h = ints_get(ps.tv, ints_get(ps.icf, x) + q);
-                        let rs = bits_of(ps_reach(ps, h, class));
-                        let mut j = 0;
-                        while j < ints_len(rs) {
-                            let a = ints_get(rs, j);
-                            if a < ints_get(ps.ar, h) && a < ints_get(pf.iac, x) { add = bor(add, ps_eval(ps, vec_get(pf.args, ints_get(pf.iaf, x) + a)).p); }
-                            j = j + 1;
-                        }
-                        q = q + 1;
-                    }
-                    i = i + 1;
-                }
-                i = 0;
-                while i < ints_get(pf.fmc, k) {
-                    let x = ints_get(pf.fmf, k) + i;
-                    let h = ints_get(pf.mfn, x);
-                    let base = ints_get(ps.ar, h);
-                    let rs = bits_of(ps_reach(ps, h, class));
-                    let mut j = 0;
-                    while j < ints_len(rs) {
-                        let a = ints_get(rs, j) - base;
-                        if a >= 0 && a < ints_get(pf.mcc, x) { add = bor(add, ps_eval(ps, vec_get(pf.args, ints_get(pf.mcf, x) + a)).p); }
-                        j = j + 1;
-                    }
-                    i = i + 1;
-                }
-                let slot = 4 * g + class;
-                let grown = bor(ints_get(ps.reach, slot), add);
-                if grown != ints_get(ps.reach, slot) {
-                    ints_set(ps.reach, slot, grown);
-                    changed = true;
-                }
-                class = class + 1;
-            }
-            k = k + 1;
-        }
+    let queue = ints_new();
+    let queued = zeros(count);
+    dep_queue_all(count, queue, queued);
+    let mut head = 0;
+    while head < ints_len(queue) {
+        let k = ints_get(queue, head);
+        head = head + 1;
+        ints_set(queued, k, 0);
+        if ps_reach_one(ps, pf, k) { dep_requeue(dep, queue, queued, k); }
     }
     0
+}
+
+// Fact `k`'s reach grown against its callees' (`settle_reach`'s step): whether it grew.
+fn ps_reach_one(ps: Ps, pf: Pf, k: Int) -> Bool {
+    let mut changed = false;
+    let g = ints_get(pf.ffn, k);
+    let mut i = 0;
+    while i < ints_get(pf.fsc, k) {
+        let s = ints_get(pf.fsf, k) + i;
+        let slot = 4 * g + ints_get(pf.kcl, s);
+        let grown = bor(ints_get(ps.reach, slot), ps_eval(ps, vec_get(pf.kfl, s)).p);
+        if grown != ints_get(ps.reach, slot) {
+            ints_set(ps.reach, slot, grown);
+            changed = true;
+        }
+        i = i + 1;
+    }
+    let mut class = 0;
+    while class < 4 {
+        let mut add = 0;
+        i = 0;
+        while i < ints_get(pf.fcc, k) {
+            let x = ints_get(pf.fcf, k) + i;
+            let rs = bits_of(ps_reach(ps, ints_get(pf.ccal, x), class));
+            let mut j = 0;
+            while j < ints_len(rs) {
+                let a = ints_get(rs, j);
+                if a < ints_get(pf.cac, x) { add = bor(add, ps_eval(ps, vec_get(pf.args, ints_get(pf.caf, x) + a)).p); }
+                j = j + 1;
+            }
+            i = i + 1;
+        }
+        i = 0;
+        while i < ints_get(pf.fic, k) {
+            let x = ints_get(pf.fif, k) + i;
+            let mut q = 0;
+            while q < ints_get(ps.icc, x) {
+                let h = ints_get(ps.tv, ints_get(ps.icf, x) + q);
+                let rs = bits_of(ps_reach(ps, h, class));
+                let mut j = 0;
+                while j < ints_len(rs) {
+                    let a = ints_get(rs, j);
+                    if a < ints_get(ps.ar, h) && a < ints_get(pf.iac, x) { add = bor(add, ps_eval(ps, vec_get(pf.args, ints_get(pf.iaf, x) + a)).p); }
+                    j = j + 1;
+                }
+                q = q + 1;
+            }
+            i = i + 1;
+        }
+        i = 0;
+        while i < ints_get(pf.fmc, k) {
+            let x = ints_get(pf.fmf, k) + i;
+            let h = ints_get(pf.mfn, x);
+            let base = ints_get(ps.ar, h);
+            let rs = bits_of(ps_reach(ps, h, class));
+            let mut j = 0;
+            while j < ints_len(rs) {
+                let a = ints_get(rs, j) - base;
+                if a >= 0 && a < ints_get(pf.mcc, x) { add = bor(add, ps_eval(ps, vec_get(pf.args, ints_get(pf.mcf, x) + a)).p); }
+                j = j + 1;
+            }
+            i = i + 1;
+        }
+        let slot = 4 * g + class;
+        let grown = bor(ints_get(ps.reach, slot), add);
+        if grown != ints_get(ps.reach, slot) {
+            ints_set(ps.reach, slot, grown);
+            changed = true;
+        }
+        class = class + 1;
+    }
+    changed
 }
 
 // What each parameter and capture is handed (`settle_receives`): every edge evaluated once, then
@@ -15004,6 +15273,7 @@ fn prov_solve(c: Ck) -> Pr {
         g = g + 1;
     }
     ps_targets(c, ps, pf);
+    let dep = ps_dependants(ps, pf);
     // Around everything, the cells and what parameters and captures are handed: each round solves
     // summaries, values and reaches against them, until nothing grows.
     let mut first = true;
@@ -15017,8 +15287,8 @@ fn prov_solve(c: Ck) -> Pr {
         }
         let old_co = copy_ints(ps.co);
         let old_rcv = copy_ints(ps.rcv);
-        ps_settle(ps, pf);
-        if first { ps_settle_reach(ps, pf); }
+        ps_settle(ps, pf, dep);
+        if first { ps_settle_reach(ps, pf, dep); }
         ps_settle_receives(ps, pf);
         // What each container holds: every value written into its cell.
         let names = strs_new();
