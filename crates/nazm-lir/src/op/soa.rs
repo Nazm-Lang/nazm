@@ -150,6 +150,6 @@ impl Fx<'_, '_> {
         let neg = self.cmp_imm(Cmp::Lt, i, Class::I64, 0);
         let past = self.cmp(Cmp::Ge, i, len);
         let bad = self.or(neg, past);
-        self.guard(bad, "N0405", "this index is outside the sequence");
+        self.guard_index(bad, "N0405", "this index is outside the sequence", i, len);
     }
 }

@@ -101,7 +101,7 @@ pub(super) fn env_at_failure(
             nazm_diag::Diagnostic::error(
                 nazm_diag::codes::INDEX_OUT_OF_BOUNDS,
                 at,
-                "this index is outside the environment",
+                format!("this index is outside the environment (index {i}, length {n})"),
             )
             .help(format!("asked for entry {i} of {n}")),
         ),

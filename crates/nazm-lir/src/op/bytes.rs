@@ -53,7 +53,7 @@ impl Fx<'_, '_> {
                 let b = self.arg_place(args, 0);
                 let i = self.arg(args, 1);
                 let (p, len) = self.str_parts(b);
-                self.within(i, 1, len, "this index is outside the `Bytes`");
+                self.within_index(i, len, "this index is outside the `Bytes`");
                 let at = self.ptr_add(p, i);
                 let v = self.load(Class::I8, at, 0);
                 self.set(dst, v);
@@ -63,7 +63,7 @@ impl Fx<'_, '_> {
                 let i = self.arg(args, 1);
                 let v = self.arg(args, 2);
                 let (p, len) = self.str_parts(b);
-                self.within(i, 1, len, "this index is outside the `Bytes`");
+                self.within_index(i, len, "this index is outside the `Bytes`");
                 let at = self.ptr_add(p, i);
                 self.store(at, 0, v);
                 let zero = self.iconst(0);
@@ -220,7 +220,7 @@ impl Fx<'_, '_> {
                 let t = self.arg_place(args, 0);
                 let i = self.arg(args, 1);
                 let (p, len) = self.str_parts(t);
-                self.within(i, 1, len, "this index is outside the `Text`");
+                self.within_index(i, len, "this index is outside the `Text`");
                 let at = self.boundary(p, len, i);
                 let bad = self.cmp_imm(Cmp::Eq, at, Class::Bit, 0);
                 self.guard(bad, "N0413", NOT_UTF8);
@@ -280,6 +280,15 @@ impl Fx<'_, '_> {
         let past = self.cmp(Cmp::Gt, i, last);
         let bad = self.or(neg, past);
         self.guard(bad, "N0405", message);
+    }
+
+    /// [`Fx::within`] for one position, naming the index and the length in the failure (F8).
+    pub(crate) fn within_index(&mut self, i: V, len: V, message: &'static str) {
+        let neg = self.cmp_imm(Cmp::Lt, i, Class::I64, 0);
+        let last = self.add_imm(len, -1);
+        let past = self.cmp(Cmp::Gt, i, last);
+        let bad = self.or(neg, past);
+        self.guard_index(bad, "N0405", message, i, len);
     }
 
     /// Stop with `N0405` unless `0 <= from <= to <= len`.
