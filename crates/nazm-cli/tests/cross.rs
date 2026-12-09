@@ -427,3 +427,40 @@ fn emit_ir_writes_each_unit_beside_the_output_when_the_objects_are_for_another_t
     assert!(d.path().join("objs/link.txt").exists());
     assert!(!d.path().join("prog.exe").exists());
 }
+
+/// `--objects` writes nothing at the output's path, so its temporaries go beside the objects'
+/// directory: a build run from a working directory it may not write in still succeeds, and
+/// leaves no scratch directory behind (found by `scripts/windows-host.sh`, 2026-12-09).
+#[cfg(unix)]
+#[test]
+fn objects_are_built_from_a_working_directory_that_cannot_be_written() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = tempfile::tempdir().unwrap();
+    let prog = d.path().join("prog.nz");
+    std::fs::write(&prog, PROGRAM).unwrap();
+    let cwd = d.path().join("read-only");
+    std::fs::create_dir(&cwd).unwrap();
+    std::fs::set_permissions(&cwd, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let out = d.path().join("out").join("o");
+    let o = nazm(
+        &cwd,
+        &[
+            "build",
+            "--no-cache",
+            "--target",
+            "x86_64-pc-windows-gnu",
+            "--objects",
+            out.to_str().unwrap(),
+            prog.to_str().unwrap(),
+        ],
+    );
+    std::fs::set_permissions(&cwd, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(o.status.success(), "{}", err(&o));
+    assert!(out.join("link.txt").is_file());
+    let left: Vec<_> = std::fs::read_dir(d.path().join("out"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(left, ["o"], "a temporary was left beside the objects");
+    assert_eq!(std::fs::read_dir(&cwd).unwrap().count(), 0);
+}
