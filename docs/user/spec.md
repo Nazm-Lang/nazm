@@ -2277,6 +2277,13 @@ it is newly *useful*: without it, a language with no unit type would force
 `let _unused = ints_push(a, 1);` at every mutation, which is a workaround for a missing
 type rather than a rule worth having.
 
+A call written as a statement whose function is pure — one declaring `! {}`, or a built-in that
+only reads, such as `str_len` — does nothing: its result is all it has, and the statement throws
+the result away. That is a **warning**, `N0639`, not an error: the program is accepted and runs as
+written, and `--deny-warnings` refuses it as it does any warning. A call of a function with an
+effect, or one that changes what it is given (`ints_push(a, 1);`), stays an ordinary statement
+and draws nothing; so does a function returning nothing.
+
 ### The memory constitution: four kinds of value, and when storage is reclaimed
 <!-- id: memory -->
 

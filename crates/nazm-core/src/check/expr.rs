@@ -322,6 +322,36 @@ impl Checker<'_> {
                 self.record_checked_call(*callee_span, *span, args, &sig, None, false);
                 self.check_callbacks(*callee_span, args, &sig);
                 self.prove_preconditions(*callee_span, args);
+                // `N0639`, a warning (F10): a pure call written as a statement does nothing. The
+                // code is `codes::DISCARDED_PURE_RESULT`'s text: resolution holds no `nazm-diag` type.
+                // A function declaring `! {}` may still change what it is given through a handle
+                // (`lock(s);`, `put8(buf, 0, b);`) or an `Atomic` static (`bump();`), so only one
+                // given plain values (numbers, `Bool`, `Str`) — which it cannot change — in a
+                // program with no static `Atomic`, or a read-only built-in, counts as doing nothing
+                // else.
+                let plain =
+                    |t: &Type| matches!(t, Type::Int | Type::Bool | Type::Str | Type::Num(_));
+                let read_only = matches!(
+                    self.env.get(callee).map(|v| &v.callee),
+                    Some(Callee::Builtin(_))
+                ) || (sig.params.iter().all(plain)
+                    && !self
+                        .res
+                        .statics()
+                        .iter()
+                        .any(|s| matches!(s.value, nazm_sema::resolve::StaticValue::Cell(_))));
+                if unwanted && sig.pure && !sig.no_result && read_only {
+                    self.res.warn(nazm_sema::resolve::Warning {
+                        code: "N0639",
+                        span: *span,
+                        message: format!(
+                            "the result of `{callee}` is discarded, and `{callee}` does nothing else"
+                        ),
+                        help: Some(
+                            "use the value, as in `let x = …;`, or remove the call".to_owned(),
+                        ),
+                    });
+                }
                 Completion::Value(sig.ret)
             }
 
