@@ -245,7 +245,7 @@ pub fn os_builtin(p: Prog, vm: Vm, pc: Int, op: Int, n: Int, io: IoCap, net: Net
         let i = i_of(argo(vm, n, 0))
         let count = os_env_count()
         if i < 0 || i >= count {
-            return fail(p, vm, pc, "N0405", "this index is outside the environment", f"asked for entry {i} of {count}")
+            return fail(p, vm, pc, "N0405", f"this index is outside the environment (index {i}, length {count})", f"asked for entry {i} of {count}")
         }
         return heap_str(h, os_env_at(i))
     }

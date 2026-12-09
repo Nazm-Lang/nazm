@@ -169,7 +169,7 @@ pub fn bytes_text(p: Prog, vm: Vm, pc: Int, op: Int, n: Int, ty: Str) -> V {
         let i = ival(argb(vm, n, 1))
         let len = str_len(s)
         if i < 0 || i >= len {
-            return outside(p, vm, pc, "this index is outside the `Text`", f"asked for byte {i} of a `Text` {len} bytes long")
+            return outside(p, vm, pc, f"this index is outside the `Text` (index {i}, length {len})", f"asked for byte {i} of a `Text` {len} bytes long")
         }
         if !boundary(s, i) { return not_utf8(p, vm, pc) }
         let (c, w) = decode_at(s, i)
@@ -204,7 +204,7 @@ pub fn bytes_text(p: Prog, vm: Vm, pc: Int, op: Int, n: Int, ty: Str) -> V {
     if op == B_BYTES_GET || op == B_BYTES_SET {
         let i = ival(argb(vm, n, 1))
         if i < 0 || i >= len {
-            return outside(p, vm, pc, "this index is outside the `Bytes`", f"asked for byte {i} of a `Bytes` {len} long")
+            return outside(p, vm, pc, f"this index is outside the `Bytes` (index {i}, length {len})", f"asked for byte {i} of a `Bytes` {len} long")
         }
         if op == B_BYTES_GET { return V.Num(kind: NK_U8, v: Int128(bytes_get(b, i))) }
         bytes_set(b, i, wrap_convert[UInt8](wide(argb(vm, n, 2))))

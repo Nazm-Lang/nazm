@@ -244,7 +244,11 @@ pub(crate) fn run(
         "{}.nazm-",
         output.file_name().unwrap_or_default().to_string_lossy()
     );
-    let parent = output.parent().unwrap_or_else(|| Path::new(""));
+    // With `--objects` nothing is written at the output's path, so the temporaries go beside
+    // the objects' directory instead: not into the working directory, which may be read-only
+    // or not the caller's to write in.
+    let anchor = choice.objects.unwrap_or(output.as_path());
+    let parent = anchor.parent().unwrap_or_else(|| Path::new(""));
     let made = crate::scratch::exclusive(parent, &stem);
     let work = made
         .as_ref()

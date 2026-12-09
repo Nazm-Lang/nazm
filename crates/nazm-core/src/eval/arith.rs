@@ -26,7 +26,7 @@ pub(super) fn index_outside(at: Span, i: i64, n: usize) -> RuntimeError {
             Diagnostic::error(
                 codes::INDEX_OUT_OF_BOUNDS,
                 at,
-                "this index is outside the array",
+                format!("this index is outside the array (index {i}, length {n})"),
             )
             .help(format!("asked for element {i} of an array of {n}")),
         ),

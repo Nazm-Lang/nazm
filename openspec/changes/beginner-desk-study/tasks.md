@@ -20,7 +20,7 @@
 - [x] 3.5 F5: no misleading second `N0100` after a first parse or lexical error (done in `beginner-followups-wording`)
 - [x] 3.6 F6: one help line each for `&`/`|` on `Bool`, `Str + Int`, a function used as a value, `Option` used as its inner type (done 2026-12-08, where an operator refuses them as `N0304`; seed exempted by the holder 2026-12-05)
 - [x] 3.7 F7: nearest-name suggestion for an undefined name (done 2026-12-08 for an undefined variable, `N0200`, over the names in scope; a misspelt function in a call, `N0201`, is not done: it needs the built-in and imported function tables in both checkers)
-- [ ] 3.8 F8: index and length in the run-time index failure
+- [x] 3.8 F8: index and length in the run-time index failure (done 2026-12-09: `this index is outside the sequence (index 2, length 2)`, in the same sentence on every path — both interpreters, the LLVM and Cranelift builds and the Nazm-written lowering and emitter; for a sequence, an array, a `Str`, `Bytes`, `Text`, the arguments and the environment; a range or a read or write of several bytes keeps its sentence; seed exempted by the holder 2026-12-05)
 - [x] 3.9 F9: a type written in a call (done 2026-12-08, for a capitalised name followed by another value in an argument list; seed exempted by the holder 2026-12-05)
 - [x] 3.10 F10: a warning for a discarded result of a pure call (done 2026-12-09, `N0639`, a warning, for a statement call of a `! {}` function or a read-only built-in with a value; seed exempted by the holder 2026-12-05)
 - [x] 3.11 F11: guide section "two names, one sequence" (done in `beginner-followups-wording`)
