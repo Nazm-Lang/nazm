@@ -431,6 +431,12 @@ pub struct Ck {
     sargc: Ints,
     sargs: Ints,
     sret: Ints,
+    // The functions by module and name (`defined_fn`).
+    fnix: Nmap,
+    // `tykey`, `bname` and `envname`, indexed (`nm_find`).
+    tyix: Nmap,
+    bix: Nmap,
+    envix: Nmap,
 }
 
 // A map from a span — its two absolute ends — to an `Int`, as the reference's `HashMap<Span, _>`:
@@ -515,6 +521,105 @@ fn sm_clear(m: Smap) -> Int {
     0
 }
 
+// A map from a name — a word and a string, as `(module, name)` — to the first value put for it:
+// what a search from the front for the first match would find, found by hashing instead. Chained
+// as `Smap` is.
+pub struct Nmap {
+    hd: Ints,
+    kw: Ints,
+    ks: Strs,
+    kv: Ints,
+    nx: Ints,
+    // How much of the list it indexes it has read (`nm_seen`), for a list it catches up with.
+    seen: Ints,
+}
+
+fn nm_new() -> Nmap {
+    let m = Nmap(hd: ints_new(), kw: ints_new(), ks: strs_new(), kv: ints_new(), nx: ints_new(), seen: ints_new());
+    ints_push(m.seen, 0);
+    m
+}
+
+fn nm_seen(m: Nmap) -> Int { ints_get(m.seen, 0) }
+fn nm_saw(m: Nmap, n: Int) -> Int { ints_set(m.seen, 0, n); 0 }
+
+fn nm_hash(w: Int, s: Str) -> Int {
+    let mut h = w % 1000003;
+    if h < 0 { h = 0 - h; }
+    let mut i = 0;
+    while i < str_len(s) {
+        h = (h * 31 + str_byte(s, i)) % 1073741789;
+        i = i + 1;
+    }
+    h
+}
+
+fn nm_rehash(m: Nmap, n: Int) -> Int {
+    while ints_len(m.hd) > 0 { ints_pop(m.hd); }
+    while ints_len(m.hd) < n { ints_push(m.hd, 0 - 1); }
+    let mut i = 0;
+    while i < ints_len(m.kw) {
+        let b = nm_hash(ints_get(m.kw, i), strs_get(m.ks, i)) % n;
+        ints_set(m.nx, i, ints_get(m.hd, b));
+        ints_set(m.hd, b, i);
+        i = i + 1;
+    }
+    0
+}
+
+// The value first put for `(w, s)`, or -1.
+fn nm_get(m: Nmap, w: Int, s: Str) -> Int {
+    if ints_len(m.kw) == 0 { return 0 - 1; }
+    let mut i = ints_get(m.hd, nm_hash(w, s) % ints_len(m.hd));
+    while i >= 0 {
+        if ints_get(m.kw, i) == w && strs_get(m.ks, i) == s { return ints_get(m.kv, i); }
+        i = ints_get(m.nx, i);
+    }
+    0 - 1
+}
+
+// Put `v` for `(w, s)` unless a value is there already: the first one put stays.
+fn nm_add(m: Nmap, w: Int, s: Str, v: Int) -> Int {
+    if nm_get(m, w, s) >= 0 { return 0; }
+    if ints_len(m.hd) == 0 { nm_rehash(m, 64); }
+    let b = nm_hash(w, s) % ints_len(m.hd);
+    ints_push(m.kw, w);
+    strs_push(m.ks, s);
+    ints_push(m.kv, v);
+    ints_push(m.nx, ints_get(m.hd, b));
+    ints_set(m.hd, b, ints_len(m.kw) - 1);
+    if ints_len(m.kw) > 2 * ints_len(m.hd) { nm_rehash(m, 4 * ints_len(m.hd)); }
+    0
+}
+
+// Empty a map that is used again.
+fn nm_clear(m: Nmap) -> Int {
+    while ints_len(m.kw) > 0 {
+        ints_pop(m.kw);
+        strs_pop(m.ks);
+        ints_pop(m.kv);
+        ints_pop(m.nx);
+    }
+    let mut i = 0;
+    while i < ints_len(m.hd) {
+        ints_set(m.hd, i, 0 - 1);
+        i = i + 1;
+    }
+    ints_set(m.seen, 0, 0);
+    0
+}
+
+// `strs_find(xs, s)` by the index `m` keeps of the list `xs`, which only grows between two `nm_clear`s.
+fn nm_find(m: Nmap, xs: Strs, s: Str) -> Int {
+    let mut i = nm_seen(m);
+    while i < strs_len(xs) {
+        nm_add(m, 0, strs_get(xs, i), i);
+        i = i + 1;
+    }
+    nm_saw(m, i);
+    nm_get(m, 0, s)
+}
+
 // The module graph as the loader resolved it, handed to `ck_check`: per module, whether it is a
 // standard one, and the module each of its `use` items names (by load order; -1 for none).
 pub struct Graph {
@@ -570,12 +675,14 @@ pub struct Trace {
     mfo: Smap,
     mun: Smap,
     sd: Ints,
+    // The rows of functions (kinds 0 and 1), by module and name.
+    mix: Nmap,
 }
 
 fn sc_new() -> Trace {
     Trace(fm: ints_new(), fs: ints_new(), fe: ints_new(), fp: ints_new(), ff: ints_new(), fc: ints_new(), open: ints_new(), bf: ints_new(), bb: ints_new(), bv: ints_new(),
             bs: ints_new(), bh: ints_new(), bd: ints_new(), tm: ints_new(), ts: ints_new(), te: ints_new(), pn: strs_new(), po: ints_new(), phk: ints_new(), phi: ints_new(),
-            phn: strs_new(), mm: ints_new(), mn: strs_new(), mk: ints_new(), mi: ints_new(), rf: strs_new(), rt: strs_new(), mfo: sm_new(), mun: sm_new(), sd: ints_new())
+            phn: strs_new(), mm: ints_new(), mn: strs_new(), mk: ints_new(), mi: ints_new(), rf: strs_new(), rt: strs_new(), mfo: sm_new(), mun: sm_new(), sd: ints_new(), mix: nm_new())
 }
 
 pub fn ck_graph() -> Graph {
@@ -845,7 +952,7 @@ fn intern(c: Ck, tag: Int, a: Int, b: Int, x: Int, name: Str, args: Ints) -> Int
         i = i + 1;
     }
     let key = str_join(parts, ":");
-    let found = strs_find(c.tykey, key);
+    let found = nm_find(c.tyix, c.tykey, key);
     if found >= 0 { return found; }
     let made = strs_len(c.tykey);
     strs_push(c.tykey, key);
@@ -1363,7 +1470,7 @@ fn subst_found(c: Ck, t: Int, owner: Int, id: Int, args: Ints, wm: Int) -> Int {
         strs_push(vk, "0");
         strs_push(vk, "");
         strs_push(vk, int_to_str(ints_get(out, 0)));
-        let mut vf = strs_find(c.tykey, str_join(vk, ":"));
+        let mut vf = nm_find(c.tyix, c.tykey, str_join(vk, ":"));
         // The reference makes a holder's vector with it: a box, cell or chain of the element that existed counts the vector as existing.
         if vf < 0 || vf >= wm {
             vf = 0 - 1;
@@ -1380,7 +1487,7 @@ fn subst_found(c: Ck, t: Int, owner: Int, id: Int, args: Ints, wm: Int) -> Int {
                 strs_push(hk, "0");
                 strs_push(hk, "");
                 strs_push(hk, int_to_str(ints_get(out, 0)));
-                let hf = strs_find(c.tykey, str_join(hk, ":"));
+                let hf = nm_find(c.tyix, c.tykey, str_join(hk, ":"));
                 if hf >= 0 && hf < wm { vf = hf; }
                 h = h + 1;
             }
@@ -1400,7 +1507,7 @@ fn subst_found(c: Ck, t: Int, owner: Int, id: Int, args: Ints, wm: Int) -> Int {
         strs_push(parts, int_to_str(ints_get(out, i)));
         i = i + 1;
     }
-    let found = strs_find(c.tykey, str_join(parts, ":"));
+    let found = nm_find(c.tyix, c.tykey, str_join(parts, ":"));
     if found < 0 || found >= wm { return 0 - 1; }
     found
 }
@@ -1685,7 +1792,7 @@ fn new_ck(t: Tree) -> Ck {
             sbind: ints_new(), awty: ints_new(), aws: ints_new(), awe: ints_new(), rrepr: ints_new(), fnfor: ints_new(), fnexp: ints_new(), rx: rx_new(), fnreq: ints_new(), fnrs: Reasons(fnid: ints_new(), effect: ints_new(), start: ints_new(), end: ints_new(), source: ints_new(), which: ints_new()), bds: ints_new(), bde: ints_new(),
             bmut: ints_new(), mlit: sm_new(), mfld: sm_new(), mfldty: sm_new(), ipend: ints_new(), rlog: ints_new(), elog: ints_new(), mvty: sm_new(), mvix: sm_new(),
             minit: sm_new(), mfini: sm_new(), mcref: sm_new(), mtrm: sm_new(), rix: rix_new(), sc: sc_new(), mconst: sm_new(), mrefu: sm_new(), rzb: ints_new(), rzf: ints_new(), uk: ints_new(), ui: ints_new(), us: strs_new(), mconv: sm_new(), cvto: ints_new(),
-            cvmode: strs_new(), cvres: ints_new(), sargf: ints_new(), sipf: ints_new(), sip: ints_new(), sargc: ints_new(), sargs: ints_new(), sret: ints_new());
+            cvmode: strs_new(), cvres: ints_new(), sargf: ints_new(), sipf: ints_new(), sip: ints_new(), sargc: ints_new(), sargs: ints_new(), sret: ints_new(), fnix: nm_new(), tyix: nm_new(), bix: nm_new(), envix: nm_new());
     let mut i = 0;
     while i < s_slots() {
         ints_push(c.st, 0);
@@ -1804,7 +1911,7 @@ fn split(s: Str, sep: Int) -> Strs {
     out
 }
 
-fn builtin_index(c: Ck, name: Str) -> Int { strs_find(c.bname, name) }
+fn builtin_index(c: Ck, name: Str) -> Int { nm_find(c.bix, c.bname, name) }
 
 // --- the compilation ------------------------------------------------------------------------
 
@@ -5089,12 +5196,14 @@ fn report_private_type(c: Ck, t: Int, s: Int, e: Int, is: Int, ie: Int, kind: St
 }
 
 fn defined_fn(c: Ck, m: Int, name: Str) -> Int {
-    let mut i = 0;
-    while i < strs_len(c.fnname) {
-        if ints_get(c.fnmod, i) == m && strs_get(c.fnname, i) == name { return i; }
+    // The first function of this name in `m`, by an index that catches up with the functions defined since.
+    let mut i = nm_seen(c.fnix);
+    while i < ints_len(c.fnmod) {
+        nm_add(c.fnix, ints_get(c.fnmod, i), strs_get(c.fnname, i), i);
         i = i + 1;
     }
-    0 - 1
+    nm_saw(c.fnix, i);
+    nm_get(c.fnix, m, name)
 }
 
 // --- the rules about `main` -----------------------------------------------------------------
@@ -5307,6 +5416,7 @@ fn environment(c: Ck, m: Int) -> Int {
         strs_pop(c.envname);
         ints_pop(c.envfn);
     }
+    nm_clear(c.envix);
     while strs_len(c.alname) > 0 {
         strs_pop(c.alname);
         ints_pop(c.almod);
@@ -5331,7 +5441,7 @@ fn environment(c: Ck, m: Int) -> Int {
             let mut oe = 0;
             let first = strs_find(c.alname, alias);
             let own = defined_fn(c, m, alias);
-            let brought = strs_find(c.envname, alias);
+            let brought = nm_find(c.envix, c.envname, alias);
             if first >= 0 {
                 what = "another import already has this name";
                 os = ints_get(alstart, first);
@@ -5372,7 +5482,7 @@ fn environment(c: Ck, m: Int) -> Int {
                 let f = ints_get(ofns, j);
                 let name = strs_get(onames, j);
                 let own = defined_fn(c, m, name);
-                let first = strs_find(c.envname, name);
+                let first = nm_find(c.envix, c.envname, name);
                 if ints_get(c.dimplicit, d) == 1 && (own >= 0 || first >= 0) {
                     // The prelude's standard modules (R1.5, D9) yield, silently.
                 } else {
@@ -7614,7 +7724,7 @@ fn check_if(c: Ck, e: Int, expected: Int, unwanted: Bool) -> Int {
 fn callee_of(c: Ck, name: Str) -> Int {
     let f = defined_fn(c, gs(c, s_module()), name);
     if f >= 0 { return f; }
-    let imported = strs_find(c.envname, name);
+    let imported = nm_find(c.envix, c.envname, name);
     if imported >= 0 { return ints_get(c.envfn, imported); }
     let b = builtin_index(c, name);
     if b >= 0 { return 0 - 2 - b; }
@@ -17607,15 +17717,14 @@ fn trace_row(c: Ck, m: Int, name: Str, kind: Int, id: Int) -> Int {
     if kind == 2 && strs_find(t.rt, name) >= 0 { return 0; }
     // A name given again replaces what it meant before, as a map's insert does (a function of this name replaces the built-in's).
     if kind <= 1 {
-        let mut i = 0;
-        while i < ints_len(t.mm) {
-            if ints_get(t.mm, i) == m && ints_get(t.mk, i) <= 1 && strs_get(t.mn, i) == name {
-                ints_set(t.mk, i, kind);
-                ints_set(t.mi, i, id);
-                return 0;
-            }
-            i = i + 1;
+        let i = nm_get(t.mix, m, name);
+        if i >= 0 {
+            ints_set(t.mk, i, kind);
+            ints_set(t.mi, i, id);
+            return 0;
         }
+        // The row this name's functions are found at from now on (`mix`).
+        nm_add(t.mix, m, name, ints_len(t.mm));
     }
     ints_push(t.mm, m);
     strs_push(t.mn, name);
