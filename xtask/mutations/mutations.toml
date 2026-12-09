@@ -14306,8 +14306,8 @@ killers = [{ package = "nazm-cli", test = "cli_a_b", name = "arrays::every_index
 name = "g2-a-native-index-is-not-checked"
 why = "a compiled index is not compared with the length, so both backends read and write outside the array"
 file = "crates/nazm-lir/src/op/arrays.rs"
-find = "        self.guard(outside, \"N0405\", OUTSIDE);"
-replace = "        let _ = (outside, OUTSIDE);"
+find = "        self.guard_index(outside, \"N0405\", OUTSIDE, i, n);"
+replace = "        let _ = (outside, OUTSIDE, i, n);"
 killers = [{ package = "nazm-cli", test = "cli_a_b", name = "arrays::every_index_is_checked_against_the_length_everywhere" }]
 
 [[mutation]]
