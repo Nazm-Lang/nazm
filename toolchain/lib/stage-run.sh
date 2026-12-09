@@ -7,6 +7,7 @@
 # contained, it is run directly under the deadline (SIGALRM, status 142); on a macOS host it is run
 # by `cargo xtask host-run`, whose report goes to `$STAGE_PEAKS`, never to a standard stream, and
 # whose own statuses are 124 (the deadline), 126 (output past its cap) and 70 (the rule withdrawn).
+# On the host it first waits while a contained workload runs (the refusal host-run would give).
 # `nzx host-run` (`toolchain/harness/build.sh` builds it into `target/nzx/`, or `$NZX`) is preferred when it exists,
 # `cargo xtask host-run` otherwise, until slice 19 removes the second (R8 slice 13, S13.2).
 if [ $# -lt 2 ]; then
@@ -18,6 +19,12 @@ shift
 case ${STAGE_MODE:-} in
     contained) exec perl -e 'alarm shift; exec @ARGV or exit 127' "$deadline" "$@" < "${STAGE_STDIN:-/dev/null}" ;;
     host)
+        # A contained workload refuses every host stage (`contained-workload-running`). Wait for it
+        # to end rather than record the refusal as the program's result: a comparison run beside a
+        # long contained run would otherwise count every input it reached as a difference.
+        while docker ps -q --filter label=nazm.owner=nazm-contained-runner 2>/dev/null | grep -q .; do
+            sleep 10
+        done
         nzx=${NZX:-$(cd "$(dirname "$0")/../.." && pwd)/target/nzx/nzx}
         if [ -x "$nzx" ]; then
             exec "$nzx" host-run --deadline-secs "$deadline" --report "${STAGE_PEAKS:-/dev/null}" --max-output-mib "${STAGE_MAX_OUTPUT_MIB:-192}" -- "$@"
