@@ -2186,6 +2186,8 @@ fn every_generated_function_asks_for_stack_probes(io: IoCap, p: ProcessCap, sp: 
 
 /// Gate 3: when clang fails in the link step because of its environment, the report says so.
 /// (`#[cfg(target_os = "macos")]`: the Rust test exists only on macOS, as this one asks.)
+/// The SDK is an empty directory, not a missing path: for a missing `SDKROOT` Apple's `clang` shim asks
+/// `xcode-select`, which opens the "install the command line developer tools" dialog on the desktop.
 @test
 fn a_toolchain_environment_failure_is_not_blamed_on_the_ir(io: IoCap, p: ProcessCap, sp: SpawnCap, v: VouchCap, t: TimeCap) -> Result[Int, Str] ! { io, spawn } {
     let h = caps(io, p, sp, v, t);
@@ -2193,7 +2195,8 @@ fn a_toolchain_environment_failure_is_not_blamed_on_the_ir(io: IoCap, p: Process
         return ok();
     }
     let d = write_program(h, "fn main() -> Int { 0 }\n")?;
-    let out = run(h, nazm_bin(h.io), words("build --no-cache prog.nz -o prog"), d, env_set(suite_env(h), "SDKROOT", "/nonexistent/nazm-sdk"));
+    scratch_mkdir(h, d, "empty-sdk")?;
+    let out = run(h, nazm_bin(h.io), words("build --no-cache prog.nz -o prog"), d, env_set(suite_env(h), "SDKROOT", f"{d}/empty-sdk"));
     scratch_remove(h, d);
     check_that(out.code != 0, out.stderr)?;
     check_that(text_contains(out.stderr, "not about the generated IR"), out.stderr)?;

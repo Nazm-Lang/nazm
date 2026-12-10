@@ -4514,16 +4514,23 @@ fn every_generated_function_asks_for_stack_probes() {
     assert!(defines > 0);
 }
 
-/// Gate 3: when clang fails in the link step because of its environment — here an SDK that does
-/// not exist — the report says so, and does not call it a bug in the generated IR.
+/// Gate 3: when clang fails in the link step because of its environment — here an SDK that is
+/// empty — the report says so, and does not call it a bug in the generated IR.
+///
+/// The SDK is an empty directory, not a path that does not exist: given a missing `SDKROOT`, Apple's
+/// `clang` shim falls back to `xcode-select`, which opens macOS's "install the command line developer
+/// tools" dialog on the desktop of whoever runs the suite. An empty SDK fails at the link instead
+/// (`ld: library 'System' not found`), still the toolchain's environment.
 #[cfg(target_os = "macos")]
 #[test]
 fn a_toolchain_environment_failure_is_not_blamed_on_the_ir() {
     let d = tempfile::tempdir().unwrap();
     std::fs::write(d.path().join("prog.nz"), "fn main() -> Int { 0 }\n").unwrap();
+    let sdk = d.path().join("empty-sdk");
+    std::fs::create_dir(&sdk).unwrap();
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_nazm"))
         .current_dir(d.path())
-        .env("SDKROOT", "/nonexistent/nazm-sdk")
+        .env("SDKROOT", &sdk)
         .args(["build", "--no-cache", "prog.nz", "-o", "prog"])
         .output()
         .unwrap();
