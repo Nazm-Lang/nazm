@@ -4763,3 +4763,51 @@ Rust (the OS-thread languages join in batches of 1,000); fan-in from sixth to se
 (its median; its minimum, 32.6 ms, is below Go's, and its spread, σ 45 ms, is the bimodality above). Ping-pong is
 unchanged within its spread, as no fix touched it. Not claimed: any lead in spawn or fan-in; the 1,000,000-connection
 run (item 1's second half) is still to come, on Linux in Docker.
+
+## 2026-12-10: binary-trees on main, with 0.11.0 on the same harness (`small-object-allocator` 4.1)
+
+The holder's Mac (Apple M1 Pro, 10 processors, 32 GiB, macOS 27.2.1) in a quiet window, `knowledgeconstructiond` held
+at background priority and VS Code closed. Main is `a18ac4e8`, measured with the macOS self-build's stage 3 of
+`92d835ca` (the same tree as far as the runtime and the code generator go). It runs
+`bench/compare/quiet-window-0-12-0.sh` steps 1a and 1b (03:35–03:48 UTC, load 1.94 at the start, 2.59 at the end).
+0.11.0 is the published release (the Homebrew `nazm` 0.11.0), run through
+`compare.py --only bintrees --runs 10 --langs Nazm,C --host-run` (04:54 UTC, load 1.97 at the start). Every Nazm
+program is built `--opt-level 2 --heap-limit 2G` and run through `cargo xtask host-run`. Medians (min–max) in ms:
+
+| depth 18 | run | peak RSS |
+| --- | ---: | ---: |
+| Nazm 0.11.0 | 3,611.3 (3,606.7–3,628.4) | 98.3 MiB |
+| Nazm, main `a18ac4e8` | **2,293.3** (2,290.4–2,324.1) | **50.0 MiB** |
+| C, clang -O2 | 1,153.2 (1,151.8–1,155.5) | 17.7 MiB |
+| Rust, -C opt-level=3 | 1,318.2 (1,312.3–1,325.6) | 18.0 MiB |
+| Rust, overflow checks on | 1,347.9 (1,343.0–1,352.4) | 18.0 MiB |
+| Go | 869.3 (863.9–872.9) | 39.1 MiB |
+
+Against 0.11.0: 36.5% less time, 49% less memory. Against C: 1.99× the time, 2.8× the memory (the 2026-11-29 window
+gave 2,289.0 ms and 50.1 MiB; unchanged within 0.2%). The move pass, interleaved A/B from the one toolchain: 2,292.5
+(2,286.1–2,297.0) with moves, 2,307.8 (2,301.9–2,312.4) with `--no-moves`, 0.7% with ranges that do not overlap (it
+was 2.2% on 2026-11-29). The one-block box and the size classes apart (B and A, 4.1's last open item) are not
+measured: they need builds of the commits between them.
+
+A seed-built binary-trees (`target/release/nazm`, the Rust seed's own build, no `host-run`) took 1,875.8 ms and 98 MiB
+in the same window: the seed's code generator trades memory for speed where the self-built one does not. Not
+compared with the rows above.
+
+## 2026-12-10: the gate's `bench`, main against 0.11.0
+
+`cargo xtask contained bench` on main `a18ac4e8` flagged one row: `channels/native-O2` 24.8 → 43.0 ms (its minimum
+21.8). Run again at `v0.11.0` and at `a18ac4e8`, interleaved, twice each (09:50–10:40 local, load 2.4–3.7):
+`channels/native-O2` medians 28.9 and 27.0 ms at 0.11.0, 26.5 and 21.3 at main; the flag was the cell's spread under
+one CPU, not a regression. Every other row agrees within 8% except `compiler/build-O0`, 2,316.8 → 2,800.8 ms (1.21).
+Split on the host (seed release builds, five runs a cell, interleaved, `--no-cache`, `--opt-level 0`):
+
+| toolchain | builds 0.11.0's `emit.nz` | builds main's `emit.nz` |
+| --- | ---: | ---: |
+| 0.11.0 | 957 ms | 967 ms |
+| main `a18ac4e8` | 1,081 ms | 1,101 ms |
+
+The source's growth costs about 1%; the toolchain is 13% slower at the same input. Bisected over main's first-parent
+commits since 0.11.0 (each step the seed built at the commit, five interleaved runs against 0.11.0's seed on 0.11.0's
+`emit.nz`): `65904dc4` 0.989, `8b6b3020` 0.997, `752c091e` 1.001, `86d4c816` 0.998, `d1287d7c` 1.136, `41c9db19`
+1.127. The first slow commit is `d1287d7c`, #113 (F8: an index failure says the index and the length), whose failing
+path is built inline at every bounds-checked site. Fixed by moving it out of line (`f8-outline-index-fail`).
