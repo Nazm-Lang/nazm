@@ -2149,9 +2149,13 @@ pub fn rt_core_POOL_RUNTIME() -> Str ! {} {
 ; end and a join of a thread already ended touch no registry: the end is the top bit of the block's
 ; failure length (`nz.dl_thread_end`), and a check that finds a joiner of an ended thread stands down.
 ; The step that reaches 0 runs `nz.dl_check`: every task is waiting and nothing can wake one (`N0417`).
-@nz.dl_live = hidden global i64 1
+; The word is the first of a 128-byte line of its own (a cache line on Apple silicon, two elsewhere):
+; as the only initialised data of a program it was linked into `__data`, the line the thread-local
+; descriptors follow, which every thread-local access reads, so each step either way by one thread
+; cost every other thread's next thread-local access a miss (`fanin` with one producer, +8.6%).
+@nz.dl_live = hidden global <{ i64, [15 x i64] }> <{ i64 1, [15 x i64] zeroinitializer }>, align 128
 @nz.dl_checking = hidden global i64 0
-@nz.dl_reg = hidden global [4096 x i8] zeroinitializer, align 64
+@nz.dl_reg = hidden global [4096 x i8] zeroinitializer, align 128
 ; The site the next indefinite wait of this thread records (a constant the generated code passes: what
 ; it waits for and where), and whether this thread is a task's (`nz.dl_thread_main`) or `main`'s.
 @nz.dl_at = hidden thread_local global ptr null

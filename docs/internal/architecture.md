@@ -10119,4 +10119,13 @@ nothing else; the registry holds only threads about to block in the kernel. A wo
 waiter no longer takes the lock to leave. The correctness argument is unchanged — the count never reads
 0 while something could still move, and a check confirms the word unchanged — with one more reason for
 the check to stand down in place of the waker's counting in: a joiner whose thread has ended, which
-returns and counts itself in.
+returns and counts itself in. *Round 4 (2026-12-10), after round 3 found pool `fanin`
+with one producer 8.6% slower*: the check is not what costs there — a build that wrote a byte at every
+step to zero wrote none in that program, under the pool at 1, 8 and 16 producers and under `threads`. What
+did differ is the layout: `@nz.dl_live`, initialised to 1, was a program's only initialised data, so the
+linker put it in `__data` with the thread-local descriptors (`__thread_vars`) in the same 128-byte line,
+and `main`'s receive loop reads a descriptor (`@nz.exc`'s) after every call; each step of the count by the
+producer's worker or a waker took that line away, and `main`'s next receive missed. The word is now the
+first of a 128-byte, 128-aligned global of its own (`<{ i64, [15 x i64] }>`), and the registry
+(`@nz.dl_reg`) is 128-aligned, so neither shares a line with anything another thread reads; no code
+changed.
