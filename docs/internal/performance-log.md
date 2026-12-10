@@ -4810,4 +4810,18 @@ The source's growth costs about 1%; the toolchain is 13% slower at the same inpu
 commits since 0.11.0 (each step the seed built at the commit, five interleaved runs against 0.11.0's seed on 0.11.0's
 `emit.nz`): `65904dc4` 0.989, `8b6b3020` 0.997, `752c091e` 1.001, `86d4c816` 0.998, `d1287d7c` 1.136, `41c9db19`
 1.127. The first slow commit is `d1287d7c`, #113 (F8: an index failure says the index and the length), whose failing
-path is built inline at every bounds-checked site. Fixed by moving it out of line (`f8-outline-index-fail`).
+path is built inline at every bounds-checked site. Fixed by moving it out of line (`f8-outline-index-fail`):
+one shared failure helper per unit; each site keeps a compare, a branch and one call. The
+compiler's `__nz_text` falls 17.7% (2,699,708 to 2,222,944 bytes).
+
+Timing on the same host, 0.11.0's `emit.nz` at -O0, seven interleaved runs each (load 2.4 at
+start, 3.8 at end):
+
+| Seed | Median ms | Ratio | Best ms | Ratio |
+| --- | ---: | ---: | ---: | ---: |
+| 0.11.0 | 963 | 1.000 | 949 | 1.000 |
+| main | 1,091 | 1.133 | 1,073 | 1.131 |
+| main + fix | 1,010 | 1.049 | 976 | 1.028 |
+
+The fix recovers about two thirds of the regression on the median, four fifths on the best run.
+The 3–5% left is inside this host's spread under load; it is re-measured at the release gate.
