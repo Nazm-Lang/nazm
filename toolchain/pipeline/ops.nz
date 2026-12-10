@@ -348,19 +348,17 @@ fn message(lo: Lo, code: Str, what: Str, at: Str) -> Ints {
 }
 
 /// A failure's text with an index and a length put in (F8; `Lw::message_parts`): the data before
-/// the index, between the two numbers and after the length, each with its length, as
-/// `[before, before_len, middle, middle_len, after, after_len]`.
+/// the index, shared by every site with the same code and message, and after the length, the
+/// site's own, each with its length, as `[before, before_len, after, after_len]`; the helper
+/// `nz.h.fail.index` writes `, length ` and the two numbers between them.
 fn message_parts(lo: Lo, code: Str, what: Str, at: Str) -> Ints {
     let before = "nazm: error[" + code + "]: " + what + " (index "
     let after = ") at " + position(lo, at) + "\n"
     let b = blob(lo, before)
-    let m = blob(lo, ", length ")
     let a = blob(lo, after)
     let out = ints_new()
     ints_push(out, b);
     ints_push(out, str_len(before));
-    ints_push(out, m);
-    ints_push(out, 9);
     ints_push(out, a);
     ints_push(out, str_len(after));
     out
@@ -1014,37 +1012,22 @@ fn guard(fx: Fx, bad: Int, code: Str, what: Str) {
 }
 
 /// Record the failure of an index outside its sequence, array or string, saying which index and
-/// how long (F8; `Fx::fail_index`): the text is built in memory the failure owns and handed to
-/// `nz.fail`; then leave along the failure edge.
+/// how long (F8; `Fx::fail_index`): one call to the unit's `nz.h.fail.index`, which builds the
+/// text in memory the failure owns and hands it to `nz.fail`; then leave along the failure edge.
 fn fail_index(fx: Fx, code: Str, what: Str, i: Int, len: Int) {
     let parts = message_parts(fx.lo, code, what, here(fx))
-    let bn = ints_get(parts, 1)
-    let mn = ints_get(parts, 3)
-    let an = ints_get(parts, 5)
-    let room = iconst(fx, bn + mn + an + 40)
-    let buf = rt_v(fx, "malloc", ints_of(room), "ptr")
-    let none = is_null(fx, buf)
-    guard(fx, none, "N0406", "out of memory");
-    let pb = addr_of(fx, ints_get(parts, 0))
-    let nb = iconst(fx, bn)
-    rt(fx, "memcpy", ints_of3(buf, pb, nb));
-    let at_i = ptr_add(fx, buf, nb)
-    let ni = rt_v(fx, "nz.format_int", ints_of2(at_i, i), "i64")
-    let mid = ptr_add(fx, at_i, ni)
-    let pm = addr_of(fx, ints_get(parts, 2))
-    let nm = iconst(fx, mn)
-    rt(fx, "memcpy", ints_of3(mid, pm, nm));
-    let at_n = ptr_add(fx, mid, nm)
-    let nl = rt_v(fx, "nz.format_int", ints_of2(at_n, len), "i64")
-    let end = ptr_add(fx, at_n, nl)
-    let pa = addr_of(fx, ints_get(parts, 4))
-    let na = iconst(fx, an)
-    rt(fx, "memcpy", ints_of3(end, pa, na));
-    let sum = bin(fx, "add", nb, ni)
-    let sum2 = bin(fx, "add", sum, nm)
-    let sum3 = bin(fx, "add", sum2, nl)
-    let total = bin(fx, "add", sum3, na)
-    rt(fx, "nz.fail", ints_of2(buf, total));
+    let m = message(fx.lo, "N0406", "out of memory", here(fx))
+    let h = helper(fx.lo, "fail", "index")
+    let args = ints_new()
+    ints_push(args, addr_of(fx, ints_get(parts, 0)));
+    ints_push(args, iconst(fx, ints_get(parts, 1)));
+    ints_push(args, i);
+    ints_push(args, len);
+    ints_push(args, addr_of(fx, ints_get(parts, 2)));
+    ints_push(args, iconst(fx, ints_get(parts, 3)));
+    ints_push(args, addr_of(fx, ints_get(m, 0)));
+    ints_push(args, iconst(fx, ints_get(m, 1)));
+    call(fx, h, args);
     leave(fx);
 }
 
@@ -4726,12 +4709,12 @@ fn ty_word(t: Str) -> Str {
 /// The helper `what` (`ret`, `rel`, `vel`) for `t`: its symbol, asked for once.
 fn helper(lo: Lo, what: Str, t: Str) -> Int {
     // Keyed by its symbol: a `Box`, `Chain` or `Cell` is its `Vec`, one helper for all of them.
-    let name = "nz.h." + what + "." + (if what == "clo" { t } else { type_name(lo, t) })
+    let name = "nz.h." + what + "." + (if what == "clo" || what == "fail" { t } else { type_name(lo, t) })
     match hashmap_get(lo.helpers, name) {
         Some(h) => { return h },
         None => {},
     }
-    let params = if what == "ret" || what == "hash" || what == "clo" { "(ptr)" } else { "(ptr, ptr)" }
+    let params = if what == "fail" { "(ptr, i64, i64, i64, ptr, i64, ptr, i64)" } else if what == "ret" || what == "hash" || what == "clo" { "(ptr)" } else { "(ptr, ptr)" }
     let ret = if what == "eq" { " -> bit" } else if what == "ord" || what == "hash" { " -> i64" } else { "" }
     let sym = symbol(lo, name, "local", "func", "plain " + params + ret, sig_ret(ret), false)
     hashmap_set(lo.helpers, name, sym)
@@ -5312,13 +5295,62 @@ fn helper_fx(lo: Lo) -> Fx {
         promoted: ints_new(), blocks: ints_new(), reg: reg, at: at)
 }
 
+/// `nz.h.fail.index` (F8; `helpers::fail_index`): `before`, the index, `, length `, the length and
+/// `after`, written into memory the failure owns and recorded with `nz.fail`; with no memory for
+/// it, the site's out-of-memory failure instead. The site leaves along its failure edge once this
+/// returns.
+fn fail_index_helper(fx: Fx) {
+    let pb = param(fx, 0)
+    let nb = param(fx, 1)
+    let i = param(fx, 2)
+    let len = param(fx, 3)
+    let pa = param(fx, 4)
+    let na = param(fx, 5)
+    let pm = param(fx, 6)
+    let nm = param(fx, 7)
+    let mid = blob(fx.lo, ", length ")
+    // The two pieces, `, length `, and room for two numbers of 20 characters at most.
+    let room0 = bin(fx, "add", nb, na)
+    let room = add_imm(fx, room0, 49)
+    let buf = rt_v(fx, "malloc", ints_of(room), "ptr")
+    let none = is_null(fx, buf)
+    let oom = new_lblock(fx.fb)
+    let write = new_lblock(fx.fb)
+    branch(fx, none, oom, write);
+    switch_to(fx.fb, oom);
+    rt(fx, "nz.fail", ints_of2(pm, nm));
+    term(fx.fb, "return");
+    switch_to(fx.fb, write);
+    rt(fx, "memcpy", ints_of3(buf, pb, nb));
+    let at_i = ptr_add(fx, buf, nb)
+    let ni = rt_v(fx, "nz.format_int", ints_of2(at_i, i), "i64")
+    let at_m = ptr_add(fx, at_i, ni)
+    let pmid = addr_of(fx, mid)
+    let nmid = iconst(fx, 9)
+    rt(fx, "memcpy", ints_of3(at_m, pmid, nmid));
+    let at_n = ptr_add(fx, at_m, nmid)
+    let nl = rt_v(fx, "nz.format_int", ints_of2(at_n, len), "i64")
+    let end = ptr_add(fx, at_n, nl)
+    rt(fx, "memcpy", ints_of3(end, pa, na));
+    let sum = bin(fx, "add", nb, ni)
+    let sum2 = bin(fx, "add", sum, nmid)
+    let sum3 = bin(fx, "add", sum2, nl)
+    let total = bin(fx, "add", sum3, na)
+    rt(fx, "nz.fail", ints_of2(buf, total));
+    term(fx.fb, "return");
+}
+
 /// A helper's function (`helpers::define`).
 fn define_helper(lo: Lo, key: Str) -> Str {
     let bar = match text_find(key, "|") { Some(i) => i, None => 0 }
     let what = str_slice(key, 0, bar)
     let t = str_slice(key, bar + 1, str_len(key))
-    let sym = match hashmap_get(lo.helpers, "nz.h." + what + "." + (if what == "clo" { t } else { type_name(lo, t) })) { Some(h) => h, None => 0 }
+    let sym = match hashmap_get(lo.helpers, "nz.h." + what + "." + (if what == "clo" || what == "fail" { t } else { type_name(lo, t) })) { Some(h) => h, None => 0 }
     let fx = helper_fx(lo)
+    if what == "fail" {
+        fail_index_helper(fx);
+        return finish(lo, fx.fb, sym, "an index failure's text")
+    }
     let a = param(fx, 0)
     if what == "rel" || what == "vel" { ints_set(fx.reg, 2, param(fx, 1)) }
     let mut name = ""

@@ -724,36 +724,21 @@ impl<'l, 'a> Fx<'l, 'a> {
     }
 
     /// Record the failure of an index outside its sequence, array or string, saying which index
-    /// and how long (F8): the text is built in memory the failure owns, since the numbers are the
-    /// run's, and handed to `nz.fail` as any other; then leave along the failure edge.
+    /// and how long (F8): one call to the unit's [`Helper::FailIndex`], which builds the text in
+    /// memory the failure owns, since the numbers are the run's, and hands it to `nz.fail`; then
+    /// leave along the failure edge.
     pub(crate) fn fail_index(&mut self, code: &str, message: &str, i: V, len: V) {
         let at = self.at;
-        let [(b, bn), (m, mn), (a, an)] = self.lw.message_parts(code, message, at);
-        // The three pieces, and room for two numbers of 20 characters at most.
-        let room = self.iconst(i64::try_from(bn + mn + an + 40).unwrap_or(0));
-        let buf = self.rt_v("malloc", &[room], Class::Ptr);
-        let none = self.is_null(buf);
-        self.guard(none, "N0406", "out of memory");
+        let [(b, bn), (a, an)] = self.lw.message_parts(code, message, at);
+        let (m, mn) = self.lw.message("N0406", "out of memory", at);
+        let h = self.lw.helper(Helper::FailIndex);
         let pb = self.addr_of(b);
         let nb = self.iconst(i64::try_from(bn).unwrap_or(0));
-        self.rt("memcpy", &[buf, pb, nb]);
-        let at_i = self.ptr_add(buf, nb);
-        let ni = self.rt_v("nz.format_int", &[at_i, i], Class::I64);
-        let mid = self.ptr_add(at_i, ni);
-        let pm = self.addr_of(m);
-        let nm = self.iconst(i64::try_from(mn).unwrap_or(0));
-        self.rt("memcpy", &[mid, pm, nm]);
-        let at_n = self.ptr_add(mid, nm);
-        let nl = self.rt_v("nz.format_int", &[at_n, len], Class::I64);
-        let end = self.ptr_add(at_n, nl);
         let pa = self.addr_of(a);
         let na = self.iconst(i64::try_from(an).unwrap_or(0));
-        self.rt("memcpy", &[end, pa, na]);
-        let sum = self.bin(BinOp::Add, nb, ni);
-        let sum = self.bin(BinOp::Add, sum, nm);
-        let sum = self.bin(BinOp::Add, sum, nl);
-        let total = self.bin(BinOp::Add, sum, na);
-        self.rt("nz.fail", &[buf, total]);
+        let pm = self.addr_of(m);
+        let nm = self.iconst(i64::try_from(mn).unwrap_or(0));
+        self.call(h, vec![pb, nb, i, len, pa, na, pm, nm]);
         self.leave();
     }
 
