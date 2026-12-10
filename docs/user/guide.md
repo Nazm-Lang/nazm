@@ -92,6 +92,29 @@ and `==` is not offered on them, because it would have to mean either identity o
 contents and the language has not chosen. A sequence may **not** be passed to a task; a
 channel may, and its operations are the synchronisation.
 
+### Two names, one sequence
+
+`let b = a;` does not copy a sequence. It gives the same sequence a second name:
+
+```nazm
+fn main() -> Int {
+    let a = ints_new();
+    ints_push(a, 1);
+    let b = a;
+    ints_push(b, 2);
+    ints_len(a)
+}
+```
+
+This program ends with status 2, not 1: `a` and `b` are two names for one sequence, so the
+push through `b` is a push through `a`. Nothing is reported, because nothing is wrong; the
+program does what the types say. A language that moves a value on `let b = a;` (Rust, for
+one) refuses to let `a` be used afterwards. Nazm does not move it: both names stay usable and
+both see every change. Which types behave this way is the table above: `Ints`, `Strs`,
+`Vec[T]` and `Chan` are handles; `Int`, `Bool`, `Str` and a record or enum are values, and
+`let b = a;` on one of those gives `b` its own copy (a record's handle fields still point at the
+same sequences, as *Records* says).
+
 ## Records
 
 ```nazm
@@ -172,8 +195,11 @@ Six things to know, and then you know enums:
   value has depends on which variant it is, so the question only has an answer inside an
   arm that has established one.
 - **Every variant gets exactly one arm.** Leave one out and the compiler names it; write
-  one twice and it says so. There is no `_ => …` arm — deliberately, so that when somebody
-  adds a variant, every `match` that thought it had handled the whole enum is told.
+  one twice and it says so. A `_` arm is accepted and covers whatever the arms above it do
+  not, but over an enum it is a warning (`N0632`) that lists the variants it covers, because it
+  gives up the protection described here: when somebody adds a variant, a `match` that ends in
+  `_` is not told. Name every variant and every `match` that thought it had handled the whole
+  enum is told.
 - **A pattern names every payload field**, binding it or discarding it with `_`. Same
   reason: add a field and the old patterns stop compiling instead of quietly ignoring it.
   `_` only declines to *name* the value — it is still there and still cleaned up.

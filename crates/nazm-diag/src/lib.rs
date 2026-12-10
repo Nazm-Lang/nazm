@@ -526,6 +526,10 @@ pub mod codes {
     /// A warning (R1b, L15): a `match` on an enum whose `_` — or a bare name — covers variants
     /// no arm names, so a variant added later is covered too, unseen (`docs/user/spec.md`, *Patterns*).
     pub const WILDCARD_COVERS_VARIANTS: Code = Code::new("N0632");
+    /// A warning (beginner desk study, F10): a call of a pure function — one declaring `! {}`, or a
+    /// built-in that only reads — written as a statement, so its result is thrown away and the call
+    /// does nothing (`docs/user/spec.md`, *An expression may be a statement*).
+    pub const DISCARDED_PURE_RESULT: Code = Code::new("N0639");
     /// A function whose result type cannot be left to its expression body (R1.5, D2): a `pub`
     /// one, a method, or one whose body reaches itself (`docs/user/spec.md`, *Shorter forms*).
     pub const RESULT_TYPE_NOT_INFERRED: Code = Code::new("N0634");

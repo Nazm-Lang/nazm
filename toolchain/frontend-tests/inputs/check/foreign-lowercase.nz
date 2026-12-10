@@ -1,0 +1,9 @@
+// A C struct and a handle under the lowercase names a C header gives them, which `nazm bindgen` writes
+// as they are (N85): a type is a type whatever its case.
+pub extern "C" struct db;
+pub extern "C" struct point { x: Int, flag: Bool, y: Int }
+pub extern "C" struct seg { a: point, owner: db, tag: Int }
+pub extern "C" fn db_open(path: Str) -> Option[db] = "db_open";
+pub extern "C" fn point_sum(p: point) -> Int = "point_sum";
+pub extern "C" fn seg_score(s: seg) -> Int = "seg_score";
+fn main() -> Int { 0 }

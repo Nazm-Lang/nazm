@@ -1,0 +1,41 @@
+// supervision item 9: the copier retains a `Str`. One start holds a string nothing else holds (an
+// 8-byte one: its block is the size of the strings below, and a freed block is the next one of its
+// size to be handed out on the thread that freed it). Each task, first thing, makes four strings of that
+// size and keeps them, and only then reads the start's string. A copy that took no reference would have
+// the first task's end free the block, the next task's four strings would take it, and the read would
+// see another string's bytes (and the end of that task would free a block still in use). Run on the pool
+// at one worker every task is on the same thread; the answers are the same on every scheduler.
+fn worker(name: Str, out: Chan[Int], k: Int) -> Int {
+    let a = int_to_str(87654321 + k)
+    let b = int_to_str(76543210 + k)
+    let c = int_to_str(65432109 + k)
+    let d = int_to_str(54321098 + k)
+    let mut sum = 0
+    let mut i = 0
+    while i < 8 {
+        sum += str_byte(name, i)
+        i += 1
+    }
+    chan_send_of(out, sum + str_len(a) + str_len(b) + str_len(c) + str_len(d) - 32)
+    0
+}
+
+fn main(tasks: SpawnCap) -> Int {
+    let out = chan_new_of[Int](4)
+    // Only the start holds this string: its bytes add up to 420.
+    let s = task_start(worker, int_to_str(12345678), out, 1)
+    let mut total = 0
+    let mut i = 0
+    while i < 200 {
+        scope {
+            let t = task_spawn(tasks, s)
+            let got = vec_new[Int]()
+            chan_recv_of(out, got)
+            total += vec_get(got, 0)
+            if task_wait(t) != 1 { println("not normal") }
+        }
+        i += 1
+    }
+    println("total " + int_to_str(total))
+    0
+}

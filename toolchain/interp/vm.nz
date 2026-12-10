@@ -540,7 +540,7 @@ pub fn exec(p: Prog, vm: Vm, caps: Caps) -> Int {
                 (V.Arr(items: xs), V.Int(v: k)) => {
                     if k < 0 || k >= chain_len(xs) {
                         let n = chain_len(xs)
-                        let x = fail(p, vm, pc, "N0405", "this index is outside the array",
+                        let x = fail(p, vm, pc, "N0405", f"this index is outside the array (index {k}, length {n})",
                                 f"asked for element {k} of an array of {n}")
                         release(h, a)
                         break
@@ -849,6 +849,6 @@ fn rebuild(p: Prog, vm: Vm, pc: Int, whole: V, step: Int, steps: Int, indexes: I
 }
 
 fn fail_keep(p: Prog, vm: Vm, pc: Int, whole: V, i: Int, n: Int) -> V {
-    let x = fail(p, vm, pc, "N0405", "this index is outside the array", f"asked for element {i} of an array of {n}")
+    let x = fail(p, vm, pc, "N0405", f"this index is outside the array (index {i}, length {n})", f"asked for element {i} of an array of {n}")
     whole
 }

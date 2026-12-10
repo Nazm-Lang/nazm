@@ -1,0 +1,5 @@
+// A type written where a value belongs in a call (beginner-desk-study F9).
+fn add(a: Int, b: Int) -> Int { a + b }
+fn main() {
+    print(add(Int 1, Int 2))
+}

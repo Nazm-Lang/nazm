@@ -40,7 +40,8 @@ impl Fx<'_, '_> {
     /// Stop the program unless `0 <= i < len`.
     fn check_index(&mut self, i: V, len: u32) {
         let outside = self.cmp_imm(Cmp::UGe, i, Class::I64, i64::from(len));
-        self.guard(outside, "N0405", OUTSIDE);
+        let n = self.iconst(i64::from(len));
+        self.guard_index(outside, "N0405", OUTSIDE, i, n);
     }
 
     /// Write operand `o`, an element of type `t`, at `at`: its bytes, and a reference of its

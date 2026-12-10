@@ -629,6 +629,7 @@ given a different meaning. Codes are never reused (*What compatibility means*).
 | `N0635` | `CLOSURE_PARAMETER_UNTYPED` | A short closure's parameter without a type where no function type is expected to take it from (R1.5, `docs/user/spec.md`, *Shorter forms*) |
 | `N0636` | `VARIANT_AMBIGUOUS` | A variant written without its enum where two enums in scope have a variant of that name (R1.5, `docs/user/spec.md`, *Shorter forms*) |
 | `N0637` | `BUILTIN_RENAMED` | A call of one of R1a's `list_` built-ins, renamed `chain_` with their type, `Chain[T]` (R1.5, `docs/user/spec.md`, *Immutable indirection*) |
+| `N0639` | `DISCARDED_PURE_RESULT` | A **warning**: a call written as a statement of a function that is pure — it declares `! {}` and is not foreign, or it is a built-in that only reads — so its result is thrown away and the call does nothing (beginner desk study F10, `docs/user/spec.md`, *An expression may be a statement*) |
 | `N0634` | `RESULT_TYPE_NOT_INFERRED` | A function written `= e` with no result type that must write one: a `pub` function, a method, or one whose body reaches itself (R1.5, `docs/user/spec.md`, *Shorter forms*) |
 | `N0830` | `TLS_TARGET` | A program reaching `@std/tls` built for a target with no TLS binding: a board, WebAssembly (whose host terminates TLS), or one whose binding is not yet written, Android's (v1 track C1, `docs/user/spec.md`, *TLS*). Windows has its binding, SChannel, since 2026-12-02 (C1b) |
 | `N0850` | `BOARD_MEMORY` | An image, its data or its stack that does not fit a microcontroller board's flash or RAM, naming the region and the overflow (M1) |
@@ -645,13 +646,13 @@ given another meaning.
 
 | Code | Constant | What it reports |
 | --- | --- | --- |
-| `N0417` | `DEADLOCK` | Every task and `main` wait, and nothing — a timer, a socket, a child process, C code — could wake one: each waiter's wait and place (supervision, 0.12.0, `docs/user/spec.md`, *What this model does not promise*; shipped only once its cost is measured at 1% or less) |
+| `N0417` | `DEADLOCK` | Reserved for deadlock detection, **declared and never raised in 0.12.0**: every task and `main` wait, and nothing — a timer, a socket, a child process, C code — could wake one; it would name each waiter's wait and place. Not shipped: its measured cost on the thread model was over the 1% it was allowed (supervision, `docs/user/spec.md`, *What this model does not promise*; decisions log 2026-12-05) |
 | `N0418` | `TASK_FAILED` | A task, or `main`, failed on purpose: `fail_with(message)`, the message the program's (supervision, 0.12.0, *Supervision*) |
 | `N0638` | `TASK_START_CALLEE` | `task_start`'s first argument is not a named function written by name — a binding, a closure, an expression, a built-in, a foreign, generic or effect-polymorphic function (supervision, 0.12.0, *Supervision*) |
 
 **Applied to supervision (0.12.0).** Three codes appeared, all compatible: `N0638`, a checker refusal
 of a start that does not name its function; `N0418`, the run-time failure `fail_with` makes; and
-`N0417`, the deadlock report, which ships only if its cost is measured at 1% or less. Existing codes
+`N0417`, the deadlock report, reserved and not raised (a program that deadlocks still hangs). Existing codes
 keep their meanings and are reused where the rule is theirs: `N0320` for a spawn built-in outside a
 `scope`, `N0321` for a start's argument that may not cross into a task, `N0300` for an argument of
 the wrong type (a `Chan[Str]` given where the task ids' `Chan[Int]` goes), `N0303` for the wrong

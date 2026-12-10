@@ -1,0 +1,107 @@
+// The channel's park/wake handshake under ping-pong (fan-in-and-start-up, task 1.5): pairs of tasks
+// that each wait for the other through capacity-1 channels, so nearly every operation meets a peer
+// about to park or just parked. ARG 0 is the number of rounds (20,000), ARG 1 the number of pairs of
+// each shape (4), ARG 2 the shapes (3 both, 1 ping alone, 2 hand alone).
+//
+// Ping: `serve` takes from `go` and answers on `back`; `ask` sends and waits for the answer. A receiver
+// left parked beside a value (the fence before the look at `waiting` in `nz.chq_after_put` gone) is a
+// pair that never answers. Hand: `fill` puts two values into a capacity-1 channel and then a mark on
+// `ack`; `drain` takes one value, waits for the mark, then takes the other. A sender left parked beside
+// a free slot (the fence in `nz.chq_after_take` gone) waits for a receiver that waits for its mark.
+// Either way the case ends by its deadline.
+use "@std/text"
+
+fn number(s: Str, d: Int) -> Int ! {} {
+    match text_parse_int(s) {
+        Result.Ok(value: v) => v,
+        Result.Err(error: e) => d,
+    }
+}
+
+fn given(io: IoCap, i: Int, d: Int) -> Int ! { io } {
+    if i < args_count() {
+        number(arg(i), d)
+    } else {
+        d
+    }
+}
+
+fn serve(go: Chan, back: Chan) -> Int {
+    let got = ints_new()
+    while chan_recv(go, got) {
+        let v = ints_pop(got)
+        let s = chan_send(back, v + 1)
+    }
+    0
+}
+
+fn ask(go: Chan, back: Chan, n: Int, bads: Atomic) -> Int {
+    let got = ints_new()
+    let mut i = 0
+    while i < n {
+        let s = chan_send(go, i)
+        let r = chan_recv(back, got)
+        if ints_pop(got) != i + 1 {
+            atomic_add(bads, 1)
+        }
+        i += 1
+    }
+    chan_close(go)
+    0
+}
+
+fn fill(c: Chan, ack: Chan, n: Int) -> Int {
+    let mut i = 0
+    while i < n {
+        let a = chan_send(c, 2 * i)
+        let b = chan_send(c, 2 * i + 1)
+        let k = chan_send(ack, i)
+        i += 1
+    }
+    0
+}
+
+fn drain(c: Chan, ack: Chan, n: Int, bads: Atomic) -> Int {
+    let got = ints_new()
+    let mut i = 0
+    while i < n {
+        let a = chan_recv(c, got)
+        let k = chan_recv(ack, got)
+        let b = chan_recv(c, got)
+        let vb = ints_pop(got)
+        let vk = ints_pop(got)
+        let va = ints_pop(got)
+        if va != 2 * i || vk != i || vb != 2 * i + 1 {
+            atomic_add(bads, 1)
+        }
+        i += 1
+    }
+    0
+}
+
+fn main(io: IoCap, t: SpawnCap) -> Int ! { io, spawn } {
+    let rounds = given(io, 0, 20000)
+    let pairs = given(io, 1, 4)
+    let shapes = given(io, 2, 3)
+    let bads = atomic_new(0)
+    scope {
+        let mut p = 0
+        while p < pairs {
+            if shapes != 2 {
+                let go = chan_new(1)
+                let back = chan_new(1)
+                spawn serve(go, back)
+                spawn ask(go, back, rounds, bads)
+            }
+            if shapes != 1 {
+                let c = chan_new(1)
+                let ack = chan_new(1)
+                spawn drain(c, ack, rounds, bads)
+                spawn fill(c, ack, rounds)
+            }
+            p += 1
+        }
+    }
+    println("fence ping-pong: " + int_to_str(pairs * rounds) + " rounds a shape, " + int_to_str(atomic_load(bads)) + " wrong")
+    0
+}

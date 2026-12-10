@@ -606,6 +606,30 @@ impl<'a> Lw<'a> {
         entry
     }
 
+    /// A failure's text with an index and a length put in (F8): `nazm: error[CODE]: message
+    /// (index I, length N) at file:line:col`, as three pieces of read-only data — what comes before
+    /// the index, what comes between the two numbers, and what follows the length — with each one's
+    /// length. The run-time code writes the two numbers between them.
+    pub(crate) fn message_parts(
+        &mut self,
+        code: &str,
+        message: &str,
+        at: Span,
+    ) -> [(SymId, usize); 3] {
+        let pos = self.names.line_col(at);
+        let before = format!("nazm: error[{code}]: {message} (index ");
+        let after = format!(
+            ") at {}:{}:{}\n",
+            self.names.name(at.file),
+            pos.line,
+            pos.column
+        );
+        let b = self.blob(before.as_bytes());
+        let m = self.blob(b", length ");
+        let a = self.blob(after.as_bytes());
+        [(b, before.len()), (m, 9), (a, after.len())]
+    }
+
     /// A generated helper, declared on first use and defined after the functions.
     pub(crate) fn helper(&mut self, h: Helper) -> SymId {
         if let Some(f) = self.helpers.get(&h) {

@@ -1,0 +1,11 @@
+--- status
+1
+--- stdout
+--- stderr
+error[N0510]: the profile `embedded` refuses this program: rule `no-spawn`
+  --> prog.nz:6:17
+  |
+6 |         let t = task_spawn(tasks, task_start(work, 1))
+  |                 ^^^^^^^^^^ the built-in `task_spawn` exercises `spawn`
+  = help: the chain shows where the effect enters; a profile refuses, it never rewrites
+nazm: 1 error

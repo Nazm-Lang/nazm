@@ -68,7 +68,7 @@ python3 -I "$root/scripts/reproducible-tar.py" "$work/un" "nazm-$T" "$work/bad.t
 bash "$root/scripts/verify-selfbuild.sh" "$work/bad.tar.gz" > /dev/null 2>&1 && fail "verify-selfbuild accepted a changed binary"
 
 # Refusals.
-expect_refusal not-a-release-target bash $RA x86_64-unknown-linux-gnu "$work/ok" "$work/o"
+expect_refusal not-a-release-target bash $RA riscv64-unknown-linux-gnu "$work/ok" "$work/o"
 expect_refusal no-record bash $RA $T "$work/none" "$work/o"
 mkrec "$work/b1"; printf 'x' >> "$work/b1/stage3/nazm"
 expect_refusal tampered bash $RA $T "$work/b1" "$work/o"
@@ -90,4 +90,35 @@ mkrec "$work/b7"; clang -g -O0 -o "$work/stubg" "$work/stub.c" 2> /dev/null && c
 cp "$work/stubg" "$work/b7/stage3/nazm"; cp "$work/stubg" "$work/b7/stage2/nazm"; cp "$work/stubg" "$work/b7/stage1/nazm"
 sed -i '' "s/^\(sha256 stage[123] nazm \).*/\1$(sha "$work/stubg")/" "$work/b7/fixpoint.txt"
 expect_refusal not-stripped bash $RA $T "$work/b7" "$work/o"
+
+# The precompiled runtime units (`precompiled-runtime` D5): a synthetic store, shipped, verified, and refused when changed.
+mkpre() { # DIR: a store of two entries made for this tree, named as the manifest says
+    d=$1; mkdir -p "$d/native/ab" "$d/native/cd"
+    printf 'one' > "$d/native/ab/ab1.nzo"; printf 'two' > "$d/native/cd/cd2.nzo"
+    {
+        echo "schema nazm.precompiled-runtime/1"; echo "triple $T"
+        echo "source-commit $(git -C "$root" rev-parse HEAD)"
+        echo "build-input-digest $(sh "$root/scripts/source-digest.sh" --root "$root")"
+        echo "builds 1"; echo "entries 2"
+        echo "sha256 native/ab/ab1.nzo $(sha "$d/native/ab/ab1.nzo")"
+        echo "sha256 native/cd/cd2.nzo $(sha "$d/native/cd/cd2.nzo")"
+    } > "$d/PRECOMPILED.txt"
+}
+mkpre "$work/pre"
+bash $RA --precompiled "$work/pre" $T "$work/ok" "$work/outp" > /dev/null || fail "a good precompiled store was refused"
+bash $RA --precompiled "$work/pre" $T "$work/ok" "$work/outp2" > /dev/null || fail "second archive with units"
+cmp -s "$work/outp/nazm-$T.tar.gz" "$work/outp2/nazm-$T.tar.gz" || fail "the archive with units is not reproducible"
+tar -tzf "$work/outp/nazm-$T.tar.gz" | grep -q "libexec/nazm/objects/native/ab/ab1.nzo$" || fail "a precompiled unit is not shipped"
+bash "$root/scripts/verify-selfbuild.sh" "$work/outp/nazm-$T.tar.gz" > /dev/null || fail "verify-selfbuild refused an archive with units"
+mkdir "$work/unp" && tar -C "$work/unp" -xzf "$work/outp/nazm-$T.tar.gz"
+printf 'x' >> "$work/unp/nazm-$T/libexec/nazm/objects/native/ab/ab1.nzo"
+python3 -I "$root/scripts/reproducible-tar.py" "$work/unp" "nazm-$T" "$work/badp.tar.gz" 1
+bash "$root/scripts/verify-selfbuild.sh" "$work/badp.tar.gz" > /dev/null 2>&1 && fail "verify-selfbuild accepted a changed precompiled unit"
+mkpre "$work/pre2"; printf 'x' >> "$work/pre2/native/ab/ab1.nzo"
+expect_refusal tampered bash $RA --precompiled "$work/pre2" $T "$work/ok" "$work/o"
+mkpre "$work/pre3"; sed -i '' 's/^source-commit .*/source-commit 0000000/' "$work/pre3/PRECOMPILED.txt"
+expect_refusal wrong-precompiled bash $RA --precompiled "$work/pre3" $T "$work/ok" "$work/o"
+mkpre "$work/pre4"; printf 'three' > "$work/pre4/native/ab/extra.nzo"
+expect_refusal tampered bash $RA --precompiled "$work/pre4" $T "$work/ok" "$work/o"
+expect_refusal no-precompiled bash $RA --precompiled "$work/none" $T "$work/ok" "$work/o"
 echo ok

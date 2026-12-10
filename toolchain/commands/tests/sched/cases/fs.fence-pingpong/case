@@ -1,0 +1,9 @@
+# tasks 1.5: the channel's park/wake handshake met on nearly every operation (ping-pong through capacity-1
+# channels); a lost wake is a pair that never finishes, so a mutant ends by the deadline. As built here it
+# kills the fence of `nz.chq_after_take` removed; the one of `nz.chq_after_put` only without LSE atomics,
+# which `toolchain/commands/tests/sched-nolse.sh` builds it for
+main pingpong.nz
+timeout 60
+builds llvm2 nazm2
+run threads - exact expect.1 NAZM_MEMORY_REPORT=1 ARGS=50000
+run pool 2,4,10,default exact expect.1 NAZM_MEMORY_REPORT=1 ARGS=50000

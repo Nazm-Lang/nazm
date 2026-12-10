@@ -683,13 +683,68 @@ fn prelude_table(library: Str, io: IoCap) -> PreludeTable {
     tb
 }
 
-fn run_has(pool: Strs, first: Int, count: Int, set: Strs) -> Bool {
+fn run_has(pool: Strs, first: Int, count: Int, set: Idset) -> Bool {
     let mut i = 0;
     while i < count {
-        if contains(set, strs_get(pool, first + i)) { return true; }
+        if idset_has(set, strs_get(pool, first + i)) { return true; }
         i = i + 1;
     }
     false
+}
+
+// A set of names, hashed: what `contains` answers of a list, at the cost of one name's length
+// rather than the list's (a program's identifiers are as many as its functions).
+pub struct Idset {
+    hd: Ints,
+    ks: Strs,
+    nx: Ints,
+}
+
+fn idset_new() -> Idset { Idset(hd: ints_new(), ks: strs_new(), nx: ints_new()) }
+
+fn idset_hash(s: Str) -> Int {
+    let mut h = 0;
+    let mut i = 0;
+    while i < str_len(s) {
+        h = (h * 31 + str_byte(s, i)) % 1073741789;
+        i = i + 1;
+    }
+    h
+}
+
+fn idset_has(set: Idset, s: Str) -> Bool {
+    if strs_len(set.ks) == 0 { return false; }
+    let mut i = ints_get(set.hd, idset_hash(s) % ints_len(set.hd));
+    while i >= 0 {
+        if strs_get(set.ks, i) == s { return true; }
+        i = ints_get(set.nx, i);
+    }
+    false
+}
+
+// Add `s`; whether it was not there.
+fn idset_add(set: Idset, s: Str) -> Bool {
+    if idset_has(set, s) { return false; }
+    if ints_len(set.hd) == 0 { idset_rehash(set, 64); }
+    let b = idset_hash(s) % ints_len(set.hd);
+    strs_push(set.ks, s);
+    ints_push(set.nx, ints_get(set.hd, b));
+    ints_set(set.hd, b, strs_len(set.ks) - 1);
+    if strs_len(set.ks) > 2 * ints_len(set.hd) { idset_rehash(set, 4 * ints_len(set.hd)); }
+    true
+}
+
+fn idset_rehash(set: Idset, n: Int) -> Int {
+    while ints_len(set.hd) > 0 { ints_pop(set.hd); }
+    while ints_len(set.hd) < n { ints_push(set.hd, 0 - 1); }
+    let mut i = 0;
+    while i < strs_len(set.ks) {
+        let b = idset_hash(strs_get(set.ks, i)) % n;
+        ints_set(set.nx, i, ints_get(set.hd, b));
+        ints_set(set.hd, b, i);
+        i = i + 1;
+    }
+    0
 }
 
 // The prelude modules a program module names (`prelude_named`), in the prelude's order, leaving
@@ -697,15 +752,21 @@ fn run_has(pool: Strs, first: Int, count: Int, set: Strs) -> Bool {
 // wrote for a form (a map literal's `hashmap_single`), or by a method that resolves to one of their
 // functions and to no built-in; with the prelude modules those import.
 fn prelude_named(tb: PreludeTable, text: Str, written: Strs, called: Strs) -> Strs {
-    let idents = strs_new();
-    let methods = strs_new();
+    let idents = idset_new();
+    let methods = idset_new();
     named_in(text, idents, methods);
+    let calls = idset_new();
+    let mut c = 0;
+    while c < strs_len(called) {
+        idset_add(calls, strs_get(called, c));
+        c = c + 1;
+    }
     let wanted = strs_new();
     let mut e = 0;
     while e < strs_len(tb.entry) {
         let name = strs_get(tb.entry, e);
         let named = contains(written, name) || run_has(tb.names, ints_get(tb.nfirst, e), ints_get(tb.ncount, e), idents)
-                || run_has(tb.names, ints_get(tb.nfirst, e), ints_get(tb.ncount, e), called)
+                || run_has(tb.names, ints_get(tb.nfirst, e), ints_get(tb.ncount, e), calls)
                 || run_has(tb.methods, ints_get(tb.mfirst, e), ints_get(tb.mcount, e), methods);
         if named { strs_push(wanted, name); }
         e = e + 1;
@@ -733,7 +794,7 @@ fn prelude_named(tb: PreludeTable, text: Str, written: Strs, called: Strs) -> St
 
 // The identifiers `text` names, and the methods it calls (`x.m(`), into `idents` and `methods` —
 // the holes of an interpolated string's too, which the lexer keeps as text (`named_in`, R1.5 4.5).
-fn named_in(text: Str, idents: Strs, methods: Strs) -> Int {
+fn named_in(text: Str, idents: Idset, methods: Idset) -> Int {
     let kinds = ints_new();
     let starts = ints_new();
     let ends = ints_new();
@@ -743,10 +804,10 @@ fn named_in(text: Str, idents: Strs, methods: Strs) -> Int {
     while n < ints_len(kinds) {
         if ints_get(kinds, n) == k_ident() {
             let name = strs_get(texts, n);
-            if contains(idents, name) == false { strs_push(idents, name); }
+            idset_add(idents, name);
             let after_dot = n > 0 && ints_get(kinds, n - 1) == k_dot();
             let called = n + 1 < ints_len(kinds) && ints_get(kinds, n + 1) == k_lparen();
-            if after_dot && called && contains(methods, name) == false { strs_push(methods, name); }
+            if after_dot && called { idset_add(methods, name); }
         }
         if ints_get(kinds, n) == k_fstr() && str_len(strs_get(texts, n)) > 0 {
             let pieces = sx_split(strs_get(texts, n), 124);

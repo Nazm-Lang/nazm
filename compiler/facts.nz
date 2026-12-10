@@ -558,6 +558,9 @@ pub fn fx_framed(domain: Str, fields: Strs) -> Str {
 // them into `builtins.nz`.
 pub fn fx_checker_identity() -> Str { fx_framed("nazm.checker/1", bi_identity()) }
 
+// The frozen seed's identity instead (`bi_seed_identity`), for the comparison drivers.
+pub fn fx_seed_checker_identity() -> Str { fx_framed("nazm.checker/1", bi_seed_identity()) }
+
 // The host's configuration line (`BuildConfig::host().describe()`).
 fn host_describe(os: Str, arch: Str) -> Str {
     let mut target = str_concat(str_concat(arch, "-unknown-"), os);
@@ -589,9 +592,10 @@ pub fn fx_source_fingerprint(f: Facts, m: Int, os: Str, arch: Str) -> Str {
 
 // Each module's check key (`CheckKey`), or "-" where it has none: what a Core IR unit is filed
 // under (design D28).
-pub fn fx_check_keys(f: Facts, os: Str, arch: Str) -> Strs {
+pub fn fx_check_keys(f: Facts, os: Str, arch: Str) -> Strs { fx_check_keys_under(f, os, arch, fx_checker_identity()) }
+
+pub fn fx_check_keys_under(f: Facts, os: Str, arch: Str, checker: Str) -> Strs {
     let c = f.c;
-    let checker = fx_checker_identity();
     let keys = strs_new();
     let sources = strs_new();
     let hashes = strs_new();
@@ -619,9 +623,10 @@ pub fn fx_check_keys(f: Facts, os: Str, arch: Str) -> Strs {
 // Each module's key, source fingerprint, published interface, its hash and its check key, as
 // the reference's cache computes them (`checking.rs`'s `plan`), one line each — what `run.sh
 // keys` compares.
-pub fn fx_keys(f: Facts, os: Str, arch: Str) -> Str {
+pub fn fx_keys(f: Facts, os: Str, arch: Str) -> Str { fx_keys_under(f, os, arch, fx_checker_identity()) }
+
+pub fn fx_keys_under(f: Facts, os: Str, arch: Str, checker: Str) -> Str {
     let c = f.c;
-    let checker = fx_checker_identity();
     let out = strs_new();
     strs_push(out, str_concat(str_concat("checker ", checker), nl()));
     let keys = strs_new();

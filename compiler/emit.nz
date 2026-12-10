@@ -189,6 +189,25 @@ fn failure_text(code: Str, message: Str, at: Str) -> Str {
             str_concat(str_concat(" at ", at), nl()))
 }
 
+// `s` as part of a `printf` format: each `%` doubled.
+fn pct(s: Str) -> Str {
+    let mut out = "";
+    let mut i = 0;
+    while i < str_len(s) {
+        let b = str_byte(s, i);
+        if b == 37 { out = str_concat(out, "%%"); } else { out = str_concat(out, str_from_byte(b)); }
+        i = i + 1;
+    }
+    out
+}
+
+// The format of an index failure's text (F8): the failure text with the index and the length put
+// in by `snprintf` as two `%lld`.
+fn index_failure_format(code: Str, message: Str, at: Str) -> Str {
+    str_concat(str_concat(str_concat("nazm: error[", code), str_concat("]: ", pct(message))),
+            str_concat(str_concat(" (index %lld, length %lld) at ", pct(at)), nl()))
+}
+
 // Emit the branch that reports `msg` and never returns, then continue after it.
 //
 // The failure block ends in `unreachable`, so it is never a predecessor of anything.
@@ -212,6 +231,46 @@ fn guard(out: Strs, msgs: Strs, next: Ints, current: Strs, live: Ints,
     // `@nz.fail` records and returns; it does not end the process. The failure leaves
     // this function by its own exit, so that a `scope` further out can join its tasks
     // before anything is reported — see `docs/user/spec.md`, *Error propagation*.
+    unwind(out, next, current, live, owned, otype, rowns);
+    open_block(out, current, live, str_concat("b", int_to_str(cont)));
+    cont
+}
+
+// `guard` for an index outside its sequence or string, naming the index and the length (F8): the
+// text is written by `snprintf` into memory the failure owns, then handed to `@nz.fail` like any
+// other, and the failure leaves the function by its own exit.
+fn guard_index(out: Strs, msgs: Strs, next: Ints, current: Strs, live: Ints,
+        cond: Int, code: Str, message: Str, at: Str, index: Int, len: Int,
+        owned: Ints, otype: Ints, rowns: Ints) -> Int {
+    let fmt = index_failure_format(code, message, at);
+    let idx = message_index(msgs, fmt);
+    let fail = take_label(next);
+    let cont = take_label(next);
+    add_line(out, str_concat(str_concat("  br i1 ", v(cond)),
+            str_concat(str_concat(", label %b", int_to_str(fail)),
+            str_concat(", label %b", int_to_str(cont)))));
+    open_block(out, current, live, str_concat("b", int_to_str(fail)));
+    // Room for the text with two numbers of 20 characters at most, and the NUL `snprintf` writes.
+    let room = str_len(fmt) + 48;
+    let buf = take_number(next);
+    add_line(out, str_concat(str_concat("  ", v(buf)),
+            str_concat(" = call ptr @malloc(i64 ", str_concat(int_to_str(room), ")"))));
+    let null = take_number(next);
+    add_line(out, str_concat(str_concat("  ", v(null)),
+            str_concat(" = icmp eq ptr ", str_concat(v(buf), ", null"))));
+    guard(out, msgs, next, current, live, null, "N0406", "out of memory", at, owned, otype, rowns);
+    let wrote = take_number(next);
+    add_line(out, str_concat(str_concat("  ", v(wrote)),
+            str_concat(str_concat(" = call i32 (ptr, i64, ptr, ...) @snprintf(ptr ", v(buf)),
+            str_concat(str_concat(", i64 ", int_to_str(room)),
+            str_concat(str_concat(", ptr @.m", int_to_str(idx)),
+            str_concat(str_concat(", i64 ", v(index)),
+            str_concat(str_concat(", i64 ", v(len)), ")")))))));
+    let n = take_number(next);
+    add_line(out, str_concat(str_concat("  ", v(n)),
+            str_concat(" = sext i32 ", str_concat(v(wrote), " to i64"))));
+    add_line(out, str_concat(str_concat("  call void @nz.fail(ptr ", v(buf)),
+            str_concat(str_concat(", i64 ", v(n)), ")")));
     unwind(out, next, current, live, owned, otype, rowns);
     open_block(out, current, live, str_concat("b", int_to_str(cont)));
     cont
@@ -1944,7 +2003,7 @@ fn seq_slot(out: Strs, msgs: Strs, next: Ints, current: Strs, live: Ints, handle
     let neg = binop(out, next, "icmp slt", "i64", v(index), "0");
     let past = binop(out, next, "icmp sge", "i64", v(index), v(len));
     let bad = binop(out, next, "or", "i1", v(neg), v(past));
-    require(out, msgs, next, current, live, bad, "this index is outside the sequence", at, owned, otype, rowns);
+    guard_index(out, msgs, next, current, live, bad, "N0405", "this index is outside the sequence", at, index, len, owned, otype, rowns);
     let df = binop(out, next, "getelementptr", "i8,", str_concat("ptr ", v(handle)), "i64 16");
     let data = binop(out, next, "load", "ptr,", str_concat("ptr ", v(df)), "");
     binop(out, next, "getelementptr", str_concat(elem, ","), str_concat("ptr ", v(data)),
@@ -5338,7 +5397,7 @@ fn emit_builtin(name: Str, args: Ints, owned: Ints, out: Strs, msgs: Strs, next:
         let neg = binop(out, next, "icmp slt", "i64", v(a1), "0");
         let past = binop(out, next, "icmp sge", "i64", v(a1), v(len));
         let bad = binop(out, next, "or", "i1", v(neg), v(past));
-        require(out, msgs, next, current, live, bad, "this byte index is outside the `Str`", at, owned, otype, rowns);
+        guard_index(out, msgs, next, current, live, bad, "N0405", "this byte index is outside the `Str`", at, a1, len, owned, otype, rowns);
         let slot = binop(out, next, "getelementptr", "i8,", str_concat("ptr ", v(ptr)),
                 str_concat("i64 ", v(a1)));
         let byte = binop(out, next, "load", "i8,", str_concat("ptr ", v(slot)), "");
@@ -5558,7 +5617,7 @@ fn emit_builtin(name: Str, args: Ints, owned: Ints, out: Strs, msgs: Strs, next:
         let neg = binop(out, next, "icmp slt", "i64", v(a0), "0");
         let past = binop(out, next, "icmp sge", "i64", v(a0), v(argc));
         let bad = binop(out, next, "or", "i1", v(neg), v(past));
-        require(out, msgs, next, current, live, bad, "this index is outside the arguments", at, owned, otype, rowns);
+        guard_index(out, msgs, next, current, live, bad, "N0405", "this index is outside the arguments", at, a0, argc, owned, otype, rowns);
         // `argv[0]` is the program's own name and is deliberately not visible.
         let shifted = binop(out, next, "add", "i64", v(a0), "1");
         let base = binop(out, next, "load", "ptr,", "ptr @nz.argv", "");

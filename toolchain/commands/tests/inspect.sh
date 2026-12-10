@@ -107,6 +107,12 @@ case_run() {
         break
     done
     echo $rc > "$W/got.status"
+    # The built-in table lists the toolchain's own fifteen and two type names, which the frozen seed does not have
+    # (supervision, 0.12.0): they are taken out, the table padded as the seed pads it, before the comparison.
+    # An answer that does not list all fifteen is left as it is, and so differs.
+    if [ "$1" = capabilities ] && [ "$rc" = 0 ]; then
+        python3 -I "$ROOT/toolchain/commands/tests/cap-repoint.py" "$ROOT" < "$W/got.out" > "$W/got.repointed" && mv "$W/got.repointed" "$W/got.out"
+    fi
     if [ "$rc" = 6 ]; then
         refused=$((refused + 1))
         echo "refused  $label: $(head -c 200 "$W/got.err" | tr '\n' ' ')"

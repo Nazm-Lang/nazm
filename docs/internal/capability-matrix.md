@@ -2601,7 +2601,7 @@ transitively), `exit_with` from a task. Peak RSS stays at 3.8 MB from 5,000 to 5
 **Limitation** · A native program's tasks run on the M:N pool by default (N106, area 15) — bounded
 workers, a task pinned to one, no work stealing, no preemption and no fairness guarantee; the
 interpreter, the compiler written in Nazm and a program that calls C keep a thread per task.
-Deadlines exist on selects (N54), and there is **no cancellation beyond closing a channel**.
+Deadlines exist on selects (N54), and there is **no cancellation beyond closing a channel** *(0.12.0: or `task_kill` on a handle task, below)*.
 `Chan` alone carries `Int`; `Chan[T]` (N53) carries any `T` that may cross into a task, no
 sequence or closure (`N0390`); since N54 a select over `Chan[T]` receives, a deadline needs a
 `TimeCap`, and closing a channel is how a task is cancelled — cooperatively, where it waits. Ownership prevents data races; **that is not deadlock freedom**
@@ -2633,6 +2633,40 @@ deadline needing a `TimeCap` (`N0369`). The interpreter, LLVM `-O0`/`-O2`, Crane
 code generator print the same, count the same selects and reclaim everything, an unsent value
 included. `crates/nazm-cli/tests/select.rs`, 5 tests more; `toolchain/interp` and the pipeline's
 `ops.nz` carry it; mutations `ps-*`.
+
+*Supervision, 0.12.0 (SV1 to SV7), 2026-12-08: task handles, exit reasons, cancellation, links, monitors,
+reaping and `@std/supervise` — VERIFIED for the toolchain written in Nazm; the frozen seed refuses the
+built-ins (epoch 91) and does not carry the module; deadlock detection MISSING.* Specified in
+`docs/user/spec.md` (*Supervision*) before the code; the law is `architecture.md` §7.122; the toolchain's
+semantic epoch is 92 and its runtime ABI 62 (`docs/user/stability.md`); `N0638` and `N0418` are raised,
+`N0417` is declared and never raised. The evidence is the scheduler suite's `sv.*` cases
+(`toolchain/commands/tests/sched/cases/`, run by `cargo xtask contained sched`), each held to its
+expectation under every build (llvm and nazm, `-O0` and `-O2`), the pool at several worker counts, threads
+and the interpreter; there is no Rust-crate test, the seed being frozen (`crates/nazm-cli/tests/stdlib_1_0.rs`
+only leaves the preview module out of the 1.0 manifest by name).
+
+| Claim | Status | Evidence |
+| --- | --- | --- |
+| The checker: `task_start` names a function (`N0638`), arguments cross (`N0321`), authority and profiles | VERIFIED | `sv.checker_refusals`, `sv.checker_profiles` |
+| Exit reasons and ids; a handle task's failure contained when observed, else the program's | VERIFIED | `sv.each_exit_kind_and_ids`, `sv.contained_when_observed`, `sv.unobserved_ends_program`, `sv.unobserved_plain_first`, `sv.fail_with_in_main` |
+| A start's copies (restart without a double release or a leak) | VERIFIED | `sv.restart_copies` |
+| Cancellation at every observed wait, through every descendant scope; deferred blocks on the way out and not on a program's failure | VERIFIED | `sv.cancel_at_every_wait`, `sv.cancel_reaches_every_descendant`, `sv.defers_on_the_way_out`, `sv.no_defer_when_the_program_fails`, `sv.failure_joins_plain_children` |
+| Links in each direction, trapping, a spawner's kill not travelling back, `main` killed by a link | VERIFIED | `sv.links_each_row`, `sv.spawn_task_killed_by_a_link`, `sv.main_killed_by_a_link` |
+| Monitors and a delivery that never waits | VERIFIED | `sv.monitors_and_delivery` |
+| A long scope reaps what it has nothing to report of; unreported failures kept | VERIFIED | `sv.reaping_keeps_a_long_scope_flat` (100,000 handle and 100,000 plain tasks, flat under a 16 MiB heap limit), `sv.reaping_keeps_what_the_join_reports` |
+| `@std/supervise`: strategies, stop order, policies, intensity, escalation; the worked example | VERIFIED (a preview, outside `API-1.0`) | `sv.supervise_strategies`, `sv.supervise_policies_and_dynamic`, `sv.supervise_intensity`, `sv.supervise_escalates_to_main`, `sv.supervise_echo` (`examples/supervised-echo/`, loopback) |
+| A kill of a task that computes without waiting, or waits in a child's exit, standard input, a file or C | MISSING, by decision | cooperative kill (holder's Q1); `docs/user/limitations.md` |
+| Failure of a scope's body cancelling its plain `spawn` tasks | MISSING, by decision | holder's Q5; `sv.failure_joins_plain_children` holds the unchanged behaviour |
+| Deadlock detection (`N0417`) | MISSING | designed (`design.md` §11); its A/B of 2026-12-05 cost more than 1% under `threads` (`decisions-log.md`), so it is not shipped; draft PR #94 |
+
+**Contained runs** (`openspec/changes/supervision/tasks.md`, recorded as they ran, each case agreeing under
+every build, scheduler, worker count and the interpreter): 2026-12-03, `cargo xtask contained --profile p4t4
+sched sv.…`: 16 cases, 376 results (3.3); 18 cases, 421 results (4.2); 23 cases, 546 results (5.2);
+`sv.supervise_echo` contained (5.3). **Mutants** applied by hand to the runtime, the interpreter and
+`supervise.nz` and each killed by the case named in the task note (1.7: 7 of 8, the survivor the copier not
+retaining a `Str`; 2.4: 7 of 7; 3.3: 11 of 11; 4.2: 3 of 3; 5.2: 6 of 6) are not entries of
+`xtask/mutations/mutations.toml`. **Open:** task 7.3, the scheduler suite, the selfhost and both self-builds
+rerun once with every case present, and the survivor above.
 
 **Next dependency** · None for the current model; area 15 for anything beyond it.
 

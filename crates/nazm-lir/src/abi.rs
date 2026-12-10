@@ -18,7 +18,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::backend::{Arch, Target};
+use crate::backend::{Arch, Os, Target};
 use crate::ir::{ArrayLayout, ArrayTy, EnumLayout, EnumTy, Owns, RecordLayout, RecordTy, Ty, Unit};
 
 /// The offset of an enum's payload area: after its tag word, which is 8 bytes, and every
@@ -30,31 +30,48 @@ pub const PAYLOAD: u32 = 8;
 pub struct DataLayout {
     /// A pointer — and so every handle, a function value, and a `Str`'s pointer and owner.
     pub pointer: u32,
+    /// Whether a failure's text may be built at run time (F8): an index failure says which index
+    /// and how long, which takes the runtime's `malloc` and `nz.format_int`. Not on a freestanding
+    /// target, whose runtime has neither: its text is a sentence, and the same on every board.
+    pub dynamic_text: bool,
 }
 
 impl DataLayout {
     /// Every 64-bit target this compiler generates code for.
-    pub const LP64: Self = Self { pointer: 8 };
+    pub const LP64: Self = Self {
+        pointer: 8,
+        dynamic_text: true,
+    };
 
     /// `wasm32-unknown-unknown`: 4-byte pointers, and still an 8-byte `Int`.
-    pub const WASM32: Self = Self { pointer: 4 };
+    pub const WASM32: Self = Self {
+        pointer: 4,
+        dynamic_text: true,
+    };
 
     /// The data layout of `target`.
     #[must_use]
     pub const fn of(target: &Target) -> Self {
-        match target.arch {
+        let layout = match target.arch {
             // A Cortex-M board's pointers are 4 bytes too (Gate 3): the same layout as wasm32's.
             Arch::Wasm32 | Arch::Thumbv7m => Self::WASM32,
             // The microcontroller targets (M1): 4-byte pointers, and still an 8-byte `Int`.
             Arch::Thumbv8m | Arch::Riscv32 => Self::WASM32,
             Arch::Aarch64 | Arch::X86_64 | Arch::Riscv64 => Self::LP64,
+        };
+        Self {
+            dynamic_text: !matches!(target.os, Os::None),
+            ..layout
         }
     }
 
     /// The data layout whose pointer is `bits` wide.
     #[must_use]
     pub const fn with_pointer_bits(bits: u32) -> Self {
-        Self { pointer: bits >> 3 }
+        Self {
+            pointer: bits >> 3,
+            dynamic_text: true,
+        }
     }
 
     /// A `Str`: `{pointer, length, owner}`, the length an 8-byte `Int`.

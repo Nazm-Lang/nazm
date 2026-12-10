@@ -33,6 +33,13 @@ use "core.nz";
 // string's value on one line).
 fn nl() -> Str { str_from_byte(10) }
 
+// The checker identity the cache's keys are printed under: the toolchain's, or with `R2_SEED_IDENTITY` set
+// the frozen seed's, which is what the comparison with the seed's keys needs (`supervision` 1.5).
+fn comparison_identity(io: IoCap) -> Str {
+    if os_env_get("R2_SEED_IDENTITY") != "" { return fx_seed_checker_identity(); }
+    fx_checker_identity()
+}
+
 fn main(io: IoCap) -> Int {
     let mut at = 0;
     let mut mode = "";
@@ -91,7 +98,7 @@ fn main(io: IoCap) -> Int {
                 print(str_concat("fails", nl()));
                 return 0;
             }
-            print(fx_keys(f, os, arch));
+            print(fx_keys_under(f, os, arch, comparison_identity(io)));
             return 0;
         }
         // Core IR as `--core` prints it, from the units filed in the directory after OS ARCH
@@ -105,7 +112,7 @@ fn main(io: IoCap) -> Int {
                 print(str_concat("fails", nl()));
                 return 0;
             }
-            print(cr_core_units(f, arg(at + 4), fx_check_keys(f, os, arch), io));
+            print(cr_core_units(f, arg(at + 4), fx_check_keys_under(f, os, arch, comparison_identity(io)), io));
             return 0;
         }
         if mode == "--core" {

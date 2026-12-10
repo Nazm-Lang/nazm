@@ -496,7 +496,8 @@ impl Checker<'_> {
                 return t.unwrap_or(Type::Str);
             }
         }
-        self.check_binary(
+        let refused = self.errors.len();
+        let result = self.check_binary(
             &BinaryCheck {
                 op,
                 lt,
@@ -506,7 +507,74 @@ impl Checker<'_> {
                 rhs_span: rhs.span(),
             },
             expected,
-        )
+        );
+        // One refusal, and no help of its own yet: say what a beginner most likely meant.
+        if self.errors.len() == refused + 1 {
+            if let Some(help) = self.operand_help(op, lt, rt, lhs, rhs) {
+                if let Some(d) = self.errors.last_mut() {
+                    if d.help.is_none() {
+                        d.help = Some(help);
+                    }
+                }
+            }
+        }
+        result
+    }
+
+    /// What a refused operator most likely meant, in one line (F6): `&` or `|` on two `Bool`s,
+    /// a `Str` added to an `Int`, a function written without its call, an `Option` used as the
+    /// type it holds.
+    fn operand_help(
+        &self,
+        op: BinOp,
+        lt: Type,
+        rt: Type,
+        lhs: &Expr,
+        rhs: &Expr,
+    ) -> Option<String> {
+        if lt == Type::Bool && rt == Type::Bool {
+            return match op {
+                BinOp::BitAnd => Some(
+                    "to combine two `Bool`s with and, write `&&`; `&` works on the bits of integers"
+                        .to_owned(),
+                ),
+                BinOp::BitOr => Some(
+                    "to combine two `Bool`s with or, write `||`; `|` works on the bits of integers"
+                        .to_owned(),
+                ),
+                _ => None,
+            };
+        }
+        if op == BinOp::Add
+            && ((lt == Type::Str && rt == Type::Int) || (lt == Type::Int && rt == Type::Str))
+        {
+            return Some(
+                "`+` does not turn a number into text: build text with an interpolated string, \
+                 `f\"n = {n}\"`, or join two `Str`s with `str_concat`"
+                    .to_owned(),
+            );
+        }
+        for (ty, operand) in [(lt, lhs), (rt, rhs)] {
+            if let (Type::Fn(_), Expr::Var { name, .. }) = (ty, operand) {
+                return Some(format!(
+                    "`{name}` is a function, not a value: call it, with its arguments in \
+                     parentheses (`{name}()` when it takes none)"
+                ));
+            }
+        }
+        let def = self.option?;
+        for (ty, other) in [(lt, rt), (rt, lt)] {
+            if self.res.types().definition_of(ty) == Some(TypeNode::Enum(def))
+                && self.res.types().type_args(ty).first() == Some(&other)
+            {
+                return Some(
+                    "this may be absent: take it apart with `match`, or give a fallback with \
+                     `.unwrap_or(0)`"
+                        .to_owned(),
+                );
+            }
+        }
+        None
     }
 
     /// A numeric conversion's type, where `callee` names one and no function of that name is

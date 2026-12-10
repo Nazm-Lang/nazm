@@ -294,7 +294,7 @@ impl Fx<'_, '_> {
                 let neg = self.cmp_imm(Cmp::Lt, i, Class::I64, 0);
                 let past = self.cmp(Cmp::Ge, i, len);
                 let bad = self.or(neg, past);
-                self.guard(bad, "N0405", "this byte index is outside the `Str`");
+                self.guard_index(bad, "N0405", "this byte index is outside the `Str`", i, len);
                 let at = self.ptr_add(p, i);
                 let byte = self.load(Class::I8, at, 0);
                 let wide = self.ext(Class::I64, byte, false);
@@ -471,7 +471,7 @@ impl Fx<'_, '_> {
                 let neg = self.cmp_imm(Cmp::Lt, i, Class::I64, 0);
                 let past = self.cmp(Cmp::Ge, i, argc);
                 let bad = self.or(neg, past);
-                self.guard(bad, "N0405", "this index is outside the arguments");
+                self.guard_index(bad, "N0405", "this index is outside the arguments", i, argc);
                 // `argv[0]` is the program's own name and is deliberately not visible.
                 let d = self.lw.runtime_data("nz.argv", Class::Ptr);
                 let at = self.addr_of(d);
@@ -983,7 +983,7 @@ impl Fx<'_, '_> {
         let neg = self.cmp_imm(Cmp::Lt, i, Class::I64, 0);
         let past = self.cmp(Cmp::Ge, i, len);
         let bad = self.or(neg, past);
-        self.guard(bad, "N0405", "this index is outside the sequence");
+        self.guard_index(bad, "N0405", "this index is outside the sequence", i, len);
         let data = self.load(Class::Ptr, h, rt::SEQ_DATA);
         let stride = self.iconst(i64::from(self.size(t)));
         let off = self.bin(BinOp::Mul, i, stride);

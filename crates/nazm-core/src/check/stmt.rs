@@ -75,7 +75,7 @@ impl Checker<'_> {
                                 codes::TYPE_MISMATCH,
                                 l.value.span(),
                                 format!(
-                                    "`{}` is written `{}`, but this is `{}`",
+                                    "`{}` is declared `{}`, but this is `{}`",
                                     l.name,
                                     self.show(want),
                                     self.show(got)
@@ -298,7 +298,9 @@ impl Checker<'_> {
                 };
                 self.errors.push(
                     Diagnostic::error(codes::ILLEGAL_TASK_CAPTURE, a.span(), message).help(
-                        "`Ints`, `Strs` and every `Vec[T]` are handles to shared mutable \
+                        "a task cannot be given this, because the task and the code that \
+                         started it could both change it at the same time. `Ints`, `Strs` \
+                         and every `Vec[T]` are handles to shared mutable \
                          storage with no synchronisation, and a record or enum containing \
                          one at any depth inherits that — as does a type parameter, about \
                          which nothing is known. For an enum it is every variant that counts, not \

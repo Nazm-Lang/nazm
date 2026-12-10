@@ -67,7 +67,10 @@ pub(super) fn bytes_text_intrinsic(
                 )))
             } else {
                 Err(outside(
-                    "this index is outside the `Bytes`",
+                    &format!(
+                        "this index is outside the `Bytes` (index {i}, length {})",
+                        b.len
+                    ),
                     format!("asked for byte {i} of a `Bytes` {} long", b.len),
                 ))
             }
@@ -79,7 +82,10 @@ pub(super) fn bytes_text_intrinsic(
                 Ok(Value::Int(0))
             } else {
                 Err(outside(
-                    "this index is outside the `Bytes`",
+                    &format!(
+                        "this index is outside the `Bytes` (index {i}, length {})",
+                        b.len
+                    ),
                     format!("asked for byte {i} of a `Bytes` {} long", b.len),
                 ))
             }
@@ -200,7 +206,10 @@ pub(super) fn bytes_text_intrinsic(
         (Intrinsic::TextScalarAt | Intrinsic::TextNext, [Value::Str(s), Value::Int(at_i)]) => {
             if !within(*at_i, 1, s.len()) {
                 return Some(Err(outside(
-                    "this index is outside the `Text`",
+                    &format!(
+                        "this index is outside the `Text` (index {at_i}, length {})",
+                        s.len()
+                    ),
                     format!("asked for byte {at_i} of a `Text` {} bytes long", s.len()),
                 )));
             }
@@ -414,7 +423,10 @@ impl Interpreter {
                 let index = usize::try_from(*at).ok().filter(|n| *n < s.len());
                 let Some(index) = index else {
                     return Err(out_of_bounds(
-                        "this byte index is outside the `Str`",
+                        &format!(
+                            "this byte index is outside the `Str` (index {at}, length {})",
+                            s.len()
+                        ),
                         format!("asked for byte {at} of a `Str` {} bytes long", s.len()),
                     ));
                 };
@@ -745,7 +757,10 @@ impl Interpreter {
                 };
                 let Some(v) = usize::try_from(*at).ok().and_then(|i| a.get(i)) else {
                     return Err(out_of_bounds(
-                        "this index is outside the sequence",
+                        &format!(
+                            "this index is outside the sequence (index {at}, length {})",
+                            a.len()
+                        ),
                         format!("asked for item {at} of a `Vec` holding {}", a.len()),
                     ));
                 };
@@ -759,7 +774,7 @@ impl Interpreter {
                 let len = a.len();
                 let Some(slot) = usize::try_from(*at).ok().and_then(|i| a.get_mut(i)) else {
                     return Err(out_of_bounds(
-                        "this index is outside the sequence",
+                        &format!("this index is outside the sequence (index {at}, length {len})"),
                         format!("asked to write item {at} of a `Vec` holding {len}"),
                     ));
                 };
@@ -798,7 +813,10 @@ impl Interpreter {
             (Intrinsic::Arg, [Value::Int(at)]) => {
                 let Some(a) = usize::try_from(*at).ok().and_then(|i| self.args.get(i)) else {
                     return Err(out_of_bounds(
-                        "this index is outside the arguments",
+                        &format!(
+                            "this index is outside the arguments (index {at}, length {})",
+                            self.args.len()
+                        ),
                         format!("asked for argument {at} of {} given", self.args.len()),
                     ));
                 };

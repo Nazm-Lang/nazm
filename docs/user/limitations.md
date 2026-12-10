@@ -317,7 +317,9 @@ can, since R1.5 D11, from the system's libraries); one Nazm library per C progra
 ## Runtime and concurrency
 
 - A native program's tasks run on a bounded pool of workers by default (N83, the default since
-  N106), pinned, without work stealing or preemption — a task that computes without waiting holds its
+  N106), a started task on one worker for life; an idle worker steals tasks that have never run, and
+  where a monitor preempts (macOS and Windows, with more than one worker) a task that computes while
+  others wait is interrupted — elsewhere a task that computes without waiting holds its
   worker, and a task's stack is fixed (`NAZM_TASK_STACK`, 256 KiB). A program that calls C runs a
   thread per task unless `NAZM_SCHEDULER=pool`, because nothing hands a blocking foreign call off
   its worker. The interpreter and the compiler written in Nazm keep a thread per task. *Narrowed in
@@ -363,18 +365,39 @@ can, since R1.5 D11, from the system's libraries); one Nazm library per C progra
   signals a group through the system's `kill`, so a refusal there is `EPERM` when `kill` says so and
   `ESRCH` otherwise. On Android (API level 30) a child cannot be given a directory (`ENOSYS`); on
   Windows a group is its leader alone. A child's standard output and errors are still pipes.
-- Logging (Gate 2): `@std/log` writes records to standard error only; there is no `task_id()` or
-  `runtime_stats()` built-in, and no trace context carried between tasks.
+- Logging (Gate 2): `@std/log` writes records to standard error only; there is no
+  `runtime_stats()` built-in, and no trace context carried between tasks (`task_id()` and `task_self()`
+  exist since 0.12.0, *Supervision*, but `@std/log` does not write them).
+- Supervision (0.12.0, `spec.md`, *Supervision*; `@std/supervise` is a preview, outside `API-1.0`):
+  - **A kill is cooperative.** `task_kill` takes effect at the task's next wait or `task_cancelled()`;
+    a task that computes without waiting is not stopped, and a supervisor's shutdown waits for it
+    (`sv.cancel_at_every_wait` holds the waits that are observed). Not observed: a child process's
+    exit (`os_wait`), a read of standard input or of a file, and a wait in C. A pool task holding its
+    worker in one of those stays there until the system answers.
+  - **Deadlocks are still not detected.** `N0417` is declared and never raised: detection cost more
+    than its 1% allowance on the thread model (decisions log, 2026-12-05), so tasks that wait on
+    each other, wholly or in part, hang.
+  - **A failure cancels no plain task.** A scope whose body fails still waits for the tasks `spawn`
+    started, which may hang forever (`sv.failure_joins_plain_children`); only linked and trapped
+    children are killed, by a scope left by a failure, a cancellation or a kill. Holder's answer to
+    Q5, 2026-11-29.
+  - A handle task's failure that nothing observed still ends the program at the scope's closing
+    brace (`sv.unobserved_ends_program`); `main` is killed only through a link.
+  - The Rust seed refuses the built-ins and does not carry `@std/supervise` (it is frozen at epoch
+    91); the toolchain written in Nazm does, and `nazm.interface/13` is unchanged.
 - The runtime is its own crate (`nazm-runtime`, N53) but still LLVM text both backends link,
   tested through a C harness; no Rust implementation, no runtime shared across programs as a
   library (area 13).
 
 ## Packages and builds
 
-- An installed `nazm` finds its stages (`libexec/nazm/nazm-pipeline` and `nzcg`) beside the `bin/` that `PATH`
-  names, or in `NAZM_LIBEXEC`: a Nazm program cannot yet ask for its own path, so `nazm build` and `nazm run`
-  started by a full path, with its `bin/` not on `PATH`, stop asking for `NAZM_LIBEXEC` (0.11.0; the archive's
-  `INSTALL.txt` says to put `bin/` on `PATH`). Planned for 0.12.0.
+- An installed `nazm` finds its stages (`libexec/nazm/nazm-pipeline` and `nzcg`) in `NAZM_LIBEXEC`, else beside
+  its own `bin/`: on Linux through `/proc/self/exe`, elsewhere through the `_` a POSIX shell sets to the command it
+  runs (taken only when its file name is `nazm`), else beside the first `nazm` on `PATH`. *Narrowed in 0.12.0:*
+  until then (0.11.0) only `PATH` was looked at, so `nazm` started by a full path asked for `NAZM_LIBEXEC`. Still
+  open: a Nazm program cannot ask for its own path, so on macOS and Windows a `nazm` started by a full path from
+  something other than a shell (another program's `exec`, an IDE) with its `bin/` not on `PATH` still needs
+  `NAZM_LIBEXEC`; the archive's `INSTALL.txt` keeps saying to put `bin/` on `PATH`.
 - A local registry and four requirement forms (N56); no remote registry or network source, no
   signatures, no features or pre-releases, one version per package, no multi-root workspaces
   (area 26). *Narrowed in N56:* until then, path dependencies only. *Narrowed in N90:* resolution

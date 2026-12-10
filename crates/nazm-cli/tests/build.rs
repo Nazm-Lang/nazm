@@ -3314,13 +3314,13 @@ fn every_string_bound_fails_at_its_own_position() {
     expect_runtime_error_at(
         "    str_byte(\"abc\", 3)",
         "N0405",
-        "this byte index is outside the `Str`",
+        "this byte index is outside the `Str` (index 3, length 3)",
         "prog.nz:2:5",
     );
     expect_runtime_error_at(
         "    str_byte(\"abc\", 0 - 1)",
         "N0405",
-        "this byte index is outside the `Str`",
+        "this byte index is outside the `Str` (index -1, length 3)",
         "prog.nz:2:5",
     );
     expect_runtime_error_at(
@@ -3345,7 +3345,7 @@ fn every_string_bound_fails_at_its_own_position() {
     expect_runtime_error_at(
         "    let s = \"abc\";\n    let mut i = 0;\n    let mut n = 0;\n    while i < 10 { n = n + str_byte(s, i); i = i + 1; }\n    n",
         "N0405",
-        "this byte index is outside the `Str`",
+        "this byte index is outside the `Str` (index 3, length 3)",
         "prog.nz:5:28",
     );
 }
@@ -3688,19 +3688,19 @@ fn every_sequence_bound_fails_at_its_own_position() {
     expect_runtime_error_at(
         "    let a = ints_new();\n    ints_get(a, 0)",
         "N0405",
-        "this index is outside the sequence",
+        "this index is outside the sequence (index 0, length 0)",
         "prog.nz:3:5",
     );
     expect_runtime_error_at(
         "    let a = ints_new();\n    ints_push(a, 1);\n    ints_set(a, 2, 5)",
         "N0405",
-        "this index is outside the sequence",
+        "this index is outside the sequence (index 2, length 1)",
         "prog.nz:4:5",
     );
     expect_runtime_error_at(
         "    let a = strs_new();\n    str_len(strs_get(a, 0 - 1))",
         "N0405",
-        "this index is outside the sequence",
+        "this index is outside the sequence (index -1, length 0)",
         "prog.nz:3:13",
     );
 }

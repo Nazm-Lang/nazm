@@ -41,7 +41,8 @@
       Go: time and peak memory at depth 18, before and after each of B, A and M
       *(2026-11-29: the whole and M measured, `performance-log.md`: main 2,289.0 ms and 50.1 MiB; M's A/B 2,290.2 against
       2,341.5 ms without moves. Still open: the 0.11.0 baseline on the same harness, and B and A apart.)*
-- [ ] 4.2 Whether sequence headers, strings and closures should move to sized frees too
+- [x] 4.2 Whether sequence headers, strings and closures should move to sized frees too
+  - Decided 2026-12-08 (decisions log): not in 0.12.0. binary-trees' gain is the boxes' (performance log, 2026-11-29: 2,289 ms and 50.1 MiB at depth 18, the move pass 2.2% of it), and boxes already free by size; moving the other three changes the runtime's busiest paths and its ABI with no measurement that a program gains. Revisited for 1.0 only if a profile of a string- or closure-heavy program (`words`) shows the header free among its costs.
 
 ## 5. Decisions for the copyright holder
 

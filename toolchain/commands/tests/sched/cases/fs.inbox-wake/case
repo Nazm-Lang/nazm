@@ -1,0 +1,5 @@
+# design §7.5: the inbox's sleeping-flag handshake; a lost wake is a scope that never joins (mutant 4.5)
+main wake.nz
+timeout 40
+builds llvm2 nazm2
+run pool 2,4,default exact expect.1 NAZM_MEMORY_REPORT=1

@@ -1,0 +1,144 @@
+// Fan-in stress (fan-in-and-start-up, design §7.2), `Int` channels: producers 1, 2, 8, 16 and 64 ×
+// capacity 1, 2, 3, 64 and 1,024 × receivers 1 and 3, about 2,048 values a shape. Each producer sends
+// its own increasing sequence (`k * 1000000 + j`); each receiver checks that every producer's values
+// reach it in order, and the shape checks the count and the sum. ARG 0 is the number of rounds.
+use "@std/text"
+
+fn number(s: Str, d: Int) -> Int ! {} {
+    match text_parse_int(s) {
+        Result.Ok(value: v) => v,
+        Result.Err(error: e) => d,
+    }
+}
+
+fn give(c: Chan, k: Int, n: Int) -> Int {
+    let mut j = 0
+    while j < n {
+        let sent = chan_send(c, k * 1000000 + j)
+        j += 1
+    }
+    0
+}
+
+fn feed(t: SpawnCap, c: Chan, p: Int, n: Int) -> Int ! { spawn } {
+    scope {
+        let mut k = 0
+        while k < p {
+            spawn give(c, k, n)
+            k += 1
+        }
+    }
+    chan_close(c)
+    0
+}
+
+fn take(c: Chan, p: Int, counts: Chan, sums: Chan, bads: Chan) -> Int {
+    let got = ints_new()
+    let last = ints_new()
+    let mut i = 0
+    while i < p {
+        ints_push(last, 0 - 1)
+        i += 1
+    }
+    let mut n = 0
+    let mut sum = 0
+    let mut bad = 0
+    while chan_recv(c, got) {
+        let v = ints_pop(got)
+        let k = v / 1000000
+        let j = v % 1000000
+        if k < 0 || k >= p {
+            bad += 1
+        } else {
+            if j <= ints_get(last, k) {
+                bad += 1
+            }
+            ints_set(last, k, j)
+        }
+        n += 1
+        sum += v
+    }
+    let a = chan_send(counts, n)
+    let b = chan_send(sums, sum)
+    let d = chan_send(bads, bad)
+    0
+}
+
+fn shape(io: IoCap, t: SpawnCap, p: Int, cap: Int, r: Int, n: Int) -> Int ! { io, spawn } {
+    let c = chan_new(cap)
+    let counts = chan_new(r)
+    let sums = chan_new(r)
+    let bads = chan_new(r)
+    scope {
+        let mut i = 0
+        while i < r {
+            spawn take(c, p, counts, sums, bads)
+            i += 1
+        }
+        spawn feed(t, c, p, n)
+    }
+    let got = ints_new()
+    let mut i = 0
+    while i < r {
+        let a = chan_recv(counts, got)
+        let b = chan_recv(sums, got)
+        let d = chan_recv(bads, got)
+        i += 1
+    }
+    let mut total = 0
+    let mut sum = 0
+    let mut bad = 0
+    let mut j = 0
+    while j < r {
+        total += ints_get(got, 3 * j)
+        sum += ints_get(got, 3 * j + 1)
+        bad += ints_get(got, 3 * j + 2)
+        j += 1
+    }
+    let want = n * 1000000 * (p * (p - 1) / 2) + p * (n * (n - 1) / 2)
+    if total != p * n || sum != want || bad != 0 {
+        println("wrong: producers " + int_to_str(p) + ", capacity " + int_to_str(cap) + ", receivers " + int_to_str(r) + ": " + int_to_str(total) + " values, sum " + int_to_str(sum) + ", " + int_to_str(bad) + " out of order")
+        1
+    } else {
+        0
+    }
+}
+
+fn main(io: IoCap, t: SpawnCap) -> Int ! { io, spawn } {
+    let rounds = number(arg(0), 1)
+    let ps = ints_new()
+    ints_push(ps, 1)
+    ints_push(ps, 2)
+    ints_push(ps, 8)
+    ints_push(ps, 16)
+    ints_push(ps, 64)
+    let caps = ints_new()
+    ints_push(caps, 1)
+    ints_push(caps, 2)
+    ints_push(caps, 3)
+    ints_push(caps, 64)
+    ints_push(caps, 1024)
+    let mut shapes = 0
+    let mut wrong = 0
+    let mut round = 0
+    while round < rounds {
+        let mut a = 0
+        while a < 5 {
+            let mut b = 0
+            while b < 5 {
+                let mut r = 1
+                while r <= 3 {
+                    let p = ints_get(ps, a)
+                    wrong += shape(io, t, p, ints_get(caps, b), r, 2048 / p)
+                    shapes += 1
+                    r += 2
+                }
+                b += 1
+            }
+            a += 1
+        }
+        round += 1
+    }
+    println("fan-in stress, Int: " + int_to_str(shapes) + " shapes, " + int_to_str(wrong) + " wrong")
+    0
+}

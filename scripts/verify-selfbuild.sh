@@ -133,7 +133,18 @@ while read -r _ path from name want; do
     listed=$((listed + 1))
 done < <(grep '^shipped ' "$sb")
 [ "$listed" -gt 0 ] || bad "SELFBUILD.txt ships nothing"
-present=$(find "$top/bin" "$top/libexec" -type f 2> /dev/null | wc -l | tr -d ' ')
+present=$(find "$top/bin" "$top/libexec" -type f ! -path "$top/libexec/nazm/objects/*" 2> /dev/null | wc -l | tr -d ' ')
+# The precompiled runtime units (`precompiled-runtime` D5): each is a `precompiled` line's file with its digest, and the
+# objects directory holds nothing else (but the manifest it came with).
+pre=0
+while read -r _ path want; do
+    f="$top/$path"
+    [ -f "$f" ] || bad "SELFBUILD.txt lists $path, which the archive does not hold"
+    [ "$(sha256_of "$f")" = "$want" ] || bad "$path is not the file SELFBUILD.txt names"
+    pre=$((pre + 1))
+done < <(grep '^precompiled ' "$sb" || true)
+held=$({ find "$top/libexec/nazm/objects" -type f ! -name PRECOMPILED.txt 2> /dev/null || true; } | wc -l | tr -d ' ')
+[ "$held" -eq "$pre" ] || bad "the archive holds $held precompiled units, SELFBUILD.txt lists $pre"
 [ "$present" -eq "$listed" ] || bad "the archive holds $present files under bin/ and libexec/, SELFBUILD.txt ships $listed"
 if [ -n "$out" ]; then
     printf 'verify-selfbuild: ok %s (commit %s): %s shipped files, each the self-build'"'"'s last stage, equal to the stage before it, and the same bytes as %s\n' "$triple" "$commit" "$listed" "$out"

@@ -1,0 +1,18 @@
+// F10 (beginner desk study): N0639, a warning, for a pure call whose result a statement discards.
+fn twice(n: Int) -> Int ! {} { n * 2 }
+fn undeclared(n: Int) -> Int { n + 1 }
+fn fill(v: Ints) -> Int ! {} { ints_push(v, 1) }
+fn nothing() { }
+fn main() -> Int {
+    let s = "hello";
+    str_len(s);
+    twice(3);
+    undeclared(3);
+    let v = ints_new();
+    fill(v);
+    ints_push(v, 2);
+    ints_len(v);
+    nothing();
+    if true { twice(1) } else { 0 };
+    twice(4)
+}

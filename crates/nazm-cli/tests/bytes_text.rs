@@ -269,12 +269,15 @@ fn traps_saying(body: &str, code: &str, sentence: &str) {
 
 #[test]
 fn every_bytes_and_text_failure_traps_with_its_code_everywhere() {
-    let outside = "this index is outside the `Bytes`";
-    traps_saying("let b = bytes_new(4); bytes_get(b, 4); 0", "N0405", outside);
+    traps_saying(
+        "let b = bytes_new(4); bytes_get(b, 4); 0",
+        "N0405",
+        "this index is outside the `Bytes` (index 4, length 4)",
+    );
     traps_saying(
         "let b = bytes_new(4); let i = 0 - 1; bytes_set(b, i, 1); 0",
         "N0405",
-        outside,
+        "this index is outside the `Bytes` (index -1, length 4)",
     );
     traps_saying(
         "let b = bytes_new(4); bytes_slice(b, 2, 5); 0",
@@ -325,7 +328,7 @@ fn every_bytes_and_text_failure_traps_with_its_code_everywhere() {
     traps_saying(
         "text_next(Text(\"añ\"), 3); 0",
         "N0405",
-        "this index is outside the `Text`",
+        "this index is outside the `Text` (index 3, length 3)",
     );
     traps_saying(
         "scalar_text(55296); 0",

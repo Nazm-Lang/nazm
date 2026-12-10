@@ -633,6 +633,85 @@ fn baseline_suite(o: &Options) -> Result<usize, String> {
     }
 }
 
+/// A green baseline suite, recorded beside the campaign journal so a `--resume` of the
+/// same campaign does not run the longest single step again (8.4).
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct BaselineRecord {
+    schema: String,
+    key: String,
+    tree: String,
+    tier: String,
+    profile: String,
+    results: usize,
+}
+
+const BASELINE_FILE: &str = "baseline.json";
+const BASELINE_TIER: &str = "workspace";
+
+fn baseline_profile(o: &Options) -> String {
+    format!(
+        "{:?}/reset={}/{}",
+        o.parallelism,
+        o.reset_derived,
+        cpu_quota()
+    )
+}
+
+/// The result count of a recorded baseline that still names this tree, tier and profile.
+/// A missing, unreadable or mismatched record is `None`, and so is any record of zero
+/// results: the baseline then runs again. A failing baseline is never recorded.
+fn recorded_baseline(dir: &Path, key: &str, tree: &str, profile: &str) -> Option<usize> {
+    let text = fs::read_to_string(dir.join(key).join(BASELINE_FILE)).ok()?;
+    let r: BaselineRecord = serde_json::from_str(&text).ok()?;
+    let valid = r.schema == campaign::JOURNAL_SCHEMA
+        && r.key == key
+        && r.tree == tree
+        && r.tier == BASELINE_TIER
+        && r.profile == profile
+        && r.results > 0;
+    valid.then_some(r.results)
+}
+
+fn record_baseline(dir: &Path, key: &str, tree: &str, profile: &str, results: usize) {
+    let record = BaselineRecord {
+        schema: campaign::JOURNAL_SCHEMA.to_owned(),
+        key: key.to_owned(),
+        tree: tree.to_owned(),
+        tier: BASELINE_TIER.to_owned(),
+        profile: profile.to_owned(),
+        results,
+    };
+    let d = dir.join(key);
+    let path = d.join(BASELINE_FILE);
+    let tmp = d.join("baseline.json.tmp");
+    // Best effort: a record that cannot be written only costs the next resume a rerun.
+    if let Ok(json) = serde_json::to_string(&record) {
+        if fs::create_dir_all(&d).is_ok() && fs::write(&tmp, json).is_ok() {
+            let _ = fs::rename(&tmp, &path);
+        }
+    }
+}
+
+/// The baseline for this session: the recorded one when still valid, else a fresh run,
+/// recorded when it is green.
+fn session_baseline(
+    o: &Options,
+    resume_dir: Option<&Path>,
+    key: &str,
+    tree: &str,
+) -> Result<usize, String> {
+    let profile = baseline_profile(o);
+    if let Some(dir) = resume_dir {
+        if let Some(n) = recorded_baseline(dir, key, tree, &profile) {
+            println!("  baseline suite       reused from the resumed session ({n} result line(s))");
+            return Ok(n);
+        }
+    }
+    let n = baseline_suite(o)?;
+    record_baseline(&o.campaigns(), key, tree, &profile, n);
+    Ok(n)
+}
+
 /// Every killer the campaign may run exists in its built target, exactly once, and is
 /// not ignored. Checked on the pristine build, before any mutant is injected.
 ///
@@ -767,8 +846,10 @@ pub(crate) fn run_all(o: &Options) -> End {
     };
 
     let mut prior = BTreeMap::new();
+    let mut resume_dir: Option<PathBuf> = None;
     if o.resume {
         let from = o.resume_from.clone().unwrap_or_else(|| o.campaigns());
+        resume_dir = Some(from.clone());
         let path = from.join(&key).join("journal.jsonl");
         if path.exists() {
             match campaign::read_journal(&path, &identity) {
@@ -845,7 +926,7 @@ pub(crate) fn run_all(o: &Options) -> End {
                 )]);
             }
         } else {
-            match baseline_suite(o) {
+            match session_baseline(o, resume_dir.as_deref(), &key, &identity.tree) {
                 Ok(n) => baseline_results = Some(n),
                 Err(e) => return End::Refused(vec![e]),
             }
@@ -972,7 +1053,7 @@ pub(crate) fn run_all(o: &Options) -> End {
             "  baseline suite       {} mutant(s) need a tier beyond the killers",
             waiting.len()
         );
-        match baseline_suite(o) {
+        match session_baseline(o, resume_dir.as_deref(), &key, &identity.tree) {
             Ok(n) => baseline_results = Some(n),
             Err(e) => return End::Refused(vec![e]),
         }
@@ -2098,6 +2179,48 @@ mod tests {
             Some("fails")
         );
         assert_eq!(super::observed_word(&seen, &selector("third")), None);
+    }
+
+    /// 8.4: a resume reuses a green baseline recorded for the same tree, tier and profile,
+    /// and runs it again for another tree, a missing record or a corrupt one.
+    #[test]
+    fn a_recorded_baseline_is_reused_only_for_the_same_tree_and_profile() {
+        use super::{record_baseline, recorded_baseline, BASELINE_FILE};
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        assert_eq!(recorded_baseline(d, "k", "tree-a", "p"), None, "missing");
+        record_baseline(d, "k", "tree-a", "p", 42);
+        assert_eq!(
+            recorded_baseline(d, "k", "tree-a", "p"),
+            Some(42),
+            "unchanged"
+        );
+        assert_eq!(
+            recorded_baseline(d, "k", "tree-b", "p"),
+            None,
+            "changed tree"
+        );
+        assert_eq!(
+            recorded_baseline(d, "k", "tree-a", "q"),
+            None,
+            "changed profile"
+        );
+        assert_eq!(
+            recorded_baseline(d, "other", "tree-a", "p"),
+            None,
+            "other key"
+        );
+        // A record with no results is never a green baseline.
+        record_baseline(d, "z", "tree-a", "p", 0);
+        assert_eq!(recorded_baseline(d, "z", "tree-a", "p"), None, "empty");
+        for junk in ["", "not json", "{\"key\":\"k\"}"] {
+            fs::write(d.join("k").join(BASELINE_FILE), junk).unwrap();
+            assert_eq!(
+                recorded_baseline(d, "k", "tree-a", "p"),
+                None,
+                "corrupt: {junk}"
+            );
+        }
     }
 
     /// A pristine result is of the tree it was taken on and of nothing else: another tree

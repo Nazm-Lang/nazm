@@ -1,0 +1,25 @@
+--- status
+1
+--- stdout
+{"schema":"nazm.profile-report/1","profiles":["realtime"],"outcome":"refused","rules":[{"id":"no-io","verdict":"pass","witnesses":[]},{"id":"no-spawn","verdict":"fail","witnesses":[{"file":"prog.nz","start":206,"end":216,"note":"the built-in `task_spawn` exercises `spawn`"}]},{"id":"bounded-allocation","verdict":"pass","witnesses":[]},{"id":"no-ambient-time","verdict":"pass","witnesses":[]},{"id":"no-recursion","verdict":"pass","witnesses":[]},{"id":"no-blocking","verdict":"fail","witnesses":[{"file":"prog.nz","start":261,"end":270,"note":"this waits for another task or the scheduler"}]},{"id":"bounded-loops","verdict":"pass","witnesses":[]},{"id":"no-heap","verdict":"fail","witnesses":[{"file":"prog.nz","start":224,"end":243,"note":"`task_start` allocates here, in `main`"},{"file":"prog.nz","start":206,"end":244,"note":"`task_spawn` allocates here, in `main`"}]},{"id":"bounded-stack","verdict":"pass","witnesses":[]}],"bounds":{"loops":[],"call_depth":1,"allocation_sites":2,"task_sites":0,"queue_sites":0,"stack_bytes":null,"wcet":null,"kinds":{"loops":"static bound per entry","call_depth":"static bound","sites":"static count of sites, not executions","stack_bytes":"unknown here: a board build states it (bounds.json)","wcet":"unknown: not computed"}},"note":"compiler-enforced restriction profile: evidence from the checker's facts, not a certification"}
+--- stderr
+error[N0510]: the profile `realtime` refuses this program: rule `no-spawn`
+  --> prog.nz:6:17
+  |
+6 |         let t = task_spawn(tasks, task_start(work, 1))
+  |                 ^^^^^^^^^^ the built-in `task_spawn` exercises `spawn`
+  = help: the chain shows where the effect enters; a profile refuses, it never rewrites
+error[N0510]: the profile `realtime` refuses this program: rule `no-blocking`
+  --> prog.nz:7:17
+  |
+7 |         let r = task_wait(t)
+  |                 ^^^^^^^^^ this waits for another task or the scheduler
+  = help: this profile admits nothing whose latency is another task's or the scheduler's: no channel send, receive or select
+error[N0510]: the profile `realtime` refuses this program: rule `no-heap`
+  --> prog.nz:6:35
+  |
+6 |         let t = task_spawn(tasks, task_start(work, 1))
+  |                                   ^^^^^^^^^^^^^^^^^^^ `task_start` allocates here, in `main`
+  = at 6:17: `task_spawn` allocates here, in `main`
+  = help: each site allocates; under this profile a program holds its statics, its stack and its devices, so make the value a static, a fixed array or a local (`nazm explain-cost` lists every site)
+nazm: 3 errors

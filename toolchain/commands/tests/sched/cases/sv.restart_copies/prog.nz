@@ -3,7 +3,7 @@
 // released twice (the memory report balances).
 fn worker(name: Str, out: Chan[Int], time: TimeCap, k: Int) -> Int {
     let t = time_now_ms()
-    chan_send_of(out, str_len(name) + k)
+    chan_send_of(out, str_len(name) + k + (if str_byte(name, 0) == 119 { 0 } else { 1000 }))
     if k > 2 { fail_with("never") }
     0
 }
@@ -11,10 +11,16 @@ fn worker(name: Str, out: Chan[Int], time: TimeCap, k: Int) -> Int {
 fn main(tasks: SpawnCap, time: TimeCap) -> Int {
     let out = chan_new_of[Int](4)
     let name = "worker-" + int_to_str(42)
-    let s = task_start(worker, name, out, time, 1)
+    // Only the start holds this string, so a copy that took no reference would free it under the start.
+    let s = task_start(worker, "worker-" + int_to_str(42), out, time, 1)
     let mut total = 0
     let mut i = 0
     while i < 1000 {
+        // Churn (a string of the size `name` has, a channel like `out`): a copy released too often would free the original, and its memory would be reused here.
+        let junk = "junk-" + int_to_str(1000 + i % 9000)
+        total += str_len(junk) - 9
+        let spare = chan_new_of[Int](4)
+        chan_send_of(spare, i)
         scope {
             let t = task_spawn(tasks, s)
             let got = vec_new[Int]()
@@ -22,8 +28,11 @@ fn main(tasks: SpawnCap, time: TimeCap) -> Int {
             total += vec_get(got, 0)
             if task_wait(t) != 1 { println("not normal") }
         }
+        let back = vec_new[Int]()
+        chan_recv_of(spare, back)
+        total += vec_get(back, 0) - i
         i += 1
     }
-    println("total " + int_to_str(total) + " name " + name)
+    println("total " + int_to_str(total) + " name " + name + " " + int_to_str(str_len(name)))
     0
 }

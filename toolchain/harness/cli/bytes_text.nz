@@ -152,9 +152,8 @@ fn traps_saying(h: Caps, body: Str, code: Str, sentence: Str) -> Result[Int, Str
 @test
 fn every_bytes_and_text_failure_traps_with_its_code_everywhere(io: IoCap, p: ProcessCap, sp: SpawnCap, v: VouchCap, t: TimeCap) -> Result[Int, Str] ! { io, spawn } {
     let h = caps(io, p, sp, v, t);
-    let outside = "this index is outside the `Bytes`";
-    traps_saying(h, "let b = bytes_new(4); bytes_get(b, 4); 0", "N0405", outside)?;
-    traps_saying(h, "let b = bytes_new(4); let i = 0 - 1; bytes_set(b, i, 1); 0", "N0405", outside)?;
+    traps_saying(h, "let b = bytes_new(4); bytes_get(b, 4); 0", "N0405", "this index is outside the `Bytes` (index 4, length 4)")?;
+    traps_saying(h, "let b = bytes_new(4); let i = 0 - 1; bytes_set(b, i, 1); 0", "N0405", "this index is outside the `Bytes` (index -1, length 4)")?;
     traps_saying(h, "let b = bytes_new(4); bytes_slice(b, 2, 5); 0", "N0405", "this slice is not inside the `Bytes`")?;
     traps_saying(h, "let b = bytes_new(4); bytes_read_le[UInt32](b, 1); 0", "N0405", "this read is outside the `Bytes`")?;
     traps_saying(h, "let b = bytes_new(4); bytes_read_le[Int](b, 9223372036854775807); 0", "N0405", "this read is outside the `Bytes`")?;
@@ -165,7 +164,7 @@ fn every_bytes_and_text_failure_traps_with_its_code_everywhere(io: IoCap, p: Pro
     traps_saying(h, "text_slice(Text(\"añ\"), 0, 2); 0", "N0413", "this is not UTF-8")?;
     traps_saying(h, "text_slice(Text(\"añ\"), 0, 9); 0", "N0405", "this slice is not inside the `Text`")?;
     traps_saying(h, "text_scalar_at(Text(\"añ\"), 2); 0", "N0413", "this is not UTF-8")?;
-    traps_saying(h, "text_next(Text(\"añ\"), 3); 0", "N0405", "this index is outside the `Text`")?;
+    traps_saying(h, "text_next(Text(\"añ\"), 3); 0", "N0405", "this index is outside the `Text` (index 3, length 3)")?;
     traps_saying(h, "scalar_text(55296); 0", "N0413", "this is not a Unicode scalar value")?;
     traps_saying(h, "scalar_text(1114112); 0", "N0413", "this is not a Unicode scalar value")
 }

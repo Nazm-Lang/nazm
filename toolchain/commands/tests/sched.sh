@@ -24,7 +24,8 @@
 #     builds BUILD...               fewer of the five builds below (`seed llvm0 llvm2 nazm0 nazm2`), or
 #                                   `interp` too: the Nazm `nazm run --interpret`, run once a line,
 #                                   compared with EXPECT.interp where there is one, else EXPECT
-#     check EXPECT                  `nazm check FILE.nz` by the Nazm `nazm`: status, stdout, stderr
+#     check EXPECT [FLAG...]        `nazm check [FLAG...] FILE.nz` by the Nazm `nazm`: status, stdout, stderr
+#                                   (one `check` line may follow another)
 #     run MODES WORKERS HOW EXPECT [VAR=VALUE ...] [ARGS=x*N]
 #
 # MODES is `matrix` (every scheduler: `threads`, `pool` at NAZM_WORKERS 1, 2, 4 and unset, and the
@@ -58,6 +59,8 @@
 #           1,000 and 100,000 blocked tasks; the peak resident set of each (the kernel's, from
 #           `wait4`) gives the bytes per blocked task, which must stay at most SCHED_TASK_BYTES
 #           (design §7.6: 1,215, the macOS figure). A memory, not a timing.
+#
+# Named cases skip the memory step (it runs 100,000 tasks, and a hang there would cost its 300 s).
 #
 # Prints a line per disagreement and a summary per build; exits 1 on any disagreement, failed build or
 # memory over the bound. SCHED_JOBS cases run at once (3, at most 3). Takes no timings.
@@ -137,10 +140,11 @@ one() {
     for p in $(awk '$1 == "from" { print $2 }' "$src/case"); do cp "$root/$p" "$w/"; done
     builds=$(awk '$1 == "builds" { $1 = ""; print }' "$src/case")
     builds=${builds:-seed llvm0 llvm2 nazm0 nazm2}
-    # `check EXPECT`: the Nazm `nazm`'s `nazm check` of the program.
-    ck=$(awk '$1 == "check" { print $2 }' "$src/case")
-    if [ -n "$ck" ]; then
-        (cd "$w" && NAZM_LIBRARY="$root/library" timeout "$deadline" "$stage/nazm" check "$main" > "$w/check.stdout" 2> "$w/check.stderr" < /dev/null; echo $? > "$w/check.status")
+    # `check EXPECT [FLAG...]`: the Nazm `nazm`'s `nazm check` of the program (with the flags), once per `check` line.
+    while read -r _ ck cargs; do
+        [ -n "$ck" ] || continue
+        # shellcheck disable=SC2086
+        (cd "$w" && NAZM_LIBRARY="$root/library" NAZM_PIPELINE="$stage/pl" timeout "$deadline" "$stage/nazm" check $cargs "$main" > "$w/check.stdout" 2> "$w/check.stderr" < /dev/null; echo $? > "$w/check.status")
         printf -- '--- status\n%s\n--- stdout\n' "$(cat "$w/check.status")" > "$w/check.got"
         cat "$w/check.stdout" >> "$w/check.got"
         printf -- '--- stderr\n' >> "$w/check.got"
@@ -149,7 +153,7 @@ one() {
             echo "check - - disagree" >> "$res"
             { echo "$c: nazm check differs from $ck"; diff "$w/$ck" "$w/check.got" | head -40 | cut -c1-400; } >> "$log"
         fi
-    fi
+    done < <(awk '$1 == "check"' "$src/case")
     for b in $builds; do
         case $b in
             interp) continue ;;
@@ -267,7 +271,10 @@ printf '%s\n' "${list[@]}" | xargs -P "$jobs" -I{} bash -c 'one "$1"' _ {}
 mem=ok
 mw="$out/memory"
 mkdir -p "$mw"
-if NAZM_LIBRARY="$root/library" NAZM_PIPELINE="$stage/pl" NAZM_NZCG="$stage/cg" \
+if [ $# -gt 0 ]; then
+    # Named cases only (a mutant's killer, a quick look): the memory step waits for the whole suite.
+    mem=ok; echo "memory: skipped, cases named"
+elif NAZM_LIBRARY="$root/library" NAZM_PIPELINE="$stage/pl" NAZM_NZCG="$stage/cg" \
     "$stage/nazm" build --no-cache --opt-level 2 "$root/bench/compare/nazm/idle.nz" -o "$mw/idle" > "$mw/build" 2>&1 < /dev/null; then
     for n in 1000 100000; do
         env -u NAZM_WORKERS NAZM_SCHEDULER=pool timeout 300 "$out/peak" "$mw/$n.kib" "$mw/idle" "$n" > "$mw/$n.out" 2>&1 < /dev/null \

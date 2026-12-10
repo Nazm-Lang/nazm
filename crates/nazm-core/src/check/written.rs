@@ -1221,3 +1221,13 @@ impl Checker<'_> {
         }
     }
 }
+
+/// `a` or `an` before a type's name as it is read aloud: "an `Int`", "a `Str`". A name
+/// starting with `A`, `E`, `I` or `O` takes `an`.
+pub(super) fn article(shown: &str) -> &'static str {
+    if shown.starts_with(['A', 'E', 'I', 'O']) {
+        "an"
+    } else {
+        "a"
+    }
+}
