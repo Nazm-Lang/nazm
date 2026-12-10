@@ -4793,6 +4793,23 @@ A seed-built binary-trees (`target/release/nazm`, the Rust seed's own build, no 
 in the same window: the seed's code generator trades memory for speed where the self-built one does not. Not
 compared with the rows above.
 
+**B and A apart** (the same evening, 19:06–19:16 local, load 2.4–2.9 before each run, every run waiting for the
+one-minute load to fall below 3). `bench/compare/nazm/bintrees.nz` from main, built `--opt-level 2 --heap-limit 2G`
+by the toolchain at each of five commits (each commit's `nazm`, pipeline and code generator built by the seed, then
+the program built through `host-run`), all five printing the same answer and all five binaries different. One warm-up
+each, then ten rounds of the five in turn, depth 18, through `cargo xtask host-run`. Medians (min–max) in ms:
+
+| depth 18 | run | against 0.11.0 | peak RSS |
+| --- | ---: | ---: | ---: |
+| 0.11.0 (`v0.11.0`) | 3,652 (3,616–3,665) | | 98.3 MiB |
+| before B (`546b8ae9`, the plan) | 3,583 (3,571–3,638) | −1.9% | 98.3 MiB |
+| B, the one-block box (`ca3f0b87`) | 2,346 (2,306–2,370) | −35.8% | 50.0 MiB |
+| B and A, the size classes (`ab4e9481`) | 2,310 (2,304–2,313) | −36.7% | 50.0 MiB |
+| main (`e1c3a29a`, B, A and M) | 2,316 (2,306–2,320) | −36.6% | 50.0 MiB |
+
+B is the gain: the one block halves the memory and takes a third off the time. A adds 1.5% over B, with ranges
+that touch; M is within the noise here (the interleaved A/B above, 0.7%, is the better measure of it). 4.1 is closed.
+
 ## 2026-12-10: the gate's `bench`, main against 0.11.0
 
 `cargo xtask contained bench` on main `a18ac4e8` flagged one row: `channels/native-O2` 24.8 → 43.0 ms (its minimum
