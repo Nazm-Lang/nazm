@@ -9,12 +9,16 @@ use nazm_mir as mir;
 use nazm_sema::fnv;
 
 use super::func::Fx;
-use super::ir::{Class, Cmp, Function, SymId, Term, B, V};
+use super::ir::{BinOp, Class, Cmp, Function, SymId, Term, B, V};
 use super::lower::{class, in_memory, rt, Helper, Lw};
 use crate::ir::{EnumTy, RecordTy, Ty};
 
 pub(crate) fn define(lw: &mut Lw<'_>, sym: SymId, h: Helper) -> Function {
     let mut fx = Fx::helper(lw);
+    if matches!(h, Helper::FailIndex) {
+        fail_index(&mut fx);
+        return fx.b.finish(sym, "an index failure's text".to_owned(), None);
+    }
     let a = fx.param(0);
     // A release helper's second parameter is the queue of the release in progress (R1a).
     if matches!(h, Helper::Release(_) | Helper::ReleaseElement(_)) {
@@ -91,8 +95,53 @@ pub(crate) fn define(lw: &mut Lw<'_>, sym: SymId, h: Helper) -> Function {
             fx.b.term(Term::Return(Some(h)));
             format!("hash of {}", t.name())
         }
+        Helper::FailIndex => String::new(),
     };
     fx.b.finish(sym, name, None)
+}
+
+/// [`Helper::FailIndex`] (F8): `before`, the index, `, length `, the length and `after`, written
+/// into memory the failure owns and recorded with `nz.fail`; with no memory for it, the site's
+/// out-of-memory failure instead. The site leaves along its failure edge once this returns.
+fn fail_index(fx: &mut Fx<'_, '_>) {
+    let pb = fx.param(0);
+    let nb = fx.param(1);
+    let i = fx.param(2);
+    let len = fx.param(3);
+    let pa = fx.param(4);
+    let na = fx.param(5);
+    let pm = fx.param(6);
+    let nm = fx.param(7);
+    let mid = fx.lw.blob(b", length ");
+    // The two pieces, `, length `, and room for two numbers of 20 characters at most.
+    let room = fx.bin(BinOp::Add, nb, na);
+    let room = fx.add_imm(room, 49);
+    let buf = fx.rt_v("malloc", &[room], Class::Ptr);
+    let none = fx.is_null(buf);
+    let oom = fx.b.block();
+    let write = fx.b.block();
+    fx.branch(none, oom, write);
+    fx.b.switch(oom);
+    fx.rt("nz.fail", &[pm, nm]);
+    fx.b.term(Term::Return(None));
+    fx.b.switch(write);
+    fx.rt("memcpy", &[buf, pb, nb]);
+    let at_i = fx.ptr_add(buf, nb);
+    let ni = fx.rt_v("nz.format_int", &[at_i, i], Class::I64);
+    let at_m = fx.ptr_add(at_i, ni);
+    let pmid = fx.addr_of(mid);
+    let nmid = fx.iconst(9);
+    fx.rt("memcpy", &[at_m, pmid, nmid]);
+    let at_n = fx.ptr_add(at_m, nmid);
+    let nl = fx.rt_v("nz.format_int", &[at_n, len], Class::I64);
+    let end = fx.ptr_add(at_n, nl);
+    fx.rt("memcpy", &[end, pa, na]);
+    let sum = fx.bin(BinOp::Add, nb, ni);
+    let sum = fx.bin(BinOp::Add, sum, nmid);
+    let sum = fx.bin(BinOp::Add, sum, nl);
+    let total = fx.bin(BinOp::Add, sum, na);
+    fx.rt("nz.fail", &[buf, total]);
+    fx.b.term(Term::Return(None));
 }
 
 /// Retain or release each owning field of the record or enum at `a`.

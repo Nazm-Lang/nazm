@@ -515,7 +515,7 @@ entry:
   ret void
 }
 
-; With the join's site (SV8, runtime ABI 63).
+; With the join's site (SV8, runtime ABI 64).
 define hidden void @nz.scope_join_to_at(ptr %h, ptr %out, ptr %at) {
 entry:
   %r = call { ptr, i64 } @nz.scope_join_at(ptr %h, ptr %at)
@@ -1043,7 +1043,7 @@ entry:
   ret { ptr, i64 } %r
 }
 
-; With the join's site (SV8, runtime ABI 63), which a join that waits records.
+; With the join's site (SV8, runtime ABI 64), which a join that waits records.
 define hidden { ptr, i64 } @nz.scope_join_at(ptr %h, ptr %at) {
 entry:
   ; The count is read once. Nothing can be added while this runs: the scope's body has
@@ -1187,7 +1187,7 @@ entry:
   ret i64 %r
 }
 
-; With its site (SV8, runtime ABI 63), recorded by a wait with no deadline.
+; With its site (SV8, runtime ABI 64), recorded by a wait with no deadline.
 define hidden i64 @nz.chanv_select_at(ptr %h, ptr %dst, i64 %ms, i64 %timed, ptr %at) noinline {
 entry:
   %ts = alloca [2 x i64], align 8
@@ -1591,7 +1591,7 @@ entry:
   ret i64 %r
 }
 
-; With its site (SV8, runtime ABI 63), recorded by a wait with no deadline.
+; With its site (SV8, runtime ABI 64), recorded by a wait with no deadline.
 define hidden i64 @nz.sel_wait_at(ptr %sel, i64 %ms, i64 %timed, ptr %at) noinline {
 entry:
   %ts = alloca [2 x i64], align 8
@@ -2137,7 +2137,7 @@ pub fn rt_core_POOL_RUNTIME() -> Str ! {} {
 ; it before anything runs; then every `nz.cwait` and `nz.ctimedwait` is its, which answers -7 for a
 ; wait that observed a cancellation (recorded as the task's failure) and is otherwise a wait.
 @nz.sv_hook = hidden global ptr null
-; Deadlock detection (supervision SV8, runtime ABI 63; `openspec/changes/supervision/design.md` §11).
+; Deadlock detection (supervision SV8, runtime ABI 64; `openspec/changes/supervision/design.md` §11).
 ; `@nz.dl_live`'s low 32 bits count what could still make the program go on — `main`'s thread (the 1 it
 ; starts with), each pool worker not in an untimed sleep, each thread of a task (`threads`) not in an
 ; indefinite wait, and each wait on the reactor — and its high 32 bits count every step either way, so
@@ -3787,7 +3787,7 @@ freed:
   ret i32 0
 }
 
-; --- SV8: deadlock detection (supervision §11, runtime ABI 63) --------------------------------------
+; --- SV8: deadlock detection (supervision §11, runtime ABI 64) --------------------------------------
 declare void @qsort(ptr, i64, i64, ptr)
 declare i32 @strcmp(ptr, ptr)
 declare i32 @pthread_mutex_trylock(ptr)
@@ -4642,7 +4642,7 @@ entry:
   ret i1 %ok
 }
 
-; With its site (SV8, runtime ABI 63), as `nz.chan_send_at`.
+; With its site (SV8, runtime ABI 64), as `nz.chan_send_at`.
 define hidden i1 @nz.chanv_send_at(ptr %c, ptr %src, ptr %at) noinline {
 entry:
   %ok = call i1 @nz.chq_send(ptr %c, ptr %src, ptr %at)
@@ -5936,7 +5936,7 @@ entry:
   ret i1 %ok
 }
 
-; The entries generated code calls since SV8 (runtime ABI 63): each with its site, a constant saying
+; The entries generated code calls since SV8 (runtime ABI 64): each with its site, a constant saying
 ; what the call waits for and where, which a wait records for `N0417`'s report.
 define hidden i1 @nz.chan_send_at(ptr %c, i64 %v, ptr %at) noinline {
 entry:

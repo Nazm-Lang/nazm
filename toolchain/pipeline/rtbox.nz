@@ -81,8 +81,14 @@ use "@std/text"
 /// which `nz.sv_kill` tolerates; then each is joined, its block freed, its exit block's reference given
 /// back and `@nz.sched_joined` counted.
 ///
-/// 63 is supervision's deadlock detection (SV8, 2026-12-03): `@nz.dl_live` counts what could still make
-/// the program go on — `main`'s thread, each pool worker not in an untimed sleep (its sleeping flag 2),
+/// 63 is how a process ends on Windows (2026-12-10): the `init` unit defines `nz_os_exit` — the
+/// scheduler's trace if it is on, C's streams flushed, then `_exit` — and every unit but the counted
+/// heap's, the program's own units and the entry end the process through it where they called C's
+/// `exit` or returned from `main`. C's `exit` ran winpthreads' `atexit` handler, which frees its
+/// thread-local slot, while the pool's threads still ran; one that woke then called `abort` (status 3).
+///
+/// 64 is supervision's deadlock detection (SV8, 2026-12-03; 63 until #118 took it, 2026-12-10):
+/// `@nz.dl_live` counts what could still make the program go on — `main`'s thread, each pool worker not in an untimed sleep (its sleeping flag 2),
 /// each thread of a task not in an indefinite wait, each wait on the reactor — and the step to none runs
 /// `nz.dl_check`, which ends the program with `N0417` and every waiter's site (status 2). A thread's
 /// indefinite wait on a condition variable registers in `@nz.dl_reg` and is counted in by its waker
@@ -96,7 +102,7 @@ use "@std/text"
 /// `nz.sv_scope_join_to` and `nz.sv_wait` gain one — which a wait records
 /// (`@nz.dl_at`; a pool task's at 176 of its record); a supervised thread's indefinite wait polls for a
 /// cancellation while it stays registered.
-pub fn rb_abi_revision() -> Int ! {} { 63 }
+pub fn rb_abi_revision() -> Int ! {} { 64 }
 
 /// The box entries LIR may import, as `runtime.nz`'s table spells a row: symbol, then signature.
 pub fn rb_runtime_table() -> Str ! {} {
@@ -332,7 +338,7 @@ pub fn rb_sv_table() -> Str ! {} {
         + "nz.sv_spawn_plain|plain (ptr, ptr, ptr) -> i32"
 }
 
-/// The waits' entries with a site (SV8, runtime ABI 63): what the call waits for and where, a constant
+/// The waits' entries with a site (SV8, runtime ABI 64): what the call waits for and where, a constant
 /// the generated code passes, which a wait records for `N0417`'s report. The entries without one are the
 /// seed's, which `--seed-boxes` still calls.
 pub fn rb_dl_table() -> Str ! {} {

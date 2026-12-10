@@ -252,7 +252,7 @@ OWN = [
     "rt_core_SELECT_RUNTIME",
     "rt_core_SLEEP_RUNTIME",
     "rt_net_NET_RUNTIME",
-    # supervision SV8 (runtime ABI 63): deadlock detection — a thread of a task started through
+    # supervision SV8 (runtime ABI 64): deadlock detection — a thread of a task started through
     # `nz.dl_thread_main` and counted from before it starts until it ends; a scope's join with its site
     # (`nz.scope_join_at`, `nz.scope_join_to_at`), joining by the spawn block. The pool's, the channels',
     # the select's and the reactor's texts are named above.

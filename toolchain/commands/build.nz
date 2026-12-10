@@ -968,8 +968,10 @@ fn bd_remove(io: IoCap, dir: Str) -> Int {
 }
 
 // `scratch::exclusive`: `PARENT/STEM<pid>`, or `-N` after it, made new with mode 0700.
+// With `--objects` nothing is written at the output's path, so the scratch directory goes beside the objects'
+// directory, not beside the output (which with no `-o` is the working directory, possibly read-only).
 fn bd_workdir(io: IoCap, o: Opts, output: Str) -> Str {
-    let parent = ut_parent(output)
+    let parent = ut_parent(if o.has_objects { o.objects } else { output })
     let why = strs_new()
     if parent != "" && !ut_make_dirs(io, parent, why) {
         bd_fail(io, o, "nazm: cannot create " + parent + ": " + str_join(why, ""), 4)

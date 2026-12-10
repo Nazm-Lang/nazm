@@ -61,7 +61,24 @@ pub(crate) enum Helper {
     ReleaseElement(Ty),
     /// Release what the closure object of this function value's code carries (N50).
     ClosureRelease(mir::FuncId),
+    /// Write an index failure's text, with the index and the length put in, and record it (F8):
+    /// one per unit, so a bounds-checked site costs a compare, a branch and one call.
+    FailIndex,
 }
+
+/// [`Helper::FailIndex`]'s parameters: the text before the index and its length, the index, the
+/// length, the text after the length and its length, and the out-of-memory failure's text and its
+/// length.
+const FAIL_INDEX_PARAMS: [Class; 8] = [
+    Class::Ptr,
+    Class::I64,
+    Class::I64,
+    Class::I64,
+    Class::Ptr,
+    Class::I64,
+    Class::Ptr,
+    Class::I64,
+];
 
 /// A spawn site's trampoline, defined after the functions.
 pub(crate) struct Trampoline {
@@ -607,15 +624,16 @@ impl<'a> Lw<'a> {
     }
 
     /// A failure's text with an index and a length put in (F8): `nazm: error[CODE]: message
-    /// (index I, length N) at file:line:col`, as three pieces of read-only data — what comes before
-    /// the index, what comes between the two numbers, and what follows the length — with each one's
-    /// length. The run-time code writes the two numbers between them.
+    /// (index I, length N) at file:line:col`, as two pieces of read-only data — what comes before
+    /// the index, shared by every site with the same code and message, and what follows the length,
+    /// the site's own — with each one's length. [`Helper::FailIndex`] writes `, length ` and the two
+    /// numbers between them at run time.
     pub(crate) fn message_parts(
         &mut self,
         code: &str,
         message: &str,
         at: Span,
-    ) -> [(SymId, usize); 3] {
+    ) -> [(SymId, usize); 2] {
         let pos = self.names.line_col(at);
         let before = format!("nazm: error[{code}]: {message} (index ");
         let after = format!(
@@ -625,9 +643,8 @@ impl<'a> Lw<'a> {
             pos.column
         );
         let b = self.blob(before.as_bytes());
-        let m = self.blob(b", length ");
         let a = self.blob(after.as_bytes());
-        [(b, before.len()), (m, 9), (a, after.len())]
+        [(b, before.len()), (a, after.len())]
     }
 
     /// A generated helper, declared on first use and defined after the functions.
@@ -644,9 +661,14 @@ impl<'a> Lw<'a> {
             Helper::Hash(t) => ("hash", self.type_name(t), 1, Some(Class::I64)),
             Helper::ReleaseElement(t) => ("vel", self.type_name(t), 2, None),
             Helper::ClosureRelease(f) => ("clo", format!("{}", f.0), 1, None),
+            Helper::FailIndex => ("fail", "index".to_owned(), 0, None),
         };
         let sig = Sig {
-            params: vec![Class::Ptr; params],
+            params: if matches!(h, Helper::FailIndex) {
+                FAIL_INDEX_PARAMS.to_vec()
+            } else {
+                vec![Class::Ptr; params]
+            },
             ret,
             conv: Conv::Plain,
         };
