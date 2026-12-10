@@ -4788,3 +4788,31 @@ touch, so it is not noise. The pool's ping-pong and fan-in cells are bimodal (th
 equal, medians set by which mode a run lands in) and decide nothing either way; pool `spawn`, the one steady pool
 cell, is within 1%. By the protocol the design stays and the check does not ship in this form; a cheaper check on
 the thread model's spawn path, then a new A/B, is what would let it ship. Records: `~/nazm-sv8ab` on the holder's Mac.
+
+## 2026-12-10: SV8's deadlock check, round 3 (`supervision` 6.3)
+
+B = `supervise-slice8` ed42d7ee (round 2's B plus a thread's end and join touching no deadlock registry), A and the
+method as round 2: each side built by its own seed's stage 0, every run through `cargo xtask host-run`, interleaved
+A B A B after one warm-up, in the holder's quiet window of 2026-12-10 (load 2.4 at the start; the multi-worker cells
+lift it to about 6 while they run). Round 3a (08:49) ran while macOS's `knowledgeconstructiond` held one core at
+about 90% and is not used; round 3b (09:16, after that process was put at background priority) is the table.
+Medians of wall time in seconds (min–max):
+
+| scheduler | program | A | B | B/A | runs |
+| --- | --- | ---: | ---: | ---: | ---: |
+| threads | spawn 10,000 | 0.614 (0.606–0.620) | 0.614 (0.603–0.624) | 0.999 | 10 |
+| threads | pingpong 100,000 | 0.402 (0.390–0.450) | 0.385 (0.379–0.438) | 0.958 | 10 |
+| threads | fanin 8 | 0.243 (0.235–0.248) | 0.236 (0.229–0.243) | 0.972 | 10 |
+| pool | spawn 1,000,000 | 0.481 (0.454–0.493) | 0.462 (0.442–0.520) | 0.962 | 10 |
+| pool | pingpong 1,000,000 | 0.860 (0.396–0.945) | 0.840 (0.400–0.911) | 0.977 | 10 |
+| pool | fanin 8 | 0.180 (0.065–0.258) | 0.130 (0.030–0.243) | 0.719 | 30 |
+| pool | fanin 16 | 0.133 (0.029–0.183) | 0.119 (0.074–0.319) | 0.894 | 30 |
+| pool | fanin 1 | 0.027 (0.026–0.033) | 0.030 (0.029–0.033) | **1.086** | 30 |
+
+**Verdict: not shipped.** The thread model's cost is gone (`spawn` under `threads` 0.999, was 1.031), and every
+`threads` cell and pool `spawn` is within 1%. Pool `fanin` with one producer is over in both rounds (3a 1.123, 3b
+1.086), and it is not the pool's bimodality: that cell is steady, B's minimum (0.029) is above A's median (0.027),
+about 3 ms on a 27 ms program. The pool's other fan-in and ping-pong cells are bimodal as before and decide nothing.
+By the protocol the check does not ship in this form; what is left is the pool's check at the last sleeper on the
+single-producer path (one sender, one receiver: the check runs on every park of the receiver). Records:
+`~/nazm-sv8ab/runs.tsv`, `~/nazm-quiet/sv8-round3{a,b}.log` on the holder's Mac.
