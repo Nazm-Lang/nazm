@@ -79,7 +79,7 @@ pub fn explain_cost_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, c: Cli) -
 
 // A place as JSON (`place`): `null` for none, else `{"column":..,"line":..,"module":".."}`, the module by its durable name or, where it has
 // none, the name it was loaded under; and as `shown` writes it.
-fn ex_place(f: Facts, names: Strs, at: Int, end: Int) -> Strs {
+fn ex_place(f: Facts, texts: ObTexts, names: Strs, at: Int, end: Int) -> Strs {
     let out = strs_new()
     let m = fx_module_at(f, at)
     if m < 0 {
@@ -88,9 +88,11 @@ fn ex_place(f: Facts, names: Strs, at: Int, end: Int) -> Strs {
         return out
     }
     let local = at - fx_module_base(f, m)
-    let text = fx_module_text(f, m)
-    let line = ob_line(text, local)
-    let col = ob_column(text, local)
+    // Each module's text is read for its lines once (`ob_texts_add`), not once a place.
+    let mut k = ob_texts_find(texts, int_to_str(m))
+    if k < 0 { k = ob_texts_add(texts, int_to_str(m), "", fx_module_text(f, m)) }
+    let line = ob_text_line(texts, k, local)
+    let col = ob_text_column(texts, k, local)
     let key = fx_module_key(f, m)
     let module = if key != "" { key } else { strs_get(names, m) }
     strs_push(out, "{\"column\":" + int_to_str(col) + ",\"line\":" + int_to_str(line) + ",\"module\":" + json_quote(module) + "}")
@@ -109,8 +111,9 @@ pub fn explain_flow_command(io: IoCap, c: Cli) -> Int {
     if fx_sink_declined(f) { ex_refuse(io, "a function of more than 60 parameters and captures (provenance)") }
     let keyed = strs_new()
     let blocks = strs_new()
+    let texts = ob_texts_new()
     for i in 0..n {
-        let at = ex_place(f, names, fx_sink_start(f, i), fx_sink_end(f, i))
+        let at = ex_place(f, texts, names, fx_sink_start(f, i), fx_sink_end(f, i))
         let class = fx_sink_class(f, i)
         let origins = fx_sink_origins(f, i)
         let quoted = strs_new()
@@ -122,7 +125,7 @@ pub fn explain_flow_command(io: IoCap, c: Cli) -> Int {
             let origin = fx_sink_trace_origin(f, i, t)
             strs_push(lines, "    " + origin + ":" + nl())
             for k in 0..fx_sink_steps(f, i, t) {
-                let sp = ex_place(f, names, fx_sink_step_start(f, i, t, k), fx_sink_step_end(f, i, t, k))
+                let sp = ex_place(f, texts, names, fx_sink_step_start(f, i, t, k), fx_sink_step_end(f, i, t, k))
                 strs_push(steps, "{\"at\":" + strs_get(sp, 0) + ",\"note\":" + json_quote(fx_sink_step_note(f, i, t, k)) + "}")
                 strs_push(lines, "      " + strs_get(sp, 1) + "  " + fx_sink_step_note(f, i, t, k) + nl())
             }
@@ -157,7 +160,7 @@ pub fn explain_flow_command(io: IoCap, c: Cli) -> Int {
     for q in 0..strs_len(order) {
         match text_parse_int(strs_get(order, q)) {
             Ok(i) => strs_push(out, strs_get(blocks, i)),
-            Err(_) => {},
+            Err(_) => { },
         }
     }
     print(str_join(out, ""))

@@ -525,6 +525,80 @@ pub fn ob_column(text: Str, at: Int) -> Int {
     col
 }
 
+// The modules' texts an output names, each read once, by a key the caller chooses, with where its newlines
+// are: a position's line and column then cost a search and the line's length, not the text's (`ob_line`, `ob_column`).
+pub struct ObTexts {
+    at: HashMap[Str, Int],
+    path: Strs,
+    source: Strs,
+    // Each text's newlines are `nls[nlf .. nlf + nlc]`, in order.
+    nlf: Ints,
+    nlc: Ints,
+    nls: Ints,
+}
+
+pub fn ob_texts_new() -> ObTexts {
+    ObTexts(at: hashmap_new(), path: strs_new(), source: strs_new(), nlf: ints_new(), nlc: ints_new(), nls: ints_new())
+}
+
+// The text filed under `key`, or -1.
+pub fn ob_texts_find(t: ObTexts, key: Str) -> Int {
+    match hashmap_get(t.at, key) {
+        Some(k) => k,
+        None => 0 - 1,
+    }
+}
+
+// File `source` (from `path`) under `key`.
+pub fn ob_texts_add(t: ObTexts, key: Str, path: Str, source: Str) -> Int {
+    let k = strs_len(t.path)
+    strs_push(t.path, path)
+    strs_push(t.source, source)
+    let first = ints_len(t.nls)
+    for i in 0..str_len(source) { if str_byte(source, i) == 10 { ints_push(t.nls, i) } }
+    ints_push(t.nlf, first)
+    ints_push(t.nlc, ints_len(t.nls) - first)
+    hashmap_set(t.at, key, k)
+    k
+}
+
+// The text of the module `name` in the document, read the first time it is asked for; refused where no module has the name.
+fn ob_text(io: IoCap, d: JsonDoc, t: ObTexts, name: Str) -> Int {
+    let k = ob_texts_find(t, name)
+    if k >= 0 { return k }
+    let m = ob_module(d, name)
+    if m < 0 { ob_refuse(io, "an obligation at a position of no module (`" + name + "`)") }
+    ob_texts_add(t, name, ob_s(d, m, "path"), ob_s(d, m, "source"))
+}
+
+// How many of text `k`'s newlines are before byte `at` (or before its end).
+fn ob_text_newlines(t: ObTexts, k: Int, at: Int) -> Int {
+    let source = strs_get(t.source, k)
+    let n = if at < str_len(source) { at } else { str_len(source) }
+    let f = ints_get(t.nlf, k)
+    let mut lo = 0
+    let mut hi = ints_get(t.nlc, k)
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if ints_get(t.nls, f + mid) < n { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+// `ob_line` of text `k`.
+pub fn ob_text_line(t: ObTexts, k: Int, at: Int) -> Int { 1 + ob_text_newlines(t, k, at) }
+
+// `ob_column` of text `k`: the characters from the line's beginning.
+pub fn ob_text_column(t: ObTexts, k: Int, at: Int) -> Int {
+    let source = strs_get(t.source, k)
+    let n = if at < str_len(source) { at } else { str_len(source) }
+    let before = ob_text_newlines(t, k, at)
+    let begin = if before > 0 { ints_get(t.nls, ints_get(t.nlf, k) + before - 1) + 1 } else { 0 }
+    let mut col = 1
+    for i in begin..n { if str_byte(source, i) < 128 || str_byte(source, i) >= 192 { col += 1 } }
+    col
+}
+
 fn ob_print(io: IoCap, d: JsonDoc, o: Obs, as_json: Bool) -> Int {
     let n = ints_len(o.kind)
     let mut proved = 0
@@ -532,15 +606,14 @@ fn ob_print(io: IoCap, d: JsonDoc, o: Obs, as_json: Bool) -> Int {
     let mut unknown = 0
     let rows = strs_new()
     let lines = strs_new()
+    let t = ob_texts_new()
     for i in 0..n {
         let st = ints_get(o.status, i)
         if st == 0 { proved += 1 } else if st == 1 { checked += 1 } else { unknown += 1 }
-        let m = ob_module(d, strs_get(o.span, i))
-        if m < 0 { ob_refuse(io, "an obligation at a position of no module (`" + strs_get(o.span, i) + "`)") }
-        let file = ob_s(d, m, "path")
-        let source = ob_s(d, m, "source")
-        let line = ob_line(source, ints_get(o.start, i))
-        let col = ob_column(source, ints_get(o.start, i))
+        let k = ob_text(io, d, t, strs_get(o.span, i))
+        let file = strs_get(t.path, k)
+        let line = ob_text_line(t, k, ints_get(o.start, i))
+        let col = ob_text_column(t, k, ints_get(o.start, i))
         let witness = strs_get(o.witness, i)
         let mut row = "{\"column\":" + int_to_str(col) + ",\"file\":" + ob_quote(file) + ",\"function\":" + ob_quote(strs_get(o.function, i))
                 + ",\"kind\":\"" + ob_kind_name(ints_get(o.kind, i)) + "\",\"line\":" + int_to_str(line)
