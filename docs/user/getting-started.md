@@ -41,7 +41,7 @@ carries the standard library inside it, so it needs no installation directory.
 
 ### On Windows (x86_64)
 
-`nazm run --interpret`, `check`, `fmt` and `test --interpret` need nothing beside `nazm.exe`.
+`nazm run --interpret`, `check`, `fmt` and `test --interpret-only` need nothing beside `nazm.exe`.
 `nazm build`, and `run` and `test` without `--interpret`, need clang and a linker for MinGW-w64
 (`x86_64-pc-windows-gnu`); Microsoft's SDK and C runtime are not used. llvm-mingw provides both as a
 portable archive — no installer, no administrator, no licence to accept beyond its own Apache-2.0:
