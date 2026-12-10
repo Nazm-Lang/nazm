@@ -387,6 +387,13 @@ fn constant(name: Str, len: Int, text: Str, tail: Str) -> Str {
 /// with a word per capability, reports, and ends the process. `args` is the platform's argument
 /// hook (`""` for none); `stack` the bytes `--stack-size` asked for (`-1` for none).
 pub fn emit_entry(entry: Str, roots: Int, needs: Needs, args: Str, stack: Int) -> Str ! {} {
+    entry_ending(entry, roots, needs, args, stack, "")
+}
+
+/// `emit_entry`, ending the process through `quit` (`""`: `main` returns its status to C's start-up,
+/// which calls `exit`). On Windows the entry ends through `nz_os_exit` (`windows_exit`), as every other
+/// end of the process does there.
+fn entry_ending(entry: Str, roots: Int, needs: Needs, args: Str, stack: Int, quit: Str) -> Str ! {} {
     let n = settled(needs)
     let out = strs_new()
     strs_push(out, preamble("<nazm entry>"))
@@ -416,6 +423,7 @@ pub fn emit_entry(entry: Str, roots: Int, needs: Needs, args: Str, stack: Int) -
     if n.supervise { strs_push(out, "declare void @nz.sv_init()\n") }
     let hooked = n.io && args != ""
     if hooked { strs_push(out, "declare void " + args + "(i32, ptr, ptr, ptr)\n") }
+    if quit != "" { strs_push(out, "declare void " + quit + "(i32) noreturn\n") }
     if stack >= 0 {
         strs_push(out, "@nz.main_result = internal global i64 0\n@nz.main_failed = internal global i1 false\n@nz.main_errmsg = internal global ptr null\n@nz.main_errlen = internal global i64 0\n")
         strs_push(out, "define internal ptr @nz.main_thread(ptr %unused) {\nentry:\n")
@@ -464,10 +472,15 @@ pub fn emit_entry(entry: Str, roots: Int, needs: Needs, args: Str, stack: Int) -
     strs_push(out, "  %schlen = sext i32 %schout to i64\n  %schwrote = call i64 @write(i32 2, ptr @.membuf, i64 %schlen)\n")
     if pooled { strs_push(out, "  call void @nz.pool_report()\n") }
     strs_push(out, "  br label %nz.scheduled\nnz.scheduled:\n")
-    strs_push(out, "  %failed = load i1, ptr @nz.failed\n  br i1 %failed, label %nz.reported, label %nz.finished\nnz.reported:\n  call void @nz.report()\n  unreachable\nnz.finished:\n  %rwant = call ptr @getenv(ptr @.resultvar)\n  %rquiet = icmp eq ptr %rwant, null\n  br i1 %rquiet, label %nz.status, label %nz.printresult\nnz.printresult:\n  %print = call i32 (ptr, ...) @printf(ptr @.fmt, i64 %result)\n  ret i32 0\nnz.status:\n  %rinside = icmp ule i64 %result, 255\n  br i1 %rinside, label %nz.exitstatus, label %nz.badstatus\nnz.exitstatus:\n  %rcode = trunc i64 %result to i32\n  ret i32 %rcode\nnz.badstatus:\n")
+    strs_push(out, "  %failed = load i1, ptr @nz.failed\n  br i1 %failed, label %nz.reported, label %nz.finished\nnz.reported:\n  call void @nz.report()\n  unreachable\nnz.finished:\n  %rwant = call ptr @getenv(ptr @.resultvar)\n  %rquiet = icmp eq ptr %rwant, null\n  br i1 %rquiet, label %nz.status, label %nz.printresult\nnz.printresult:\n  %print = call i32 (ptr, ...) @printf(ptr @.fmt, i64 %result)\n" + ending(quit, "0") + "nz.status:\n  %rinside = icmp ule i64 %result, 255\n  br i1 %rinside, label %nz.exitstatus, label %nz.badstatus\nnz.exitstatus:\n  %rcode = trunc i64 %result to i32\n" + ending(quit, "%rcode") + "nz.badstatus:\n")
     strs_push(out, "  %rwrote = call i64 @write(i32 2, ptr @.resultmsg, i64 " + int_to_str(str_len(rt_core_RESULT_STATUS()) + 1) + ")\n")
-    strs_push(out, "  ret i32 2\n}\n")
+    strs_push(out, ending(quit, "2") + "}\n")
     str_join(out, "")
+}
+
+/// How the entry ends with `status`: returned to C's start-up, or through `quit`.
+fn ending(quit: Str, status: Str) -> Str {
+    if quit == "" { "  ret i32 " + status + "\n" } else { "  call void " + quit + "(i32 " + status + ")\n  unreachable\n" }
 }
 
 // --- the per-target units -----------------------------------------------------------------------
@@ -540,8 +553,44 @@ pub fn args_hook(t: Str) -> Str ! {} {
 }
 
 /// What `t` does before `main` (`emit_init`), or `""` for nothing.
-pub fn emit_init(t: Str) -> Str ! {} {
-    if t == "x86_64-windows" { rt_platform_WINDOWS_INIT() } else { "" }
+pub fn emit_init(t: Str) -> Str ! {} { emit_init_of(t, false) }
+
+/// `emit_init`, or with `seed` the frozen seed's (the comparisons with it, `Needs.seed`): Windows' unit
+/// without `nz_os_exit`.
+pub fn emit_init_of(t: Str, seed: Bool) -> Str ! {} {
+    if t != "x86_64-windows" { return "" }
+    if seed { rt_platform_WINDOWS_INIT() } else { rt_platform_WINDOWS_INIT() + windows_exit() }
+}
+
+/// How a process ends on Windows (runtime ABI 63): `nz_os_exit`, in the `init` unit, which every unit
+/// and the entry call where the other targets call C's `exit` (`windows_exits`). C's `exit` runs the
+/// `atexit` handlers while the pool's workers, its monitor and the reactor are still running, and
+/// MinGW-w64's winpthreads registers one that frees its thread-local slot (`winpthreads_fini`): a
+/// thread that then waits, wakes or locks finds no thread record, cannot record one, and calls
+/// `abort` — the process ends with status 3 in place of the program's own (seen on a Windows host in
+/// 14 of 200 runs of a program that ends with `N0416` after a scope). So the process ends as `exit`
+/// would without running the handlers: the scheduler's trace written as its own handler would
+/// (`NAZM_SCHED_TRACE`, a pooled program's), C's streams flushed, then `_exit`, which ends every
+/// other thread before anything is torn down.
+fn windows_exit() -> Str {
+    "\ndeclare i32 @fflush(ptr)\ndeclare void @_exit(i32) noreturn\ndeclare extern_weak void @nz.trace_report()\n@nz.trace_on = extern_weak global i64\n\n"
+        + "define hidden void @nz_os_exit(i32 %code) noreturn {\nentry:\n  %pooled = icmp ne ptr @nz.trace_report, null\n  br i1 %pooled, label %traced, label %flush\n"
+        + "traced:\n  %on = load i64, ptr @nz.trace_on\n  %report = icmp ne i64 %on, 0\n  br i1 %report, label %trace, label %flush\ntrace:\n  call void @nz.trace_report()\n  br label %flush\n"
+        + "flush:\n  %f = call i32 @fflush(ptr null)\n  call void @_exit(i32 %code)\n  unreachable\n}\n"
+}
+
+/// `text` with every call of C's `exit`, and its declaration, made `nz_os_exit`'s (`windows_exit`):
+/// only in `declare` and `call` lines, never in a constant's bytes.
+pub fn windows_exits(text: Str) -> Str ! {} {
+    if !text_contains(text, "@exit(") { return text }
+    let lines = text_split(text, "\n")
+    let out = strs_new()
+    for line in lines {
+        let lead = text_trim_start(line)
+        let code = text_starts_with(lead, "declare ") || text_starts_with(lead, "call ") || text_starts_with(lead, "tail call ")
+        strs_push(out, if code { text_replace(line, "@exit(", "@nz_os_exit(") } else { line })
+    }
+    str_join(out, "\n")
 }
 
 /// The task stacks, the stack budget and the clocks for `t` (`emit_stack`).
@@ -1071,7 +1120,7 @@ pub fn runtime_units(needs: Needs, triple: Str, entry: Str, roots: Int, calls_c:
             strs_push(names, "switch")
             strs_push(texts, emit_switch(t, n.seed))
         }
-        let init = emit_init(t)
+        let init = emit_init_of(t, n.seed)
         if init != "" {
             strs_push(names, "init")
             strs_push(texts, init)
@@ -1128,7 +1177,16 @@ pub fn runtime_units(needs: Needs, triple: Str, entry: Str, roots: Int, calls_c:
         strs_push(names, "small")
         strs_push(texts, emit_small(needs.single))
     }
-    let e = emit_entry(entry, roots, with_foreign(needs, calls_c), args_hook(t), stack)
+    // Windows (runtime ABI 63): the process ends through `nz_os_exit` (`windows_exit`), but in the counted
+    // heap's unit, whose `N0406` is held as it is, and in the comparisons with the seed.
+    let quit = if t == "x86_64-windows" && !n.seed { "@nz_os_exit" } else { "" }
+    if quit != "" {
+        for i in 0..strs_len(texts) {
+            let name = strs_get(names, i)
+            if name != "init" && name != "heap" { strs_set(texts, i, windows_exits(strs_get(texts, i))) }
+        }
+    }
+    let e = entry_ending(entry, roots, with_foreign(needs, calls_c), args_hook(t), stack, quit)
     strs_push(names, "entry")
     strs_push(texts, if heap >= 0 { count_heap(e) } else if small { small_heap(e) } else { e })
     let out: Vec[Strs] = vec_new()
