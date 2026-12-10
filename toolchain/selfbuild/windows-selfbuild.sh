@@ -11,6 +11,7 @@
 #     MinGW-w64's gcc as `link.txt` says), twice, and the two builds compared byte for byte;
 #   - the same nine for this Mac from the same tree (the reference each Windows answer is held to);
 #   - the heap probe (the front end at 256 MiB) and the runner's probes (`winprobe/`).
+# Two programs that end while the pool's threads run are run WSB_REPEAT times more (default 100).
 # The Windows programs are copied to HOST (an ssh destination whose shell is cmd.exe) under REMOTE
 # (default C:\Users\nazmci\nazm-w17, which must not exist; any path under C:\Users is normalised alike) and run there only by `win-run.ps1`: one
 # at a time, each in a job object with a memory ceiling, under a deadline, its output bounded, the
@@ -350,6 +351,19 @@ for rel in "${files[@]}"; do
     fi
     wstep "$steps/b.txt" "$n.run" 60 "$RT" NUL - "$R\\cb\\$n.exe" ""
     mref "$n.run" 60 "$tree" "$out/cb/$n"
+done
+# The end of a process whose pool still runs (runtime ABI 63): two programs that end after starting
+# tasks — one with a status outside 0 to 255 (N0416), one with a task's failure — each run again
+# WSB_REPEAT times (default 100) and held to the Mac's one answer. While Windows ended a process
+# through C's `exit`, winpthreads' `atexit` handler raced the pool's threads, and one in about 14
+# runs of the first ended with `abort`'s status 3.
+for rel in tests/compat/v1/run/tasks.nz toolchain/codegen/tests/programs/fail_task.nz; do
+    n=$(echo "$rel" | tr '/.' '__')
+    [ -f "$out/want/$n.run.out" ] || continue
+    for k in $(seq "${WSB_REPEAT:-100}"); do
+        wstep "$steps/b.txt" "$n.r$k.run" 60 "$RT" NUL - "$R\\cb\\$n.exe" ""
+        for x in out out.status err; do cp "$out/want/$n.run.$x" "$out/want/$n.r$k.run.$x"; done
+    done
 done
 last=$(wrun b "$steps/b.txt")
 say "S17.4 phase 2: $(grep -c . "$steps/b.txt") built programs run on $host: $last ($noheap with no counted heap not run, on either host)"

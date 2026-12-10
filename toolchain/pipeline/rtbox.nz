@@ -80,7 +80,13 @@ use "@std/text"
 /// start order and doubles when more than half is kept; each reaped exit block's `block` (56) is nulled,
 /// which `nz.sv_kill` tolerates; then each is joined, its block freed, its exit block's reference given
 /// back and `@nz.sched_joined` counted.
-pub fn rb_abi_revision() -> Int ! {} { 62 }
+///
+/// 63 is how a process ends on Windows (2026-12-10): the `init` unit defines `nz_os_exit` — the
+/// scheduler's trace if it is on, C's streams flushed, then `_exit` — and every unit but the counted
+/// heap's, the program's own units and the entry end the process through it where they called C's
+/// `exit` or returned from `main`. C's `exit` ran winpthreads' `atexit` handler, which frees its
+/// thread-local slot, while the pool's threads still ran; one that woke then called `abort` (status 3).
+pub fn rb_abi_revision() -> Int ! {} { 63 }
 
 /// The box entries LIR may import, as `runtime.nz`'s table spells a row: symbol, then signature.
 pub fn rb_runtime_table() -> Str ! {} {

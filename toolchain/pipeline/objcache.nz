@@ -114,7 +114,7 @@ pub fn runtime_digest_of(seed: Bool) -> Str ! {} {
         strs_push(parts, emit_errno(t))
         strs_push(parts, emit_os(t))
         strs_push(parts, emit_stack(t))
-        strs_push(parts, emit_init(t))
+        strs_push(parts, emit_init_of(t, seed))
         strs_push(parts, emit_tls(t))
     }
     // The seed's inventory is the crate's (`rt_seed_inventory_debug`): none of the toolchain's runtime
