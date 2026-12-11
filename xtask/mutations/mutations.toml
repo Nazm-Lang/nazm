@@ -13200,11 +13200,12 @@ killers = [{ package = "nazm-cli", test = "cli_e_l", name = "ffi_v3::a_handle_a_
 [[mutation]]
 name = "n85-a-struct-copy-is-kept"
 why = """the LLVM backend's borrowed copy of a C struct is never freed, so every call leaks it
-Repointed by N105: the rule is LIR's, made once for both backends."""
+Repointed by N105: the rule is LIR's, made once for both backends.
+On macOS also killed by `cli_e_l ffi_v3::a_struct_passed_to_c_is_a_copy_freed_after_every_call`, which the Linux container cannot run (0.12.0 campaign)."""
 file = "crates/nazm-lir/src/op/func.rs"
 find = '                        copies.push(m);'
 replace = '                        let _ = &m;'
-killers = [{ package = "nazm-cli", test = "cli_e_l", name = "ffi_v3::a_struct_passed_to_c_is_a_copy_freed_after_every_call" }]
+killers = [{ package = "nazm-cli", test = "cli_e_l", name = "ffi_v3::a_struct_passed_to_c_is_freed_after_every_call_on_every_host" }]
 
 [[mutation]]
 name = "n85-any-function-is-a-callback"
@@ -18586,11 +18587,12 @@ killers = [{ package = "nazm-cli", test = "cli_m_r", name = "process_control::a_
 # directory with `ENOTDIR` itself — the runtime's own answer (R1 close, 2026-10-14).
 [[mutation]]
 name = "r1d-a-file-is-taken-for-a-child-s-directory"
-why = "a file named as a child's directory is not refused as one, so the system's own folding answers"
+why = """a file named as a child's directory is not refused as one, so the system's own folding answers
+On macOS also killed by `cli_m_r process_control::a_child_runs_in_its_directory_with_exactly_its_environment_alike_everywhere`, which the Linux container cannot run (0.12.0 campaign)."""
 file = "crates/nazm-runtime/src/net.rs"
 find = '''  %dirkind = icmp eq i64 %k, 1'''
 replace = '''  %dirkind = icmp ne i64 %k, 2'''
-killers = [{ package = "nazm-cli", test = "cli_m_r", name = "process_control::a_child_runs_in_its_directory_with_exactly_its_environment_alike_everywhere" }]
+killers = [{ package = "nazm-runtime", test = "platform_pieces", name = "a_child_s_directory_is_asked_about_first_and_only_a_directory_starts_it" }]
 
 [[mutation]]
 name = "r1d-a-relative-program-is-not-made-absolute"
@@ -19498,11 +19500,12 @@ killers = [{ package = "nazm-cli", test = "cli_s_z", name = "user_cache::the_use
 
 [[mutation]]
 name = "r1-5-a-mach-o-executable-is-not-dead-stripped"
-why = "a macOS or iOS executable is linked without `-dead_strip`, so every standard function and every runtime part it never calls is carried in it"
+why = """a macOS or iOS executable is linked without `-dead_strip`, so every standard function and every runtime part it never calls is carried in it
+On macOS also killed by `cli_c_d dead_strip::an_unused_standard_function_is_left_out_and_the_program_still_runs`, which the Linux container cannot run (0.12.0 campaign)."""
 file = "crates/nazm-cli/src/backend.rs"
 find = '''        Some(Family::MachO) => vec!["-Wl,-dead_strip".to_owned()],'''
 replace = '''        Some(Family::MachO) => Vec::new(),'''
-killers = [{ package = "nazm-cli", test = "cli_c_d", name = "dead_strip::an_unused_standard_function_is_left_out_and_the_program_still_runs" }]
+killers = [{ package = "nazm-cli", bin = "nazm", name = "backend::tests::a_hosted_executable_is_dead_stripped_and_nothing_else_is" }]
 
 [[mutation]]
 name = "r1-5-an-elf-object-has-one-text-section"
@@ -19899,35 +19902,39 @@ killers = [{ package = "nazm-cli", test = "cli_m_r", name = "nazm_backend::a_mis
 
 [[mutation]]
 name = "r9-a-missing-generator-is-not-refused-first"
-why = "a generator that is not there is found missing only after the program is compiled, as a compiler defect rather than a toolchain refusal naming the path"
+why = """a generator that is not there is found missing only after the program is compiled, as a compiler defect rather than a toolchain refusal naming the path
+On macOS also killed by `cli_m_r nazm_backend::a_missing_generator_or_a_target_it_does_not_carry_is_refused_before_compiling`, which the Linux container cannot run (0.12.0 campaign)."""
 file = "crates/nazm-cli/src/build/preflight.rs"
 find = '''        if let Err(e) = nazm_codegen_nazm::NazmCodegen::new(target.clone()).program() {'''
 replace = '''        if let Err(e) = Result::<(), String>::Ok(()) {'''
-killers = [{ package = "nazm-cli", test = "cli_m_r", name = "nazm_backend::a_missing_generator_or_a_target_it_does_not_carry_is_refused_before_compiling" }]
+killers = [{ package = "nazm-cli", test = "cli_m_r", name = "nazm_backend::a_missing_generator_is_refused_by_its_path_before_compiling_on_any_host" }]
 
 [[mutation]]
 name = "r9-7-5-a-call-with-work-on-its-failure-edge-has-no-landing-pad"
-why = "where failures unwind, a call whose failure edge releases something has no landing pad, so the unwind passes the frame and what it owns leaks"
+why = """where failures unwind, a call whose failure edge releases something has no landing pad, so the unwind passes the frame and what it owns leaks
+On macOS also killed by `cli_e_l failure_convention::a_failure_deep_in_a_direct_recursion_unwinds_every_frame`, which the Linux container cannot run (0.12.0 campaign)."""
 file = "toolchain/codegen/sel.nz"
 find = '''        if !bare_fail(g.f, t.imm) { call_site(g, t.imm, 0) }'''
 replace = '''        if false { call_site(g, t.imm, 0) }'''
-killers = [{ package = "nazm-cli", test = "cli_e_l", name = "failure_convention::a_failure_deep_in_a_direct_recursion_unwinds_every_frame" }]
+killers = [{ package = "nazm-cli", test = "cli_m_r", name = "nazm_backend::every_call_that_releases_on_failure_and_every_plain_entry_has_a_landing_pad" }]
 
 [[mutation]]
 name = "r9-7-5-a-plain-entry-lands-nothing"
-why = "a plain entry's call of its body lands no unwind, so a failure unwinds off the end of the stack and the stop function aborts"
+why = """a plain entry's call of its body lands no unwind, so a failure unwinds off the end of the stack and the stop function aborts
+On macOS also killed by `cli_e_l failure_convention::a_failure_deep_in_a_direct_recursion_unwinds_every_frame`, which the Linux container cannot run (0.12.0 campaign)."""
 file = "toolchain/codegen/sel.nz"
 find = '''        if x.dst2 < 0 {'''
 replace = '''        if false {'''
-killers = [{ package = "nazm-cli", test = "cli_e_l", name = "failure_convention::a_failure_deep_in_a_direct_recursion_unwinds_every_frame" }]
+killers = [{ package = "nazm-cli", test = "cli_m_r", name = "nazm_backend::every_call_that_releases_on_failure_and_every_plain_entry_has_a_landing_pad" }]
 
 [[mutation]]
 name = "r9-7-5-the-lsda-is-not-announced"
-why = "a compact unwind entry with an LSDA does not say so in its encoding, so the image's table carries no LSDA and no landing pad is found"
+why = """a compact unwind entry with an LSDA does not say so in its encoding, so the image's table carries no LSDA and no landing pad is found
+On macOS also killed by `cli_e_l failure_convention::a_failure_deep_in_a_direct_recursion_unwinds_every_frame`, which the Linux container cannot run (0.12.0 campaign)."""
 file = "toolchain/codegen/macho.nz"
 find = '''put32(unwind, c.fn_enc[i] | (if has { 0x40000000 } else { 0 }))'''
 replace = '''put32(unwind, c.fn_enc[i])'''
-killers = [{ package = "nazm-cli", test = "cli_e_l", name = "failure_convention::a_failure_deep_in_a_direct_recursion_unwinds_every_frame" }]
+killers = [{ package = "nazm-cli", test = "cli_m_r", name = "nazm_backend::every_call_that_releases_on_failure_and_every_plain_entry_has_a_landing_pad" }]
 
 [[mutation]]
 name = "ci-every-lsda-shares-one-atom"
@@ -19955,13 +19962,14 @@ killers = [{ package = "nazm-cli", test = "cli_m_r", name = "nazm_backend::a_cro
 
 [[mutation]]
 name = "r9-7-9-profile-refuses-the-nazm-backend"
-why = "nazm profile no longer accepts --backend nazm, so a program cannot be profiled as Nazm's own code generator builds it"
+why = """nazm profile no longer accepts --backend nazm, so a program cannot be profiled as Nazm's own code generator builds it
+On macOS also killed by `cli_c_d debugger::a_profile_reports_what_one_run_did_under_both_backends`, which the Linux container cannot run (0.12.0 campaign)."""
 file = "crates/nazm-cli/src/cli.rs"
 find = '''        /// The code generator, as `nazm build --backend`: `llvm`, `cranelift` or `nazm`.
         #[arg(long, default_value = "llvm", value_parser = ["llvm", "cranelift", "nazm"])]'''
 replace = '''        /// The code generator, as `nazm build --backend`: `llvm`, `cranelift` or `nazm`.
         #[arg(long, default_value = "llvm", value_parser = ["llvm", "cranelift"])]'''
-killers = [{ package = "nazm-cli", test = "cli_c_d", name = "debugger::a_profile_reports_what_one_run_did_under_both_backends" }]
+killers = [{ package = "nazm-cli", test = "cli_c_d", name = "debugger::a_profile_takes_the_nazm_backend_and_builds_as_nazm_build_does" }]
 
 [[mutation]]
 name = "r9-7-6-a-fused-branch-falls-through-the-wrong-way"
@@ -20126,7 +20134,8 @@ killers = [{ package = "nazm-cli", test = "cli_s_z", name = "scheduler_default::
 
 [[mutation]]
 name = "pl-darwin-asks-for-the-wrong-processor-count"
-why = "Darwin's stack unit asks sysconf for _SC_PAGESIZE (29) rather than _SC_NPROCESSORS_ONLN (58), so the pool starts as many workers as a page has bytes, capped at 64"
+why = """Darwin's stack unit asks sysconf for _SC_PAGESIZE (29) rather than _SC_NPROCESSORS_ONLN (58), so the pool starts as many workers as a page has bytes, capped at 64
+On macOS also killed by `cli_s_z scheduler_default::ten_thousand_tasks_run_on_one_worker_per_processor_by_default`, which the Linux container cannot run (0.12.0 campaign)."""
 file = "crates/nazm-runtime/src/platform.rs"
 find = '''            posix_cpus(58),
             DARWIN_PREEMPT
@@ -20134,7 +20143,7 @@ find = '''            posix_cpus(58),
 replace = '''            posix_cpus(29),
             DARWIN_PREEMPT
                 .replace("{PC}", "272")'''
-killers = [{ package = "nazm-cli", test = "cli_s_z", name = "scheduler_default::ten_thousand_tasks_run_on_one_worker_per_processor_by_default" }]
+killers = [{ package = "nazm-runtime", test = "platform_pieces", name = "the_pool_asks_each_system_for_its_processors_online_by_that_system_s_name" }]
 
 [[mutation]]
 name = "pl-rosetta-is-preempted-again"
@@ -20290,21 +20299,23 @@ killers = [{ package = "nazm-cli", test = "cli_m_r", name = "mcu::the_startup_co
 
 [[mutation]]
 name = "c1-sectrust-trusts-every-chain"
-why = "the macOS verifier answers trusted whatever SecTrust decided, so an expired, misnamed, self-signed or foreign certificate is accepted"
+why = """the macOS verifier answers trusted whatever SecTrust decided, so an expired, misnamed, self-signed or foreign certificate is accepted
+On macOS also killed by `cli_s_z tls::a_client_refuses_every_certificate_it_cannot_verify_and_says_why`, which the Linux container cannot run (0.12.0 campaign)."""
 file = "crates/nazm-runtime/src/tls.rs"
 find = '''  %good = icmp eq i64 %f, 0
   %r = zext i1 %good to i32'''
 replace = '''  %good = icmp sge i64 %f, -99999999
   %r = zext i1 %good to i32'''
-killers = [{ package = "nazm-cli", test = "cli_s_z", name = "tls::a_client_refuses_every_certificate_it_cannot_verify_and_says_why" }]
+killers = [{ package = "nazm-runtime", test = "platform_pieces", name = "sectrust_s_verdict_is_the_session_s_and_a_certificate_out_of_its_dates_is_said_so" }]
 
 [[mutation]]
 name = "c1-an-expired-certificate-is-untrusted"
-why = "SecTrust's verdict on a certificate out of its dates is reported as an untrusted chain, so a program cannot tell an expired certificate from a forged one"
+why = """SecTrust's verdict on a certificate out of its dates is reported as an untrusted chain, so a program cannot tell an expired certificate from a forged one
+On macOS also killed by `cli_s_z tls::a_client_refuses_every_certificate_it_cannot_verify_and_says_why`, which the Linux container cannot run (0.12.0 campaign)."""
 file = "crates/nazm-runtime/src/tls.rs"
 find = '''  %v = select i1 %dated, i64 -65602, i64 %v1'''
 replace = '''  %v = select i1 false, i64 -65602, i64 %v1'''
-killers = [{ package = "nazm-cli", test = "cli_s_z", name = "tls::a_client_refuses_every_certificate_it_cannot_verify_and_says_why" }]
+killers = [{ package = "nazm-runtime", test = "platform_pieces", name = "sectrust_s_verdict_is_the_session_s_and_a_certificate_out_of_its_dates_is_said_so" }]
 
 [[mutation]]
 name = "c1-a-slot-ignores-its-generation"
@@ -20560,21 +20571,23 @@ killers = [{ package = "nazm-cli", test = "cli_s_z", name = "small_heap::a_progr
 
 [[mutation]]
 name = "r15-no-build-is-optimised-whole"
-why = "an -O2 macOS build is linked from objects optimised one by one, so the runtime and the standard library are never inlined into the program"
+why = """an -O2 macOS build is linked from objects optimised one by one, so the runtime and the standard library are never inlined into the program
+On macOS also killed by `cli_s_z whole_program::an_optimised_macos_build_is_linked_from_bitcode_and_prints_what_the_others_print`, which the Linux container cannot run (0.12.0 campaign)."""
 file = "crates/nazm-cli/src/backend.rs"
 find = '''    opt_level >= 2 && macos'''
 replace = '''    opt_level >= 9 && macos'''
-killers = [{ package = "nazm-cli", test = "cli_s_z", name = "whole_program::an_optimised_macos_build_is_linked_from_bitcode_and_prints_what_the_others_print" }]
+killers = [{ package = "nazm-cli", bin = "nazm", name = "backend::tests::only_an_optimised_macos_build_is_optimised_whole" }]
 
 [[mutation]]
 name = "r15-a-whole-program-unit-is-not-bitcode"
-why = "a whole-program build compiles each unit to machine code, so the link has nothing to optimise together"
+why = """a whole-program build compiles each unit to machine code, so the link has nothing to optimise together
+On macOS also killed by `cli_s_z whole_program::an_optimised_macos_build_is_linked_from_bitcode_and_prints_what_the_others_print`, which the Linux container cannot run (0.12.0 campaign)."""
 file = "crates/nazm-cli/src/backend.rs"
 find = '''    // Whole-program optimisation (R1.5 3.4): bitcode, which the link optimises as one module.
     if whole {'''
 replace = '''    // Whole-program optimisation (R1.5 3.4): bitcode, which the link optimises as one module.
     if false {'''
-killers = [{ package = "nazm-cli", test = "cli_s_z", name = "whole_program::an_optimised_macos_build_is_linked_from_bitcode_and_prints_what_the_others_print" }]
+killers = [{ package = "nazm-cli", bin = "nazm", name = "backend::tests::only_an_optimised_macos_build_is_optimised_whole" }]
 
 [[mutation]]
 name = "r15-a-whole-program-object-is-keyed-as-a-machine-object"
@@ -20586,14 +20599,16 @@ killers = [{ package = "nazm-cli", bin = "nazm", name = "backend::tests::this_ma
 
 [[mutation]]
 name = "r15-a-debug-build-is-optimised-whole"
-why = "`--debug -O2` links bitcode, whose debug information the `.dSYM` would have to find in the linker's temporary object"
+why = """`--debug -O2` links bitcode, whose debug information the `.dSYM` would have to find in the linker's temporary object
+Repointed by the 0.12.0 campaign: the decision is `Choice::whole_program`, tested on every host.
+On macOS also killed by `cli_s_z whole_program::an_optimised_macos_build_is_linked_from_bitcode_and_prints_what_the_others_print`, which the Linux container cannot run (0.12.0 campaign)."""
 file = "crates/nazm-cli/src/build/mod.rs"
-find = '''        && choice.objects.is_none()
-        && !choice.debug
-        && !freestanding'''
-replace = '''        && choice.objects.is_none()
-        && !freestanding'''
-killers = [{ package = "nazm-cli", test = "cli_s_z", name = "whole_program::an_optimised_macos_build_is_linked_from_bitcode_and_prints_what_the_others_print" }]
+find = '''            && self.objects.is_none()
+            && !self.debug
+            && !freestanding'''
+replace = '''            && self.objects.is_none()
+            && !freestanding'''
+killers = [{ package = "nazm-cli", bin = "nazm", name = "build::tests::only_an_optimised_macos_executable_without_debug_information_is_optimised_whole" }]
 
 [[mutation]]
 name = "r1-5-a-for-over-file-lines-builds-its-list"

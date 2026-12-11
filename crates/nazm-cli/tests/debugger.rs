@@ -146,6 +146,41 @@ fn a_profile_reports_what_one_run_did_under_both_backends() {
     }
 }
 
+/// `nazm profile --backend nazm` is accepted and builds as `nazm build --backend nazm` does: the
+/// same refusal, word for word and by the same status, on any host. With `NAZM_NZCG` naming a
+/// generator that is not there, nothing is run: macOS refuses the missing generator, a host whose
+/// own target the generator does not carry refuses that — never the argument itself.
+#[test]
+fn a_profile_takes_the_nazm_backend_and_builds_as_nazm_build_does() {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::write(d.path().join("prog.nz"), "fn main() -> Int { 0 }\n").unwrap();
+    let missing = d.path().join("no-such-nzcg");
+    let run = |args: &[&str]| {
+        Command::new(NAZM)
+            .current_dir(d.path())
+            .env(nazm_codegen_nazm::VARIABLE, &missing)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let built = run(&["build", "--backend", "nazm", "prog.nz", "-o", "p"]);
+    let profiled = run(&["profile", "--backend", "nazm", "prog.nz"]);
+    assert!(!built.status.success(), "{}", err(&built));
+    assert!(
+        err(&built).contains("nazm: `--backend nazm`"),
+        "{}",
+        err(&built)
+    );
+    assert_eq!(err(&profiled), err(&built));
+    assert_eq!(
+        profiled.status.code(),
+        built.status.code(),
+        "{}",
+        err(&profiled)
+    );
+    assert!(profiled.stdout.is_empty());
+}
+
 /// gdb on the Nazm program, in the Linux container: a breakpoint by function name, a backtrace
 /// through two Nazm functions with their lines, parameters and bindings read while live, and
 /// stepping by statement. Needs Docker and the `nazm-debug:n58` image.
