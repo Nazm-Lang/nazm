@@ -1,7 +1,7 @@
 # Getting started
 
 From nothing to a checked, tested, formatted, natively compiled program and a small package,
-in about ten minutes. Every program on this page is real Nazm (the 1.0 draft, toolchain 0.11.0), and every command shown
+in about ten minutes. Every program on this page is real Nazm (the 1.0 draft, toolchain 0.12.0), and every command shown
 with its output is run by `crates/nazm-cli/tests/release_examples.rs`, which fails if this page
 stops being true.
 
@@ -15,11 +15,11 @@ nazm --version
 ```
 
 or download the archive for your machine and `SHA256SUMS` from the
-[release page](https://github.com/Nazm-Lang/nazm/releases/tag/v0.11.0), check the digest, unpack,
+[release page](https://github.com/Nazm-Lang/nazm/releases/tag/v0.12.0), check the digest, unpack,
 and put `bin/nazm` on `PATH`: `nazm-aarch64-apple-darwin.tar.gz` for an Apple Silicon Mac,
 `nazm-x86_64-apple-darwin.tar.gz` for an Intel Mac, `nazm-x86_64-pc-windows-gnu.tar.gz` for
 Windows. On a Mac the binary is ad hoc signed and not notarized, so clear the quarantine flag once
-(`docs/user/releases/0.11.0.md`, *Installing*). Either way, `nazm build` also needs `clang`: on
+(`docs/user/releases/0.12.0.md`, *Installing*). Either way, `nazm build` also needs `clang`: on
 macOS the Xcode command-line tools provide it (`xcode-select --install`); on Linux, install your
 distribution's `clang` package.
 A program that speaks TLS (`@std/tls`, or an `https` URL) also links OpenSSL 3 from the system:
