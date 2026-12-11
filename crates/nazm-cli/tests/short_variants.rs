@@ -73,6 +73,16 @@ fn main(out: OutCap) -> Int ! {io} {
 ",
         "green\nblue\n4\nodd\nnot a number: two\nx\nnone\ny\n5\n0",
     );
+    // A bare `None` is the prelude's, whatever else is in scope: an enum of the program's own
+    // with a `None` variant does not make it ambiguous, as an ordinary name would be.
+    assert_eq!(
+        differential::codes(
+            "enum Level { None, Low }\n\
+             fn first(o: Option[Int]) -> Int { match o { Some(v) => v, None => 0 } }\n\
+             fn main() -> Int { let l = Level.Low; first(None) }\n"
+        ),
+        Vec::<String>::new()
+    );
 }
 
 #[test]

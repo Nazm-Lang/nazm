@@ -457,6 +457,15 @@ fn a_checker_refuses_an_entry_offering_another_interface() {
         Found::Rejected(e) => assert_eq!(e, Invalid::InterfaceMoved),
         other => panic!("expected a rejection, got {other:?}"),
     }
+    // The entry's interface edited and the hash recorded beside it left alone: that hash still
+    // matches the fingerprint offered, so only comparing the bytes finds that the entry offers
+    // another interface.
+    tamper(
+        &f.store,
+        &f.key,
+        &edited(&f, r#""ret":"Int""#, r#""ret":"Str""#),
+    );
+    assert_eq!(rejected_expecting(&f), Invalid::InterfaceMoved);
 }
 
 #[test]

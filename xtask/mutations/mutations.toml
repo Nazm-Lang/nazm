@@ -1231,14 +1231,17 @@ sequence count as one. The first to die frees storage the other is still holding
 a use-after-free the language's own aliasing rule makes ordinary rather than exotic —
 `let b = a;` is specified, measured and everywhere
 Repointed by N40: a binding of a managed local is a MIR `copy`, which the backend emits as a retain.
-Repointed by N105: the rule is LIR's, made once for both backends."""
+Repointed by N105: the rule is LIR's, made once for both backends.
+Repointed by the 0.12.0 campaign: the double release does not abort, since the small-block heap (R1.5 3.1)
+puts a block freed twice on its list twice and C's allocator never sees it; the memory report counts
+the sequence reclaimed twice, so its counts are the killer."""
 file = "crates/nazm-lir/src/op/func.rs"
 find = '''                    let v = self.get(*l);
                     self.retain_value(v, dt);
                     self.set(dst, v);'''
 replace = '''                    let v = self.get(*l);
                     self.set(dst, v);'''
-killers = [{ package = "nazm-cli", test = "cli_a_b", name = "build::a_native_sequence_is_shared_storage" }]
+killers = [{ package = "nazm-cli", test = "cli_m_r", name = "memory::two_bindings_on_one_sequence_reclaim_it_once" }]
 
 [[mutation]]
 name = "the-frame-is-not-released-on-a-normal-exit"
@@ -1312,13 +1315,16 @@ counting removed. It is the failure that looks most like working code: a program
 aliasing behaves identically, and one that aliases — which the language specifies and
 measures — reads freed storage
 
-Repointed by N43: the runtime's text moved to `runtime/core.rs`, unchanged."""
+Repointed by N43: the runtime's text moved to `runtime/core.rs`, unchanged.
+Repointed by the 0.12.0 campaign: the double release does not abort, since the small-block heap (R1.5 3.1)
+puts a block freed twice on its list twice and C's allocator never sees it; the memory report counts
+the sequence reclaimed twice, so its counts are the killer."""
 file = "crates/nazm-runtime/src/core.rs"
 find = """  %last = icmp sle i64 %rc2, 0
   br i1 %last, label %free, label %kept"""
 replace = """  %last = icmp sle i64 %rc2, 9223372036854775807
   br i1 %last, label %free, label %kept"""
-killers = [{ package = "nazm-cli", test = "cli_a_b", name = "build::a_native_sequence_is_shared_storage" }]
+killers = [{ package = "nazm-cli", test = "cli_m_r", name = "memory::two_bindings_on_one_sequence_reclaim_it_once" }]
 
 # --- N8: strings and channels ---------------------------------------------------------
 #
@@ -1396,34 +1402,18 @@ for good. Converting a leak into a leak inside a container is the failure §17 o
 directive names by that description
 
 Repointed by N43: the runtime's text moved to `runtime/core.rs`, unchanged.
-N108: the killer chosen on macOS does not see it on Linux (glibc, or the platform); this one does, on both."""
+N108: the killer chosen on macOS does not see it on Linux (glibc, or the platform); this one does, on both.
+Repointed by the 0.12.0 campaign: `Strs` is `Vec[Str]` since R1 5b.18, so `nz.strs_release` is no
+longer reached; a sequence of strings now goes through `nz.vec_free`, whose drain releases what
+each element owns before it frees the array."""
 file = "crates/nazm-runtime/src/core.rs"
-find = """  %last = icmp sle i64 %rc2, 0
-  br i1 %last, label %contents, label %done
-contents:
-  %n = load i64, ptr %h
-  %dp = getelementptr i8, ptr %h, i64 16
-  %data = load ptr, ptr %dp
-  br label %test
-test:
-  %i = phi i64 [ 0, %contents ], [ %next, %body ]
-  %more = icmp slt i64 %i, %n
-  br i1 %more, label %body, label %storage
-body:
-  %e = getelementptr { ptr, i64, ptr }, ptr %data, i64 %i"""
-replace = """  %last = icmp sle i64 %rc2, 0
-  br i1 %last, label %storage, label %done
-contents:
-  %n = load i64, ptr %h
-  %dp = getelementptr i8, ptr %h, i64 16
-  %data = load ptr, ptr %dp
-  br label %test
-test:
-  %i = phi i64 [ 0, %contents ], [ %next, %body ]
-  %more = icmp slt i64 %i, %n
-  br i1 %more, label %body, label %storage
-body:
-  %e = getelementptr { ptr, i64, ptr }, ptr %data, i64 %i"""
+find = """
+  %e = getelementptr i8, ptr %data, i64 %off
+  call void %f(ptr %e, ptr %q)
+  %next = add i64 %i, 1"""
+replace = """
+  %e = getelementptr i8, ptr %data, i64 %off
+  %next = add i64 %i, 1"""
 killers = [{ package = "nazm-cli", test = "cli_m_r", name = "memory::a_sequence_of_strings_releases_its_contents_when_it_goes" }]
 
 [[mutation]]
@@ -4398,11 +4388,11 @@ killers = [{ package = "nazm-syntax", test = "cst", name = "one_mistaken_token_i
 
 [[mutation]]
 name = "n15-recovery-forgets-the-braces-it-is-inside"
-why = "the skip starts counting braces from zero, so a `match` the failed statement opened ends the block early. Given a second killer by N78: since N76 a call argument recovers on its own, so the first killer's input no longer reaches the statement skip with a brace open; an arms list given up at a `let` does"
+why = "the skip starts counting braces from zero, so a `match` the failed statement opened ends the block early. Given a second killer by N78: since N76 a call argument recovers on its own, so the first killer's input no longer reaches the statement skip with a brace open; an arms list given up at a `let` does Repointed by the 0.12.0 campaign: the skip from zero stops at `let z` inside the arms and makes it the one `let`, so the count of `let` statements was unchanged; the killer now compares their text, and the second killer, whose input no longer reaches the skip with a brace open, is dropped."
 file = "crates/nazm-syntax/src/parser.rs"
 find = "        let mut braces = self.left_open(start);"
 replace = "        let mut braces = { let _ = self.left_open(start); 0 };"
-killers = [{ package = "nazm-syntax", test = "recovery", name = "a_list_given_up_inside_a_statement_still_resumes_inside_its_block" }, { package = "nazm-syntax", test = "cst", name = "recovery_resumes_inside_the_block_it_started_in" }]
+killers = [{ package = "nazm-syntax", test = "recovery", name = "a_list_given_up_inside_a_statement_still_resumes_inside_its_block" }]
 
 # --- N16: the language service and `nazm lsp` --------------------------------------------
 #
@@ -11236,11 +11226,11 @@ killers = [{ package = "nazm-cli", test = "cli_e_l", name = "freestanding::the_b
 
 [[mutation]]
 name = "n62-the-board-gets-the-hosted-runtime"
-why = "a build for the board links the hosted runtime and entry, which call the C library and use thread-local storage"
+why = "a build for the board links the hosted runtime and entry, which call the C library and use thread-local storage Repointed by the 0.12.0 campaign: a hosted program of one thread has no thread-local storage either, so counting it could not tell the runtimes apart; what the board cannot have is no longer refused."
 file = "crates/nazm-cli/src/build/lower.rs"
 find = '                freestanding.then_some(Freestanding {'
 replace = '                (freestanding && false).then_some(Freestanding {'
-killers = [{ package = "nazm-cli", test = "cli_e_l", name = "freestanding::a_unit_for_the_board_refers_to_no_thread_local_storage" }]
+killers = [{ package = "nazm-cli", test = "cli_e_l", name = "freestanding::what_a_board_cannot_have_is_refused_by_name" }]
 
 [[mutation]]
 name = "n62-a-board-may-call-the-c-library"
@@ -11748,16 +11738,14 @@ killers = [{ package = "nazm-cli", test = "cli_e_l", name = "layout::an_ineligib
 
 [[mutation]]
 name = "n105-cranelift-ignores-the-layout"
-why = "`--layout soa` reaches the LLVM backend and not Cranelift, which silently keeps every element whole: the refusal N68 had is gone, so nothing would say so"
+why = "`--layout soa` reaches the LLVM backend and not Cranelift, which silently keeps every element whole: the refusal N68 had is gone, so nothing would say so. Repointed by the 0.12.0 campaign: the find had come to match the last builder in the chain, Nazm's own code generator's, since R9 added it; it is Cranelift's again"
 file = "crates/nazm-cli/src/build/mod.rs"
-find = '''        .with_soa(soa)
-        .with_counted_heap(heap_limit.is_some())
-        .with_small_heap(small);
-    let chosen'''
-replace = '''        .with_soa(false)
-        .with_counted_heap(heap_limit.is_some())
-        .with_small_heap(small);
-    let chosen'''
+find = '''    let cranelift = nazm_codegen_clif::Cranelift::new(target.clone(), opt_level)
+        .with_debug(choice.debug)
+        .with_soa(soa)'''
+replace = '''    let cranelift = nazm_codegen_clif::Cranelift::new(target.clone(), opt_level)
+        .with_debug(choice.debug)
+        .with_soa(false)'''
 killers = [{ package = "nazm-cli", test = "cli_e_l", name = "layout::the_layout_is_asked_for_by_name_and_both_backends_take_it" }]
 
 [[mutation]]
@@ -12005,10 +11993,10 @@ killers = [{ package = "nazm-cli", test = "cli_e_l", name = "fuzz_diff::every_ti
 
 [[mutation]]
 name = "n73-the-fuzzer-finds-a-lexer-panic"
-why = "the lexer panics on one character no hand-written test feeds it; the robustness fuzzer's mutated inputs reach it, and a panic is never an answer Repointed by N76, which moved the scan into scan_one."
+why = "the lexer panics on one character no hand-written test feeds it; the robustness fuzzer's mutated inputs reach it, and a panic is never an answer Repointed by N76, which moved the scan into scan_one. Repointed by the 0.12.0 campaign: `^` became a token (Caret) and never reaches this branch, so the character is `$`, which no token spells."
 file = "crates/nazm-syntax/src/lexer.rs"
 find = "            i += ch.len_utf8();\n            errors.push(Diagnostic::error(\n                codes::UNKNOWN_CHARACTER,"
-replace = "            i += ch.len_utf8();\n            assert!(ch != '^');\n            errors.push(Diagnostic::error(\n                codes::UNKNOWN_CHARACTER,"
+replace = "            i += ch.len_utf8();\n            assert!(ch != '$');\n            errors.push(Diagnostic::error(\n                codes::UNKNOWN_CHARACTER,"
 killers = [{ package = "nazm-core", test = "fuzz_front", name = "no_mutated_source_makes_the_front_end_panic" }]
 
 # --- N73: provenance -------------------------------------------------------------------------------
@@ -13024,11 +13012,11 @@ killers = [{ package = "nazm-cli", test = "cli_s_z", name = "scheduler_pool::ten
 
 [[mutation]]
 name = "n83-a-wake-while-parking-is-lost"
-why = "a wake that arrives while a task is still switching out is dropped, and the task parks for ever"
+why = "a wake that arrives while a task is still switching out is dropped, and the task parks for ever Repointed by the 0.12.0 campaign: ten thousand tasks each park once, so the race was rarely run; a producer and a consumer streaming through one place park and wake on every item."
 file = "crates/nazm-runtime/src/core.rs"
 find = "  br i1 %was, label %requeue, label %rest"
 replace = "  br i1 false, label %requeue, label %rest"
-killers = [{ package = "nazm-cli", test = "cli_s_z", name = "scheduler_pool::ten_thousand_tasks_all_alive_at_once_run_on_two_workers" }]
+killers = [{ package = "nazm-cli", test = "cli_s_z", name = "scheduler_pool::a_wake_that_arrives_while_its_task_is_parking_is_not_lost" }]
 
 [[mutation]]
 name = "n83-a-polling-select-holds-its-worker"
@@ -21186,11 +21174,11 @@ killers = [{ package = "nazm-service", lib = true, name = "prelude_table::tests:
 
 [[mutation]]
 name = "speed-units-generated-in-parallel-are-given-to-the-wrong-unit"
-why = "the units generated side by side are taken in another order than the plan's, so a unit's object holds another unit's code"
+why = "the units generated side by side are taken in another order than the plan's, so a unit's object holds another unit's code Repointed by the 0.12.0 campaign: the link takes every object whatever each is filed as, so the program still ran; the killer reads which module each unit's code is from."
 file = "crates/nazm-cli/src/build/lower.rs"
 find = '''    let mut generated = generate_all(backend, native, names, &wanted).into_iter();'''
 replace = '''    let mut generated = generate_all(backend, native, names, &wanted).into_iter().rev();'''
-killers = [{ package = "nazm-cli", test = "cli_m_r", name = "native_cache::an_unchanged_rebuild_reuses_its_executable_byte_for_byte" }]
+killers = [{ package = "nazm-cli", test = "cli_m_r", name = "native_cache::each_unit_generated_side_by_side_is_given_to_its_own_unit" }]
 
 [[mutation]]
 name = "speed-a-stale-link-is-reused"
