@@ -20625,14 +20625,18 @@ killers = [{ package = "nazm-cli", bin = "nazm", name = "backend::tests::this_ma
 
 [[mutation]]
 name = "r15-a-debug-build-is-optimised-whole"
-why = "`--debug -O2` links bitcode, whose debug information the `.dSYM` would have to find in the linker's temporary object"
+why = """`--debug -O2` links bitcode, whose debug information the `.dSYM` would have to find in the linker's temporary object
+Repointed by the 0.12.0 campaign: the decision is `Choice::whole_program`, tested on every host."""
 file = "crates/nazm-cli/src/build/mod.rs"
-find = '''        && choice.objects.is_none()
-        && !choice.debug
-        && !freestanding'''
-replace = '''        && choice.objects.is_none()
-        && !freestanding'''
-killers = [{ package = "nazm-cli", test = "cli_s_z", name = "whole_program::an_optimised_macos_build_is_linked_from_bitcode_and_prints_what_the_others_print" }]
+find = '''            && self.objects.is_none()
+            && !self.debug
+            && !freestanding'''
+replace = '''            && self.objects.is_none()
+            && !freestanding'''
+killers = [
+    { package = "nazm-cli", test = "cli_s_z", name = "whole_program::an_optimised_macos_build_is_linked_from_bitcode_and_prints_what_the_others_print" },
+    { package = "nazm-cli", bin = "nazm", name = "build::tests::only_an_optimised_macos_executable_without_debug_information_is_optimised_whole" },
+]
 
 [[mutation]]
 name = "r1-5-a-for-over-file-lines-builds-its-list"
