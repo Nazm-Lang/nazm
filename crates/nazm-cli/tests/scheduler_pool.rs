@@ -218,6 +218,43 @@ fn ten_thousand_tasks_all_alive_at_once_run_on_two_workers() {
     assert!(err.contains("spawned=10000 joined=10000"), "{err}");
 }
 
+/// A producer and a consumer, each a task, streaming through a channel of one place: every item
+/// parks one of them and wakes it again, and with the two on different workers a wake often lands
+/// while its task is still switching out. A wake lost there parks the task for ever, and the
+/// deadline in [`run`] turns that into a failure rather than a hang.
+const STREAM: &str = "fn producer(io: IoCap, c: Chan, n: Int) -> Int ! { io } {\n\
+    let mut i = 0; while i < n { chan_send(c, i); i = i + 1; } chan_close(c); 0 }\n\
+fn consumer(io: IoCap, c: Chan, back: Chan) -> Int ! { io } {\n\
+    let got = ints_new(); let mut s = 0;\n\
+    while chan_recv(c, got) { s = s + 1; chan_send(back, s); }\n\
+    chan_close(back); 0 }\n\
+fn main(io: IoCap, t: SpawnCap) -> Int ! { io, spawn } {\n\
+    let n = str_len(arg(0)) * 1000;\n\
+    let c = chan_new(1); let back = chan_new(1); let acks = ints_new();\n\
+    scope {\n\
+        spawn producer(io, c, n); spawn consumer(io, c, back);\n\
+        let mut k = 0; while chan_recv(back, acks) { k = k + 1; }\n\
+    }\n\
+    print(int_to_str(ints_len(acks))); 0 }\n";
+
+#[test]
+fn a_wake_that_arrives_while_its_task_is_parking_is_not_lost() {
+    let d = tempfile::tempdir().unwrap();
+    built(d.path(), "stream", STREAM, "llvm");
+    let n = "x".repeat(200);
+    for _ in 0..3 {
+        let (out, err, code) = run(
+            d.path(),
+            "stream",
+            &[&n],
+            &[("NAZM_SCHEDULER", "pool"), ("NAZM_WORKERS", "2")],
+        );
+        assert_eq!(code, Some(0), "a task parked for ever, or failed: {err}");
+        // The count, and `main`'s result after it.
+        assert_eq!(out, "2000000\n");
+    }
+}
+
 /// Performance leadership 6.2: a worker's tasks share its run stack, and a parked task's frames are
 /// copied out and back. Two hundred tasks each park at the bottom of a recursion of their own depth,
 /// with a live array in every frame, and are resumed fifty times in turn: every frame comes back as

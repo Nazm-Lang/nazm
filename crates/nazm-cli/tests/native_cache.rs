@@ -195,6 +195,28 @@ fn an_unchanged_rebuild_compiles_nothing() {
 }
 
 #[test]
+fn each_unit_generated_side_by_side_is_given_to_its_own_unit() {
+    // The units a cold build generates are generated side by side and gathered in the plan's
+    // order. Gathered in any other, each unit's artefact would hold another unit's code: the
+    // link would not notice, since it takes every object, but the object cache would file each
+    // under the wrong key. The root module is the first unit, its import the second.
+    let dir = tempfile::tempdir().expect("tempdir");
+    project(dir.path(), A_CALLS_B);
+    let units = emitted(dir.path(), "a.nz", "prog");
+    let source = |name: &str| {
+        let (_, ir) = units
+            .iter()
+            .find(|(n, _)| n == name)
+            .unwrap_or_else(|| panic!("no {name} among {units:?}"));
+        ir.lines()
+            .find_map(|l| l.strip_prefix("source_filename = "))
+            .map(str::to_owned)
+    };
+    assert_eq!(source("prog.m0.ll").as_deref(), Some("\"a.nz\""));
+    assert_eq!(source("prog.m1.ll").as_deref(), Some("\"b.nz\""));
+}
+
+#[test]
 fn an_unchanged_rebuild_reuses_its_executable_byte_for_byte() {
     // A warm build whose objects and link are those this output was last linked from writes
     // that executable instead of linking again: the same bytes a link writes, as `--no-cache`
