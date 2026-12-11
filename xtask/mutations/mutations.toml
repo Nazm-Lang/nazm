@@ -20632,10 +20632,7 @@ find = '''        && choice.objects.is_none()
         && !freestanding'''
 replace = '''        && choice.objects.is_none()
         && !freestanding'''
-killers = [
-    { package = "nazm-cli", test = "cli_s_z", name = "whole_program::an_optimised_macos_build_is_linked_from_bitcode_and_prints_what_the_others_print" },
-    { package = "nazm-cli", test = "cli_s_z", name = "whole_program::a_debug_build_is_compiled_to_machine_code_even_where_it_would_be_optimised_whole" },
-]
+killers = [{ package = "nazm-cli", test = "cli_s_z", name = "whole_program::an_optimised_macos_build_is_linked_from_bitcode_and_prints_what_the_others_print" }]
 
 [[mutation]]
 name = "r1-5-a-for-over-file-lines-builds-its-list"
