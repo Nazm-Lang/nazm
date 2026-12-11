@@ -13204,7 +13204,10 @@ Repointed by N105: the rule is LIR's, made once for both backends."""
 file = "crates/nazm-lir/src/op/func.rs"
 find = '                        copies.push(m);'
 replace = '                        let _ = &m;'
-killers = [{ package = "nazm-cli", test = "cli_e_l", name = "ffi_v3::a_struct_passed_to_c_is_a_copy_freed_after_every_call" }]
+killers = [
+    { package = "nazm-cli", test = "cli_e_l", name = "ffi_v3::a_struct_passed_to_c_is_a_copy_freed_after_every_call" },
+    { package = "nazm-cli", test = "cli_e_l", name = "ffi_v3::a_struct_passed_to_c_is_freed_after_every_call_on_every_host" },
+]
 
 [[mutation]]
 name = "n85-any-function-is-a-callback"
@@ -18590,7 +18593,10 @@ why = "a file named as a child's directory is not refused as one, so the system'
 file = "crates/nazm-runtime/src/net.rs"
 find = '''  %dirkind = icmp eq i64 %k, 1'''
 replace = '''  %dirkind = icmp ne i64 %k, 2'''
-killers = [{ package = "nazm-cli", test = "cli_m_r", name = "process_control::a_child_runs_in_its_directory_with_exactly_its_environment_alike_everywhere" }]
+killers = [
+    { package = "nazm-cli", test = "cli_m_r", name = "process_control::a_child_runs_in_its_directory_with_exactly_its_environment_alike_everywhere" },
+    { package = "nazm-runtime", test = "platform_pieces", name = "a_child_s_directory_is_asked_about_first_and_only_a_directory_starts_it" },
+]
 
 [[mutation]]
 name = "r1d-a-relative-program-is-not-made-absolute"
@@ -19502,7 +19508,10 @@ why = "a macOS or iOS executable is linked without `-dead_strip`, so every stand
 file = "crates/nazm-cli/src/backend.rs"
 find = '''        Some(Family::MachO) => vec!["-Wl,-dead_strip".to_owned()],'''
 replace = '''        Some(Family::MachO) => Vec::new(),'''
-killers = [{ package = "nazm-cli", test = "cli_c_d", name = "dead_strip::an_unused_standard_function_is_left_out_and_the_program_still_runs" }]
+killers = [
+    { package = "nazm-cli", test = "cli_c_d", name = "dead_strip::an_unused_standard_function_is_left_out_and_the_program_still_runs" },
+    { package = "nazm-cli", bin = "nazm", name = "backend::tests::a_hosted_executable_is_dead_stripped_and_nothing_else_is" },
+]
 
 [[mutation]]
 name = "r1-5-an-elf-object-has-one-text-section"
@@ -19903,7 +19912,10 @@ why = "a generator that is not there is found missing only after the program is 
 file = "crates/nazm-cli/src/build/preflight.rs"
 find = '''        if let Err(e) = nazm_codegen_nazm::NazmCodegen::new(target.clone()).program() {'''
 replace = '''        if let Err(e) = Result::<(), String>::Ok(()) {'''
-killers = [{ package = "nazm-cli", test = "cli_m_r", name = "nazm_backend::a_missing_generator_or_a_target_it_does_not_carry_is_refused_before_compiling" }]
+killers = [
+    { package = "nazm-cli", test = "cli_m_r", name = "nazm_backend::a_missing_generator_or_a_target_it_does_not_carry_is_refused_before_compiling" },
+    { package = "nazm-cli", test = "cli_m_r", name = "nazm_backend::a_missing_generator_is_refused_by_its_path_before_compiling_on_any_host" },
+]
 
 [[mutation]]
 name = "r9-7-5-a-call-with-work-on-its-failure-edge-has-no-landing-pad"
@@ -19911,7 +19923,10 @@ why = "where failures unwind, a call whose failure edge releases something has n
 file = "toolchain/codegen/sel.nz"
 find = '''        if !bare_fail(g.f, t.imm) { call_site(g, t.imm, 0) }'''
 replace = '''        if false { call_site(g, t.imm, 0) }'''
-killers = [{ package = "nazm-cli", test = "cli_e_l", name = "failure_convention::a_failure_deep_in_a_direct_recursion_unwinds_every_frame" }]
+killers = [
+    { package = "nazm-cli", test = "cli_e_l", name = "failure_convention::a_failure_deep_in_a_direct_recursion_unwinds_every_frame" },
+    { package = "nazm-cli", test = "cli_m_r", name = "nazm_backend::every_call_that_releases_on_failure_and_every_plain_entry_has_a_landing_pad" },
+]
 
 [[mutation]]
 name = "r9-7-5-a-plain-entry-lands-nothing"
@@ -19919,7 +19934,10 @@ why = "a plain entry's call of its body lands no unwind, so a failure unwinds of
 file = "toolchain/codegen/sel.nz"
 find = '''        if x.dst2 < 0 {'''
 replace = '''        if false {'''
-killers = [{ package = "nazm-cli", test = "cli_e_l", name = "failure_convention::a_failure_deep_in_a_direct_recursion_unwinds_every_frame" }]
+killers = [
+    { package = "nazm-cli", test = "cli_e_l", name = "failure_convention::a_failure_deep_in_a_direct_recursion_unwinds_every_frame" },
+    { package = "nazm-cli", test = "cli_m_r", name = "nazm_backend::every_call_that_releases_on_failure_and_every_plain_entry_has_a_landing_pad" },
+]
 
 [[mutation]]
 name = "r9-7-5-the-lsda-is-not-announced"
@@ -19927,7 +19945,10 @@ why = "a compact unwind entry with an LSDA does not say so in its encoding, so t
 file = "toolchain/codegen/macho.nz"
 find = '''put32(unwind, c.fn_enc[i] | (if has { 0x40000000 } else { 0 }))'''
 replace = '''put32(unwind, c.fn_enc[i])'''
-killers = [{ package = "nazm-cli", test = "cli_e_l", name = "failure_convention::a_failure_deep_in_a_direct_recursion_unwinds_every_frame" }]
+killers = [
+    { package = "nazm-cli", test = "cli_e_l", name = "failure_convention::a_failure_deep_in_a_direct_recursion_unwinds_every_frame" },
+    { package = "nazm-cli", test = "cli_m_r", name = "nazm_backend::every_call_that_releases_on_failure_and_every_plain_entry_has_a_landing_pad" },
+]
 
 [[mutation]]
 name = "ci-every-lsda-shares-one-atom"
@@ -19961,7 +19982,10 @@ find = '''        /// The code generator, as `nazm build --backend`: `llvm`, `cr
         #[arg(long, default_value = "llvm", value_parser = ["llvm", "cranelift", "nazm"])]'''
 replace = '''        /// The code generator, as `nazm build --backend`: `llvm`, `cranelift` or `nazm`.
         #[arg(long, default_value = "llvm", value_parser = ["llvm", "cranelift"])]'''
-killers = [{ package = "nazm-cli", test = "cli_c_d", name = "debugger::a_profile_reports_what_one_run_did_under_both_backends" }]
+killers = [
+    { package = "nazm-cli", test = "cli_c_d", name = "debugger::a_profile_reports_what_one_run_did_under_both_backends" },
+    { package = "nazm-cli", test = "cli_c_d", name = "debugger::a_profile_takes_the_nazm_backend_and_builds_as_nazm_build_does" },
+]
 
 [[mutation]]
 name = "r9-7-6-a-fused-branch-falls-through-the-wrong-way"
@@ -20134,7 +20158,10 @@ find = '''            posix_cpus(58),
 replace = '''            posix_cpus(29),
             DARWIN_PREEMPT
                 .replace("{PC}", "272")'''
-killers = [{ package = "nazm-cli", test = "cli_s_z", name = "scheduler_default::ten_thousand_tasks_run_on_one_worker_per_processor_by_default" }]
+killers = [
+    { package = "nazm-cli", test = "cli_s_z", name = "scheduler_default::ten_thousand_tasks_run_on_one_worker_per_processor_by_default" },
+    { package = "nazm-runtime", test = "platform_pieces", name = "the_pool_asks_each_system_for_its_processors_online_by_that_system_s_name" },
+]
 
 [[mutation]]
 name = "pl-rosetta-is-preempted-again"
@@ -20296,7 +20323,10 @@ find = '''  %good = icmp eq i64 %f, 0
   %r = zext i1 %good to i32'''
 replace = '''  %good = icmp sge i64 %f, -99999999
   %r = zext i1 %good to i32'''
-killers = [{ package = "nazm-cli", test = "cli_s_z", name = "tls::a_client_refuses_every_certificate_it_cannot_verify_and_says_why" }]
+killers = [
+    { package = "nazm-cli", test = "cli_s_z", name = "tls::a_client_refuses_every_certificate_it_cannot_verify_and_says_why" },
+    { package = "nazm-runtime", test = "platform_pieces", name = "sectrust_s_verdict_is_the_session_s_and_a_certificate_out_of_its_dates_is_said_so" },
+]
 
 [[mutation]]
 name = "c1-an-expired-certificate-is-untrusted"
@@ -20304,7 +20334,10 @@ why = "SecTrust's verdict on a certificate out of its dates is reported as an un
 file = "crates/nazm-runtime/src/tls.rs"
 find = '''  %v = select i1 %dated, i64 -65602, i64 %v1'''
 replace = '''  %v = select i1 false, i64 -65602, i64 %v1'''
-killers = [{ package = "nazm-cli", test = "cli_s_z", name = "tls::a_client_refuses_every_certificate_it_cannot_verify_and_says_why" }]
+killers = [
+    { package = "nazm-cli", test = "cli_s_z", name = "tls::a_client_refuses_every_certificate_it_cannot_verify_and_says_why" },
+    { package = "nazm-runtime", test = "platform_pieces", name = "sectrust_s_verdict_is_the_session_s_and_a_certificate_out_of_its_dates_is_said_so" },
+]
 
 [[mutation]]
 name = "c1-a-slot-ignores-its-generation"
@@ -20564,7 +20597,10 @@ why = "an -O2 macOS build is linked from objects optimised one by one, so the ru
 file = "crates/nazm-cli/src/backend.rs"
 find = '''    opt_level >= 2 && macos'''
 replace = '''    opt_level >= 9 && macos'''
-killers = [{ package = "nazm-cli", test = "cli_s_z", name = "whole_program::an_optimised_macos_build_is_linked_from_bitcode_and_prints_what_the_others_print" }]
+killers = [
+    { package = "nazm-cli", test = "cli_s_z", name = "whole_program::an_optimised_macos_build_is_linked_from_bitcode_and_prints_what_the_others_print" },
+    { package = "nazm-cli", bin = "nazm", name = "backend::tests::only_an_optimised_macos_build_is_optimised_whole" },
+]
 
 [[mutation]]
 name = "r15-a-whole-program-unit-is-not-bitcode"
@@ -20574,7 +20610,10 @@ find = '''    // Whole-program optimisation (R1.5 3.4): bitcode, which the link 
     if whole {'''
 replace = '''    // Whole-program optimisation (R1.5 3.4): bitcode, which the link optimises as one module.
     if false {'''
-killers = [{ package = "nazm-cli", test = "cli_s_z", name = "whole_program::an_optimised_macos_build_is_linked_from_bitcode_and_prints_what_the_others_print" }]
+killers = [
+    { package = "nazm-cli", test = "cli_s_z", name = "whole_program::an_optimised_macos_build_is_linked_from_bitcode_and_prints_what_the_others_print" },
+    { package = "nazm-cli", bin = "nazm", name = "backend::tests::only_an_optimised_macos_build_is_optimised_whole" },
+]
 
 [[mutation]]
 name = "r15-a-whole-program-object-is-keyed-as-a-machine-object"
@@ -20593,7 +20632,10 @@ find = '''        && choice.objects.is_none()
         && !freestanding'''
 replace = '''        && choice.objects.is_none()
         && !freestanding'''
-killers = [{ package = "nazm-cli", test = "cli_s_z", name = "whole_program::an_optimised_macos_build_is_linked_from_bitcode_and_prints_what_the_others_print" }]
+killers = [
+    { package = "nazm-cli", test = "cli_s_z", name = "whole_program::an_optimised_macos_build_is_linked_from_bitcode_and_prints_what_the_others_print" },
+    { package = "nazm-cli", test = "cli_s_z", name = "whole_program::a_debug_build_is_compiled_to_machine_code_even_where_it_would_be_optimised_whole" },
+]
 
 [[mutation]]
 name = "r1-5-a-for-over-file-lines-builds-its-list"

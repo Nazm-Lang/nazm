@@ -169,22 +169,29 @@ fn run(exe: &Path) -> Ran {
 
 /// `prog.nz` built against the C fixture by both backends and run: they must agree exactly.
 fn both(src: &str) -> Ran {
+    both_with(src, &[])
+}
+
+/// [`both`], each build given `extra` arguments besides.
+fn both_with(src: &str, extra: &[&str]) -> Ran {
     let d = Dir::new(&[("prog.nz", src), ("fixture.c", C)]);
     d.clang(&["-c", "-O1", "fixture.c", "-o", "fixture.o"]);
     let mut out = Vec::new();
     for backend in ["llvm", "cranelift"] {
         let exe = d.path(&crate::common::exe_name(format!("prog-{backend}")));
-        let b = d.nazm(&[
+        let args = [
             "build",
             "--no-cache",
             "--backend",
             backend,
             "--link",
             "fixture.o",
-            "prog.nz",
-            "-o",
-            exe.to_str().unwrap(),
-        ]);
+        ]
+        .into_iter()
+        .chain(extra.iter().copied())
+        .chain(["prog.nz", "-o", exe.to_str().unwrap()])
+        .collect::<Vec<_>>();
+        let b = d.nazm(&args);
         assert!(b.status.success(), "{backend}: {}", stderr(&b));
         out.push(run(&exe));
     }
@@ -414,6 +421,28 @@ fn a_struct_passed_to_c_is_a_copy_freed_after_every_call() {
     assert_eq!(r.code, Some(0), "{r:?}");
     // `main`'s result follows, as a native program prints it.
     assert_eq!(r.stdout, "49995010000 freed0\n");
+}
+
+#[test]
+fn a_struct_passed_to_c_is_freed_after_every_call_on_every_host() {
+    // The same, counted the same way everywhere: built with a heap limit, every allocation the
+    // program makes is the counted heap's, the borrowed copies included, so a hundred thousand
+    // copies kept (4 MB) would pass the 1 MiB limit and end the program with `N0406`; freed after
+    // each call, the program never holds more than one.
+    let r = both_with(
+        &format!(
+            "{DECLS}fn main(io: IoCap, f: ForeignCap) -> Int ! {{ io, foreign }} {{\n    \
+             let mut i = 0;\n    let mut t = 0;\n    \
+             while i < 100000 {{ t = t + point_sum(Point(x: i % 10, flag: i % 2 == 0, y: 1)); i = i + 1; }}\n    \
+             print(int_to_str(t)); print(\" \");\n    \
+             0\n}}\n"
+        ),
+        &["--heap-limit", "1M"],
+    );
+    assert_eq!(r.code, Some(0), "{r:?}");
+    assert!(!r.stderr.contains("N0406"), "{r:?}");
+    // 450000 * 1000 + 100000 * 1 + 50000 * 100, then `main`'s result.
+    assert_eq!(r.stdout, "455100000 0\n");
 }
 
 // --- refusals -------------------------------------------------------------------------------
