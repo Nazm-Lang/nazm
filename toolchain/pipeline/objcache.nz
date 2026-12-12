@@ -130,10 +130,14 @@ pub fn runtime_digest_of(seed: Bool) -> Str ! {} {
 /// the arguments the unit is compiled with (`args`, as `nazm build` passes them) and the runtime's
 /// ABI revision and digest. The unit's own text is the key's input, as for every object, so a unit
 /// whose text changed, or one compiled for another level or target, is another key.
-pub fn shipped_identity(target: Str, args: Strs) -> Strs ! {} {
+pub fn shipped_identity(target: Str, args: Strs) -> Strs ! {} { shipped_identity_with(target, args, runtime_abi()) }
+
+/// `shipped_identity` with the runtime's contract `abi` already made (`runtime_abi`, which writes the
+/// whole runtime's text to hash it): `pipeline backend ... --shipped` answers both from one.
+pub fn shipped_identity_with(target: Str, args: Strs, abi: Str) -> Strs ! {} {
     let all = strs_new()
     for a in args { strs_push(all, a) }
-    strs_push(all, runtime_abi())
+    strs_push(all, abi)
     let out = strs_new()
     strs_push(out, framed("nazm.shipped-tool/1", one(target)))
     strs_push(out, codegen_config(all))
@@ -336,8 +340,13 @@ pub fn backend_of(report: Str, input: Str, output: Str) -> Strs ! {} { backend_o
 
 /// `backend_of`, with the seed's runtime identity when `seed` (`--seed-runtime`).
 pub fn backend_of_runtime(report: Str, input: Str, output: Str, seed: Bool) -> Strs ! {} {
+    backend_of_abi(report, input, output, runtime_abi_of(seed))
+}
+
+/// `backend_of` with the runtime's contract `abi` already made (`runtime_abi_of`).
+pub fn backend_of_abi(report: Str, input: Str, output: Str, abi: Str) -> Strs ! {} {
     let args = driver_resolved(report, input, output)
-    strs_push(args, runtime_abi_of(seed))
+    strs_push(args, abi)
     let out = strs_new()
     strs_push(out, backend_identity("clang", driver_banner(report)))
     strs_push(out, codegen_config(args))
