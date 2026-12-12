@@ -1366,6 +1366,11 @@ fn bd_llvm_objects(io: IoCap, o: Opts, proc: ProcessCap, sp: SpawnCap, pipeline:
     let mut tool = ""
     let mut config = ""
     let mut usable = false
+    // The shipped units' identity (`precompiled-runtime` D2), asked of the probe's own stage run when the build looks
+    // among them or files them: a second stage run would write the whole runtime's text again to hash it.
+    let shipped_root = if !o.no_cache && target != "wasm32-wasip1" { bd_precompiled_root(io) } else { "" }
+    let wants_shipped = shipped_root != "" || bd_env_has(io, "NAZM_PRECOMPILE_TO")
+    let mut sid = strs_new()
     // The driver is asked what it is and what it would do, unless the build reuses nothing (`Backend::discover_whole`).
     // Nor does a WASI build: its stack bound reads the frame sizes clang reports while compiling, which a reused
     // object would not report.
@@ -1390,12 +1395,22 @@ fn bd_llvm_objects(io: IoCap, o: Opts, proc: ProcessCap, sp: SpawnCap, pipeline:
             strs_push(b, work + "/probe.report")
             strs_push(b, probe)
             strs_push(b, work + "/probe.o")
+            if wants_shipped {
+                strs_push(b, "--shipped")
+                let sf = bd_compile_args(opt, target, cross, whole)
+                for i in 0..strs_len(sf) { strs_push(b, strs_get(sf, i)) }
+            }
             let ran = bd_stage_run(io, o, proc, sp, pipeline, pipeline_limit, b)
-            let words = text_split_spaces(ut_trim(ran.out))
+            let lines = text_split(ut_trim(ran.out), nl())
+            let words = if strs_len(lines) > 0 { text_split_spaces(ut_trim(strs_get(lines, 0))) } else { strs_new() }
             if ran.started && ran.status == 0 && strs_len(words) == 2 {
                 tool = strs_get(words, 0)
                 config = strs_get(words, 1)
                 usable = true
+                if wants_shipped && strs_len(lines) == 2 {
+                    let second = text_split_spaces(ut_trim(strs_get(lines, 1)))
+                    if strs_len(second) == 2 { sid = second }
+                }
             }
         }
     }
@@ -1423,9 +1438,8 @@ fn bd_llvm_objects(io: IoCap, o: Opts, proc: ProcessCap, sp: SpawnCap, pipeline:
     // The shared units no store had, looked up among the units the toolchain ships precompiled for this target and
     // level, under an identity of the target and the arguments, not of this machine's compiler (`precompiled-runtime` D2).
     // A unit that is not there, or whose entry is not exactly this unit's, is compiled as before.
-    let shipped_root = if !o.no_cache && target != "wasm32-wasip1" { bd_precompiled_root(io) } else { "" }
-    let mut sid = strs_new()
-    if shipped_root != "" || bd_env_has(io, "NAZM_PRECOMPILE_TO") {
+    // Asked on its own only where the probe's stage run did not answer it (a driver whose report the probe cannot read).
+    if wants_shipped && strs_len(sid) != 2 {
         let a = strs_new()
         strs_push(a, "--target")
         strs_push(a, target)

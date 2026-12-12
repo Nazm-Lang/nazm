@@ -37,9 +37,11 @@
 //                                  and configuration CONFIG), looked up in the store under ROOT;
 //                                  a hit is published again under SCRATCH and compared with the
 //                                  entry found, byte for byte
-//     pipeline backend REPORT PROBE.ll PROBE.o
+//     pipeline backend REPORT PROBE.ll PROBE.o [--shipped ARG...]
 //                                  the backend identity and configuration a `clang -###` report
-//                                  of compiling PROBE.ll describes, as the build keys objects
+//                                  of compiling PROBE.ll describes, as the build keys objects; with
+//                                  `--shipped`, a second line: what `shipped ARG...` writes, from
+//                                  the same runtime digest
 //     pipeline llvm-get TOOL CONFIG DIR ROOT NAME [ROOT NAME]...
 //                                  each LLVM unit DIR/NAME.ll looked up under ROOT by its key (R8
 //                                  slice 6): `hit NAME` (its object published as DIR/NAME.o), `miss
@@ -193,6 +195,22 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
     if strs_len(args) == 4 && strs_get(args, 0) == "backend" {
         let tc = backend_of_runtime(read_file(strs_get(args, 1)), strs_get(args, 2), strs_get(args, 3), fl.seed_runtime)
         print(strs_get(tc, 0) + " " + strs_get(tc, 1) + "\n")
+        return 0
+    }
+    // `pipeline --target T backend REPORT PROBE.ll PROBE.o --shipped ARG...`: the backend's line, then the shipped
+    // identity's for the compile arguments ARG... (as `shipped` writes it), from one runtime digest: making the
+    // digest writes the whole runtime's text, which a second process would pay for again (0.12.0 quiet window).
+    if strs_len(args) >= 5 && strs_get(args, 0) == "backend" && strs_get(args, 4) == "--shipped" {
+        let abi = runtime_abi()
+        let tc = if fl.seed_runtime {
+            backend_of_runtime(read_file(strs_get(args, 1)), strs_get(args, 2), strs_get(args, 3), true)
+        } else {
+            backend_of_abi(read_file(strs_get(args, 1)), strs_get(args, 2), strs_get(args, 3), abi)
+        }
+        let compile = strs_new()
+        for i in 5..strs_len(args) { strs_push(compile, strs_get(args, i)) }
+        let sid = shipped_identity_with(target, compile, abi)
+        print(strs_get(tc, 0) + " " + strs_get(tc, 1) + "\n" + strs_get(sid, 0) + " " + strs_get(sid, 1) + "\n")
         return 0
     }
     // `pipeline --target T shipped ARG...`: the identity and configuration a shipped runtime unit is filed under.

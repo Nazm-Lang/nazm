@@ -41,7 +41,7 @@ for opt in 0 1 2 3; do
         for src in "${programs[@]}"; do
             env NAZM_PRECOMPILE_TO="$out" NAZM_USER_CACHE_DIR="$work/user" NAZM_LIBRARY="$root/library" \
                 NAZM_PIPELINE="$bin/pl" NAZM_NZCG="$bin/cg" \
-                "$STAGE_RUN" 900 "$bin/nazm" build --no-cache --opt-level "$opt" "${flags[@]}" "${target[@]}" \
+                "$STAGE_RUN" 900 "$bin/nazm" build --no-cache --opt-level "$opt" ${flags[@]+"${flags[@]}"} ${target[@]+"${target[@]}"} \
                 "$src" -o "$work/prog" > /dev/null 2> "$work/err" < /dev/null \
                 || stage_fail "the build of $src (-O$opt, $mode) failed: $(tail -c 400 "$work/err")"
             built=$((built + 1))
