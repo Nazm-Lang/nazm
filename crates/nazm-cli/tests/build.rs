@@ -4523,7 +4523,9 @@ fn every_generated_function_asks_for_stack_probes() {
 /// machines (`ld: library 'System' not found`) but not on GitHub's macOS image, whose linker finds
 /// the library elsewhere; so the SDK holds a `libSystem.tbd` that is not one, which every linker reads
 /// first from the SDK it was given and refuses (2026-12-12, a seed exemption): still the toolchain's
-/// environment, on every machine.
+/// environment, on every machine. `PATH` is the system's alone, so the `clang` is Apple's, which takes
+/// its SDK from `SDKROOT`: Homebrew's, first on `PATH` on GitHub's macOS image, reads an `-isysroot`
+/// from its configuration files that overrides it, and linked there against the real SDK.
 #[cfg(target_os = "macos")]
 #[test]
 fn a_toolchain_environment_failure_is_not_blamed_on_the_ir() {
@@ -4535,6 +4537,7 @@ fn a_toolchain_environment_failure_is_not_blamed_on_the_ir() {
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_nazm"))
         .current_dir(d.path())
         .env("SDKROOT", &sdk)
+        .env("PATH", "/usr/bin:/bin")
         .args(["build", "--no-cache", "prog.nz", "-o", "prog"])
         .output()
         .unwrap();
