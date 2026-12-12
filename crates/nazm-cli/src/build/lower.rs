@@ -450,6 +450,9 @@ fn emit_artefacts(
         .filter(|i| reused.get(*i).is_some_and(Option::is_none))
         .collect();
     let mut generated = generate_all(backend, native, names, &wanted).into_iter();
+    // Windows (2026-12-12, the toolchain's runtime ABI 63 ported): `exit_with` ends the process
+    // through the runtime's `nz_os_exit` (`platform::windows_exit`), as every end of it does there.
+    let windows = backend.target().os == nazm_lir::backend::Os::Windows;
     for ((i, plan), bytes) in plans.into_iter().enumerate().zip(reused) {
         let shared = shared_units.get(i).copied().unwrap_or(false);
         if let Some(bytes) = bytes {
@@ -466,9 +469,15 @@ fn emit_artefacts(
         match generated.next() {
             Some(Ok(g)) => {
                 needs = needs.union(g.needs);
+                let code = match g.code {
+                    nazm_lir::backend::Code::Llvm(ir) if windows => nazm_lir::backend::Code::Llvm(
+                        nazm_lir::runtime::platform::windows_exits(&ir),
+                    ),
+                    code => code,
+                };
                 out.push(Artefact {
                     name: plan.name,
-                    code: g.code,
+                    code,
                     instance: plan.instance,
                     key: plan.key,
                     reused: false,
@@ -759,6 +768,21 @@ fn emit_artefacts(
             shared: true,
         });
     }
+    // Windows (2026-12-12): every runtime unit ends the process through `nz_os_exit`, which the `init`
+    // unit defines, but the counted heap's, whose `N0406` is held as it is. The program's own units
+    // were made so as they were generated.
+    let quit = (switch_target(backend.target())
+        == Some(nazm_lir::runtime::switch::SwitchTarget::X86_64Windows))
+    .then(nazm_lir::runtime::platform::windows_quit);
+    if quit.is_some() {
+        for a in &mut out {
+            if let (false, nazm_lir::backend::Code::Llvm(text)) =
+                (a.name == "init" || a.name == "heap", &mut a.code)
+            {
+                *text = nazm_lir::runtime::platform::windows_exits(text);
+            }
+        }
+    }
     // A library has no process entry: C's `main` is the caller's (N55).
     if library {
         return Ok(out);
@@ -778,6 +802,7 @@ fn emit_artefacts(
         entry_needs,
         switch_target(backend.target()).and_then(nazm_lir::runtime::platform::args_hook),
         stack,
+        quit,
     );
     // The entry's allocator, under a heap limit, is the counted heap's as every unit's is (D5).
     let entry = if heap_limit.is_some() {

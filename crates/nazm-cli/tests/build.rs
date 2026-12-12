@@ -4517,20 +4517,27 @@ fn every_generated_function_asks_for_stack_probes() {
 /// Gate 3: when clang fails in the link step because of its environment — here an SDK that is
 /// empty — the report says so, and does not call it a bug in the generated IR.
 ///
-/// The SDK is an empty directory, not a path that does not exist: given a missing `SDKROOT`, Apple's
+/// The SDK is a directory, not a path that does not exist: given a missing `SDKROOT`, Apple's
 /// `clang` shim falls back to `xcode-select`, which opens macOS's "install the command line developer
-/// tools" dialog on the desktop of whoever runs the suite. An empty SDK fails at the link instead
-/// (`ld: library 'System' not found`), still the toolchain's environment.
+/// tools" dialog on the desktop of whoever runs the suite. An empty SDK fails at the link on some
+/// machines (`ld: library 'System' not found`) but not on GitHub's macOS image, whose linker finds
+/// the library elsewhere; so the SDK holds a `libSystem.tbd` that is not one, which every linker reads
+/// first from the SDK it was given and refuses (2026-12-12, a seed exemption): still the toolchain's
+/// environment, on every machine. `PATH` is the system's alone, so the `clang` is Apple's, which takes
+/// its SDK from `SDKROOT`: Homebrew's, first on `PATH` on GitHub's macOS image, reads an `-isysroot`
+/// from its configuration files that overrides it, and linked there against the real SDK.
 #[cfg(target_os = "macos")]
 #[test]
 fn a_toolchain_environment_failure_is_not_blamed_on_the_ir() {
     let d = tempfile::tempdir().unwrap();
     std::fs::write(d.path().join("prog.nz"), "fn main() -> Int { 0 }\n").unwrap();
-    let sdk = d.path().join("empty-sdk");
-    std::fs::create_dir(&sdk).unwrap();
+    let sdk = d.path().join("broken-sdk");
+    std::fs::create_dir_all(sdk.join("usr/lib")).unwrap();
+    std::fs::write(sdk.join("usr/lib/libSystem.tbd"), "not a text-based stub\n").unwrap();
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_nazm"))
         .current_dir(d.path())
         .env("SDKROOT", &sdk)
+        .env("PATH", "/usr/bin:/bin")
         .args(["build", "--no-cache", "prog.nz", "-o", "prog"])
         .output()
         .unwrap();

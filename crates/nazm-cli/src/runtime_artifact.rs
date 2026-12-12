@@ -159,12 +159,9 @@ pub(crate) fn build(triple: Option<&str>, profile: Option<&str>, opt: u8, out: &
         let _ = std::fs::remove_dir_all(&work);
         code
     };
-    let text = profile.text(&target);
+    let mut text = profile.text(&target);
     let ll = work.join("runtime.ll");
     let obj = work.join("runtime.o");
-    if let Err(e) = std::fs::write(&ll, &text) {
-        return finish(refuse(format!("cannot write {}: {e}", ll.display())));
-    }
     let host = Target::host().ok();
     let cross = (host.as_ref().map(|h| &h.triple) != Some(&target.triple))
         .then_some(target.triple.as_str());
@@ -187,10 +184,37 @@ pub(crate) fn build(triple: Option<&str>, profile: Option<&str>, opt: u8, out: &
     // And Windows' start of a program — `nz_os_args`, the entry's arguments, which the entry
     // calls — as a generated runtime carries it (`build::lower`): a seventh.
     let init = per_target.and_then(nazm_lir::runtime::platform::emit_init);
+    // Windows (2026-12-12, the toolchain's runtime ABI 63 ported): every end of the process through
+    // `nz_os_exit`, which the `init` member defines (`platform::windows_exit`), as `nazm build` makes
+    // it; the manifest's `text` digest is of the runtime so made and the task switch and `errno` as
+    // emitted, as the toolchain's `runtime_artifact` writes it.
+    let windows = per_target == Some(nazm_lir::runtime::switch::SwitchTarget::X86_64Windows);
+    let exits = |t: &Option<String>| {
+        t.as_deref().map(|t| {
+            if windows {
+                nazm_lir::runtime::platform::windows_exits(t)
+            } else {
+                t.to_owned()
+            }
+        })
+    };
+    if windows {
+        text = nazm_lir::runtime::platform::windows_exits(&text);
+    }
+    let (switch_member, errno_member, os, stack, tls) = (
+        exits(&switch),
+        exits(&errno),
+        exits(&os),
+        exits(&stack),
+        exits(&tls),
+    );
+    if let Err(e) = std::fs::write(&ll, &text) {
+        return finish(refuse(format!("cannot write {}: {e}", ll.display())));
+    }
     let mut members = vec![obj.clone()];
     for (name, text) in [
-        ("switch", &switch),
-        ("errno", &errno),
+        ("switch", &switch_member),
+        ("errno", &errno_member),
         ("os", &os),
         ("stack", &stack),
         ("tls", &tls),
