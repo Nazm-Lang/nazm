@@ -345,7 +345,7 @@ reference host for a subset. A target is promoted by evidence, in a minor releas
 
 ## History: the pre-1.0 policy
 
-*0.12.0 (TODO(gate): release date).* Linux and WASI builds from the Nazm-built toolchain, and task supervision
+*0.12.0 (2026-12-12).* Linux and WASI builds from the Nazm-built toolchain, and task supervision
 (`@std/supervise`, a preview outside the 1.0 surface). Two changes can stop a 0.11.0 program: `TaskHandle` and
 `TaskStart` are built-in type names (`N0331` for a program's own type of either name), and the new warning `N0639`
 (a pure call's result thrown away) refuses a build under `--deny-warnings`.
