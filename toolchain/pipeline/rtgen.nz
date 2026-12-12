@@ -552,14 +552,12 @@ pub fn args_hook(t: Str) -> Str ! {} {
     if t == "x86_64-windows" { "@nz_os_args" } else { "" }
 }
 
-/// What `t` does before `main` (`emit_init`), or `""` for nothing.
-pub fn emit_init(t: Str) -> Str ! {} { emit_init_of(t, false) }
-
-/// `emit_init`, or with `seed` the frozen seed's (the comparisons with it, `Needs.seed`): Windows' unit
-/// without `nz_os_exit`.
-pub fn emit_init_of(t: Str, seed: Bool) -> Str ! {} {
+/// What `t` does before `main`, or `""` for nothing: on Windows the binary streams, Winsock, the
+/// arguments and `nz_os_exit` (`windows_exit`). The seed's is the same since 2026-12-12 (a seed
+/// exemption ported `nz_os_exit` to it), so the comparisons with it need no unit of their own.
+pub fn emit_init(t: Str) -> Str ! {} {
     if t != "x86_64-windows" { return "" }
-    if seed { rt_platform_WINDOWS_INIT() } else { rt_platform_WINDOWS_INIT() + windows_exit() }
+    rt_platform_WINDOWS_INIT() + windows_exit()
 }
 
 /// How a process ends on Windows (runtime ABI 63): `nz_os_exit`, in the `init` unit, which every unit
@@ -1120,7 +1118,7 @@ pub fn runtime_units(needs: Needs, triple: Str, entry: Str, roots: Int, calls_c:
             strs_push(names, "switch")
             strs_push(texts, emit_switch(t, n.seed))
         }
-        let init = emit_init_of(t, n.seed)
+        let init = emit_init(t)
         if init != "" {
             strs_push(names, "init")
             strs_push(texts, init)
@@ -1178,8 +1176,8 @@ pub fn runtime_units(needs: Needs, triple: Str, entry: Str, roots: Int, calls_c:
         strs_push(texts, emit_small(needs.single))
     }
     // Windows (runtime ABI 63): the process ends through `nz_os_exit` (`windows_exit`), but in the counted
-    // heap's unit, whose `N0406` is held as it is, and in the comparisons with the seed.
-    let quit = if t == "x86_64-windows" && !n.seed { "@nz_os_exit" } else { "" }
+    // heap's unit, whose `N0406` is held as it is; the seed ends it so too since 2026-12-12.
+    let quit = if t == "x86_64-windows" { "@nz_os_exit" } else { "" }
     if quit != "" {
         for i in 0..strs_len(texts) {
             let name = strs_get(names, i)

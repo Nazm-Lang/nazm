@@ -84,7 +84,8 @@ pub fn emit_entry(entry: &NativeSymbol, roots: usize, needs: Needs) -> String {
     nazm_runtime::emit_entry(&entry.to_string(), roots, needs)
 }
 
-/// [`emit_entry`] with the target's argument hook, if it has one (Gate 3).
+/// [`emit_entry`] with the target's argument hook, if it has one (Gate 3), and the function it ends
+/// the process through, if not by returning (`quit`: Windows', 2026-12-12).
 #[must_use]
 pub fn emit_entry_for(
     entry: &NativeSymbol,
@@ -92,8 +93,9 @@ pub fn emit_entry_for(
     needs: Needs,
     args: Option<&str>,
     stack: Option<u64>,
+    quit: Option<&str>,
 ) -> String {
-    nazm_runtime::emit_entry_for(&entry.to_string(), roots, needs, args, stack)
+    nazm_runtime::emit_entry_for(&entry.to_string(), roots, needs, args, stack, quit)
 }
 pub use symbol::{Linkage, NativeSymbol};
 

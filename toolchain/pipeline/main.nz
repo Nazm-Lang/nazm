@@ -490,8 +490,8 @@ fn llvm_unit(t: Str, target: Str, single: Bool, renaming: Str, fl: Flags, defs: 
             // A release build on Linux is a PIE (`nazm build` links it so), and its text says so to LLVM.
             if fl.release && text_contains(target, "-linux-") { x = lp_position_independent(x) }
             // Windows (runtime ABI 63): `exit_with` ends the process through the runtime's `nz_os_exit`
-            // (`windows_exit`), but in the comparisons with the seed.
-            if windows && !fl.seed_boxes { x = windows_exits(x) }
+            // (`windows_exit`), in the comparisons with the seed too since 2026-12-12.
+            if windows { x = windows_exits(x) }
             Ok(x)
         },
         Err(e) => Err(e),
