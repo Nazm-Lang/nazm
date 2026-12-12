@@ -37,7 +37,7 @@ pub const fn policy(needs: Needs) -> i64 {
 /// authority was checked when the program was, and the word is all that is left of it.
 #[must_use]
 pub fn emit_entry(entry: &str, roots: usize, needs: Needs) -> String {
-    emit_entry_for(entry, roots, needs, None, None)
+    emit_entry_for(entry, roots, needs, None, None, None)
 }
 
 /// [`emit_entry`] for a target whose arguments are not `main`'s as they stand (Gate 3): `args`,
@@ -47,12 +47,17 @@ pub fn emit_entry(entry: &str, roots: usize, needs: Needs) -> String {
 ///
 /// `stack`, when given (R1b, L14: `nazm build --stack-size`), is the bytes of stack the program
 /// runs on: stored for the runtime's threads, and `main` itself run on a thread that size.
+///
+/// `quit`, when given, is the function the entry ends the process through with its status, in place
+/// of returning it to C's start-up, which calls `exit`: on Windows `platform::windows_quit`
+/// (`platform::windows_exit`, 2026-12-12), as every other end of the process does there.
 pub fn emit_entry_for(
     entry: &str,
     roots: usize,
     needs: Needs,
     args: Option<&str>,
     stack: Option<u64>,
+    quit: Option<&str>,
 ) -> String {
     let needs = needs.settled();
     let mut out = String::new();
@@ -125,6 +130,9 @@ pub fn emit_entry_for(
     }
     if let (true, Some(hook)) = (needs.io, args) {
         let _ = writeln!(out, "declare void {hook}(i32, ptr, ptr, ptr)");
+    }
+    if let Some(quit) = quit {
+        let _ = writeln!(out, "declare void {quit}(i32) noreturn");
     }
     // `main` on a thread of the stack asked for (R1b, L14): what it returns is read back after
     // the join — and so is how it failed, because the failure state is thread-local and the
@@ -305,7 +313,7 @@ pub fn emit_entry_for(
         out,
         "  %print = call i32 (ptr, ...) @printf(ptr @.fmt, i64 %result)"
     );
-    let _ = writeln!(out, "  ret i32 0");
+    ending(&mut out, quit, "0");
     let _ = writeln!(out, "nz.status:");
     let _ = writeln!(out, "  %rinside = icmp ule i64 %result, 255");
     let _ = writeln!(
@@ -314,14 +322,27 @@ pub fn emit_entry_for(
     );
     let _ = writeln!(out, "nz.exitstatus:");
     let _ = writeln!(out, "  %rcode = trunc i64 %result to i32");
-    let _ = writeln!(out, "  ret i32 %rcode");
+    ending(&mut out, quit, "%rcode");
     let _ = writeln!(out, "nz.badstatus:");
     let _ = writeln!(
         out,
         "  %rwrote = call i64 @write(i32 2, ptr @.resultmsg, i64 {})",
         RESULT_STATUS.len() + 1
     );
-    let _ = writeln!(out, "  ret i32 2");
+    ending(&mut out, quit, "2");
     let _ = writeln!(out, "}}");
     out
+}
+
+/// How the entry ends with `status`: returned to C's start-up, or through `quit`.
+fn ending(out: &mut String, quit: Option<&str>, status: &str) {
+    match quit {
+        None => {
+            let _ = writeln!(out, "  ret i32 {status}");
+        }
+        Some(quit) => {
+            let _ = writeln!(out, "  call void {quit}(i32 {status})");
+            let _ = writeln!(out, "  unreachable");
+        }
+    }
 }
