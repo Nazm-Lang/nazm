@@ -6,7 +6,7 @@
 # Builds `nazm-fuzz` with SanitizerCoverage — `--target` named, so the flags reach the code under
 # test and not build scripts — and runs each target for SECONDS from its persistent corpus and
 # the repository's programs, then minimises what it kept. Writes `/work/fuzzout/fuzz-min.tar`
-# (each target's minimised corpus) and `/work/fuzzout/report.txt` (one `nazm.fuzz/1` line per
+# (each target's minimised corpus, crashes and hung inputs, so each hang can be re-run) and `/work/fuzzout/report.txt` (one `nazm.fuzz/1` line per
 # target, and every crash). Exit 1 if any target found a crash.
 set -eu
 # Only inside the contained runner: its cgroup caps memory, so `memory.max` is a number. On a
@@ -51,6 +51,20 @@ for t in $targets; do
     echo >> /work/fuzzout/report.txt
   done
 done
-(cd /work/fuzzout && tar -cf fuzz-min.tar */min */crashes 2>/dev/null || true)
+# Only the folders that exist: an unmatched glob would make tar fail and drop the rest.
+(
+  cd /work/fuzzout
+  set --
+  for d in */min */crashes */hangs; do
+    if [ -d "$d" ]; then set -- "$@" "$d"; fi
+  done
+  if [ $# -gt 0 ]; then tar -cf fuzz-min.tar "$@" || true; fi
+)
+for t in $targets; do
+  n=$(find "/work/fuzzout/$t/hangs" -type f 2>/dev/null | wc -l | tr -d ' ')
+  if [ "$n" -gt 0 ]; then
+    echo "--- $t hangs kept: $n (in fuzz-min.tar under $t/hangs/)" >> /work/fuzzout/report.txt
+  fi
+done
 cat /work/fuzzout/report.txt
 exit $status

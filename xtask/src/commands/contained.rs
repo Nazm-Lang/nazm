@@ -709,7 +709,7 @@ pub(crate) fn run_contained(args: &[String]) -> ExitCode {
             )
         }
         // The coverage-guided fuzz campaign (N93): `fuzz [SECONDS] [TARGET…]`, each target for
-        // SECONDS (300 by default). Its minimised corpora and its report are exported by name
+        // SECONDS (300 by default). Its minimised corpora, crashes, hung inputs and its report are exported by name
         // into `target/fuzz/`; nothing else leaves the container.
         Some("fuzz") => {
             let seconds: u64 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(300);
