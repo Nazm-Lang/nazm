@@ -17,6 +17,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::time::{Duration, Instant};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -444,15 +445,34 @@ fn a_stage_past_its_deadline_is_killed_with_its_children() {
     );
     assert!(!o.status.success(), "{}", text(&o));
     assert!(text(&o).contains("DEADLINE reached"), "{}", text(&o));
-    // The sleeper this test's stage started is gone: signal 0 finds no such process.
+    // The sleeper this test's stage started is gone, or killed and waiting to be reaped.
     let pid = fs::read_to_string(&pidfile).unwrap().trim().to_owned();
-    let alive = Command::new("kill")
-        .args(["-0", &pid])
-        .output()
-        .unwrap()
-        .status
-        .success();
-    assert!(!alive, "the stage's child {pid} outlived its deadline");
+    assert!(
+        gone_within(&pid, Duration::from_secs(5)),
+        "the stage's child {pid} outlived its deadline"
+    );
+}
+
+/// Whether process `pid` is gone, or killed and only waiting to be reaped (state `Z`), within `limit`.
+/// A SIGKILLed child of a killed stage is orphaned and reaped by init when init gets to it, so signal 0
+/// alone can still find it for a moment (seen on GitHub's Ubuntu runner).
+#[cfg(unix)]
+fn gone_within(pid: &str, limit: Duration) -> bool {
+    let start = Instant::now();
+    loop {
+        let o = Command::new("ps")
+            .args(["-o", "stat=", "-p", pid])
+            .output()
+            .unwrap();
+        let stat = String::from_utf8_lossy(&o.stdout).trim().to_owned();
+        if !o.status.success() || stat.is_empty() || stat.starts_with('Z') {
+            return true;
+        }
+        if start.elapsed() >= limit {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 #[test]

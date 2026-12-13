@@ -910,15 +910,55 @@ mod tests {
         );
         let said = fs::read_to_string(&report).unwrap();
         assert!(said.contains("DEADLINE reached"), "{said}");
-        // The sleeper the stage started is gone: signal 0 finds no such process.
+        // The sleeper the stage started is gone, or killed and waiting to be reaped.
         let pid = fs::read_to_string(&pidfile).unwrap().trim().to_owned();
-        let alive = Command::new("kill")
-            .args(["-0", &pid])
-            .output()
-            .unwrap()
-            .status
-            .success();
-        assert!(!alive, "the stage's child {pid} outlived its deadline");
+        assert!(
+            gone_within(&pid, Duration::from_secs(5)),
+            "the stage's child {pid} outlived its deadline"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn gone_within_finds_a_living_process_and_not_a_killed_one() {
+        let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+        let pid = child.id().to_string();
+        assert!(
+            !gone_within(&pid, Duration::from_millis(200)),
+            "a sleeping process is alive"
+        );
+        child.kill().unwrap();
+        assert!(
+            gone_within(&pid, Duration::from_secs(5)),
+            "a killed, unreaped process counts as gone"
+        );
+        child.wait().unwrap();
+        assert!(
+            gone_within(&pid, Duration::from_secs(5)),
+            "a reaped process is gone"
+        );
+    }
+
+    /// Whether process `pid` is gone, or killed and only waiting to be reaped (state `Z`), within `limit`.
+    /// A SIGKILLed child of a killed stage is orphaned and reaped by init when init gets to it, so signal 0
+    /// alone can still find it for a moment (seen on GitHub's Ubuntu runner).
+    #[cfg(unix)]
+    fn gone_within(pid: &str, limit: Duration) -> bool {
+        let start = Instant::now();
+        loop {
+            let o = Command::new("ps")
+                .args(["-o", "stat=", "-p", pid])
+                .output()
+                .unwrap();
+            let stat = String::from_utf8_lossy(&o.stdout).trim().to_owned();
+            if !o.status.success() || stat.is_empty() || stat.starts_with('Z') {
+                return true;
+            }
+            if start.elapsed() >= limit {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     #[cfg(unix)]
