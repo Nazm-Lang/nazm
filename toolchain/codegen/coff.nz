@@ -363,7 +363,10 @@ pub fn write_coff(u: Unit, c: Code, dbg: Dwarf, errors: Strs) -> Bytes {
     }
     for x in order {
         let s = u.syms[x]
-        put_name(symtab, strtab, s.name)
+        // C's `exit` is imported as the runtime's `nz_os_exit` (runtime ABI 63; the LLVM path's
+        // `windows_exits`): `exit` runs the `atexit` handlers while the pool's threads run, and
+        // MinGW-w64's winpthreads frees its thread-local slot in one (status 3).
+        put_name(symtab, strtab, if s.link == L_IMPORT && s.name == "exit" { "nz_os_exit" } else { s.name })
         put32(symtab, if s.link == L_IMPORT { 0 } else { sym_off[x] })
         put16(symtab, sym_sec[x])
         put16(symtab, if s.kind == 0 && s.link != L_IMPORT { 0x20 } else { 0 })
