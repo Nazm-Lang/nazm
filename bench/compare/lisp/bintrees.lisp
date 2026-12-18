@@ -1,0 +1,25 @@
+;; A node is a cons (left . right); a leaf is (nil . nil).
+(defun make-tree (depth)
+  (declare (type fixnum depth))
+  (if (> depth 0)
+      (cons (make-tree (1- depth)) (make-tree (1- depth)))
+      (cons nil nil)))
+
+(defun check (n)
+  (if (car n) (+ 1 (the fixnum (check (car n))) (the fixnum (check (cdr n)))) 1))
+
+(defun main ()
+  (let* ((args sb-ext:*posix-argv*)
+         (min-depth 4)
+         (max-depth (max (if (second args) (parse-integer (second args)) 10)
+                         (+ min-depth 2)))
+         (stretch (1+ max-depth)))
+    (format t "stretch tree of depth ~D~C check: ~D~%" stretch #\Tab (check (make-tree stretch)))
+    (let ((long-lived (make-tree max-depth)))
+      (loop for d from min-depth to max-depth by 2
+            do (let ((iterations (ash 1 (+ (- max-depth d) min-depth)))
+                     (total 0))
+                 (dotimes (i iterations)
+                   (incf total (check (make-tree d))))
+                 (format t "~D~C trees of depth ~D~C check: ~D~%" iterations #\Tab d #\Tab total)))
+      (format t "long lived tree of depth ~D~C check: ~D~%" max-depth #\Tab (check long-lived)))))
