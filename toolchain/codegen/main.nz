@@ -27,6 +27,7 @@ use "elf.nz"
 use "coff.nz"
 use "dwarf.nz"
 use "forms.nz"
+use "forward.nz"
 
 fn main(io: IoCap) {
     if args_count() == 1 && arg(0) == "--universe" {
@@ -119,9 +120,9 @@ fn main(io: IoCap) {
                 if str_len(f.section) > 0 {
                     strs_push(errors, f"`{f.name}` in section `{f.section}` (section placement, a board's, is not carried)")
                 } else if x64 {
-                    gen_function_x64(c, u, f)
+                    gen_function_x64(c, u, sink_cold_consts(forward_copies(drop_dead_sets(f))))
                 } else {
-                    gen_function(c, u, f)
+                    gen_function(c, u, sink_cold_consts(forward_copies(drop_dead_sets(f))))
                 }
             }
             if unwinds(c) && c.uw[UW_RAISE] >= 0 {
