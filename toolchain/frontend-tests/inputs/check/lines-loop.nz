@@ -1,0 +1,21 @@
+// `for line in file_lines(io, path)` lowered as the seed lowers it (R1.5 3.5): the file read a
+// chunk at a time through `file_lines_open`, `file_lines_next` and `file_lines_line`, closed by
+// `file_lines_close` after the loop, which a `break` leaves; and the list itself where it is
+// asked for by name.
+use "@std/file"
+
+fn main(io: IoCap) {
+    let mut n = 0
+    let mut total = 0
+    for line in file_lines(io, arg(0)) {
+        n += 1
+        total += line.len()
+    }
+    let mut seen = 0
+    for line in file_lines(io, arg(0)) {
+        if line == "stop" { break }
+        seen += 1
+    }
+    let all = file_lines(io, arg(0))
+    println(f"{n} {total} {seen} {all.len()}")
+}

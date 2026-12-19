@@ -1694,6 +1694,7 @@ fn co_for(lo: Lo, n: Int, id: Int) -> Strs {
     } else {
         let e = sx_kid(t, iter, 0);
         if co_split_call(lo, e) { return co_split_loop(lo, n, id, index, e, stmts); }
+        if co_lines_call(lo, e) { return co_lines_loop(lo, n, id, index, e, stmts); }
         let value = co_expr(lo, e);
         let sty = co_last_ty(lo);
         if co_halted(lo) { return stmts; }
@@ -1779,16 +1780,97 @@ fn co_split_call(lo: Lo, e: Int) -> Bool {
 }
 
 // `@std/text`'s function of this name, or -1.
-fn co_text_fn(lo: Lo, name: Str) -> Int {
+fn co_text_fn(lo: Lo, name: Str) -> Int { co_std_fn(lo, "@std/text", name) }
+
+// The function of this name in the standard module `module`, or -1.
+fn co_std_fn(lo: Lo, module: Str, name: Str) -> Int {
     let c = lo.c;
     let mut i = 0;
     while i < ck_fn_count(c) {
         if ck_fn_name(c, i) == name && ck_fn_closure(c, i) == false && ck_fn_method(c, i) == false {
-            if strs_get(lo.idents, ck_fn_module(c, i)) == "@std/text" { return i; }
+            if strs_get(lo.idents, ck_fn_module(c, i)) == module { return i; }
         }
         i = i + 1;
     }
     0 - 1
+}
+
+// The function `e` calls, as the checker read it, or -1 where `e` is not a call.
+fn co_call_fn(lo: Lo, e: Int) -> Int {
+    let t = lo.t;
+    if sx_kind(t, e) == tk_tuple() || (sx_text(t, e) != "Call" && sx_text(t, e) != "MethodCall") { return 0 - 1; }
+    let mut cs = 0;
+    if sx_text(t, e) == "MethodCall" { cs = sx_field(t, e, "method_span"); } else { cs = sx_field(t, e, "callee_span"); }
+    let site = ck_site_at(lo.c, co_abs_s(lo, cs), co_abs_e(lo, cs));
+    if site < 0 { return 0 - 1; }
+    ck_site_fn(lo.c, site)
+}
+
+// Whether `e` calls `@std/file`'s `file_lines`, and the module has the four functions a `for`
+// reads the file through, a chunk at a time, and closes it with (`lines_each`, R1.5 3.5).
+fn co_lines_call(lo: Lo, e: Int) -> Bool {
+    let callee = co_call_fn(lo, e);
+    if callee < 0 || callee != co_std_fn(lo, "@std/file", "file_lines") { return false; }
+    co_std_fn(lo, "@std/file", "file_lines_open") >= 0 && co_std_fn(lo, "@std/file", "file_lines_next") >= 0 && co_std_fn(lo, "@std/file", "file_lines_line") >= 0 && co_std_fn(lo, "@std/file", "file_lines_close") >= 0
+}
+
+// `for line in file_lines(io, path)` (`lines_loop`), as the loop over the list it would make
+// means, with no list and the file read a chunk at a time: `let r = file_lines_open(io, path);
+// let mut i = 0; while file_lines_next(r) { let line = file_lines_line(r); body }
+// file_lines_close(r);` — the close for a loop left by `break`, the file still open.
+fn co_lines_loop(lo: Lo, n: Int, id: Int, index: Int, e: Int, stmts: Strs) -> Strs {
+    let t = lo.t;
+    let at = sx_field(t, n, "name_span");
+    let tint = ck_t_int();
+    let mut list = sx_items(t, sx_field(t, e, "args"));
+    if sx_text(t, e) == "MethodCall" {
+        let both = ints_new();
+        ints_push(both, sx_field(t, e, "receiver"));
+        let mut k = 0;
+        while k < ints_len(list) {
+            ints_push(both, ints_get(list, k));
+            k = k + 1;
+        }
+        list = both;
+    }
+    let args = strs_new();
+    let mut k = 0;
+    while k < ints_len(list) {
+        strs_push(args, co_expr(lo, ints_get(list, k)));
+        k = k + 1;
+    }
+    if co_halted(lo) { return stmts; }
+    let open = co_std_fn(lo, "@std/file", "file_lines_open");
+    let rty = ck_fn_ret_ty(lo.c, open);
+    let reader = co_temp(lo, "seq", rty, at);
+    strs_push(stmts, co_let(reader, co_lines_call_of(lo, open, args, rty, at)));
+    co_bind(lo, reader);
+    let zero = co_constant(lo, "Int", "0");
+    strs_push(stmts, co_let(index, co_node(lo, "const", co_field_first("const", int_to_str(zero)), tint, at)));
+    co_bind(lo, index);
+    let cond = co_reader_call(lo, "file_lines_next", reader, ck_t_bool(), at);
+    let name = co_local_at(lo, at);
+    let step = strs_new();
+    strs_push(step, co_let(name, co_reader_call(lo, "file_lines_line", reader, ck_t_str(), at)));
+    strs_push(stmts, co_loop(lo, id, cond, n, name, step));
+    strs_push(stmts, co_eval(co_reader_call(lo, "file_lines_close", reader, tint, at)));
+    stmts
+}
+
+// `@std/file`'s function `name` called with the reader `reader`, of type `ty`, at `at`.
+fn co_reader_call(lo: Lo, name: Str, reader: Int, ty: Int, at: Int) -> Str {
+    let a = strs_new();
+    strs_push(a, co_read(lo, reader, at));
+    co_lines_call_of(lo, co_std_fn(lo, "@std/file", name), a, ty, at)
+}
+
+// A call of `@std/file`'s function `f` with `args`, of type `ty`, at `at`.
+fn co_lines_call_of(lo: Lo, f: Int, args: Strs, ty: Int, at: Int) -> Str {
+    let fields = strs_new();
+    strs_push(fields, co_field_first("callee", json_str(fx_fn_identity(lo.f, f))));
+    strs_push(fields, co_field("type_args", "[]"));
+    strs_push(fields, co_field("args", co_list(args)));
+    co_node(lo, "call", co_callee_at(lo, str_join(fields, ""), at), ty, at)
 }
 
 // `for x in text_split(s, sep)` (`split_loop`): `let s = …; let sep = …; let mut i = 0;
