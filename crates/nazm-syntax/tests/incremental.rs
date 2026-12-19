@@ -229,6 +229,37 @@ fn seeded_edit_sequences_converge_to_a_fresh_parse_over_the_whole_repository() {
     });
 }
 
+/// An edit that merges with the token before it relexes that token: in `1ex` the lexer read the
+/// `x` to know the `1` was not an exponent's mantissa, so turning the `x` into a `1` makes one
+/// `Float` of `1e1` (and with a sign, `1e+x` to `1e+1`), as a fresh scan does.
+#[test]
+fn an_edit_that_completes_an_exponent_relexes_the_number_before_it() {
+    for (text, from, to) in [
+        ("fn main() -> Int { 1ex }\n", "x", "1"),
+        ("fn main() -> Int { 1e+x }\n", "x", "1"),
+        ("fn main() -> Int { 1.5ex }\n", "x", "2"),
+    ] {
+        let at = u32::try_from(text.find(from).unwrap()).unwrap();
+        let r = Revision::new(FileId::ROOT, text.to_owned());
+        let r = r
+            .edit(&TextEdit {
+                start: at,
+                end: at + 1,
+                text: to.to_owned(),
+            })
+            .unwrap();
+        assert!(
+            r.lexemes().iter().any(|l| matches!(
+                l,
+                Lexeme::Token(t) if matches!(&t.kind, nazm_syntax::TokenKind::Float(_))
+            )),
+            "{text}: {:?}",
+            r.lexemes()
+        );
+        assert_converged(&r, &format!("{text} {from} -> {to}"));
+    }
+}
+
 #[test]
 fn edits_at_the_hard_places_converge() {
     let base = "use \"a.nz\";\n// lead\nfn a() -> Int { 1 }\n\nstruct S { x: Int, }\nfn b() -> Int { \"s\" }\nenum E { A, }\n// tail\n";

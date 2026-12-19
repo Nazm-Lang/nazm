@@ -770,9 +770,9 @@ construct is **refused by name** — never silently missing, and never approxima
 
 `nazm test PATH…` runs every `NAME.nz` that has a `NAME.expected` beside it, under
 `nazm run` **and** as a `nazm build` executable, and requires both to produce the
-recorded output. That convention is not new — `compiler/bootstrap.sh` has compared the
-conformance corpus that way since the bootstrap existed; the command makes it available
-to anything that is not the bootstrap script.
+recorded output. That convention is not new — the conformance corpus has been compared that way since the
+first bootstrap script (removed in December 2026); the command makes it available to anything
+that is not a script.
 
 The comparison is **stdout and stderr combined, trimmed**: a program's diagnostic is as
 much of its behaviour as its value, and a trailing newline is a property of `printf`.

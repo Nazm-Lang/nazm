@@ -33,7 +33,7 @@ These are RELEASE-BLOCKER whatever their technical severity:
 
 1. **A valid-source miscompile:** a program the checker accepts whose result, trap class or output
    differs between the interpreter and a claimed native path (LLVM at any optimisation level,
-   Cranelift, the self-hosted compiler) — differential testing's invariant (`docs/internal/architecture.md`).
+   Cranelift, the Nazm-written code generator) — differential testing's invariant (`docs/internal/architecture.md`).
 2. **A stable semantic contradiction:** the checker accepts what `docs/user/spec.md` refuses, or the
    reverse, on a stable surface.
 3. **An accepted-program memory defect** that contradicts the reclamation and safety guarantees

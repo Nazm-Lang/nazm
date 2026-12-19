@@ -18,9 +18,9 @@ execution contract. These rules did not expire with it.*
 
 Only through the verified contained runner, `cargo xtask contained <workload>`:
 
-- any generated compiler stage built **without a heap limit** — `nzlex`, `nzparse`, `nzcheck`,
-  `nzemit`, `nazmc` — and any program written in Nazm built without one;
-- the selfhost suite and `compiler/bootstrap.sh`;
+- any generated compiler stage built **without a heap limit** — `nzlex`, `nzparse` — and any program
+  written in Nazm built without one;
+- the selfhost suite;
 - the self-build, `toolchain/selfbuild/selfbuild.sh` (`cargo xtask contained selfbuild`);
 - the scheduler suite, `toolchain/commands/tests/sched.sh` (`cargo xtask contained sched`), whose
   programs are built without a heap limit and run many at once;
@@ -83,7 +83,7 @@ allocations or child processes — hence at most two at once (4 GiB of counted h
 32 GB host; the copyright holder's decision of 2026-10-22, which replaced one at a time), and the
 deadline.
 
-**Still contained only:** the selfhost suite, `compiler/bootstrap.sh`, the self-build, fuzzing, the
+**Still contained only:** the selfhost suite, the Linux self-build, fuzzing, the
 mutation catalogue, heavy benchmarks, any program built without a limit, and two host stages at
 once. `NAZM_CONTAINED=1` and `NAZM_ALLOW_UNCONTAINED=1` stay forbidden on a host.
 
@@ -100,7 +100,7 @@ is an alias of `RLIMIT_RSS` there, and `setrlimit(2)` documents it as advisory �
 *prefers* to reclaim from an offender rather than refusing its allocation. The ceiling must
 come from outside the process.
 
-`compiler/bootstrap.sh` and selfhost's four stage builders enforce this themselves: they
+The self-build scripts and selfhost's stage builders enforce this themselves: they
 refuse to start rather than run unbounded.
 
 **`nazm build` written in Nazm (R8 slice 4, accepted 2026-10-20).** The Nazm-built `nazm build`, itself
@@ -169,7 +169,7 @@ withdrawal or anomaly) are the evidence.
   nonzero exit. `cargo xtask contained probe` is that check.
 
 Refusal tests prove the gate works; they do not prove self-hosting works. The real selfhost
-suite and the real bootstrap must run through the runner and produce correct results within
+suite and the real self-build must run through the runner and produce correct results within
 budget, with verified cleanup.
 
 ### Serial execution
@@ -190,7 +190,7 @@ workload, chosen by a named profile.
 | `contained tests` | P4T4 — 4 CPUs, 4 jobs, 4 test threads | 3.03× faster, inside every memory gate |
 | `contained selfhost` | P4T4 | 3.44× faster, inside every memory gate |
 | `contained mutate` | P1 — 1 CPU, 1 job, 1 thread | every parallel profile crossed the total-memory gate |
-| `contained bootstrap`, `release`, `run` | P1 | not calibrated |
+| `contained release`, `run` | P1 | not calibrated |
 | `contained bench` | P1, permanently | a measurement shares the machine with nothing |
 
 `--profile p8t8` (8 CPUs, 8 jobs, 8 test threads; R1.5 8.2, approved 2026-10-22) is opt-in for any workload but `bench`, under the same memory ceiling: a run it pushes past the ceiling is stopped like any other and the workload keeps its default.
@@ -207,7 +207,7 @@ nothing.
 `.github/workflows/ci.yml` runs only what may run on a host: formatting, `cargo lint`,
 `cargo xtask check`, `cargo xtask workspace-tests --host-safe` (every test binary built; each run
 except those whose source calls the containment guard, which it names as NOT RUN), the lifecycle
-suite and the accounting selftest. The selfhost suite, the bootstrap, fuzzing and the mutation
+suite and the accounting selftest. The selfhost suite, the self-build, fuzzing and the mutation
 catalogue are never run there and never waived: they run in `cargo xtask contained` and in the
 release gate. A green CI run says nothing about them.
 
@@ -238,10 +238,10 @@ Three kernel panics (08:12:30, 08:26:49, 08:44:44), all *"watchdog timeout: no c
 from watchdogd in ~93 seconds"*, while `xtask → cargo → selfhost` ran nine stage binaries
 plus `nazmc` at once — `cargo test` uses one thread per core and this machine has ten.
 
-**Cause, measured.** `lexer.nz`, `parser.nz` and `check.nz` accumulated output with
+**Cause, measured.** `lexer.nz`, `parser.nz` and `check.nz` (since removed) accumulated output with
 `out = str_concat(out, ..)` in a loop. Each concatenation allocates a new buffer and copies
 everything accumulated, and **the generated runtime never frees**, so retained bytes are
-quadratic in output length. `emit.nz` had already been migrated to `strs_push` + `str_join`;
+quadratic in output length. `emit.nz` (since removed) had already been migrated to `strs_push` + `str_join`;
 the other three had not. Doubling the input quadrupled the peak.
 
 **Repaired**, with byte-identical output across 24 stage/input combinations. `nzlex` on
@@ -266,7 +266,7 @@ A wall-clock timeout was already in place when the machine went down.
 
 ## A second incident, recorded — Q1, 2026-10-08
 
-**What happened.** To confirm that `compiler/bootstrap.sh` refuses a host, an agent ran it once in
+**What happened.** To confirm that `compiler/bootstrap.sh` (removed in December 2026) refuses a host, an agent ran it once in
 its own shell with `NAZM_CONTAINED=1` set for that command. The script refused at once — its new
 check found no numeric `memory.max` — and nothing was built or run. No ceiling was bypassed. Setting
 the variable on a host is nonetheless forbidden by this runbook (*What must never run uncontained*,
@@ -365,7 +365,7 @@ what makes that irrelevant. `cranelift` 0.135 declares MSRV 1.95.0, so the pin i
 load-bearing for Stage 7 even though nothing depends on Cranelift yet.
 
 Since the R8 cut-over (2026-11-05) this Rust toolchain builds the **seed**, the frozen stage-0 compiler
-(`bootstrap.md`, section 0); `cargo xtask check`'s *seed freeze* gate fails when a seed path changes without
+(`bootstrap.md`, section 1); `cargo xtask check`'s *seed freeze* gate fails when a seed path changes without
 a recorded exemption (`docs/internal/seed-freeze.txt`).
 
 ---
@@ -430,7 +430,7 @@ for this workload crossed the total-memory gate in N14.1.
 
 ### The persistent verification cache — N32-H2
 
-`mutate`, `tests`, `selfhost` and `bootstrap` build in a harness-owned Docker volume mounted at
+`mutate`, `tests` and `selfhost` build in a harness-owned Docker volume mounted at
 `/work/target`, which survives the container; `bench`, `release` and `run` never do. There are
 **two namespaces, never one**: `nazm-verify-mutate-<key>` for mutation sessions, whose copy is
 always `/work/mut`, and `nazm-verify-src-<key>` for the workloads that build the read-only
@@ -476,7 +476,7 @@ automatically; to free one at once, `docker rm -f` that exact name.
 | Gate | What | Target on the M1 Pro | When |
 | --- | --- | --- | --- |
 | **DEV** | focused tests, host probes of new or changed mutations, `fmt`, `clippy`, `cargo xtask check` | < 10 min | while iterating |
-| **MILESTONE** | every affected killer verified and one targeted campaign, in one warm session; the contained workspace suite (P4T4); the lifecycle suite `gate-plan` calls for; selfhost; bootstrap; the milestone's benchmark; the gates | ≤ 30 min | to close a milestone |
+| **MILESTONE** | every affected killer verified and one targeted campaign, in one warm session; the contained workspace suite (P4T4); the lifecycle suite `gate-plan` calls for; selfhost; the self-build; the milestone's benchmark; the gates | ≤ 30 min | to close a milestone |
 | **RELEASE** | the full lifecycle suite, broader and full campaigns, fuzzing, platforms, long benchmarks, reproducibility | as long as it takes | a release, not every milestone |
 
 `cargo xtask gate-plan PATH…` says which lifecycle evidence the changed paths call for: a path
@@ -487,7 +487,7 @@ unknown path, or no path at all, calls for everything. It narrows nothing else, 
 Git history.
 
 MILESTONE is not DEV with a new name: its speed comes from not repeating work, never from
-dropping a killer, the campaign, the suite, selfhost or bootstrap. N32's gate measured 40.1 min
+dropping a killer, the campaign, the suite, selfhost or the self-build. N32's gate measured 40.1 min
 under v1 and N32-H2's 27.6 min under v2, warm (`performance.md`).
 
 ### Verification harness V3 — N32-H3, 2026-09-29
@@ -557,7 +557,7 @@ a later tier passing would not mean the earlier one said nothing.
 
 ### Serial, and alone
 
-One mutant at a time, and nothing else heavy on the machine: no bootstrap, no benchmark, no
+One mutant at a time, and nothing else heavy on the machine: no self-build, no benchmark, no
 second campaign, no full verification. The speed of v2 comes from running fewer tests, which
 holds on a constrained machine; it must never come from running mutants concurrently, which
 makes deadline-bearing verdicts a function of scheduling.
@@ -583,7 +583,7 @@ evidence. `cargo xtask check` refuses an entry with neither. A new entry's kille
 failure under the mutant was observed; for a historical entry without one, N101's method was to
 apply the mutant in a dedicated worktree with its own target directory, run the owning crate's
 tests and then `nazm-cli`'s, and take the first failing test that is not a whole-chain test (the
-bootstrap fixpoint, the parity record). Selfhost and bootstrap mutants refuse to run uncontained,
+bootstrap fixpoint and the parity record, which were such tests until their removal in December 2026). Selfhost mutants refuse to run uncontained,
 so theirs were found under the contained runner against a pristine export.
 
 ### Deadlines and process trees
@@ -654,7 +654,7 @@ container running loses that session's lines, and those mutants are simply run a
 `cargo xtask mutate --plan [--only NAME]` prints each mutant's tiers and runs nothing.
 
 A killer is authoritative only after step 3 observed it. Never write one from a test's
-name; never name the workspace suite or the bootstrap as a killer — an entry with no narrow
+name; never name the workspace suite or the self-build as a killer — an entry with no narrow
 killer simply has none, and says why in `no_killer` if it names a profile.
 
 ### Artefacts and disk

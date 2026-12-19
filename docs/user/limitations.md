@@ -20,10 +20,9 @@ found only by reading all of it.
 - `loop`, loop labels, valueless `return` and mutable parameters are not in 1.0, each
   refused by name (`N0101`, `N0311`). *Narrowed in Gate 2:* floating point and integers other than
   the 64-bit `Int` exist (`spec.md`, *Numbers*). *Narrowed in R1a:* `for x in e` and `for x in a..b`
-  exist (`spec.md`, *`for` loops*); a `for` of any other shape is still refused by name. The
-  compiler written in Nazm (`compiler/*.nz`) does not carry `for` until R2 of the rewrite.
+  exist (`spec.md`, *`for` loops*); a `for` of any other shape is still refused by name.
 - Patterns (R1a, stable since 0.10.0; guards since R1, 5b.17): no range, record or `@` patterns, no `..`
-  in a payload; the compiler written in Nazm parses only the plain variant pattern until R2.
+  in a payload.
 - Warnings (R1b, L15, stable since 0.10.0): `nazm check`, `nazm build` and the language
   service report them; `nazm run` and `nazm test` do not. A module that warns is checked again on
   every run rather than reused from the check cache. A use of a `@deprecated` item still draws no
@@ -31,8 +30,7 @@ found only by reading all of it.
 - Interpolation (R1a, stable since 0.10.0): a hole stays on one line; a format is
   alignment, width in bytes and a float's precision — no fill character, no zero padding, no
   hexadecimal (`@std/fmt` has `fmt_int_zero` and `fmt_hex`); a hole's own parse errors are one
-  `N0006` at its braces rather than the parser's own diagnostic; the compiler written in Nazm does
-  not read `f"…"` until R2.
+  `N0006` at its braces rather than the parser's own diagnostic.
 - Multi-line and raw strings (R1a, stable since 0.10.0): an escape refused inside a
   multi-line string is reported at its opening delimiter rather than at the escape; the compiler
   written in Nazm does not read either form until R2.
@@ -47,21 +45,18 @@ found only by reading all of it.
   needs its own impl, which a generic type has through an impl of the generic type (L11b) and a
   tuple cannot have.
 - `defer` (R1b, stable since 0.10.0) runs on the ways a block is left, not on a failure
-  that stops the program — there is no unwinding. The compiler written in Nazm does not carry it
-  until R2.
+  that stops the program — there is no unwinding.
 - Impls of generic types (R1b, stable since 0.10.0) are for a generic record or enum
   applied to exactly the impl's parameters: no impl for one instance (`Pair[Int, Str]`), none for
-  `Vec[T]` or the other built-in generic types, and no specialisation. The compiler written in Nazm
-  carries neither L11 part until R2.
+  `Vec[T]` or the other built-in generic types, and no specialisation.
 - Tuples (R1a, stable since 0.10.0): two to eight elements, no unit type `()`, no tuple
-  structs; the compiler written in Nazm does not carry tuples until R2.
+  structs.
 - `Box[T]` and `Chain[T]` (R1a, stable since 0.10.0; the sequence was `List[T]` until R1.5)
   compare by what they hold (L6) but have no order or derived hash, and do not cross into a task (`N0321`); a `Chain` is built
   only from a `Vec` (`chain_from_vec`) or empty — there is no functional push, by design, since one
-  would copy. The compiler written in Nazm does not carry either until R2.
+  would copy.
 - `Cell[T]` (R1b, stable since 0.10.0) has no equality and does not cross into a task, as
-  a `Vec` does not; there is no swap or update-in-place, only `cell_get` and `cell_set`. The
-  compiler written in Nazm does not carry it until R2.
+  a `Vec` does not; there is no swap or update-in-place, only `cell_get` and `cell_set`.
 - Arrays (Gate 2) hold plain data only — numbers, `Bool`s, and records, enums and arrays of them —
   at most 64 KiB, and do not cross the C boundary; there are no slices or views of an array, no
   iteration form beyond `while`, and a method call on an element is written `(xs[i]).m()` —
@@ -105,9 +100,7 @@ found only by reading all of it.
   (`architecture.md` §7.53); a field of function type is called by
   binding it first; no function value crosses into a task (`N0321`); a path that went through a
   function value carries what every function value of its type may return, and a call through a
-  trait bound what every impl of that method may (N80). The compiler written in Nazm has closures,
-  function values and traits since N102, and not provenance (areas 3, 5, 7, 16). *Narrowed in N50, N80
-  and N102.*
+  trait bound what every impl of that method may (N80). *Narrowed in N50 and N80.*
 - A module's persisted resolution (N77, `nazm.resolved/1`) holds its names, not its types:
   `nazm build` and `nazm run` still check every module — a warm build reuses objects, not checks —
   and only `nazm check` and `nazm references` read it (area 2). A trait is re-exported under its own
@@ -134,8 +127,6 @@ found only by reading all of it.
   the stack is exhausted only while the non-recursive calls between two checks fit the quarter
   kept as headroom; no tail-call optimisation; the depth at which it arrives depends on the
   backend and the optimisation level (areas 11, 12). *Narrowed in N49, which compiles recursion.*
-- The compiler written in Nazm refuses string escapes, `::` and `as` by name: its bootstrap subset
-  is narrower than the language (area 31). *Narrowed in N102: `&&`, `||`, `!` and recursion.*
 - Allocation is tracked per site, not per byte: `nazm explain-cost` reports each allocation,
   retain, block, channel, foreign and task site with a count per call that is `at-most-once` or
   `unknown` (a loop), and `embedded` refuses an `unknown` allocation; there is no byte bound, no
@@ -322,12 +313,12 @@ can, since R1.5 D11, from the system's libraries); one Nazm library per C progra
   others wait is interrupted — elsewhere a task that computes without waiting holds its
   worker, and a task's stack is fixed (`NAZM_TASK_STACK`, 256 KiB). A program that calls C runs a
   thread per task unless `NAZM_SCHEDULER=pool`, because nothing hands a blocking foreign call off
-  its worker. The interpreter and the compiler written in Nazm keep a thread per task. *Narrowed in
+  its worker. The interpreter keeps a thread per task. *Narrowed in
   N106:* until then one OS thread per task by default, and the pool verified on macOS only. No detached tasks; deadlock is possible and not detected, on either model
   (areas 14, 15). *Narrowed in N54:* select over typed channels, a select deadline under
   a `TimeCap`, and cancellation by closing a channel a task selects on exist; nothing is cancelled
   on a sibling's failure, and nothing selects over sends or over the `Int` channel. Where a task is
-  a thread — the interpreter, the compiler written in Nazm, a program that calls C, or
+  a thread — the interpreter, a program that calls C, or
   `NAZM_SCHEDULER=threads` — the tasks alive at once are bounded by the host's thread limit — a
   container's process ceiling counts every thread — and a `spawn` the host refuses is `N0404`, not a
   wait.
@@ -423,13 +414,11 @@ can, since R1.5 D11, from the system's libraries); one Nazm library per C progra
   no backend, FFI or registry-archive fuzzing, and the differential generator writes `Int` and
   `Bool` programs only (area 30). A minimised corpus reaches 99.3 % or more of its campaign's edges.
   *Narrowed in N73 and N93.*
-- The compiler written in Nazm builds all 21 parity probes as the reference does (N102,
-  `compiler/parity.json`), which is parity on those probes and not on the language: it reads no
-  package manifest and refuses a package import by name; it has no `Chan[T]` of any element type, no
-  `select`, clock, device registers or `c_errno`; a foreign declaration takes and returns `Int` only;
-  it checks no provenance, no profile and no information flow; it has no string escapes, `::` or
-  `as`. It emits one LLVM module for a whole program (areas 16, 17, 26, 31). *Narrowed in N102.*
-- Checking is slower than at N75: `nazm check compiler/emit.nz` 107 → 166 ms in the contained
+- The 21 parity probes (`toolchain/conformance/parity/`) are one feature each, and a probe agreeing
+  with its `.expected` is evidence about that feature, not about the language. The first-generation
+  compiler written in Nazm, which the probes were first written to measure, was removed in
+  December 2026 (`docs/internal/bootstrap.md`, section 5).
+- Checking is slower than at N75: `nazm check compiler/emit.nz` (since removed) 107 → 166 ms in the contained
   benchmark, the steps at N76 and N80; `channels` builds 13–31 % slower (area 28, `performance.md`).
 - Of the 71 measured sections of `performance.md`, 8 current claims (N80, N82–N88) have no command
   that regenerates them, and 53 are dated records of earlier trees; `bench/claims.toml` names each
@@ -452,8 +441,7 @@ can, since R1.5 D11, from the system's libraries); one Nazm library per C progra
   the same module; a clause is checked every time, never assumed, and costs its evaluation; the
   obligation census's `proved` entries are the whole of what is proved — every other overflow, index
   and division is checked as the program runs, which is the language's guarantee, not a proof of
-  absence; the compiler written in Nazm checks a contract's shape and the clauses at run time, as the
-  reference does, and proves nothing (area 30). Not certification (area 19).
+  absence. Not certification (area 19).
 - Twenty-two rules: Gate 3 added `no-heap` (the `kernel` and `realtime` profiles), `bounded-stack` (`realtime`), `no-float-nondeterminism` (`aerospace`), `watchdog` (`industrial`, a runtime watchdog on the scheduler's ticks, not a hardware one) and `audit` (`medical`, over a static atomic's changes, the one place a board program keeps state, and a call in the same function, not a proof the record precedes the change), and the domain profiles, compositions that certify nothing; N87 added `no-unknown-calls` (to `critical` and `cyber`), N80 `checked-paths`, N79 `explicit-authority` (the `authority` profile); N60 added `no-recursion`, `no-select` and `no-ambient-time` to N52's, N63
   `no-blocking` and `bounded-loops` (the `realtime` profile), N72 `signed-writes` (`accounts`); the
   stack rule bounds depth, not bytes, and is `unknown` through a function value; no constant-time
@@ -512,11 +500,6 @@ a diagnostic of that size, with no cap on their number (Q1-B-09, Q1-B-10).
 followed (imports are still held inside the canonical source root) (Q1-A2-12); lockfile digests
 are enforced under `--locked` only and are not signatures (Q1-A2-13); writes to a local registry's
 index are not locked against a concurrent publish (Q1-A2-14).
-
-**Self-hosted compiler**: the compiler written in Nazm does not carry Gate 2 — integer widths,
-floats, arrays, constants, `Bytes`, `Text`, attributes and their built-ins are refused by it, as its table of
-built-ins not carried records (`crates/nazm-cli/tests/selfhost.rs`, `NOT_CARRIED`); the bootstrap
-holds the subset it does carry (Q1-D-20).
 
 **Profiles**: `signed-writes` is syntactic — a condition on the caller that is always true,
 `caller == caller || true`, satisfies it (Q1-C, informational).

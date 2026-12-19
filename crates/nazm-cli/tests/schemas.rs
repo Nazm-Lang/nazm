@@ -968,13 +968,9 @@ fn a_repository_map_and_a_task_context_are_their_schemas_in_every_status() {
         run(&args)
     };
     let tasks = vec![
+        task("def:compiler:lex.nz::fn lex", "edit", &["--state", &state]),
         task(
-            "def:compiler:module.nz::fn attach_core",
-            "edit",
-            &["--state", &state],
-        ),
-        task(
-            "def:compiler:analyse.nz::fn check_program",
+            "def:compiler:parse.nz::fn read_type_params",
             "understand",
             &["--max-doc-bytes", "400"],
         ),
@@ -993,21 +989,25 @@ fn a_repository_map_and_a_task_context_are_their_schemas_in_every_status() {
         task("package:nazm-docs", "test", &[]),
         task("package:nazm-repo", "edit", &[]),
         task("target:nazm-docs:test:corpus", "test", &[]),
-        task("mutation:selfhost-the-core-is-the-last-module", "edit", &[]),
+        task(
+            "mutation:selfhost-a-block-operand-is-not-parsed",
+            "edit",
+            &[],
+        ),
         task("profile:docs", "test", &[]),
         task("module:compiler:lex.nz", "understand", &[]),
         task("root:examples-bad:bare_return.nz", "understand", &[]),
         task("sources:examples", "edit", &[]),
         task("schema:nazm.context/3", "understand", &[]),
         task(
-            "def:compiler:module.nz::fn attach_core",
+            "def:compiler:lex.nz::fn lex",
             "edit",
             &["--state", &"0".repeat(64)],
         ),
-        task("def:compiler:module.nz::fn nowhere", "edit", &[]),
+        task("def:compiler:lex.nz::fn nowhere", "edit", &[]),
         task("/etc/passwd", "edit", &[]),
         task(
-            "def:compiler:module.nz::fn attach_core",
+            "def:compiler:lex.nz::fn lex",
             "edit",
             &["--max-entities", "0"],
         ),

@@ -170,7 +170,7 @@ fn the_suite_has_every_category_keeps_scenario_c_and_gives_each_arm_its_own_cont
         &nazm_docs::default_root(),
         &nazm_repo::TaskRequest {
             intent: Some(nazm_repo::Intent::Understand),
-            seeds: vec!["def:compiler:analyse.nz::fn check_program".to_owned()],
+            seeds: vec!["def:compiler:parse.nz::fn read_type_params".to_owned()],
             state: None,
             budget: nazm_repo::Budget::default(),
         },
@@ -270,19 +270,19 @@ fn the_oracle_counts_missing_wrong_and_hallucinated_claims_separately() {
     let t = task("T2");
     let answer = json!({
         "answer": {
-            "dependencies": ["module.nz::core_key"],
+            "dependencies": ["diag.nz::dg_new", "diag.nz::dg_len", "lex.nz::lex_all"],
             "callers": [
-                "compiler/check.nz::main",
-                "def:compiler:emit.nz::fn main",
-                "module.nz::attach_prelude_everywhere",
-                "module.nz::core_module"
+                "compiler/parser.nz::main",
+                "def:compiler:lexer.nz::fn main",
+                "lex.nz::lex_everything",
+                "lex.nz::lex_esc"
             ]
         },
         "insufficient_context": false
     });
     let s = oracle::score(t, Arm::Baseline, &answer.to_string());
-    assert_eq!(s.required, 4);
-    assert_eq!(s.correct, 3);
+    assert_eq!(s.required, 6);
+    assert_eq!(s.correct, 5);
     assert_eq!(s.missing, 1);
     assert_eq!(s.hallucinated, 1, "{:?}", s.claims);
     assert_eq!(s.wrong, 1, "{:?}", s.claims);
@@ -290,17 +290,14 @@ fn the_oracle_counts_missing_wrong_and_hallucinated_claims_separately() {
     assert_eq!(s.failure, Some(Failure::HallucinatedFact));
     let kinds: Vec<(String, ClaimKind)> =
         s.claims.iter().map(|c| (c.value.clone(), c.kind)).collect();
-    assert!(kinds.contains(&(
-        "module.nz::attach_prelude_everywhere".to_owned(),
-        ClaimKind::Hallucinated
-    )));
-    assert!(kinds.contains(&("module.nz::core_module".to_owned(), ClaimKind::Wrong)));
+    assert!(kinds.contains(&("lex.nz::lex_everything".to_owned(), ClaimKind::Hallucinated)));
+    assert!(kinds.contains(&("lex.nz::lex_esc".to_owned(), ClaimKind::Wrong)));
 
     // Only missing: the least serious failure.
-    let s = oracle::score(t, Arm::N33, &with(t, "callers", json!(["check.nz::main"])));
+    let s = oracle::score(t, Arm::N33, &with(t, "callers", json!(["parser.nz::main"])));
     assert_eq!(
         (s.correct, s.missing, s.wrong, s.hallucinated),
-        (3, 1, 0, 0)
+        (5, 1, 0, 0)
     );
     assert_eq!(s.failure, Some(Failure::MissingRequiredFact));
 
@@ -332,12 +329,12 @@ fn the_oracle_counts_missing_wrong_and_hallucinated_claims_separately() {
     assert!(oracle::score(t, Arm::Baseline, &with(t, "tests", json!(items))).solved);
     // A test that is not one: named in the context, a wrong fact; named nowhere, hallucinated.
     let mut more = items.clone();
-    more.push("core_key".to_owned());
+    more.push("kind_at".to_owned());
     more.push("the_prelude_is_loaded_twice_and_nobody_notices".to_owned());
     let s = oracle::score(t, Arm::Baseline, &with(t, "tests", json!(more)));
     assert_eq!(
         (s.correct, s.wrong, s.hallucinated),
-        (2, 1, 1),
+        (1, 1, 1),
         "{:?}",
         s.claims
     );
@@ -348,7 +345,7 @@ fn the_oracle_counts_missing_wrong_and_hallucinated_claims_separately() {
 fn a_bare_name_counts_only_when_it_names_one_truth() {
     let t = task("T2");
     let s = oracle::score(t, Arm::N33, &with(t, "callers", json!(["main"])));
-    assert_eq!(s.correct, 2, "both dependencies, no caller");
+    assert_eq!(s.correct, 4, "every dependency, no caller");
     assert_eq!(s.wrong, 1);
     let t = task("T4");
     assert!(oracle::score(t, Arm::Baseline, &with(t, "function", json!("describe"))).solved);
