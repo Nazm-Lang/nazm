@@ -21345,12 +21345,8 @@ killers = [{ package = "xtask", bin = "xtask", name = "host_run::tests::the_marg
 name = "r6-host-run-second-stage"
 why = "a third host stage starts while two run"
 file = "xtask/src/host_run.rs"
-find = """    let Some(_lock) = held else {
-        return Err(Refusal::AnotherStage);
-    };"""
-replace = """    let Some(_lock) = held.or_else(|| fs::File::open(dir.join(SLOTS[0])).ok()) else {
-        return Err(Refusal::AnotherStage);
-    };"""
+find = """            None => return Err(Refusal::AnotherStage),"""
+replace = """            None => break fs::File::open(dir.join(SLOTS[0])).map_err(state)?,"""
 killers = [{ package = "xtask", bin = "xtask", name = "host_run::tests::a_third_stage_is_refused_while_two_run" }]
 
 [[mutation]]
