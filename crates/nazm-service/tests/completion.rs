@@ -752,7 +752,7 @@ fn every_resolved_name_is_among_what_its_scope_offers() {
     // that name. Paired with the exact-set tests above, which catch an extra candidate.
     use nazm_core::sema::{Callee, ReferenceTarget, TypeNode};
     let root = workspace();
-    let mut roots = vec![root.join("compiler/emit.nz")];
+    let mut roots = vec![root.join("compiler/diagnose.nz")];
     for e in walk(&root.join("compiler/conformance/modules")) {
         if e.file_name().is_some_and(|n| n == "main.nz") {
             roots.push(e);

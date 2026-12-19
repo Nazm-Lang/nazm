@@ -23,8 +23,8 @@ use common::{on_the_service_stack, walk, workspace};
 fn roots() -> Vec<PathBuf> {
     let root = workspace();
     let mut out = vec![
-        root.join("compiler/emit.nz"),
-        root.join("compiler/check.nz"),
+        root.join("compiler/diagnose.nz"),
+        root.join("compiler/tree.nz"),
         root.join("compiler/lexer.nz"),
         root.join("compiler/parser.nz"),
     ];
