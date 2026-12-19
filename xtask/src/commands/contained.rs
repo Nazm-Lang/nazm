@@ -923,7 +923,6 @@ fn source_identity(repo: &std::path::Path) -> Option<(String, &'static str)> {
     Some((commit, if dirty.is_empty() { "yes" } else { "no" }))
 }
 
-/// Create `dest` unless only the plan is being printed, which changes nothing on the host.
 /// The fuzz targets, in the order `nazm-fuzz` knows them.
 const FUZZ_TARGETS: [&str; 5] = ["front", "lower", "run", "lir", "manifest"];
 
@@ -953,6 +952,7 @@ fn is_commit_id(c: &str) -> bool {
     !c.is_empty() && c.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// Create `dest` unless only the plan is being printed, which changes nothing on the host.
 fn make_dest(dest: &std::path::Path, print_argv: bool) -> std::io::Result<()> {
     if print_argv {
         Ok(())
