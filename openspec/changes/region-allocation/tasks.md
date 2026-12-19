@@ -1,0 +1,97 @@
+## 0. Decisions for the copyright holder (before R1 starts)
+
+- [ ] 0.1 Regions under a heap limit: (a) chunks counted, `N0406` up to one chunk earlier
+      (recommended); (b) exact per-box reservation, which edits the counted heap; or (c) no regions
+      under a limit (proposal, open question 1)
+- [ ] 0.2 Peak memory: may a slice raise peak RSS on a program if the A/B shows a speed gain, or
+      must the bench set never rise (open question 2)
+- [ ] 0.3 Reuse: owned-parameter clones (`f@own`), owned locals only, or no P2 until a program
+      needs it (open question 3)
+- [ ] 0.4 Accept the seed comparisons that differ by design, taken with the passes off, with
+      `expected.txt` digests for the rest (open question 4)
+
+## 1. P1: borrowed reads (no runtime change)
+
+- [ ] 1.1 `mir.nz`: `Rvalue.PayloadBorrow`; `box_get_borrow` among the primitives; the printers
+- [ ] 1.2 `borrows.nz`: the pass (design.md, *P1*), after `moves` in `main.nz`. On in
+      `pipeline build` and `mutants`; the printing modes only with `--borrows`; `--no-borrows`
+      turns it off in a build
+- [ ] 1.3 `ops.nz`: `PayloadBorrow` through `read_borrowed`; `box_get_borrow` copies the value's
+      bits with no retain
+- [ ] 1.4 `verify.nz`: borrowed locals have no drop, only borrow uses, and a live root
+- [ ] 1.5 `mutants.nz`: kinds 7–10; `run.sh -j 1` on the host. Every mutant caught; seed
+      comparisons with `--no-borrows` as before
+- [ ] 1.6 Self-build and corpus with the pass on (`selfbuild`, `linux-selfbuild`): stages
+      1 = 2 = 3, the corpus agrees with the seed's builds, `boxes.sh` agrees
+- [ ] 1.7 A/B in a quiet window (section 6), `--no-borrows` against the default
+
+## 2. R1: regions
+
+- [ ] 2.1 `regions.nz`, analysis only: region-closed types, producers (the fixpoint), consumer
+      sites and free points. A `pipeline regions` mode lists each accepted site and each refused
+      one with its reason, so tests can hold it
+- [ ] 2.2 Corpus programs for the analysis (`toolchain/codegen/tests/programs/regions*.nz`):
+      - accepted: bintrees' shapes, a tree made and checked in a loop, nested sites, a producer
+        that fails half-way, a site inside a task's body;
+      - refused: a tree returned, stored in a `Vec`, passed to a function returning `Box[Tree]`,
+        captured, a tree holding a `Str`, a producer that loops over a result-bound local.
+
+      `pipeline regions` output held in `expected.txt`
+- [ ] 2.3 `mir.nz`: the `Region` local type; `region_open`, `region_free`, `box_fresh_in`; the
+      producer clones `f@r` with the hidden parameter
+- [ ] 2.4 `rtbox.nz`: the `region` unit (`nz.region_grow`, `nz.region_free`, the chunk cache) in
+      the small, counted and plain configurations; `Needs.regions` in `rtgen.nz`; the runtime
+      revision (65 or the next free) with its history line; `objcache.nz`'s digest;
+      `stability.md`'s row
+- [ ] 2.5 `ops.nz`: the inline bump with the sentinel count and the memory-report count; the
+      `Region` drop in failure blocks; `region_free` in place of the dying local's drop
+- [ ] 2.6 `verify.nz`: the four region checks (design.md, *Validator and mutants for R1*)
+- [ ] 2.7 `mutants.nz`: kinds 11–17, each mapped to its check in the mutation campaign; all caught
+- [ ] 2.8 `boxes.sh` gains the region programs, built with and without a heap limit: output, status
+      and the memory report equal the seed's builds; the 256 MiB probe still stops with `N0406`
+- [ ] 2.9 Self-build and corpus with regions on (both self-builds, the Linux one included);
+      `runtime-abi.sh` at the new revision; `run.sh -j 1` with `--no-regions` for the seed
+      comparisons
+- [ ] 2.10 A/B in a quiet window (section 6), `--no-regions` against the default, in both heap
+      configurations
+- [ ] 2.11 `docs/internal/architecture.md` §7.123 (the law: what a region is, the two analyses, the
+      sentinel, the configurations, tasks and FFI)
+
+## 3. H: smaller nodes
+
+- [ ] 3.1 `rtbox.nz`: classes of 16, 24, …, 64 bytes, then 16-byte steps to 256; the shared list
+      still links through a block's second word
+- [ ] 3.2 `lir.nz` `lay` and `ops.nz`: the niche layout (design.md, *H*), `--no-niche` for the seed
+      comparison; `lldebug.nz`'s enum description
+- [ ] 3.3 Corpus: enums of the niche shape in boxes, vectors, records and tasks, compared and
+      hashed, under `--layout soa` and on wasm32 (4-byte handles); every self-build
+- [ ] 3.4 A/B in a quiet window (section 6), `--no-niche` and the previous classes against the default
+
+## 4. P2: in-place reuse (only after 0.3 and 5.1)
+
+- [ ] 4.1 `reuse.nz`, `nz.box_reuse`, `nz.box_token_free`, the `Token` local type; the runtime
+      revision
+- [ ] 4.2 `verify.nz` and mutants: reuse of another size, reuse where the local is read after the drop
+- [ ] 4.3 Self-build, corpus, `boxes.sh`; A/B on the program of 5.1 and section 6's regression set
+
+## 5. Programs to measure what binary-trees does not
+
+- [ ] 5.1 A Nazm-only program in `bench/programs/` that rebuilds boxed structures from owned values
+      (for example, a persistent tree's inserts consumed and rebuilt), with its `.expected`. Without
+      one, P2 is not built
+- [ ] 5.2 Check whether `words` or the toolchain's own self-build has consumer sites
+      (`pipeline regions` over the corpus and `toolchain/`), and report the count
+
+## 6. Measurement (a quiet window the copyright holder chooses; never by the building agent)
+
+- [ ] 6.1 For each slice, interleaved A/B with one toolchain and the slice's switch: one warm-up and
+      10 runs a side, depth 18. Time, peak RSS and instructions retired:
+      - `bench/compare/nazm/bintrees.nz` under `--heap-limit 2G` through `cargo xtask host-run`;
+      - the same with no heap limit by the holder's procedure (as the language study's window 2)
+- [ ] 6.2 No regression: `python3 bench/compare/compare.py NAZM OUT --runs 10 --only
+      fib,words,nbody --host-run`, `cargo xtask bench` (`bench/programs/`, `channels.nz`
+      among them), and the self-build's stage time. A regression is a median more than 1% worse
+      with ranges that do not overlap, or a cold build more than 10% slower
+- [ ] 6.3 After each slice that gains: `compare.py --only bintrees --runs 10` against C, Rust, Go and
+      Java; `docs/internal/performance-log.md`'s entry; `docs/user/performance.md` updated only from
+      measured figures
