@@ -209,13 +209,17 @@ fn a_list_given_up_inside_a_statement_still_resumes_inside_its_block() {
     let text = "enum E { A, }\nfn main() -> Int {\n    let v = match e { E.A() => 1, let z = 2; };\n    let ok = 3;\n    ok\n}\nfn after() -> Int { 1 }\n";
     let (program, cst, d) = parse(text);
     assert_eq!(d.len(), 1, "{d:?}");
-    let lets = cst
+    // The statement's text, not only how many there are: skipping from zero braces stops at
+    // `let z` inside the arms, which makes `let z = 2;` the one `let` and `let ok` an error.
+    let lets: Vec<String> = cst
         .nodes()
         .iter()
         .filter(|n| n.kind() == SyntaxKind::LetStmt)
-        .count();
+        .map(|n| n.text())
+        .collect();
     assert_eq!(
-        lets, 1,
+        lets,
+        ["let ok = 3;"],
         "`let ok` is a statement of `main`, and the broken one is an error"
     );
     let names: Vec<&str> = program.functions.iter().map(|f| f.name.as_str()).collect();

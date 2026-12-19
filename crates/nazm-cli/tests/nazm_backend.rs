@@ -771,6 +771,115 @@ fn lsdas(o: &[u8]) -> (u64, Vec<u64>, Vec<u64>) {
     (flags, entries, symbols)
 }
 
+/// A call-site record of an LSDA: where the call begins and how long it is, from the function's
+/// start, and its landing pad from the function's start (0: none).
+type CallSite = (u64, u64, u64);
+
+/// Every function a Mach-O object of the generator's describes in `__LD,__compact_unwind`, by the
+/// name of the symbol at its start, with the call-site records of its LSDA (`None`: the entry
+/// announces none) — read from the object's own bytes, so it holds on any host.
+fn unwind_table(o: &[u8]) -> Vec<(String, Option<Vec<CallSite>>)> {
+    fn uleb(b: &[u8], at: &mut usize) -> u64 {
+        let (mut v, mut shift) = (0u64, 0);
+        loop {
+            let x = b[*at];
+            *at += 1;
+            v |= u64::from(x & 0x7f) << shift;
+            shift += 7;
+            if x & 0x80 == 0 {
+                return v;
+            }
+        }
+    }
+    // (name, address, size, file offset, relocations' offset, relocations) of every section,
+    // numbered from 1 in order.
+    let mut sects: Vec<(String, u64, u64, usize, usize, usize)> = Vec::new();
+    let mut syms: Vec<(String, u64, u64)> = Vec::new();
+    let mut at = 32;
+    for _ in 0..le(o, 16, 4) {
+        let (cmd, size) = (le(o, at, 4), us(o, at + 4, 4));
+        if cmd == 0x19 {
+            for s in 0..us(o, at + 64, 4) {
+                let h = at + 72 + 80 * s;
+                let name = String::from_utf8_lossy(&o[h..h + 16])
+                    .trim_end_matches('\0')
+                    .to_owned();
+                sects.push((
+                    name,
+                    le(o, h + 32, 8),
+                    le(o, h + 40, 8),
+                    us(o, h + 48, 4),
+                    us(o, h + 56, 4),
+                    us(o, h + 60, 4),
+                ));
+            }
+        } else if cmd == 0x2 {
+            let (symoff, nsyms, stroff) = (us(o, at + 8, 4), us(o, at + 12, 4), us(o, at + 16, 4));
+            for k in 0..nsyms {
+                let n = symoff + 16 * k;
+                let s = stroff + us(o, n, 4);
+                let end = o[s..].iter().position(|&c| c == 0).unwrap() + s;
+                let name = String::from_utf8_lossy(&o[s..end]).into_owned();
+                syms.push((name, u64::from(o[n + 5]), le(o, n + 8, 8)));
+            }
+        }
+        at += size;
+    }
+    let numbered = |name: &str| {
+        let i = sects.iter().position(|s| s.0 == name)?;
+        Some((u64::try_from(i).unwrap() + 1, &sects[i]))
+    };
+    // The generator's code is in a section of its own (`__nz_text`, preemption 6.3).
+    let code = |no: u64| {
+        usize::try_from(no)
+            .ok()
+            .and_then(|n| sects.get(n.wrapping_sub(1)))
+            .is_some_and(|s| s.0.ends_with("text"))
+    };
+    let Some((_, cu)) = numbered("__compact_unwind") else {
+        return Vec::new();
+    };
+    let table = numbered("__gcc_except_tab").map(|(_, s)| s.clone());
+    // A function's start is relocated: by its symbol (an external relocation, the field holding
+    // 0) or by its section (the field holding its address).
+    let by_symbol: Vec<(usize, usize)> = (0..cu.5)
+        .map(|r| cu.4 + 8 * r)
+        .filter(|&r| le(o, r + 4, 4) & (1 << 27) != 0)
+        .map(|r| (us(o, r, 4), us(o, r + 4, 4) & 0xff_ffff))
+        .collect();
+    let mut out = Vec::new();
+    for e in (cu.3..cu.3 + usize::try_from(cu.2).unwrap()).step_by(32) {
+        let start = le(o, e, 8);
+        let name = match by_symbol.iter().find(|r| r.0 == e - cu.3) {
+            Some(&(_, k)) => syms[k].0.clone(),
+            None => syms
+                .iter()
+                .find(|s| code(s.1) && s.2 == start)
+                .map_or_else(|| format!("{start:#x}"), |s| s.0.clone()),
+        };
+        let sites = (le(o, e + 12, 4) & 0x4000_0000 != 0).then(|| {
+            let t = table
+                .as_ref()
+                .expect("an LSDA announced, and no __gcc_except_tab");
+            let mut p = t.3 + usize::try_from(le(o, e + 24, 8) - t.1).unwrap();
+            // `0xff 0xff 0x01`: no landing-pad base, no type table, call sites in ULEB128.
+            assert_eq!(&o[p..p + 3], [0xff, 0xff, 0x01], "{name}");
+            p += 3;
+            let len = usize::try_from(uleb(o, &mut p)).unwrap();
+            let end = p + len;
+            let mut sites = Vec::new();
+            while p < end {
+                let site = (uleb(o, &mut p), uleb(o, &mut p), uleb(o, &mut p));
+                let _action = uleb(o, &mut p);
+                sites.push(site);
+            }
+            sites
+        });
+        out.push((name, sites));
+    }
+    out
+}
+
 /// Each LSDA the generator writes for Mach-O begins an atom of its own (2026-10-16): the object
 /// says `MH_SUBSECTIONS_VIA_SYMBOLS`, as LLVM's do, and a symbol stands at every LSDA a compact
 /// unwind entry names. Without them `__gcc_except_tab` was one atom, and the linker on GitHub's
@@ -812,6 +921,81 @@ fn every_lsda_of_a_mach_o_object_is_an_atom_of_its_own() {
                 symbols.contains(e),
                 "{target}: no symbol at the LSDA {e:#x}: {symbols:x?}"
             );
+        }
+    }
+}
+
+/// Where failures unwind (R9 7.5), the generator gives a landing pad to exactly the calls that need
+/// one, and the object says so: a call whose failure edge releases something (`down`'s, which
+/// holds a string) and a plain entry's call of its body (`main`'s, and the C export `nz_cb`'s, so C
+/// is never unwound into) each have a call-site record with a landing pad in their function's
+/// LSDA, which its compact unwind entry announces; a function with nothing to release has none.
+/// Read from the Mach-O objects for both macOS targets, so it holds in the Linux container, where
+/// no macOS program runs.
+#[test]
+fn every_call_that_releases_on_failure_and_every_plain_entry_has_a_landing_pad() {
+    let nzcg = differential::nzcg();
+    let programs = repo().join("toolchain/codegen/tests/programs");
+    // Each function by name, with how many call sites its LSDA records (`None`: no LSDA).
+    type Functions<'a> = &'a [(&'a str, Option<usize>)];
+    let expected: [(&str, Functions<'_>); 2] = [
+        (
+            "fail_deep.nz",
+            &[
+                ("_nz.m.prog_2Enz.down", Some(1)),
+                ("_nz.m.prog_2Enz.main", Some(1)),
+                ("_nz.m.prog_2Enz.main.body", Some(2)),
+            ],
+        ),
+        (
+            "fail_callback.nz",
+            &[
+                ("_nz.m.prog_2Enz.down", Some(1)),
+                ("_nz.m.prog_2Enz.main", Some(1)),
+                ("_nz_cb", Some(1)),
+                ("_nz.m.prog_2Enz.cb", None),
+                ("_nz.m.prog_2Enz.cb_23value_40prog_2Enz", None),
+            ],
+        ),
+    ];
+    for (program, functions) in expected {
+        for target in ["aarch64-apple-darwin", "x86_64-apple-darwin"] {
+            let d = tempfile::tempdir().unwrap();
+            std::fs::copy(programs.join(program), d.path().join("prog.nz")).unwrap();
+            let r = nazm_with(
+                d.path(),
+                nzcg,
+                &[
+                    "build",
+                    "--no-cache",
+                    "--backend",
+                    "nazm",
+                    "--target",
+                    target,
+                    "--objects",
+                    "o",
+                    "prog.nz",
+                ],
+            );
+            assert_eq!(r.code, Some(0), "{program} {target}: {r:?}");
+            let table = unwind_table(&std::fs::read(d.path().join("o/00-m0.o")).unwrap());
+            for (name, sites) in functions {
+                let found = table
+                    .iter()
+                    .find(|(n, _)| n == name)
+                    .unwrap_or_else(|| panic!("{program} {target}: no {name} in {table:?}"));
+                assert_eq!(
+                    found.1.as_ref().map(Vec::len),
+                    *sites,
+                    "{program} {target}: {name}'s call sites: {table:?}"
+                );
+                for &(start, len, pad) in found.1.iter().flatten() {
+                    assert!(
+                        pad != 0 && len > 0,
+                        "{program} {target}: {name}: the call at {start} lands nothing"
+                    );
+                }
+            }
         }
     }
 }
@@ -1482,6 +1666,43 @@ fn a_missing_generator_or_a_target_it_does_not_carry_is_refused_before_compiling
         r.stderr
     );
     assert!(!d.path().join("o").exists());
+}
+
+/// A generator that is not there is refused before anything is compiled, by its path, as the
+/// toolchain's failure (4), for a target it carries — on any host: the objects for
+/// `aarch64-apple-darwin` are asked for, so no macOS link or run is needed, and nothing is written.
+#[test]
+fn a_missing_generator_is_refused_by_its_path_before_compiling_on_any_host() {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::write(d.path().join("prog.nz"), "fn main() -> Int { 0 }\n").unwrap();
+    let missing = d.path().join("no-such-nzcg");
+    for target in ["aarch64-apple-darwin", "x86_64-apple-darwin"] {
+        let r = nazm_with(
+            d.path(),
+            &missing,
+            &[
+                "build",
+                "--no-cache",
+                "--backend",
+                "nazm",
+                "--target",
+                target,
+                "--objects",
+                "o",
+                "prog.nz",
+            ],
+        );
+        assert_eq!(r.code, Some(4), "{target}: {r:?}");
+        assert!(
+            r.stderr
+                .contains("nazm: `--backend nazm` runs Nazm's code generator")
+                && r.stderr.contains("no-such-nzcg"),
+            "{target}: {}",
+            r.stderr
+        );
+        assert!(!r.stderr.contains("N0900"), "{target}: {}", r.stderr);
+        assert!(!d.path().join("o").exists(), "{target}");
+    }
 }
 
 /// R1.5 7.2: `scripts/host-archive.sh` writes the same bytes for the same files, whenever it runs —

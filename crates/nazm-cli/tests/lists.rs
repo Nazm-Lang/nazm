@@ -15,6 +15,15 @@ use crate::differential;
 
 #[test]
 fn one_list_type_runs_alike_everywhere() {
+    // `Ints` written as a type is `Vec[Int]` too, in both directions, as `Strs` is below.
+    assert_eq!(
+        differential::codes(
+            "fn count(xs: Ints) -> Int { vec_len(xs) }\n\
+             fn main() -> Int { let v = vec_new[Int](); vec_push(v, 1); let w: Ints = v; \
+             let back: Vec[Int] = w; count(back) + count(vec_new[Int]()) }\n"
+        ),
+        Vec::<String>::new()
+    );
     differential::agrees(
         "use \"@std/text\"
 

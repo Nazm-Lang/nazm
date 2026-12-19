@@ -91,6 +91,21 @@ mkdir -p "$OUT/cache"
 # The object cache (task 4.1): the backend identity and configuration this pipeline derives from
 # the probe `nazm build` makes (`probe.sh`), which every object key below is computed with.
 TC=$(bash toolchain/pipeline/tests/probe.sh "$OUT/pipeline" "$OUT" --seed-runtime)
+# `backend ... --shipped ARG...` (the probe's one stage run in `nazm build`, 0.12.0 quiet window): exactly the
+# backend's line and then `shipped ARG...`'s, as the two separate runs write them; a build that read a wrong second
+# line would key no shipped unit, or a wrong one.
+own_tc=$(bash toolchain/pipeline/tests/probe.sh "$OUT/pipeline" "$OUT")
+for sflags in "-O0 -c" "-O2 -c --release"; do
+    # shellcheck disable=SC2086
+    one_run=$(sr 300 "$OUT/pipeline" $TFLAG backend "$OUT/probe.report" "$OUT/probe.ll" "$OUT/probe.o" --shipped $sflags)
+    # shellcheck disable=SC2086
+    alone=$(sr 300 "$OUT/pipeline" $TFLAG shipped $sflags)
+    if [ -z "$alone" ] || [ "$one_run" != "$own_tc"$'\n'"$alone" ]; then
+        echo "pipeline: \`backend ... --shipped $sflags\` is not \`backend\`'s line then \`shipped\`'s:"
+        printf '  %s\n' "$one_run" "--- separately:" "$own_tc" "$alone"
+        exit 1
+    fi
+done
 if [ $# -gt 0 ]; then
     printf '%s\n' "$@" > "$OUT/inputs"
 else

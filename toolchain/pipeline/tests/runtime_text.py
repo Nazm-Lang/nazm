@@ -252,7 +252,7 @@ OWN = [
     "rt_core_SELECT_RUNTIME",
     "rt_core_SLEEP_RUNTIME",
     "rt_net_NET_RUNTIME",
-    # supervision SV8 (runtime ABI 64): deadlock detection — a thread of a task started through
+    # supervision SV8 (runtime ABI 65): deadlock detection — a thread of a task started through
     # `nz.dl_thread_main` and counted from before it starts until it ends; a scope's join with its site
     # (`nz.scope_join_at`, `nz.scope_join_to_at`), joining by the spawn block. The pool's, the channels',
     # the select's and the reactor's texts are named above.
@@ -264,6 +264,9 @@ OWN = [
     # wasi-numbers: the C library the number runtime calls (`snprintf`, `strtod`, `strtof`, `atoll`), which
     # a WASI module has none of (D5); written by `wasi-number/make.sh` from `wasi-number/wasi_number.c`.
     "rt_wasi_NUMBER_LIBC",
+    # string equality (runtime ABI 64): `nz.str_eq`, the bytes of two strings of one length compared by
+    # two overlapping loads where there are at most 16, `memcmp` past that; `==` on `Str` calls it.
+    "rt_core_TEXT_RUNTIME",
 ]
 
 fresh = [(re.match(r"pub fn ([A-Za-z0-9_]+)\(", f).group(1), f) for f in fns]

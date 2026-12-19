@@ -290,14 +290,14 @@ fn edits_at_the_hard_places_converge() {
 #[test]
 fn an_edit_inside_one_function_of_a_large_file_reparses_that_function_alone() {
     on_the_documented_stack(|| {
-        let text = std::fs::read_to_string(workspace().join("compiler/emit.nz")).unwrap();
+        let text = std::fs::read_to_string(workspace().join("compiler/sema.nz")).unwrap();
         let r = Revision::new(FileId::ROOT, text.clone());
         let full: ParseStats = r.stats();
         assert!(full.full && full.chunks_reparsed > 50, "{full:?}");
         // Inside the body of one ordinary function: rename a local. Named rather than found
         // at the midpoint, since N102 put one of the largest functions there, and the bound
         // below is about a function, not the largest one.
-        let function = text.find("\nfn closure_object(").unwrap();
+        let function = text.find("\nfn edit_distance(").unwrap();
         let at = function + text[function..].find("let ").unwrap() + 4;
         let next = r
             .edit(&TextEdit {
@@ -312,7 +312,7 @@ fn an_edit_inside_one_function_of_a_large_file_reparses_that_function_alone() {
         assert_eq!(s.chunks_reused + 1, full.chunks_reparsed, "{s:?}");
         assert!(s.tokens_reparsed * 20 < s.tokens_total, "{s:?}");
         assert!(s.lexemes_relexed <= 3, "{s:?}");
-        assert_converged(&next, "emit.nz one-word edit");
+        assert_converged(&next, "sema.nz one-word edit");
     });
 }
 
@@ -430,8 +430,8 @@ fn measure_full_parse_against_one_edit() {
     }
     on_the_documented_stack(|| {
         for name in [
-            "compiler/emit.nz",
-            "compiler/analyse.nz",
+            "compiler/sema.nz",
+            "compiler/syntax.nz",
             "compiler/parse.nz",
         ] {
             let text = std::fs::read_to_string(workspace().join(name)).unwrap();

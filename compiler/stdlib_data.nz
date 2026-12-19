@@ -2998,7 +2998,7 @@ fn sd_m_file() -> Str {
     strs_push(l, "    let mut i = ints_get(r.at, 1);");
     strs_push(l, "    while true {");
     strs_push(l, "        let m = str_len(s);");
-    strs_push(l, "        while i < m && str_byte(s, i) != 10 { i = i + 1; }");
+    strs_push(l, "        i = line_break(s, i);");
     strs_push(l, "        if i < m {");
     strs_push(l, "            strs_set(r.text, 1, line_end(s, start, i));");
     strs_push(l, "            ints_set(r.at, 0, i + 1);");
@@ -3050,6 +3050,15 @@ fn sd_m_file() -> Str {
     strs_push(l, "        os_close(r.handle);");
     strs_push(l, "    }");
     strs_push(l, "    0");
+    strs_push(l, "}");
+    strs_push(l, "");
+    strs_push(l, "// The first newline in `s` at or after `from`, or the end of `s`: its own function, whose only check");
+    strs_push(l, "// each step is the bound, so the scan is the tightest loop (as `text_split_end`'s for one byte).");
+    strs_push(l, "fn line_break(s: Str, from: Int) -> Int ! {} {");
+    strs_push(l, "    let m = str_len(s);");
+    strs_push(l, "    let mut i = from;");
+    strs_push(l, "    while i < m && str_byte(s, i) != 10 { i = i + 1; }");
+    strs_push(l, "    i");
     strs_push(l, "}");
     strs_push(l, "");
     strs_push(l, "/// `s` from `start` to `end`, without one `\\r` before `end`, as `text_lines` cuts a line.");

@@ -48,7 +48,8 @@ pipeline's `tests/run.sh` green.
 
 ## Close
 
-- [ ] 5.1 The macOS self-build's fixpoint and the Linux self-build's corpus and interpreter agreement rerun on the last slice's merge; Windows on `suad` through `win-run.ps1`
+- [x] 5.1 The macOS self-build's fixpoint and the Linux self-build's corpus and interpreter agreement rerun on the last slice's merge; Windows on `suad` through `win-run.ps1`
+  - Done 2026-12-10, after #117, #118 and #119: macOS `host-selfbuild.sh aarch64` on `0686c40a` (#118's merge): stages 1 to 3 byte-identical, 59 corpus programs agree (9 not run on the host), 70 run by the self-built interpreter as by the seed's, `nazm-check` agrees, the 256 MiB heap stops with N0406. Windows on `shanta` (`suad` was off-line), `windows-selfbuild.sh` from that stage 3 through `win-run.ps1`: the nine built for x86_64-pc-windows-gnu twice, identical; 625 answers identical to the Mac's byte for byte, 96 equal after normalising, 0 differ (`tasks.nz` and `fail_task.nz` 100 more runs each; before #118 `tasks.nz` ended with status 3 instead of 2); runner probes 4 of 4; largest peak 940.8 MiB. Linux `cargo xtask contained selfbuild` on `4ee6db87` (#119's merge, main): passed in 1,098 s, no OOM kill, no survivors.
 - [x] 5.2 Quiet window: the A/B and then `concurrency_all.sh` (design §8), recorded in `performance-log.md` with the load before each number; nothing claimed the window did not measure
 - [x] 5.3 `docs/user/spec.md`'s *What this model does not promise* and §7.84 brought up to what ships (the spec still says "no work stealing and no preemption"); the scheduler section of `docs/user/limitations.md` if a number there changes
   - Done 2026-12-08: `spec.md`'s scheduling bullet (stealing of never-run tasks, the inbox, preemption on macOS and Windows, one worker deterministic), its fairness and `select` bullets; `architecture.md` §7.84's *Status*; `limitations.md`'s runtime paragraph; `docsdata.nz` regenerated.

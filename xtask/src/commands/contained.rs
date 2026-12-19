@@ -499,6 +499,7 @@ pub(crate) fn run_contained(args: &[String]) -> ExitCode {
                 .ok()
                 .filter(|o| o.status.success())
                 .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+                .filter(|c| is_commit_id(c))
                 .unwrap_or_default();
             let porcelain = Command::new("git")
                 .args(["status", "--porcelain"])
@@ -515,7 +516,9 @@ pub(crate) fn run_contained(args: &[String]) -> ExitCode {
                 return ExitCode::FAILURE;
             };
             if commit.is_empty() {
-                eprintln!("contained: cannot establish the source commit");
+                eprintln!(
+                    "contained: cannot establish the source commit (git did not print a commit id)"
+                );
                 return ExitCode::FAILURE;
             }
             let clean = if dirty.is_empty() { "yes" } else { "no" };
@@ -709,16 +712,17 @@ pub(crate) fn run_contained(args: &[String]) -> ExitCode {
             )
         }
         // The coverage-guided fuzz campaign (N93): `fuzz [SECONDS] [TARGET…]`, each target for
-        // SECONDS (300 by default). Its minimised corpora and its report are exported by name
+        // SECONDS (300 by default). Its minimised corpora, crashes, hung inputs and its report are exported by name
         // into `target/fuzz/`; nothing else leaves the container.
         Some("fuzz") => {
             let seconds: u64 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(300);
-            let targets: Vec<&str> = args
-                .iter()
-                .skip(2)
-                .map(String::as_str)
-                .filter(|t| ["front", "lower", "run", "lir", "manifest"].contains(t))
-                .collect();
+            let targets = match fuzz_targets(args.get(2..).unwrap_or_default()) {
+                Ok(t) => t,
+                Err(e) => {
+                    eprintln!("contained: {e}");
+                    return ExitCode::FAILURE;
+                }
+            };
             let count = if targets.is_empty() { 5 } else { targets.len() } as u64;
             // The cold instrumented build, then each target twice its budget (the run and the
             // minimisation).
@@ -801,7 +805,7 @@ pub(crate) fn run_contained(args: &[String]) -> ExitCode {
         }
         other => {
             eprintln!(
-                "contained: unknown workload {:?}\n  probe | tests | selfhost | bootstrap | selfbuild | sched | linux-selfbuild | linux-x86-build [smoke] | linux-x86-run | wasi-run | elfrun | bench | mutate | fuzz [SECONDS] [TARGET...] | archive | run <command>",
+                "contained: unknown workload {:?}\n  probe | tests | selfhost | bootstrap | selfbuild | sched | linux-selfbuild | linux-x86-build [smoke] | linux-x86-run | wasi-run | elfrun | bench | mutate | fuzz [SECONDS] [front|lower|run|lir|manifest...] | archive | run <command>",
                 other.unwrap_or("<none>")
             );
             return ExitCode::FAILURE;
@@ -917,6 +921,35 @@ fn source_identity(repo: &std::path::Path) -> Option<(String, &'static str)> {
         .filter(|c| !c.is_empty() && c.bytes().all(|b| b.is_ascii_hexdigit()))?;
     let dirty = git(&["status", "--porcelain"])?;
     Some((commit, if dirty.is_empty() { "yes" } else { "no" }))
+}
+
+/// The fuzz targets, in the order `nazm-fuzz` knows them.
+const FUZZ_TARGETS: [&str; 5] = ["front", "lower", "run", "lir", "manifest"];
+
+/// The targets named after `fuzz SECONDS`: an unknown name is refused (a typo must not run, and
+/// bill the deadline of, all five), the empty list means every target.
+fn fuzz_targets(names: &[String]) -> Result<Vec<&str>, String> {
+    names
+        .iter()
+        .map(|n| {
+            FUZZ_TARGETS
+                .iter()
+                .copied()
+                .find(|t| t == n)
+                .ok_or_else(|| {
+                    format!(
+                        "unknown fuzz target {n:?}; the targets are {}",
+                        FUZZ_TARGETS.join(", ")
+                    )
+                })
+        })
+        .collect()
+}
+
+/// A commit id as `git rev-parse` prints it: hex digits only. The value is interpolated into a
+/// shell command, so a wrapper's warning line must not pass for a revision.
+fn is_commit_id(c: &str) -> bool {
+    !c.is_empty() && c.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// Create `dest` unless only the plan is being printed, which changes nothing on the host.
@@ -1265,6 +1298,28 @@ mod tests {
         assert!(sched_case_name("scheduler_pool.a-b_c.1"));
         for bad in ["", "-x", ".hidden", "a b", "a;b", "a/b", "$(x)", "a*"] {
             assert!(!sched_case_name(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn fuzz_targets_refuse_a_typo_and_know_all_five() {
+        let names = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(fuzz_targets(&[]), Ok(Vec::new()));
+        assert_eq!(
+            fuzz_targets(&names(&["lir", "run"])),
+            Ok(vec!["lir", "run"])
+        );
+        let e = fuzz_targets(&names(&["front", "fron"]))
+            .err()
+            .unwrap_or_default();
+        assert!(e.contains("fron") && e.contains("lir"), "{e}");
+    }
+
+    #[test]
+    fn only_a_hex_line_is_a_commit_id() {
+        assert!(is_commit_id("3e8e2713a1b2c3d4e5f60718293a4b5c6d7e8f90"));
+        for bad in ["", "warning: x\n3e8e2713", "abc def", "abc;rm", "xyz"] {
+            assert!(!is_commit_id(bad), "{bad:?}");
         }
     }
 

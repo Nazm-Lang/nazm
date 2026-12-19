@@ -198,8 +198,16 @@ fn runtime_declarations(single: Bool) -> Str {
 // --- the runtime --------------------------------------------------------------------------------
 
 /// The thread model's texts joined to the pool (`pool_hooked`).
-fn pool_hooked(text: Str) -> Str {
+///
+/// Three rewrites are exact-line matches, so a renamed value in `rtext.nz` would turn one into a silent
+/// no-op (a task scope joining with an OS `pthread_join`, a spawn skipping the pool). `need_join`,
+/// `need_attr` and `need_yield` name the exact-line rewrites this text must fire at least once; a missed
+/// one, or any condition-variable call left unhooked, makes the text invalid IR (see the end of the function).
+fn pool_hooked(text: Str, need_join: Bool, need_attr: Bool, need_yield: Bool) -> Str {
     let out = strs_new()
+    let mut joins = 0
+    let mut attrs = 0
+    let mut yields = 0
     let wake = " = call i32 @pthread_cond_broadcast("
     for line in text_lines(text) {
         let trimmed = text_trim_start(line)
@@ -215,14 +223,18 @@ fn pool_hooked(text: Str) -> Str {
                     strs_push(out, text_replace(line, "@pthread_cond_timedwait(", "@nz.ctimedwait("))
                 } else if line == "  %rc = call i32 @pthread_join(ptr %tid, ptr null)" {
                     // The seed's join (`Needs.seed`), its pool's `nz.join_one` taking the thread or record.
+                    joins = joins + 1
                     strs_push(out, "  %rc = call i32 @nz.join_one(ptr %tid)")
                 } else if line == "  %jrc = call i32 @pthread_join(ptr %tid, ptr null)" {
                     // The toolchain's (SV8): by the spawn block, with the join's site.
+                    joins = joins + 1
                     strs_push(out, "  %jrc = call i32 @nz.join_one(ptr %blk, ptr %at)")
                 } else if line == "  %ai = call i32 @pthread_attr_init(ptr %attr)" {
+                    attrs = attrs + 1
                     strs_push(out, rt_core_POOL_SPAWN())
                     strs_push(out, line)
                 } else if line == "  ret i64 -2" {
+                    yields = yields + 1
                     strs_push(out, rt_core_POOL_YIELD())
                     strs_push(out, line)
                 } else {
@@ -232,7 +244,18 @@ fn pool_hooked(text: Str) -> Str {
         }
         strs_push(out, "\n")
     }
-    str_join(out, "")
+    let hooked = str_join(out, "")
+    let mut missed = ""
+    if need_join && joins == 0 { missed = "the `pthread_join` rewrite" }
+    if need_attr && attrs == 0 { missed = "the `pthread_attr_init` rewrite" }
+    if need_yield && yields == 0 { missed = "the `ret i64 -2` rewrite" }
+    if text_contains(hooked, "@pthread_cond_wait(") || text_contains(hooked, "@pthread_cond_timedwait(") || text_contains(hooked, " = call i32 @pthread_cond_broadcast(") {
+        missed = "a condition-variable call left unhooked"
+    }
+    // `emit_runtime` is pure (`! {}`), so a drift cannot be reported through `eprint`: the text gets a line that is
+    // not LLVM IR, which no assembler accepts and which names the missed rewrite, and the digest changes with it.
+    if missed != "" { return hooked + "\nnazm: the runtime text drifted from `pool_hooked`: " + missed + "\n" }
+    hooked
 }
 
 /// One count's atomic step as three plain instructions (`plain_count`), or `None` for any other
@@ -334,17 +357,17 @@ pub fn emit_runtime(needs: Needs) -> Str ! {} {
     }
     if n.tasks {
         let task_text = if n.seed { rt_seed_core_TASK_RUNTIME() } else { rt_core_TASK_RUNTIME() }
-        strs_push(out, if pooled { pool_hooked(task_text) } else { task_text })
+        strs_push(out, if pooled { pool_hooked(task_text, true, true, false) } else { task_text })
         strs_push(out, rt_core_SCHED_RUNTIME())
     }
     if n.channels {
-        strs_push(out, pool_hooked(if n.seed { rt_seed_core_CHANNEL_RUNTIME() } else { rt_core_CHANNEL_RUNTIME() }))
-        strs_push(out, pool_hooked(if n.seed { rt_seed_core_GENERIC_CHANNEL_RUNTIME() } else { rt_core_GENERIC_CHANNEL_RUNTIME() }))
-        strs_push(out, pool_hooked(if n.seed { rt_seed_core_SELECT_RUNTIME() } else { rt_core_SELECT_RUNTIME() }))
+        strs_push(out, pool_hooked(if n.seed { rt_seed_core_CHANNEL_RUNTIME() } else { rt_core_CHANNEL_RUNTIME() }, false, false, false))
+        strs_push(out, pool_hooked(if n.seed { rt_seed_core_GENERIC_CHANNEL_RUNTIME() } else { rt_core_GENERIC_CHANNEL_RUNTIME() }, false, false, false))
+        strs_push(out, pool_hooked(if n.seed { rt_seed_core_SELECT_RUNTIME() } else { rt_core_SELECT_RUNTIME() }, false, false, true))
     }
     if n.strings {
         strs_push(out, rt_core_FOREIGN_STRING_RUNTIME())
-        strs_push(out, rt_core_TEXT_RUNTIME())
+        strs_push(out, if n.seed { rt_seed_core_TEXT_RUNTIME() } else { rt_core_TEXT_RUNTIME() })
     }
     if n.foreign || n.files { strs_push(out, "\ndeclare ptr @nz_errno_location()\n") }
     if n.foreign { strs_push(out, rt_core_ERRNO_RUNTIME()) }
@@ -557,14 +580,12 @@ pub fn args_hook(t: Str) -> Str ! {} {
     if t == "x86_64-windows" { "@nz_os_args" } else { "" }
 }
 
-/// What `t` does before `main` (`emit_init`), or `""` for nothing.
-pub fn emit_init(t: Str) -> Str ! {} { emit_init_of(t, false) }
-
-/// `emit_init`, or with `seed` the frozen seed's (the comparisons with it, `Needs.seed`): Windows' unit
-/// without `nz_os_exit`.
-pub fn emit_init_of(t: Str, seed: Bool) -> Str ! {} {
+/// What `t` does before `main`, or `""` for nothing: on Windows the binary streams, Winsock, the
+/// arguments and `nz_os_exit` (`windows_exit`). The seed's is the same since 2026-12-12 (a seed
+/// exemption ported `nz_os_exit` to it), so the comparisons with it need no unit of their own.
+pub fn emit_init(t: Str) -> Str ! {} {
     if t != "x86_64-windows" { return "" }
-    if seed { rt_platform_WINDOWS_INIT() } else { rt_platform_WINDOWS_INIT() + windows_exit() }
+    rt_platform_WINDOWS_INIT() + windows_exit()
 }
 
 /// How a process ends on Windows (runtime ABI 63): `nz_os_exit`, in the `init` unit, which every unit
@@ -920,7 +941,7 @@ pub fn emit_wasi_runtime(n: Needs) -> Str ! {} {
     }
     if n.strings || n.join {
         strs_push(out, rt_core_STRING_RUNTIME())
-        strs_push(out, rt_core_TEXT_RUNTIME())
+        strs_push(out, if n.seed { rt_seed_core_TEXT_RUNTIME() } else { rt_core_TEXT_RUNTIME() })
     }
     if n.join { strs_push(out, rt_core_JOIN_RUNTIME()) }
     if n.closures { strs_push(out, rt_core_CLOSURE_RUNTIME()) }
@@ -1125,7 +1146,7 @@ pub fn runtime_units(needs: Needs, triple: Str, entry: Str, roots: Int, calls_c:
             strs_push(names, "switch")
             strs_push(texts, emit_switch(t, n.seed))
         }
-        let init = emit_init_of(t, n.seed)
+        let init = emit_init(t)
         if init != "" {
             strs_push(names, "init")
             strs_push(texts, init)
@@ -1183,8 +1204,8 @@ pub fn runtime_units(needs: Needs, triple: Str, entry: Str, roots: Int, calls_c:
         strs_push(texts, emit_small(needs.single))
     }
     // Windows (runtime ABI 63): the process ends through `nz_os_exit` (`windows_exit`), but in the counted
-    // heap's unit, whose `N0406` is held as it is, and in the comparisons with the seed.
-    let quit = if t == "x86_64-windows" && !n.seed { "@nz_os_exit" } else { "" }
+    // heap's unit, whose `N0406` is held as it is; the seed ends it so too since 2026-12-12.
+    let quit = if t == "x86_64-windows" { "@nz_os_exit" } else { "" }
     if quit != "" {
         for i in 0..strs_len(texts) {
             let name = strs_get(names, i)

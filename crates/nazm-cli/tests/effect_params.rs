@@ -197,6 +197,16 @@ fn main(io: IoCap) -> Int ! { io } {
 "#,
         "ch0",
     );
+    // A captured capability authorises a built-in inside the closure. Not output, which every
+    // function of the program holds anyway (R1.5, D8): `args_count` needs the `IoCap` itself,
+    // and the closure holds it only because it captured `io`.
+    assert_eq!(
+        codes(
+            "fn main(io: IoCap) -> Int ! { io } \
+             { let f = fn(x: Int) -> Int ! { io } { args_count() + x }; f(0) }\n"
+        ),
+        Vec::<String>::new()
+    );
     // Holding authority is not doing anything: a closure that performs `io` still says so.
     assert_eq!(
         codes(

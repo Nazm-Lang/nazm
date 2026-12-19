@@ -558,7 +558,7 @@ pub fn file_lines_next(r: LineReader) -> Bool ! { io } {
     let mut i = ints_get(r.at, 1);
     while true {
         let m = str_len(s);
-        while i < m && str_byte(s, i) != 10 { i = i + 1; }
+        i = line_break(s, i);
         if i < m {
             strs_set(r.text, 1, line_end(s, start, i));
             ints_set(r.at, 0, i + 1);
@@ -610,6 +610,15 @@ pub fn file_lines_close(r: LineReader) -> Int ! { io } {
         os_close(r.handle);
     }
     0
+}
+
+// The first newline in `s` at or after `from`, or the end of `s`: its own function, whose only check
+// each step is the bound, so the scan is the tightest loop (as `text_split_end`'s for one byte).
+fn line_break(s: Str, from: Int) -> Int ! {} {
+    let m = str_len(s);
+    let mut i = from;
+    while i < m && str_byte(s, i) != 10 { i = i + 1; }
+    i
 }
 
 /// `s` from `start` to `end`, without one `\r` before `end`, as `text_lines` cuts a line.

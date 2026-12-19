@@ -175,6 +175,12 @@ fn deep_trees_and_deep_recursion_report_rather_than_abort() {
         "15000",
     ]);
     assert!(stderr.contains("N0403"), "got:\n{stderr}");
+    // And it is the budget that stopped it, not the stack: a fixed reservation is caught by the
+    // interpreter's stack guard long before 15,000 calls, which also reports `N0403`.
+    assert!(
+        stderr.contains("recursed deeper than 15000"),
+        "the depth budget, not the stack, should stop it, got:\n{stderr}"
+    );
     assert_eq!(code, 2, "a runtime failure, not a crash");
 }
 

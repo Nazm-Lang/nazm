@@ -87,7 +87,12 @@ use "@std/text"
 /// `exit` or returned from `main`. C's `exit` ran winpthreads' `atexit` handler, which frees its
 /// thread-local slot, while the pool's threads still ran; one that woke then called `abort` (status 3).
 ///
-/// 64 is supervision's deadlock detection (SV8, 2026-12-03; 63 until #118 took it, 2026-12-10):
+/// 64 is string equality (2026-12-19): `==` on two `Str` of one length calls `nz.str_eq` (the `Strings`
+/// part, `rt_core_TEXT_RUNTIME`) in place of `memcmp`, which compares the same address as equal at once,
+/// up to 16 bytes as two overlapping byte-aligned loads of the widest size that fits, and more through
+/// `memcmp`; an `-O2` build's whole-program optimisation inlines it where it is called.
+///
+/// 65 is supervision's deadlock detection (SV8, 2026-12-03; 63 until #118 took it, 2026-12-10; 64 until string equality took it, 2026-12-19):
 /// `@nz.dl_live` counts what could still make the program go on — `main`'s thread, each pool worker not in an untimed sleep (its sleeping flag 2),
 /// each thread of a task not in an indefinite wait, each wait on the reactor — and the step to none runs
 /// `nz.dl_check`, which ends the program with `N0417` and every waiter's site (status 2). A thread's
@@ -102,16 +107,17 @@ use "@std/text"
 /// `nz.sv_scope_join_to` and `nz.sv_wait` gain one — which a wait records
 /// (`@nz.dl_at`; a pool task's at 176 of its record); a supervised thread's indefinite wait polls for a
 /// cancellation while it stays registered.
-pub fn rb_abi_revision() -> Int ! {} { 64 }
+pub fn rb_abi_revision() -> Int ! {} { 65 }
 
-/// The box entries LIR may import, as `runtime.nz`'s table spells a row: symbol, then signature.
+/// The entries the toolchain's runtime added since the freeze that LIR may import, as `runtime.nz`'s
+/// table spells a row: symbol, then signature — the box's, and string equality's (ABI 64).
 pub fn rb_runtime_table() -> Str ! {} {
-    "nz.box_new|plain (i64) -> ptr\nnz.box_retain|plain (ptr)\nnz.box_release|plain (ptr, ptr, i64, ptr)"
+    "nz.box_new|plain (i64) -> ptr\nnz.box_retain|plain (ptr)\nnz.box_release|plain (ptr, ptr, i64, ptr)\nnz.str_eq|plain (ptr, ptr, i64) -> bit"
 }
 
-/// The part each defines: `Boxes`, which a program reaching it needs (`Needs.boxes`).
+/// The part each defines: `Boxes`, which a program reaching it needs (`Needs.boxes`), and `Strings`.
 pub fn rb_runtime_parts() -> Str ! {} {
-    "nz.box_new|Boxes\nnz.box_retain|Boxes\nnz.box_release|Boxes"
+    "nz.box_new|Boxes\nnz.box_retain|Boxes\nnz.box_release|Boxes\nnz.str_eq|Strings"
 }
 
 /// A box's value is at 8, after its count: no Nazm layout is aligned past 8.
@@ -338,7 +344,7 @@ pub fn rb_sv_table() -> Str ! {} {
         + "nz.sv_spawn_plain|plain (ptr, ptr, ptr) -> i32"
 }
 
-/// The waits' entries with a site (SV8, runtime ABI 64): what the call waits for and where, a constant
+/// The waits' entries with a site (SV8, runtime ABI 65): what the call waits for and where, a constant
 /// the generated code passes, which a wait records for `N0417`'s report. The entries without one are the
 /// seed's, which `--seed-boxes` still calls.
 pub fn rb_dl_table() -> Str ! {} {

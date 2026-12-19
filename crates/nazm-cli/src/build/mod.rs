@@ -92,6 +92,27 @@ pub(crate) struct Native {
 }
 
 /// Compile, or explain what stopped it.
+impl Choice<'_> {
+    /// Whole-program optimisation (R1.5 3.4, design D13): an executable built by the LLVM backend
+    /// at `-O2` on macOS is linked from bitcode and optimised as one program, the runtime and the
+    /// standard library with it. Not a library or `--objects` (their objects are for another
+    /// linker), not `--debug` (whose `.dSYM` reads the objects), not a freestanding image. Kept
+    /// apart from [`run`] so it is tested on every host, where a macOS executable is not built.
+    pub(crate) fn whole_program(
+        &self,
+        freestanding: bool,
+        opt_level: u8,
+        cross: Option<&str>,
+    ) -> bool {
+        self.backend == nazm_lir::backend::BackendId::Llvm
+            && !self.library
+            && self.objects.is_none()
+            && !self.debug
+            && !freestanding
+            && crate::backend::whole_program(opt_level, cross)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run(
     input: &Path,
@@ -281,16 +302,7 @@ pub(crate) fn run(
         let _ = std::fs::remove_file(&tmp_exe);
     };
 
-    // Whole-program optimisation (R1.5 3.4, design D13): an executable built by the LLVM backend
-    // at `-O2` on macOS is linked from bitcode and optimised as one program, the runtime and the
-    // standard library with it. Not a library or `--objects` (their objects are for another
-    // linker), not `--debug` (whose `.dSYM` reads the objects), not a freestanding image.
-    let whole = choice.backend == nazm_lir::backend::BackendId::Llvm
-        && !choice.library
-        && choice.objects.is_none()
-        && !choice.debug
-        && !freestanding
-        && crate::backend::whole_program(opt_level, cross.as_deref());
+    let whole = choice.whole_program(freestanding, opt_level, cross.as_deref());
     let Compiled {
         backend,
         mut objects,
@@ -471,4 +483,77 @@ pub(crate) struct Choice<'a> {
     /// no authority line, no warnings — and a refusal only a native build makes names
     /// `nazm run --interpret`.
     pub(crate) run: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Choice;
+
+    fn choice() -> Choice<'static> {
+        Choice {
+            backend: nazm_lir::backend::BackendId::Llvm,
+            target: None,
+            link: &[],
+            library: false,
+            shared: false,
+            objects: None,
+            stack_watermark: false,
+            stack_size: None,
+            heap_limit: None,
+            deny_warnings: false,
+            layout: "aos",
+            adapter: None,
+            timings: false,
+            debug: false,
+            release: false,
+            runtime: None,
+            profile: None,
+            harness: None,
+            features: &[],
+            board: None,
+            run: false,
+        }
+    }
+
+    #[test]
+    fn only_an_optimised_macos_executable_without_debug_information_is_optimised_whole() {
+        let mac = Some("aarch64-apple-darwin");
+        let plain = choice();
+        assert!(
+            plain.whole_program(false, 2, mac),
+            "the one build optimised whole"
+        );
+        assert!(plain.whole_program(false, 2, Some("x86_64-apple-darwin")));
+        assert!(!plain.whole_program(false, 1, mac), "below -O2");
+        assert!(
+            !plain.whole_program(false, 2, Some("x86_64-unknown-linux-gnu")),
+            "not macOS"
+        );
+        assert!(!plain.whole_program(true, 2, mac), "a freestanding image");
+        // `--debug`: its `.dSYM` reads the objects, so they stay machine code.
+        let debug = Choice {
+            debug: true,
+            ..choice()
+        };
+        assert!(
+            !debug.whole_program(false, 2, mac),
+            "a debug build was optimised whole"
+        );
+        let library = Choice {
+            library: true,
+            ..choice()
+        };
+        assert!(!library.whole_program(false, 2, mac), "a library");
+        let dir = std::path::Path::new("objs");
+        let objects = Choice {
+            objects: Some(dir),
+            ..choice()
+        };
+        assert!(!objects.whole_program(false, 2, mac), "`--objects`");
+        let cranelift = Choice {
+            backend: nazm_lir::backend::BackendId::Cranelift,
+            ..choice()
+        };
+        assert!(!cranelift.whole_program(false, 2, mac), "another backend");
+    }
 }

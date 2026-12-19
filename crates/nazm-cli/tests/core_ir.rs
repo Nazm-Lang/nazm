@@ -42,7 +42,7 @@ fn the_printed_core_ir_is_the_same_bytes_in_every_process() {
     for example in [
         "examples/pipeline.nz",
         "examples/capabilities/ledger.nz",
-        "compiler/emit.nz",
+        "compiler/diagnose.nz",
     ] {
         let file = repo().join(example);
         let first = core_ir(&file, &["--json"]);
@@ -465,8 +465,8 @@ fn what_each_phase_costs_on_the_compiler() {
     std::fs::write(&chain, src).unwrap();
 
     for (label, path) in [
-        ("compiler/emit.nz", repo().join("compiler/emit.nz")),
-        ("compiler/check.nz", repo().join("compiler/check.nz")),
+        ("compiler/diagnose.nz", repo().join("compiler/diagnose.nz")),
+        ("compiler/tree.nz", repo().join("compiler/tree.nz")),
         ("a 3,001-function chain", chain),
     ] {
         let dir = path.parent().unwrap().to_path_buf();
@@ -515,37 +515,30 @@ fn what_each_phase_costs_on_the_compiler() {
             ))
         })
         .unwrap();
-        let (layout, emitted) = if label == "compiler/check.nz" {
-            // A library-shaped module the native subset refuses as a program: its native
-            // columns are not measured.
-            (f64::NAN, f64::NAN)
-        } else {
-            let layout = median_ms(runs, &|| {
-                nazm_core::on_lowered(map, graph, nazm_core::Entry::Required, |c, r| {
-                    let p = nazm_mir::lower(c, r, graph)?;
-                    assert!(nazm_mir::verify(&p).is_empty());
-                    nazm_lir::lower(p, &names)
-                        .map(|n| n.units.len())
-                        .map_err(|e| e.diagnostics)
-                })
-                .unwrap();
-            });
-            let emitted = median_ms(runs, &|| {
-                nazm_core::on_lowered(map, graph, nazm_core::Entry::Required, |c, r| {
-                    let p = nazm_mir::lower(c, r, graph)?;
-                    assert!(nazm_mir::verify(&p).is_empty());
-                    let native = nazm_lir::lower(p, &names).map_err(|e| e.diagnostics)?;
-                    Ok(native
-                        .units
-                        .iter()
-                        .chain(&native.instances)
-                        .map(|u| nazm_lir::emit_unit(&native, u, &names).0.len())
-                        .sum::<usize>())
-                })
-                .unwrap();
-            });
-            (layout, emitted)
-        };
+        let layout = median_ms(runs, &|| {
+            nazm_core::on_lowered(map, graph, nazm_core::Entry::Required, |c, r| {
+                let p = nazm_mir::lower(c, r, graph)?;
+                assert!(nazm_mir::verify(&p).is_empty());
+                nazm_lir::lower(p, &names)
+                    .map(|n| n.units.len())
+                    .map_err(|e| e.diagnostics)
+            })
+            .unwrap();
+        });
+        let emitted = median_ms(runs, &|| {
+            nazm_core::on_lowered(map, graph, nazm_core::Entry::Required, |c, r| {
+                let p = nazm_mir::lower(c, r, graph)?;
+                assert!(nazm_mir::verify(&p).is_empty());
+                let native = nazm_lir::lower(p, &names).map_err(|e| e.diagnostics)?;
+                Ok(native
+                    .units
+                    .iter()
+                    .chain(&native.instances)
+                    .map(|u| nazm_lir::emit_unit(&native, u, &names).0.len())
+                    .sum::<usize>())
+            })
+            .unwrap();
+        });
         println!(
             "phases {label}: parse {parse:.2} ms · +check {:.2} · +Core IR {:.2} (verify {verify:.2}) \
              · +MIR {:.2} (verify {mir_verify:.2}) · +layout {:.2} · +LLVM text {:.2} · total {:.2} ms \
@@ -555,7 +548,7 @@ fn what_each_phase_costs_on_the_compiler() {
             mir - core,
             layout - mir - mir_verify,
             emitted - layout,
-            if emitted.is_nan() { mir } else { emitted }
+            emitted
         );
     }
 }

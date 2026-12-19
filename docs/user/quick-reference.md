@@ -2,7 +2,7 @@
 
 One page for writing a small program: read input, work on text, lists and maps, print the result.
 It is written for anyone, a person or a coding agent, who knows another language and wants the
-Nazm spelling. Every example runs on toolchain 0.11.0. The [language guide](guide.md) explains the
+Nazm spelling. Every example runs on toolchain 0.12.0. The [language guide](guide.md) explains the
 language, and the [specification](spec.md) says what each construct means. `nazm docs --index` lists
 both by section, offline.
 

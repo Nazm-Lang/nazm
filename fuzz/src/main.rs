@@ -499,7 +499,7 @@ fn seeds(dirs: &[PathBuf], target: Target) -> Vec<String> {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(target) = args.first().and_then(|a| Target::by_name(a)) else {
-        eprintln!("nazm-fuzz: TARGET is one of front, lower, run, manifest");
+        eprintln!("nazm-fuzz: TARGET is one of front, lower, run, lir, manifest");
         std::process::exit(2);
     };
     let value = |flag: &str| {

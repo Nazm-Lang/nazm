@@ -270,7 +270,7 @@ pub fn bi_rows() -> Strs {
 pub fn bi_identity() -> Strs {
     let s = strs_new();
     strs_push(s, "92");
-    strs_push(s, "0.11.0");
+    strs_push(s, "0.12.0");
     strs_push(s, "nazm.interface/13");
     strs_push(s, "nazm.check/5");
     strs_push(s, "234");
@@ -1710,7 +1710,7 @@ pub fn bi_identity() -> Strs {
 pub fn bi_seed_identity() -> Strs {
     let s = strs_new();
     strs_push(s, "91");
-    strs_push(s, "0.11.0");
+    strs_push(s, "0.12.0");
     strs_push(s, "nazm.interface/13");
     strs_push(s, "nazm.check/5");
     strs_push(s, "219");

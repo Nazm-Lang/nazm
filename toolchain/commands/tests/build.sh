@@ -80,7 +80,15 @@
 # carry) is counted apart, with its reason, never as agreeing. No program built here is run: they
 # are built without a heap limit, which the host rule does not admit; identical bytes are the
 # agreement. Prints a line per input and mode that does not agree, then
-# `build: N agree, M differ, K refused`. Exit status 0 only when nothing differs.
+# `build: N agree, M differ, K refused, J the toolchain's own`. Exit status 0 only when nothing differs.
+#
+# The toolchain's own (counted apart, never as agreeing, each line saying why): the seed is frozen, and the
+# toolchain has moved past it by decision (small-object-allocator 5.1, 2026-11-28; supervision, 2026-11-29): a
+# move pass, a box lowering, a runtime past the seed's ABI (51) and a semantic epoch past its (91). The Nazm side
+# builds with `--no-moves` in every mode. A native mode's difference is its own only as `native_own` checks it
+# (a box unit, or every object and unit text but the runtime's the same bytes, output and status the same); a
+# command line's only as `build_own.py` checks it (each side's identity, and nothing else, different; the
+# seed's runtime artifact refused by name; WASI linked where the seed has no linker; or a box).
 #
 # The command lines (`BUILD_ARGS=1`, or the part `args`): every line of tests/args/build.txt, run by both
 # sides as `nazm LINE` in the same fixture directory (a.nz builds, b.nz does not, w.nz is warned of, m.nz
@@ -192,6 +200,71 @@ wasi_own() {
     return 0
 }
 
+# `native_own W`: whether a native mode's difference in W is the toolchain's own (small-object-allocator 5.1,
+# decided 2026-11-28): the seed's runtime is frozen at its ABI (51) and the toolchain's has moved past it, so a
+# linked executable or library carries a runtime unit the seed does not make, and a box program a `box` unit.
+# Never taken on the word of the linked bytes: every round must end 0 on both sides with the same standard
+# output, error and status, and the same input is built again on both sides, without the cache, as objects
+# and LLVM text (cur_src, cur_backend and cur_args: the mode's flags without its `-o`). Its own when the Nazm
+# side has a box unit (as `wasi_own`), or when the program's own units (`m0`, `m1`, ...: objects and text) and
+# `link.txt` are the same bytes, the same files are written, and only the units made with the runtime differ
+# (the runtime, its switch, stack and allocator, the init and the entry).
+native_own() {
+    no=$1
+    r=1
+    while [ -f "$no/ref.status.$r" ]; do
+        [ "$(cat "$no/ref.status.$r")" = 0 ] && [ "$(cat "$no/gen.status.$r")" = 0 ] || return 1
+        for x in out err; do cmp -s "$no/ref.$x.$r" "$no/gen.$x.$r" || { [ -n "$(ls "$no"/gen/*.box.ll 2> /dev/null)" ] || own_probe_box "$no" || return 1; }; done
+        r=$((r + 1))
+    done
+    own_probe "$no" || return 1
+    bx=$(own_box "$no/probe/gen"); if [ -n "$bx" ]; then echo "a box ($bx)"; return 0; fi
+    # Every line of the difference must name a unit made with the runtime: not the program's own, not a file
+    # one side alone wrote.
+    others=$(diff -rq "$no/probe/ref" "$no/probe/gen" 2>&1 | grep -v -E '^Files [^ ]*/([0-9]+-[a-z]+\.o|[^/ ]+\.[a-z]+\.ll) and ' | head -1)
+    [ -z "$others" ] || return 1
+    progs=$(diff -rq "$no/probe/ref" "$no/probe/gen" 2>&1 | grep -E '/([0-9]+-m[0-9]+\.o|[^/ ]+\.m[0-9]+\.ll) and ' | head -1)
+    [ -z "$progs" ] || return 1
+    diff -rq "$no/probe/ref" "$no/probe/gen" > /dev/null 2>&1 && return 1
+    echo "the toolchain's runtime (ABI $(own_abi))"
+    return 0
+}
+
+# `own_probe W`: the probe build of `native_own`, once per W, into W/probe/ref and W/probe/gen.
+own_probe() {
+    [ -d "$1/probe" ] && return 0
+    mkdir -p "$1/probe/ref" "$1/probe/gen"
+    pa=()
+    skip=0
+    for a in "${cur_args[@]}"; do
+        if [ "$skip" = 1 ]; then skip=0; continue; fi
+        if [ "$a" = -o ]; then skip=1; continue; fi
+        pa+=("$a")
+    done
+    run_ref "$1/probe/ref" "$1/probe/ref.out" "$1/probe/ref.err" "$1/probe/ref.status" build ${cur_backend[@]+"${cur_backend[@]}"} --no-cache ${pa[@]+"${pa[@]}"} --emit-ir --objects objs "$cur_src"
+    run_gen "$1/probe/gen" "$1/probe/gen.out" "$1/probe/gen.err" "$1/probe/gen.status" build ${cur_backend[@]+"${cur_backend[@]}"} --no-cache --no-moves ${pa[@]+"${pa[@]}"} --emit-ir --objects objs "$cur_src"
+    [ "$(cat "$1/probe/ref.status")" = 0 ] && [ "$(cat "$1/probe/gen.status")" = 0 ] || return 1
+    rm -f "$1/probe/ref.out" "$1/probe/gen.out" "$1/probe/ref.err" "$1/probe/gen.err" "$1/probe/ref.status" "$1/probe/gen.status"
+}
+
+# `own_probe_box W`: whether the probe build of W gives the Nazm side a box unit (a box program's report and
+# summary count one unit more on that side).
+own_probe_box() {
+    own_probe "$1" || return 1
+    [ -n "$(own_box "$1/probe/gen")" ]
+}
+
+# `own_box DIR`: the box unit the Nazm side wrote in DIR (`NN-box.o` or `NAME.box.ll`), if any.
+own_box() {
+    bf=$(find "$1" \( -name '[0-9]*-box.o' -o -name '*.box.ll' \) 2> /dev/null | head -1)
+    [ -n "$bf" ] && echo "${bf##*/}"
+}
+
+# `own_abi`: the toolchain's runtime ABI revision, as its pipeline says.
+own_abi() {
+    (NAZM_LIBRARY="$ROOT/library" "$STAGE_RUN" 60 "$OUT/bin/nazm-pipeline" runtime-abi 2> /dev/null | cut -d' ' -f1)
+}
+
 # `settle LABEL W [ROUNDS]`: compare what the two sides did in W (ref.*, gen.* per round and the files left in
 # W/ref and W/gen); count it and say so when it differs.
 settle() {
@@ -221,6 +294,20 @@ settle() {
     diff -r "$W/ref" "$W/gen" > "$W/files.diff" 2>&1 || why="$why files"
     case $label in *"[wasi"*)
         if [ "$(cat "$W/ref.status.1")" = 0 ] && [ "$(cat "$W/gen.status.1")" = 0 ] && kind=$(wasi_own "$W" "$why"); then
+            own=$((own + 1))
+            echo "own      $label: $kind"
+            rm -rf "$W"
+            return
+        fi ;;
+        "nazm "*)
+        if [ -n "$why" ] && kind=$(args_own "$W" "${label#nazm }"); then
+            own=$((own + 1))
+            echo "own      $label: $kind"
+            rm -rf "$W"
+            return
+        fi ;;
+        *" ["*"]")
+        if [ -n "$why" ] && kind=$(native_own "$W"); then
             own=$((own + 1))
             echo "own      $label: $kind"
             rm -rf "$W"
@@ -288,7 +375,7 @@ for src in "${inputs[@]}"; do
         pre=()
         # The Nazm side's flags the seed has not got: the move pass off (small-object-allocator, design *M*), so
         # the WASI modes compare what the seed lowers.
-        genonly=()
+        genonly=(--no-moves)
         case $mode in
             exe) args=(-o prog) ;;
             cached) args=(-o prog); nocache=(); rounds=2 ;;
@@ -371,6 +458,9 @@ for src in "${inputs[@]}"; do
             for side in ref gen; do norm_timings "$W/$side.err.1"; done
         fi
         label="$rel [$mode]"
+        cur_src=$src
+        cur_backend=(${backend[@]+"${backend[@]}"})
+        cur_args=("${args[@]}")
         # A debug executable's bytes hold its build's own directory (its pid): the DWARF is compared.
         if [ "$mode" = llvm-debugexe ] && [ -f "$W/ref/prog" ] && [ -f "$W/gen/prog" ]; then
             for side in ref gen; do
@@ -397,6 +487,36 @@ for src in "${inputs[@]}"; do
     done
 done
 fi
+
+# `args_own W LINE`: whether a command line's difference in W is the toolchain's own (build_own.py, which says
+# how it is checked), from each side's identity in $OUT/identity; a difference only in a linked executable or
+# the report's unit counts is its own when the same line, built as objects and text, gives the Nazm side a box.
+args_own() {
+    [ "$ID_OK" = 1 ] || return 1
+    ao=$(python3 -I "$ROOT/toolchain/commands/tests/build_own.py" "$1" "$2" "$OUT/identity/ref" "$OUT/identity/gen")
+    case $? in
+        0) echo "$ao"; return 0 ;;
+        3) ;;
+        *) return 1 ;;
+    esac
+    pl=()
+    skip=0
+    # shellcheck disable=SC2086
+    for a in $2; do
+        if [ "$skip" = 1 ]; then skip=0; continue; fi
+        if [ "$a" = -o ]; then skip=1; continue; fi
+        pl+=("$a")
+    done
+    mkdir -p "$1/probe"
+    fixture "$1/probe/ref"
+    fixture "$1/probe/gen"
+    run_ref "$1/probe/ref" "$1/probe/ref.out" "$1/probe/ref.err" "$1/probe/ref.status" "${pl[@]}" --emit-ir --objects probe-objs
+    run_gen "$1/probe/gen" "$1/probe/gen.out" "$1/probe/gen.err" "$1/probe/gen.status" "${pl[@]}" --emit-ir --objects probe-objs
+    [ "$(cat "$1/probe/ref.status")" = 0 ] && [ "$(cat "$1/probe/gen.status")" = 0 ] || return 1
+    bx=$(own_box "$1/probe/gen")
+    [ -n "$bx" ] || return 1
+    echo "a box ($bx)"
+}
 
 # The command lines of tests/args/build.txt, in a fixture both sides share.
 if [ "$PART" != all ] && [ "$PART" != args ]; then
@@ -431,6 +551,17 @@ if [ "$PART" = all ] || [ "$PART" = args ]; then
         cp -R "$fx_dir/rt" "$fx_dir/rt-archive"
         printf 'x' >> "$fx_dir/rt-archive/libnazmrt.a"
     }
+    # Each side's identity, for args_own: its runtime artifact's manifest and its provenance's semantic epoch.
+    ID_OK=1
+    for side in ref gen; do
+        rm -rf "$OUT/identity/$side"
+        fixture "$OUT/identity/$side"
+        "run_$side" "$OUT/identity/$side" "$OUT/identity/$side.out" "$OUT/identity/$side.err" "$OUT/identity/$side.status" runtime build --out idrt
+        [ "$(cat "$OUT/identity/$side.status")" = 0 ] || ID_OK=0
+        "run_$side" "$OUT/identity/$side" "$OUT/identity/$side.out" "$OUT/identity/$side.err" "$OUT/identity/$side.status" build --provenance id.json a.nz -o idx
+        [ "$(cat "$OUT/identity/$side.status")" = 0 ] || ID_OK=0
+    done
+    [ "$ID_OK" = 1 ] || echo "build-compare: a side's identity was not made; no command line is counted as the toolchain's own"
     if [ -f "$ARGS" ]; then
         k=0
         while IFS= read -r line; do
@@ -452,5 +583,5 @@ if [ "$PART" = all ] || [ "$PART" = args ]; then
         done < "$ARGS"
     fi
 fi
-echo "build: $agree agree, $differ differ, $refused refused, $own the toolchain's own (WASI)"
+echo "build: $agree agree, $differ differ, $refused refused, $own the toolchain's own"
 [ "$differ" -eq 0 ]

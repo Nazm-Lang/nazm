@@ -9892,7 +9892,7 @@ generated `rtext.nz`.
   under a spin lock, and the functions are `noinline`. Chunks are never given back to C. Under a heap
   limit the pair is `malloc`/`free` renamed to the counted heap, so the limit and `N0406` are
   unchanged; elsewhere it is C's.
-- **The runtime ABI revision of the toolchain is 64** (`rb_abi_revision`; 52 the allocator's, 53 the scheduler's trace, fan-in-and-start-up FS0, 54 supervision's SV1, §7.122, 55 start-up's inbox, fan-in-and-start-up FS4, 56 the channel's cache lines, FS1, 57 its atomics and back-off, FS2, 58 a sleeping worker woken once, §7.84, 59 supervision's cancellation and the unwind's deferred blocks, SV2 + SV6, §7.122, 60 no preemption under Rosetta 2, 61 supervision's links, monitors and delivery, SV3 + SV4, §7.122, 62 supervision's reaping, SV5, §7.122, 63 Windows' process end through `nz_os_exit`, 64 deadlock detection, SV8, §7.122), the seed's 51.
+- **The runtime ABI revision of the toolchain is 65** (`rb_abi_revision`; 52 the allocator's, 53 the scheduler's trace, fan-in-and-start-up FS0, 54 supervision's SV1, §7.122, 55 start-up's inbox, fan-in-and-start-up FS4, 56 the channel's cache lines, FS1, 57 its atomics and back-off, FS2, 58 a sleeping worker woken once, §7.84, 59 supervision's cancellation and the unwind's deferred blocks, SV2 + SV6, §7.122, 60 no preemption under Rosetta 2, 61 supervision's links, monitors and delivery, SV3 + SV4, §7.122, 62 supervision's reaping, SV5, §7.122, 63 Windows' process end through `nz_os_exit`, 64 string equality, 65 deadlock detection, SV8, §7.122), the seed's 51.
 
 **Evidence.** 2026-11-28, at 55900449 (clean tree): `cargo xtask contained --profile p4t4 selfbuild` (nazm backend) passed in 884.8 s and `cargo xtask contained --profile p4t4 linux-selfbuild` (llvm, `--release`) passed in 1160.5 s: stages 1 = 2 = 3 (9 of 9), Core IR 9/9, corpus 68 agree 0 disagree (with `boxes.nz` and `boxes_tasks.nz`), interpreter 70/70, `nazm-check` byte for byte, the 256 MiB probe stopped with N0406; and `toolchain/selfbuild/boxes.sh` in both: the box programs (a tree, a
 300,000-box chain, boxes of strings and records, in vectors, equality, a 264-byte box, eight tasks
@@ -10074,7 +10074,7 @@ failure is the scope's (§5.4): its trapped children are killed and joined. The 
 `sv.supervise_escalates_to_main`. The seed does not carry the module (`stdlib.rs` is frozen); the
 toolchain does (`stdlib_data.nz`, `load.nz`'s `std_names`).
 
-**As built (SV8, 2026-12-03): deadlock detection.** Runtime ABI 63 → 64 (62 → 63 as first built; #118 took 63 for Windows' process end, 2026-12-10). One process-wide word,
+**As built (SV8, 2026-12-03): deadlock detection.** Runtime ABI 63 → 65 (62 → 63 as first built; #118 took 63 for Windows' process end, 2026-12-10; string equality took 64, 2026-12-19). One process-wide word,
 `@nz.dl_live`, counts what could still make something happen — its low half the units awake, its high
 half a generation each step bumps: `main` (1 from the start), each pool worker (`nz.pool_start` adds
 them) not in an untimed sleep, and each thread not in an indefinite wait. A worker going to an untimed

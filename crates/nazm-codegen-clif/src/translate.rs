@@ -145,6 +145,12 @@ pub(crate) fn object(
         }
         _ => CodeSection::Plain,
     };
+    // Windows (2026-12-12, the toolchain's runtime ABI 63 ported to the seed): C's `exit` runs the
+    // `atexit` handlers while the pool's threads run, and MinGW-w64's winpthreads frees its
+    // thread-local slot in one, so a woken thread aborts (status 3). The program's `exit_with` ends
+    // the process through the runtime's `nz_os_exit` (`nazm_runtime::platform::windows_exit`), as
+    // the LLVM path's `windows_exits` makes its calls; only the import is renamed.
+    let windows = isa.triple().operating_system == target_lexicon::OperatingSystem::Windows;
     let mut builder = ObjectBuilder::new(isa, name, cranelift_module::default_libcall_names())
         .map_err(|e| vec![defect(e.to_string())])?;
     builder
@@ -163,7 +169,12 @@ pub(crate) fn object(
         let d = match &s.kind {
             SymKind::Func { sig } => {
                 let sg = t.signature(sig);
-                match t.module.declare_function(&s.name, linkage(s.linkage), &sg) {
+                let symbol = if windows && s.linkage == lir::Linkage::Import && s.name == "exit" {
+                    "nz_os_exit"
+                } else {
+                    s.name.as_str()
+                };
+                match t.module.declare_function(symbol, linkage(s.linkage), &sg) {
                     Ok(f) => Declared::Func(f),
                     Err(e) => {
                         t.errors.push(defect(format!("`{}`: {e}", s.name)));

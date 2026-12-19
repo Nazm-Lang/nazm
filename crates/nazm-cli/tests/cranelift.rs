@@ -413,7 +413,7 @@ fn native_of(
 
 #[test]
 fn the_same_mir_gives_the_same_object_bytes() {
-    let path = repo().join("compiler/emit.nz");
+    let path = repo().join("compiler/diagnose.nz");
     let (native, map, graph) = native_of(&path);
     let names = nazm_lir::SourceNames::of(&map, &graph);
     let clif = nazm_codegen_clif::Cranelift::new(Target::host().unwrap(), 0);

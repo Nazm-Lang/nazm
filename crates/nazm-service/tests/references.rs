@@ -815,12 +815,12 @@ fn a_function_written_as_a_value_is_a_use_of_it_in_every_position_the_language_a
 // The repository's own source: the index against the resolution it was read from.
 // ---------------------------------------------------------------------------------------
 
-/// Every compilation root the audit reads: the compiler written in Nazm (its emitter
-/// imports every other module of it), each multi-module conformance program, and each
-/// example. The core prelude is in every one of them.
+/// Every compilation root the audit reads: the compiler written in Nazm (its front end's
+/// driver, `diagnose.nz`, imports nearly every other module of it), each multi-module
+/// conformance program, and each example. The core prelude is in every one of them.
 fn corpus() -> Vec<PathBuf> {
     let root = workspace();
-    let mut roots = vec![root.join("compiler/emit.nz")];
+    let mut roots = vec![root.join("compiler/diagnose.nz")];
     for e in walk(&root.join("compiler/conformance/modules")) {
         if e.file_name().is_some_and(|n| n == "main.nz") {
             roots.push(e);
