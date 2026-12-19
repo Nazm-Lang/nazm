@@ -185,7 +185,9 @@ pub fn sr_remove(io: IoCap, dir: Str) -> Int {
     os_close(d)
     for i in 0..strs_len(names) {
         let p = dir + "/" + strs_get(names, i)
-        if ut_kind(io, p) == 1 { sr_remove(io, p) } else { os_unlink(p) }
+        // `lstat`, not `stat`: a symlink to a directory is unlinked, never descended into.
+        let kind = bytes_new(48)
+        if os_lstat(p, kind) == 0 && bytes_read_le[Int](kind, 8) == 1 { sr_remove(io, p) } else { os_unlink(p) }
     }
     os_rmdir(dir)
     0

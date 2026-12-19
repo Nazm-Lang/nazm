@@ -1183,11 +1183,17 @@ fn string_backing(fx: Fx, bytes: Int) -> Ints {
 }
 
 fn arg_place(fx: Fx, args: Vec[Operand], i: Int) -> Int {
-    if i < vec_len(args) { place(fx, vec_get(args, i)) } else { null(fx) }
+    if i < vec_len(args) { place(fx, vec_get(args, i)) } else {
+        defect(fx.lo, "a primitive is missing operand " + int_to_str(i))
+        null(fx)
+    }
 }
 
 fn arg_value(fx: Fx, args: Vec[Operand], i: Int) -> Int {
-    if i < vec_len(args) { opvalue(fx, vec_get(args, i)) } else { iconst(fx, 0) }
+    if i < vec_len(args) { opvalue(fx, vec_get(args, i)) } else {
+        defect(fx.lo, "a primitive is missing operand " + int_to_str(i))
+        iconst(fx, 0)
+    }
 }
 
 /// Whether `t` is a box that is one block `{count, value}` (small-object-allocator, `rtbox.nz`):

@@ -202,10 +202,17 @@ fn main(io: IoCap, p: ProcessCap, sp: SpawnCap, v: VouchCap, t: TimeCap) -> Int 
     if cmd == "try" && n >= 5 {
         let check = strs_get(args, 4);
         let mut secs = 1800;
-        if n >= 7 && strs_get(args, 5) == "--deadline-secs" {
+        if n > 5 {
+            if n != 7 || strs_get(args, 5) != "--deadline-secs" {
+                eprintln("mutate try: the only option after CHECK is `--deadline-secs N`");
+                return 2;
+            }
             secs = match text_parse_int(strs_get(args, 6)) {
                 Result.Ok(value: s) => s,
-                Result.Err(error: e) => 1800,
+                Result.Err(error: e) => {
+                    eprintln(f"mutate try: `--deadline-secs` wants a whole number, got `{strs_get(args, 6)}`");
+                    return 2;
+                },
             };
         }
         let ms = secs * 1000;
