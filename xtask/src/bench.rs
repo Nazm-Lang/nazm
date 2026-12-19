@@ -685,6 +685,16 @@ fn references(
     out
 }
 
+/// The refusal for a benchmark program with no `.expected` file beside it.
+fn missing_expected(path: &std::path::Path) -> String {
+    format!(
+        "{} has no `.expected` beside it. Every benchmark states its answer, \
+         so that a compiled form which folded away cannot be timed as though \
+         it had run.",
+        path.display()
+    )
+}
+
 /// Every program must produce its recorded answer, interpreted and compiled.
 ///
 /// The `.expected` file beside each program is the same convention `nazm test` and
@@ -698,12 +708,7 @@ fn verify(nazm: &Path, scratch: &Path, programs: &[PathBuf]) -> Result<(), Strin
             .map_or_else(|| "?".to_owned(), |s| s.to_string_lossy().into_owned());
         let expected_path = path.with_extension("expected");
         let expected = std::fs::read_to_string(&expected_path)
-            .map_err(|_| {
-                format!(
-                    "{} has no `.expected` beside it. Every benchmark states its answer,                      so that a compiled form which folded away cannot be timed as though                      it had run.",
-                    path.display()
-                )
-            })?
+            .map_err(|_| missing_expected(path))?
             .trim()
             .to_owned();
 
@@ -1186,6 +1191,13 @@ fn baseline_median(text: &str, program: &str, stage: &str) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_missing_expected_message_has_no_stray_spaces() {
+        let m = super::missing_expected(std::path::Path::new("b/x.nz"));
+        assert!(!m.contains("  "), "{m:?}");
+        assert!(m.starts_with("b/x.nz has no `.expected` beside it."));
+    }
+
     use super::*;
 
     fn runs(ms: &[u64]) -> Measurement {
