@@ -229,7 +229,7 @@ mod tests {
         assert_eq!(
             of(&[
                 "crates/nazm-core/src/lib.rs",
-                "compiler/emit.nz",
+                "compiler/diagnose.nz",
                 "README.md"
             ])
             .lifecycle,
@@ -279,7 +279,7 @@ mod tests {
             &["docs/user/spec.md"],
             &["crates/nazm-docs/src/lib.rs", "docs/user/spec.md"],
             &["crates/nazm-mcp/src/main.rs"],
-            &["crates/nazm-core/src/lib.rs", "compiler/emit.nz"],
+            &["crates/nazm-core/src/lib.rs", "compiler/diagnose.nz"],
             &["README.md"],
         ];
         for normal in normals {

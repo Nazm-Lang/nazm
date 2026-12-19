@@ -1766,13 +1766,13 @@ fn a_repository_answer_is_of_the_disk_at_that_call_and_an_old_state_is_stale() {
     let dir = project(&[("main.nz", MAIN), ("lib.nz", LIB)]);
     let root = dir.path().join("main.nz");
     let repo = tiny_repository();
-    let emit = repo.path().join("compiler/emit.nz");
+    let parser = repo.path().join("compiler/parser.nz");
     runtime().block_on(async {
         let (client, _) = connect_docs(&root, repo.path()).await;
         let (map, error) = call_with(&client, REPOSITORY_MAP, json!({})).await;
         assert!(!error, "{map}");
         let old = map["state"].as_str().unwrap().to_owned();
-        let seed = "def:compiler:emit.nz::fn helper";
+        let seed = "def:compiler:parser.nz::fn helper";
         let (t, _) = call_with(
             &client,
             TASK_CONTEXT,
@@ -1784,7 +1784,7 @@ fn a_repository_answer_is_of_the_disk_at_that_call_and_an_old_state_is_stale() {
             "fn helper() -> Int { 1 }"
         );
         std::fs::write(
-            &emit,
+            &parser,
             "fn helper() -> Int { 2 }\n\nfn main() -> Int { helper() }\n",
         )
         .unwrap();
@@ -1826,7 +1826,7 @@ fn a_repository_answer_travels_once() {
             (REPOSITORY_MAP, json!({})),
             (
                 TASK_CONTEXT,
-                json!({"seeds": ["def:compiler:emit.nz::fn helper"], "state": state}),
+                json!({"seeds": ["def:compiler:parser.nz::fn helper"], "state": state}),
             ),
             (
                 TASK_CONTEXT,
@@ -1857,7 +1857,7 @@ fn a_thousand_repository_calls_are_each_of_the_disk_and_keep_nothing() {
         let (map, _) = call_with(&client, REPOSITORY_MAP, json!({})).await;
         let state = map["state"].as_str().unwrap().to_owned();
         let asks = [
-            json!({"seeds": ["def:compiler:emit.nz::fn helper"], "state": state}),
+            json!({"seeds": ["def:compiler:parser.nz::fn helper"], "state": state}),
             json!({"seeds": ["doc:spec:one"], "state": state, "intent": "understand"}),
             json!({"seeds": ["root:examples:sum.nz"], "state": state, "intent": "understand"}),
             json!({"seeds": ["def:examples-bad:bare_return.nz::fn main"], "state": state, "intent": "test", "max_entities": 1}),
