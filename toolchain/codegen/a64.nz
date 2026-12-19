@@ -45,6 +45,7 @@ pub fn add_imm(d: Int, n: Int, imm12: Int) -> Int { 0x91000000 | (imm12 << 10) |
 pub fn sub_imm(d: Int, n: Int, imm12: Int) -> Int { 0xD1000000 | (imm12 << 10) | rd(d, n) }
 pub fn add_imm_lsl12(d: Int, n: Int, imm12: Int) -> Int { 0x91400000 | (imm12 << 10) | rd(d, n) }
 pub fn sub_imm_lsl12(d: Int, n: Int, imm12: Int) -> Int { 0xD1400000 | (imm12 << 10) | rd(d, n) }
+pub fn adds_imm(d: Int, n: Int, imm12: Int) -> Int { 0xB1000000 | (imm12 << 10) | rd(d, n) }
 pub fn subs_imm(d: Int, n: Int, imm12: Int) -> Int { 0xF1000000 | (imm12 << 10) | rd(d, n) }
 pub fn cmp_imm(n: Int, imm12: Int) -> Int { subs_imm(ZR, n, imm12) }
 pub fn add(d: Int, n: Int, m: Int) -> Int { 0x8B000000 | rdm(d, n, m) }
@@ -195,6 +196,15 @@ pub fn ldp_off(t1: Int, t2: Int, n: Int, imm: Int) -> Int {
     0xA9400000 | (((imm >> 3) & 0x7F) << 15) | (t2 << 10) | (n << 5) | t1
 }
 
+/// The same pair forms for 64-bit floating-point registers (`stp d1, d2, [n, #imm]!`, `ldp`).
+pub fn stp_pre_d(t1: Int, t2: Int, n: Int, imm: Int) -> Int {
+    0x6D800000 | (((imm >> 3) & 0x7F) << 15) | (t2 << 10) | (n << 5) | t1
+}
+
+pub fn ldp_off_d(t1: Int, t2: Int, n: Int, imm: Int) -> Int {
+    0x6D400000 | (((imm >> 3) & 0x7F) << 15) | (t2 << 10) | (n << 5) | t1
+}
+
 /// `ldp x29, x30, [sp], #16`
 pub fn pop_frame() -> Int { 0xA8C17BFD }
 pub fn ret() -> Int { 0xD65F03C0 }
@@ -221,6 +231,31 @@ pub fn fmov_to_fp(dbl: Bool, d: Int, n: Int) -> Int {
 pub fn fmov_from_fp(dbl: Bool, d: Int, n: Int) -> Int {
     if dbl { 0x9E660000 | rd(d, n) } else { 0x1E260000 | rd(d, n) }
 }
+
+/// `fmov d, #imm` (or `s`): `imm8` as `fmov_imm8` finds it.
+pub fn fmov_imm(dbl: Bool, d: Int, imm8: Int) -> Int { 0x1E201000 | ftype(dbl) | (imm8 << 13) | d }
+
+/// The 8-bit immediate of `fmov` that is exactly the float with these bits (a double's 64, a
+/// single's 32), or -1 when none is: ±(16..31)/16 × 2^(-3..4).
+pub fn fmov_imm8(dbl: Bool, bits: Int) -> Int {
+    let mbits = if dbl { 52 } else { 23 }
+    let ebits = if dbl { 11 } else { 8 }
+    let low = mbits - 4
+    if (bits & ((1 << low) - 1)) != 0 { return -1 }
+    let efgh = (bits >> low) & 15
+    let e = (bits >> mbits) & ((1 << ebits) - 1)
+    let sign = (bits >> (mbits + ebits)) & 1
+    if !dbl && (bits >> 32) != 0 { return -1 }
+    let b = (e >> (ebits - 2)) & 1
+    if ((e >> (ebits - 1)) & 1) == b { return -1 }
+    // The exponent's bits between its top two and its low two are all `b`.
+    let mid = (e >> 2) & ((1 << (ebits - 3)) - 1)
+    if mid != (if b == 1 { (1 << (ebits - 3)) - 1 } else { 0 }) { return -1 }
+    (sign << 7) | (b << 6) | ((e & 3) << 4) | efgh
+}
+
+/// `fmov d, n` (or `s`) between floating-point registers.
+pub fn fmov_fp(dbl: Bool, d: Int, n: Int) -> Int { 0x1E204000 | ftype(dbl) | rd(d, n) }
 
 pub fn fadd(dbl: Bool, d: Int, n: Int, m: Int) -> Int { 0x1E202800 | ftype(dbl) | rdm(d, n, m) }
 pub fn fsub(dbl: Bool, d: Int, n: Int, m: Int) -> Int { 0x1E203800 | ftype(dbl) | rdm(d, n, m) }

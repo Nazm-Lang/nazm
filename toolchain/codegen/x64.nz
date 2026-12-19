@@ -387,6 +387,11 @@ pub fn movq_from_x(b: ByteBuf, dbl: Bool, r: Int, x: Int) {
     sse(b, 0x66, dbl, 0x7E, x, r)
 }
 
+/// `movapd x, y`: one xmm register into another, whole.
+pub fn movap(b: ByteBuf, x: Int, y: Int) {
+    sse(b, 0x66, false, 0x28, x, y)
+}
+
 fn fp_prefix(dbl: Bool) -> Int {
     if dbl { 0xF2 } else { 0xF3 }
 }

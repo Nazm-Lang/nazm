@@ -4876,6 +4876,50 @@ instructions a word), which a single update call needs both front ends to lower;
 comparison is retained and released (about 18 instructions a word); and the byte scans of `split` and `file_lines`
 (5–6 instructions a byte, a mispredicted exit a word) want a `memchr`-like built-in.
 
+## 2026-12-19: nzcg keeps floats in floating-point registers (instructions, not time)
+
+Released 0.12.0's `--backend nazm` ran n-body 24x behind the LLVM `-O2` build. The generated `advance` showed
+why: every float lived in a general register or a frame slot and went `fmov d16, x19; fmov d17, x20; fsub;
+fmov x21, d16` through scratch registers, all floats competed with integers for x19–x28, and each `b[i].x` copied
+the whole 56-byte element into a slot of its own before loading one field. The changes, in `toolchain/codegen/`
+only (the seed is frozen):
+
+- `allocate` (`common.nz`) has a second pool: d8–d15 (saved in pairs, compact unwind bits 8–11, `.eh_frame`
+  DWARF 72–79) and d18–d31 on aarch64, xmm8–xmm12 on x86-64 System V (none on Windows); a float that finds no
+  floating-point register takes a free general one. A name crosses a call only where it is live across it (live
+  out of the call's block, or named in it at or after the call), not wherever its interval spans a cold failure
+  call. A `get`/`set` whose other side dies at the copy shares its register; a `get`'s value read only in its
+  block, before any `set` of the variable, is the variable's register.
+- The selectors compute floats in place (`use_fp`/`def_fp`; `use_x` on x86-64), load and store them directly,
+  move a float parameter from its argument register, and write `fmov d, #imm` for the constants it encodes.
+- `forward.nz`, before selection: a field read through a one-use element copy reads the source (unless
+  anything may write memory between the copy and the read); a variable
+  write nothing reads is dropped (the entry zeroes that kept every variable live from the entry on); a constant
+  or address read only on a failure path is defined there.
+- A single-use integer constant read as `imm12` by `add`/`sub`/`ptradd`/checked add or subtract/`cmp` is never
+  materialised (aarch64), and a comparison fuses with its branch past trailing constants.
+
+Counted with `cargo xtask host-run` (`--heap-limit 2G`, `nazm build --backend nazm` with `NAZM_NZCG` set; LLVM
+builds from the same checkout); every output byte-identical to the LLVM build's:
+
+| program (aarch64) | nzcg before | nzcg after | LLVM `-O0` | LLVM `-O2` |
+| --- | ---: | ---: | ---: | ---: |
+| n-body, 200,000 steps | 2,001.6M | 664.7M (−66.8%) | 2,533.5M | 102.3M |
+| fib(35) | 1,460.4M | 1,147.8M (−21.4%) | 1,385.3M | 504.7M |
+| words (`window-2` input) | 4,869.7M | 3,892.7M (−20.1%) | 4,234.3M | 933.4M |
+| binary-trees, depth 14 | 4,667.2M | 4,581.4M (−1.8%) | 4,206.3M | 2,568.8M |
+
+n-body step by step: floating-point pool and the exact call test 1,748M; copy forwarding 1,078M; dead variable
+writes 1,049M; `get`/`set` coalescing 848M; fusion past constants 801M; `get` aliasing 783M; `imm12` constants
+716M; cold constants 665M. What is left in its inner loop is integer: each `b[i].f` re-reads `i`, checks it
+against 5, and recomputes `sp + 56·i` (about nine instructions a field where LLVM keeps two), and `advance`
+copies the 280-byte array in and out by value.
+
+The cost: nzcg on `toolchain/pipeline/main.nz`'s LIR (666,907 lines) retires 21.79G instructions before and
+26.94G after (+23.6%, nzcg built at the default level; +19.7% built `--opt-level 2`, 7.14G to 8.55G), peak
+resident 195 MB to 201 MB; the objects written are 2.4% smaller (7,600,512 bytes to 7,421,040). Every new pass is linear (counting sorts, one
+merge for the call test, an `ALIAS_SPAN` of 64 instructions).
+
 ## 2026-12-19: n-body at -O2, diagnosed and counted: unroll hints on small counted loops (instructions, not time)
 
 `bench/compare/nazm/nbody.nz` at 5,000,000 steps, built `--opt-level 2 --heap-limit 2G` by this tree's toolchain
