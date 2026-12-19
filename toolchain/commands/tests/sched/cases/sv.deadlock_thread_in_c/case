@@ -1,0 +1,4 @@
+# supervision §14 item 11: a thread in C is awake: never N0417
+main prog.nz
+builds llvm0 llvm2 nazm0 nazm2
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1

@@ -1,0 +1,16 @@
+// main waits for a task that receives from a channel no other task holds
+fn alone() -> Int {
+    let c = chan_new_of[Int](1)
+    let got = vec_new[Int]()
+    chan_recv_of(c, got)
+    0
+}
+
+fn main(tasks: SpawnCap) -> Int {
+    scope {
+        let t = task_spawn(tasks, task_start(alone))
+        println("waiting")
+        println("never " + int_to_str(task_wait(t)));
+    }
+    0
+}
