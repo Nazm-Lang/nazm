@@ -512,6 +512,20 @@ fn eh_frame(u: Unit, c: Code, x64: Bool, rel_at: Ints, rel_sym: Ints) -> ByteBuf
                     }
                     p += 1
                 }
+                // Then the floating-point pairs, d8/d9 … d14/d15 (DWARF 72 …), below them.
+                p = 0
+                while p < 4 {
+                    if ((enc >> (8 + p)) & 1) == 1 {
+                        put8(b, 0x05)
+                        put8(b, 72 + 2 * p)
+                        put8(b, 3 + 2 * j)
+                        put8(b, 0x05)
+                        put8(b, 73 + 2 * p)
+                        put8(b, 4 + 2 * j)
+                        j += 1
+                    }
+                    p += 1
+                }
             }
             pad_to(b, align_up(bytebuf_len(b), 8))
             let ok2 = bytebuf_patch_u32_le(b, fde, UInt32(bytebuf_len(b) - fde - 4))
