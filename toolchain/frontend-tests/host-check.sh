@@ -13,7 +13,6 @@ nazm=${NAZM:-"${CARGO_TARGET_DIR:-$root/target}/debug/nazm"}
 
 fail() { printf 'host-check: %s\n' "$*" >&2; exit 1; }
 
-"$nazm" check --no-cache "$root/compiler/emit.nz" >/dev/null || fail "the compiler source does not check under the reference"
 for driver in tokens tree diagnose; do
   "$nazm" check --no-cache "$root/compiler/$driver.nz" >/dev/null || fail "compiler/$driver.nz does not check under the reference"
 done

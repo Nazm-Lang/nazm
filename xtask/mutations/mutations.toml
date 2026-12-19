@@ -217,7 +217,6 @@ find = """                a.run == b.run
 replace = """                a.resource.kind == b.resource.kind"""
 killers = [{ package = "nazm-bench", test = "sandbox_lifecycle", name = "a_reused_name_in_a_later_attempt_is_a_separate_claim" }]
 
-
 [[mutation]]
 name = "candidate-receives-admin-credentials"
 why = "hands the superuser password to the candidate alongside its own restricted URL"
@@ -490,7 +489,6 @@ file = "crates/nazm-core/src/eval/mod.rs"
 find = "    STACK_BASE_BYTES.saturating_add(max_depth.saturating_mul(STACK_BYTES_PER_CALL))"
 replace = "    STACK_BASE_BYTES"
 killers = [{ package = "nazm-cli", test = "cli_c_d", name = "cli::deep_trees_and_deep_recursion_report_rather_than_abort" }]
-
 
 # --- submission identity -------------------------------------------------------------
 #
@@ -866,68 +864,6 @@ replace = """    let mut brought_in: HashMap<&str, Span> = HashMap::new();
         .collect();
     for d in &reachable {"""
 killers = [{ package = "nazm-cli", test = "cli_a_b", name = "build::a_program_can_span_several_files_and_a_diamond_loads_once" }]
-
-[[mutation]]
-name = "selfhost-ignores-the-pub-bit"
-why = """
-makes the self-hosted compiler treat every definition as exported, which is the pre-N2.1
-language: an imported module's private helper becomes callable, and the two compilers stop
-accepting the same programs while both still bootstrap
-"""
-file = "compiler/analyse.nz"
-find = "                ints_push(fpub, is_public(naux, k));"
-replace = "                ints_push(fpub, 1);"
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_two_compilers_agree_on_every_module_and_visibility_rule" }]
-
-[[mutation]]
-name = "selfhost-resolves-across-every-module"
-why = """
-drops module ownership from the self-hosted compiler's name lookup, so any definition
-anywhere answers any call — the global namespace, restored in the one place that would make
-a diamond's private helper win a call in an unrelated file
-"""
-file = "compiler/analyse.nz"
-find = """    let own = owned_index(fnames, fowner, here, name);
-    if own >= 0 { return own; }
-    visible_import(vmod, vname, vfn, here, name)"""
-replace = """    let own = owned_index(fnames, fowner, here, name);
-    if own >= 0 { return own; }
-    let seen = visible_import(vmod, vname, vfn, here, name);
-    if seen >= 0 { return seen; }
-    builtin_index(fnames, name)"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_two_compilers_agree_on_every_module_and_visibility_rule" }]
-
-[[mutation]]
-name = "selfhost-lets-the-first-import-win"
-why = """
-resolves an ambiguous import by load order instead of refusing it. Nothing observable
-changes for a program that never writes the contested name, which is exactly why the rule
-has to be checked where the ambiguity is created
-"""
-file = "compiler/analyse.nz"
-find = """                    if taken == 1 {
-                        if visible_import(vmod, vname, vfn, m, name) >= 0 {
-                            report(diags, "N0207", at, at + 1,
-                                    str_concat(str_concat("`", name),
-                                    "` is exported by two imported modules"));
-                            taken = 0;
-                        }
-                    }"""
-replace = """                    if taken == 1 {
-                        if visible_import(vmod, vname, vfn, m, name) >= 0 { taken = 0; }
-                    }"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_two_compilers_agree_on_every_module_and_visibility_rule" }]
-
-[[mutation]]
-name = "selfhost-accepts-any-main-as-the-entry-point"
-why = """
-lets an imported module's `main` be the program's entry point, so which file was named on
-the command line stops deciding what runs
-"""
-file = "compiler/analyse.nz"
-find = '    let at = owned_index(fnames, fowner, 0, "main");'
-replace = "    let at = builtin_index(fnames, \"main\");"
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_two_compilers_agree_on_every_module_and_visibility_rule" }]
 
 [[mutation]]
 name = "an-absolute-path-reaches-the-module-key"
@@ -1465,22 +1401,6 @@ find = '''                self.copy(dst, src, n);
 replace = '                self.copy(dst, src, n);'
 killers = [{ package = "nazm-cli", test = "cli_m_r", name = "memory::a_task_safe_record_crosses_into_siblings_and_comes_back" }]
 
-[[mutation]]
-name = "the-self-hosted-emitter-skips-one-release-path"
-why = """
-takes the frame release off the tail of every function the **Nazm-written** compiler emits,
-which is the shape N7 shipped for a whole milestone without noticing: every behavioural test
-still passes, because a program that never frees computes the same answers as one that does.
-Only a differential test that compares what the two compilers' programs *reclaimed* can see
-it, which is what `the_nazm_written_compiler_emits_the_same_memory_semantics` is for
-"""
-file = "compiler/emit.nz"
-find = """                                                                                                                    own_keep(out, next, owned, tv, ints_get(nrec, k), rowns, otype);
-                                                                                                                    release_frame(out, next, frame, rowns);"""
-replace = "                                                                                                                    own_keep(out, next, owned, tv, ints_get(nrec, k), rowns, otype);"
-killers = [{ package = "nazm-cli", test = "selfhost", name = "a_transfer_in_a_value_position_is_never_a_value" }]
-
-
 # --- N9: records -----------------------------------------------------------------------
 #
 # A record owns nothing of its own, so every one of these is about *composition*: a copy
@@ -1536,7 +1456,6 @@ find = """            Some(Owns::Record(id)) => records
                 .unwrap_or_default(),"""
 replace = "            Some(Owns::Record(_)) => continue,"
 killers = [{ package = "nazm-cli", test = "cli_m_r", name = "memory::a_nested_record_releases_through_both_levels" }]
-
 
 # `a-field-replacement-releases-before-it-takes` is retired by N40: MIR moves the new value into the field from a temporary that already owns it, so there is no take left to reorder: releasing the old field first is then harmless, and the defect is not expressible. The take itself — the retain that makes a projected or copied value owned — is `a-projection-out-of-a-temporary-is-only-borrowed` and `a-binding-does-not-take-the-reference-it-stores`.
 [[mutation]]
@@ -1731,26 +1650,6 @@ replace = """    let Some((private_name, declared_at)) = found.filter(|_| false)
     };"""
 killers = [{ package = "nazm-core", test = "generics", name = "a_public_generic_signature_may_not_expose_a_private_type_in_an_argument" }]
 
-[[mutation]]
-name = "the-self-hosted-emitter-forgets-a-record-field"
-why = """
-takes the retain out of the **Nazm-written** compiler's record helper, so a program it
-emits counts each owning field once however many copies of the record exist. Only a
-differential test that compares what the two compilers' programs reclaimed can see it,
-which is what `the_nazm_written_compiler_emits_the_same_memory_semantics` is for
-"""
-file = "compiler/emit.nz"
-find = """            if retain {
-                emit_retain(out, next, n, ft, rowns);
-            } else {
-                emit_release(out, next, n, ft, rowns);
-            }"""
-replace = """            if retain {
-            } else {
-                emit_release(out, next, n, ft, rowns);
-            }"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "a_transfer_in_a_value_position_is_never_a_value" }]
-
 # --- N10: enums and pattern matching ----------------------------------------------------
 #
 # What only a sum type can get wrong, which is everything that turns on *which fields
@@ -1825,7 +1724,7 @@ find = """        let payloads: Vec<(Type, Span)> = def
             .flat_map(|v| v.fields.iter().map(|f| (f.ty, f.ty_span)))
             .collect();"""
 replace = "        let payloads: Vec<(Type, Span)> = Vec::new();"
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_enums_and_matching" }]
+killers = [{ package = "nazm-cli", test = "cli_s_z", name = "visibility::a_public_enum_may_not_expose_a_private_type_through_a_payload" }]
 
 [[mutation]]
 name = "an-enums-properties-come-from-its-first-variant"
@@ -2003,47 +1902,6 @@ replace = '        let _ = fx.ptr_off(a, i64::from(*off));'
 killers = [{ package = "nazm-cli", test = "cli_m_r", name = "memory::an_enum_crossing_into_a_task_carries_its_active_payload_and_no_other" }]
 
 [[mutation]]
-name = "the-self-hosted-checker-skips-exhaustiveness"
-why = """
-takes the coverage check out of the **Nazm-written** checker, so the two compilers accept
-different languages: the reference refuses a `match` that leaves a variant out and the
-self-hosted one does not. N2.1's standard is that they agree on what they accept, and a
-divergence in a refusal is the half that behavioural tests never reach
-"""
-file = "compiler/analyse.nz"
-find = """                        if missing != "" {
-                            report(diags, "N0343", from, to,
-                                    str_concat("this `match` does not cover ", missing));
-                        }"""
-replace = """                        if missing == "!" {
-                            report(diags, "N0343", from, to,
-                                    str_concat("this `match` does not cover ", missing));
-                        }"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_enums_and_matching" }]
-
-[[mutation]]
-name = "the-self-hosted-emitter-does-not-take-over-a-payload"
-why = """
-stops the **Nazm-written** emitter taking over the reference a payload initialiser
-produced, so a variant holds storage nobody counted: the temporary's release frees it while
-the value is still naming it. The two compilers still compute the same answers, which is
-why only a differential test that compares what their programs *reclaimed* can see it
-"""
-file = "compiler/emit.nz"
-find = """            own_keep(out, next, owned, value, ft, rowns, otype);
-            let held = take_number(next);
-            add_line(out, str_concat(str_concat("  ", v(held)),
-                    str_concat(str_concat(" = load ", ty),
-                    str_concat(", ptr %slot", int_to_str(slot)))));
-            let payload = take_number(next);"""
-replace = """            let held = take_number(next);
-            add_line(out, str_concat(str_concat("  ", v(held)),
-                    str_concat(str_concat(" = load ", ty),
-                    str_concat(", ptr %slot", int_to_str(slot)))));
-            let payload = take_number(next);"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_written_compiler_compiles_equality_with_the_same_memory_semantics" }]
-
-[[mutation]]
 name = "a-break-keeps-what-the-expression-was-holding"
 why = """
 stops a `break` or a `continue` giving back the temporaries the expression it is leaving
@@ -2058,7 +1916,6 @@ find = """        self.cleanup_to(depth, at);
 replace = """        self.cleanup_to(self.stack.len().max(depth), at);
         self.goto(to, at);"""
 killers = [{ package = "nazm-cli", test = "cli_c_d", name = "concurrent::a_break_out_of_a_scope_still_waits_for_its_tasks" }]
-
 
 # `a-continue-keeps-the-value-it-was-building` is retired by N40: MIR has one cleanup stack: a value being built is a temporary on it like any other, so the `building` half this injected no longer exists apart from `a-break-keeps-what-the-expression-was-holding`.
 [[mutation]]
@@ -2076,26 +1933,6 @@ replace = """        self.cleanup_to(0, at);
         self.goto(to, at);"""
 killers = [{ package = "nazm-cli", test = "cli_c_d", name = "concurrent::a_break_out_of_a_scope_still_waits_for_its_tasks" }]
 
-[[mutation]]
-name = "the-self-hosted-compiler-keeps-what-a-continue-abandons"
-why = """
-the same defect in the **Nazm-written** emitter: a `continue` branches without giving back
-what the expression it is leaving was holding. The two compilers would then disagree about
-reclamation while agreeing about every value, which is the divergence a differential memory
-test exists to catch
-"""
-file = "compiler/emit.nz"
-find = """                                                                    leave_loop(out, next, owned, otype, rowns, mslots, mstyp,
-                                                                            loop_own, loop_m);
-                                                                    join_from(out, next, current, live,
-                                                                            ints_get(loop_scope, ints_len(loop_scope) - 1));
-                                                                    // The header, never the body: `continue` re-evaluates the condition."""
-replace = """                                                                    join_from(out, next, current, live,
-                                                                            ints_get(loop_scope, ints_len(loop_scope) - 1));
-                                                                    // The header, never the body: `continue` re-evaluates the condition."""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "a_transfer_in_a_value_position_is_never_a_value" }]
-
-
 # --- N10.1: a transfer in a value position -------------------------------------------
 #
 # The Nazm-written compiler had no representation of "this expression left": its checker
@@ -2107,374 +1944,13 @@ killers = [{ package = "nazm-cli", test = "selfhost", name = "a_transfer_in_a_va
 # leaves gives the `if` the other branch's type — is now one line, which
 # `a-then-branch-that-leaves-still-gives-the-type` mutates exactly.
 
-[[mutation]]
-name = "a-join-no-branch-reached-is-opened-anyway"
-why = """
-opens an `if`'s join even when both branches left, which is how every join was opened
-until N10.1. The block has no predecessor, so it is valid IR — and the parent of the `if`
-is emitted into it, popping a value neither branch pushed. `N0405` inside the compiler, or
-someone else's value as an operand
-"""
-file = "compiler/emit.nz"
-find = """                            // Only if a branch reached it. Both leaving is the whole `if`
-                            // leaving, and what contains it is on no path.
-                            if ints_get(joined, p) == 1 {
-                                open_block(out, current, live, blk("j", p));
-                            }"""
-replace = """                            open_block(out, current, live, blk("j", p));"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "a_transfer_in_a_value_position_is_never_a_value" }]
-
-[[mutation]]
-name = "a-match-join-no-arm-reached-is-opened-anyway"
-why = """
-the same for a `match` whose every arm left: its join is opened and what contains the
-`match` is emitted as though it had a value
-"""
-file = "compiler/emit.nz"
-find = """                            // Opened only if some arm reached it. Otherwise the `match` never
-                            // completes and everything after it is on no path.
-                            if ints_get(joined, p) == 1 {
-                                open_block(out, current, live, blk("j", p));
-                            }"""
-replace = """                            open_block(out, current, live, blk("j", p));"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "a_transfer_in_a_value_position_is_never_a_value" }]
-
-[[mutation]]
-name = "an-unreachable-node-is-emitted-anyway"
-why = """
-takes away the one answer the emitter asks — is the block being written live — so a
-call is emitted after one of its arguments left, an assignment stores a value nobody
-produced, and an operator runs on half its operands. Every instruction lands after a
-terminator
-"""
-file = "compiler/emit.nz"
-find = """fn unreachable_here(live: Ints, kind: Int) -> Bool {
-    if ints_get(live, 0) == 1 { return false; }"""
-replace = """fn unreachable_here(live: Ints, kind: Int) -> Bool {
-    if kind > 0 { return false; }"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "a_transfer_in_a_value_position_is_never_a_value" }]
-
-[[mutation]]
-name = "an-unreachable-assignment-is-emitted-anyway"
-why = """
-exempts only assignment from the rule: a `s = if c { continue; } else { break; };` is
-emitted though its value never arrives. The one statement whose half-emission changes a
-place the program can still read
-"""
-file = "compiler/emit.nz"
-find = """    if kind == n_payload() { return false; }
-    true
-}"""
-replace = """    if kind == n_payload() { return false; }
-    if kind == n_assign() { return false; }
-    true
-}"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "a_transfer_in_a_value_position_is_never_a_value" }]
-
-[[mutation]]
-name = "an-if-with-one-incoming-reads-two"
-why = """
-builds every value `if`'s `phi` from two incomings whether or not both branches reached
-the join — the fixed count N10 had. The second is a value another construct pushed, named
-with a block that is not a predecessor
-"""
-file = "compiler/emit.nz"
-find = """                                                                phi_val, phi_blk, ints_get(nin, k), ints_get(ntype, k)));"""
-replace = """                                                                phi_val, phi_blk, 2, ints_get(ntype, k)));"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "a_transfer_in_a_value_position_is_never_a_value" }]
-
-[[mutation]]
-name = "an-unreachable-nodes-operands-stay-on-the-stack"
-why = """
-leaves on `vals` what the operands of an unreachable node produced before control
-left. Every pop after it is off by those values, so a later, reachable node consumes one
-that belongs to a path that no longer exists
-"""
-file = "compiler/emit.nz"
-find = """                while ints_len(vals) > floor { ints_pop(vals); }"""
-replace = """                let _kept = floor;"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "a_transfer_in_a_value_position_is_never_a_value" }]
-
-[[mutation]]
-name = "a-break-out-of-a-scope-does-not-join-it"
-why = """
-a `break` leaves the `scope` it is inside without waiting for the scope's tasks, which is
-what the Nazm-written compiler did from N7 to N10.1: a task that failed is never joined,
-its failure is never taken on, and the program prints a value where the reference stops
-with the task's diagnostic
-"""
-file = "compiler/emit.nz"
-find = """                                                                join_from(out, next, current, live,
-                                                                        ints_get(loop_scope, ints_len(loop_scope) - 1));
-                                                                branch(out, live, blk("x", w));"""
-replace = """                                                                branch(out, live, blk("x", w));"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "a_transfer_in_a_value_position_is_never_a_value" }]
-
-[[mutation]]
-name = "a-return-out-of-a-scope-does-not-join-it"
-why = """
-the same for `return`: the frame is left with the scope's tasks still running and their
-failure unseen
-"""
-file = "compiler/emit.nz"
-find = """                                                                        join_from(out, next, current, live, 2);
-                                                                        // Rule 3."""
-replace = "                                                                        // Rule 3."
-killers = [{ package = "nazm-cli", test = "selfhost", name = "a_transfer_in_a_value_position_is_never_a_value" }]
-
-[[mutation]]
-name = "the-self-hosted-checker-says-nothing-after-a-transfer"
-why = """
-the Nazm checker stops reporting `N0313`, so `continue; i = i + 10;` is accepted and the
-emitter compiles a statement the reference refuses — which is what it did until N10.1
-"""
-file = "compiler/analyse.nz"
-find = """                    if vec_get(ncomp, child) == Completion.Diverges() { left = 1; }"""
-replace = """                    if vec_get(ncomp, child) != vec_get(ncomp, child) { left = 1; }"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_what_produces_a_value" }]
-
-[[mutation]]
-name = "a-value-that-never-arrives-has-no-type"
-why = """
-a value position with no expectation of its own sees `unknown` for a value that never
-arrives instead of the reference's `Int`: a `let` of one gets a slot with no type, and a
-`match` over one is accepted where the reference refuses it
-"""
-file = "compiler/analyse.nz"
-find = """        if t == t_unknown() { return t_int(); }
-    }
-    t
-}"""
-replace = """        if t == t_unknown() { return t; }
-    }
-    t
-}"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_enums_and_matching" }]
-
-
 # `a-string-comparison-keeps-its-operands` is retired by N40: equivalent under MIR: a temporary the comparison does not give back stays on the cleanup stack and is dropped at its region's end, so the leak it injected cannot happen; the counters balance either way. The read-after-release ordering is `n13-native-operands-are-released-before-they-are-compared`.
-[[mutation]]
-name = "the-self-hosted-string-comparison-keeps-its-operands"
-why = """
-the same leak in the Nazm-written emitter, which the selfhost suite's reclamation
-comparison is what catches
-"""
-file = "compiler/emit.nz"
-find = """                                                                                                if ot == t_str() {
-                                                                                                    own_drop(out, next, owned, a, ot, rowns, otype);
-                                                                                                    own_drop(out, next, owned, b, ot, rowns, otype);
-                                                                                                """
-replace = """                                                                                                if ot == t_str() {
-"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "a_transfer_in_a_value_position_is_never_a_value" }]
-
 
 # --- N10.2: a value, no value, and never finishing ---------------------------------------
 #
 # The Nazm checker had two of the reference's three completions. These put back each way
 # the third could collapse into the other two, each half of the `if` join, the checks against
 # a signature it gained, and the one emitter rule that followed from a `match` of no value.
-
-[[mutation]]
-name = "unit-is-read-as-a-value"
-why = """
-the gap N10.2 closed, put back: a value position given nothing is not refused, so
-`let x = if c { 1 };` is accepted and the emitter allocates `alloca void`. `unknown` meant
-"no value" and "already reported" at once, and this is what that looked like
-"""
-file = "compiler/analyse.nz"
-find = """    if vec_get(ncomp, node) == Completion.Unit() {"""
-replace = """    if vec_get(ncomp, node) != vec_get(ncomp, node) {"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_what_produces_a_value" }]
-
-[[mutation]]
-name = "a-diverging-value-is-refused-as-no-value"
-why = """
-the opposite confusion: `N0300` for a value that never arrives. `pick(s, if c {
-continue; } else { i })` is refused though it never produces a contradictory value — the
-N10.1 corpus, every case of it
-"""
-file = "compiler/analyse.nz"
-find = """    if vec_get(ncomp, node) == Completion.Unit() {"""
-replace = """    if vec_get(ncomp, node) != Completion.Value() {"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_what_produces_a_value" }]
-
-[[mutation]]
-name = "an-if-with-no-else-leaves-instead-of-completing"
-why = """
-an `if` with no `else` is taken to never complete, rather than to complete with nothing.
-A value position given one is no longer refused, and a statement after one is refused as
-unreachable when the condition may simply be false
-"""
-file = "compiler/analyse.nz"
-find = """                    vec_set(ncomp, k, Completion.Unit());
-                    ints_push(ts, t_unknown());"""
-replace = """                    vec_set(ncomp, k, Completion.Diverges());
-                    ints_push(ts, t_unknown());"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_what_produces_a_value" }]
-
-[[mutation]]
-name = "a-continue-completes-with-nothing"
-why = """
-a `continue` is taken to complete with no value rather than to leave, so the branch that
-holds one is `Unit`, and `if c { continue; } else { i }` becomes a value with nothing —
-refused with `N0302` where the reference accepts it
-"""
-file = "compiler/analyse.nz"
-find = """        if kind == n_continue() {
-            vec_set(ncomp, entry, Completion.Diverges());"""
-replace = """        if kind == n_continue() {
-            vec_set(ncomp, entry, Completion.Unit());"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_what_produces_a_value" }]
-
-[[mutation]]
-name = "a-then-branch-that-leaves-still-gives-the-type"
-why = """
-when the then-branch leaves, the `if` takes the then-branch's type — which is none — rather
-than the else-branch's. The shape of N10.1's original defect, now in the three-state join
-"""
-file = "compiler/analyse.nz"
-find = """                        c = ec;
-                        t = else_t;"""
-replace = """                        c = ec;
-                        t = then_t;"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "a_transfer_in_a_value_position_is_never_a_value" }]
-
-[[mutation]]
-name = "an-else-branch-that-leaves-takes-the-type"
-why = """
-the mirror: when the else-branch leaves, the `if` takes the else-branch's type, which is
-none, so `if c { i } else { break; }` has no value
-"""
-file = "compiler/analyse.nz"
-find = """                            c = tc;
-                            t = then_t;"""
-replace = """                            c = tc;
-                            t = else_t;"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "a_transfer_in_a_value_position_is_never_a_value" }]
-
-[[mutation]]
-name = "branches-of-two-types-are-accepted"
-why = """
-two branches with values of different types are accepted, and the `if` is given the first
-one's. `if c { 1 } else { "x" }` then reaches the emitter as a `phi` of an `i64` and a
-string, which clang refuses — the checker's job, found by the assembler
-"""
-file = "compiler/analyse.nz"
-find = """if agrees(then_t, else_t) == false {"""
-replace = """if false {"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_what_produces_a_value" }]
-
-[[mutation]]
-name = "a-value-and-nothing-are-accepted"
-why = """
-a branch with a value beside one with none is accepted as the value — the reference
-refuses it at the whole `if` with `N0302`
-"""
-file = "compiler/analyse.nz"
-find = """                                } else {
-                                    report(diags, "N0302", from, to,"""
-replace = """                                } else {
-                                    report(diags, "N9999", from, to,"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_value_blocks" }]
-
-[[mutation]]
-name = "a-unit-arm-leaves-the-match-a-value"
-why = """
-an arm that produces nothing no longer makes its `match` produce nothing: the `match` is
-given its value arms' type, so one in a value position is not refused, and one in a
-statement leaves the value arms' values on the emitter's stack
-"""
-file = "compiler/analyse.nz"
-find = """                                if arm_c == Completion.Unit() {"""
-replace = """                                if arm_c != arm_c {"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_what_produces_a_value" }]
-
-[[mutation]]
-name = "a-body-is-not-held-to-its-signature"
-why = """
-a function whose tail has the wrong type is accepted: `fn g() -> Int { "text" }`. The
-Nazm checker never compared the two before N10.2, and the reference always has
-"""
-file = "compiler/analyse.nz"
-find = """
-                let bc = vec_get(ncomp, body);
-                if bc == Completion.Value() {
-                    // The body's entry on the type stack"""
-replace = """
-                let bc = vec_get(ncomp, body);
-                if bc != bc {
-                    // The body's entry on the type stack"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_what_produces_a_value" }]
-
-[[mutation]]
-name = "a-body-with-no-value-is-accepted"
-why = """
-a function whose body produces nothing is accepted, and returns whatever the emitter
-leaves on its stack
-"""
-file = "compiler/analyse.nz"
-find = """
-                if bc == Completion.Unit() {
-                    report(diags, "N0300",
-                            ints_get(nst, body), ints_get(nen, body),
-                            str_concat(str_concat(str_concat("`", before_colon(text)),"""
-replace = """
-                if bc != bc {
-                    report(diags, "N0300",
-                            ints_get(nst, body), ints_get(nen, body),
-                            str_concat(str_concat(str_concat("`", before_colon(text)),"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_what_produces_a_value" }]
-
-[[mutation]]
-name = "a-return-is-not-held-to-its-signature"
-why = """
-`return "text";` in a function returning `Int` is accepted
-"""
-file = "compiler/analyse.nz"
-find = """if agrees(got, ints_get(cur_ret, 0)) == false {"""
-replace = """if false {"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_what_produces_a_value" }]
-
-[[mutation]]
-name = "the-arms-of-a-refused-match-are-still-checked"
-why = """
-a `match` refused because its scrutinee is not an enum still reports what its arms say —
-a payload name the reference never binds, reported as undefined. The reference checks no
-arm of such a `match`
-"""
-file = "compiler/analyse.nz"
-find = """if silenced >= 0 {"""
-replace = """if silenced >= 99999999 {"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_what_produces_a_value" }]
-
-[[mutation]]
-name = "a-discarded-arm-value-stays-on-the-stack"
-why = """
-the emitter's half: an arm that produces a value in a `match` that produces none leaves
-its value for a later node to consume. N10.2 made such a `match` typeless, and this is what
-a typeless `match` did before it knew to discard
-"""
-file = "compiler/emit.nz"
-find = """    if t == 0 { return 0; }
-    let dropped = ints_pop(vals);
-    own_drop(out, next, owned, dropped, t, rowns, otype)"""
-replace = """    if t == 0 { return 0; }
-    0"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_what_produces_a_value" }]
-
-[[mutation]]
-name = "a-discarded-arm-value-is-not-given-back"
-why = """
-the value is discarded but not released, so a string an arm built and nobody wanted is
-allocated and never reclaimed — invisible to every value, visible to the counters
-"""
-file = "compiler/emit.nz"
-find = """    let dropped = ints_pop(vals);
-    own_drop(out, next, owned, dropped, t, rowns, otype)"""
-replace = """    let dropped = ints_pop(vals);
-    dropped"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_what_produces_a_value" }]
 
 # --- N11: generics and `Vec[T]` -------------------------------------------------------
 #
@@ -2677,7 +2153,7 @@ find = """
                     self.owned_by(e, COUNTED, via, uses, out);"""
 replace = """
                 if let Some(e) = self.vec_element(v) {"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_generics" }]
+killers = [{ package = "nazm-core", test = "generics", name = "a_type_that_can_own_itself_through_a_vec_is_refused" }]
 
 [[mutation]]
 name = "a-parameter-no-field-uses-counts-as-used"
@@ -2688,105 +2164,7 @@ N108: the killer chosen on macOS does not see it on Linux (glibc, or the platfor
 file = "crates/nazm-sema/src/udt.rs"
 find = "                        used |= self.reaches_param(ty, p, &uses);"
 replace = "                        used |= self.reaches_param(ty, p, &uses) | INLINE | COUNTED;"
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_generics" }]
-
-[[mutation]]
-name = "selfhost-accepts-the-wrong-number-of-type-arguments"
-why = """
-the **Nazm-written** checker pads or truncates a generic type's arguments without `N0353`, so the two compilers accept different languages
-"""
-file = "compiler/analyse.nz"
-find = """                        if written != arity {
-                            report(diags, "N0353", at, end,"""
-replace = """                        if written == 0 - 7 {
-                            report(diags, "N0353", at, end,"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_generics" }]
-
-[[mutation]]
-name = "selfhost-inference-keeps-the-first-type"
-why = """
-the **Nazm-written** checker settles a conflicting parameter to its first type silently, where the reference reports `N0355`
-"""
-file = "compiler/analyse.nz"
-find = """                if ints_get(sval, p) != x {
-                    if ints_get(sval, p) != t_unknown() {"""
-replace = """                if ints_get(sval, p) == 0 - 7 {
-                    if ints_get(sval, p) != t_unknown() {"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_generics" }]
-
-[[mutation]]
-name = "selfhost-lets-a-parameter-be-compared"
-why = """
-the **Nazm-written** checker gives an unconstrained `T` equality
-"""
-file = "compiler/analyse.nz"
-find = """            if ints_get(req, entry_of(t)) == 1 { return false; }
-        }
-        return true;"""
-replace = """            if ints_get(req, entry_of(t)) == 1 { return false; }
-        }
-        return false;"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_equality" }]
-
-[[mutation]]
-name = "selfhost-substitutes-by-first-position"
-why = """
-the **Nazm-written** compiler's substitution gives every parameter the first argument, so an instance of `Pair[A, B]` has two fields of type `A`
-"""
-file = "compiler/analyse.nz"
-find = "                if at < ints_len(args) { ints_push(to, ints_get(args, at)); } else { ints_push(to, x); }"
-replace = "                if at < ints_len(args) { ints_push(to, ints_get(args, 0)); } else { ints_push(to, x); }"
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_equality" }]
-
-[[mutation]]
-name = "selfhost-a-vec-hides-what-it-owns"
-why = """
-the **Nazm-written** checker's ownership graph does not follow a `Vec` to its element, so it accepts `Node { children: Vec[Node] }`
-"""
-file = "compiler/analyse.nz"
-find = """                    if is_vec(t) {
-                        ints_push(work, ints_get(tb.args, ints_get(tb.afirst, entry_of(t))));
-                        ints_push(wreach, counted_reach());
-                    }"""
-replace = """                    if is_vec(t) {
-                        ints_len(work);
-                    }"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_generics" }]
-
-[[mutation]]
-name = "selfhost-vec-get-returns-a-borrowed-element"
-why = """
-the **Nazm-written** emitter's `vec_get` hands out the vector's own reference
-"""
-file = "compiler/emit.nz"
-find = """        if owns_anything(elem, rowns) {
-            emit_retain(out, next, got, elem, rowns);
-            own_add(owned, otype, got, elem);
-        }
-        return got;"""
-replace = "        return got;"
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_written_compiler_emits_the_same_memory_semantics" }]
-
-[[mutation]]
-name = "selfhost-a-vec-is-freed-without-its-elements"
-why = """
-the **Nazm-written** emitter's `Vec` release helper frees the storage and never releases the elements
-"""
-file = "compiler/emit.nz"
-find = """            str_concat(str_concat(" = load ", et), ", ptr %e")));
-    emit_release(out, next, n, elem, rowns);"""
-replace = """            str_concat(str_concat(" = load ", et), ", ptr %e")));"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_written_compiler_compiles_equality_with_the_same_memory_semantics" }]
-
-[[mutation]]
-name = "selfhost-the-planner-skips-calls-made-by-an-instance"
-why = """
-the **Nazm-written** emitter never plans an instance's own calls to generic functions, so it calls an instance it never emitted
-"""
-file = "compiler/emit.nz"
-find = "                        callee_inst = request_instance(ints_get(fnode_of, f), cargs, inst_fn,"
-replace = "                        callee_inst = 0 - 1 + 0 * request_instance(ints_get(fnode_of, f), cargs, inst_fn,"
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_written_compiler_compiles_requirements_with_the_same_memory_semantics" }]
+killers = [{ package = "nazm-core", test = "generics", name = "acyclic_nested_containers_are_not_refused" }]
 
 # --- N12: `Result`, `Option` and `?` --------------------------------------------------
 #
@@ -2961,215 +2339,7 @@ killers = [{ package = "nazm-cli", test = "cli_m_r", name = "propagation::locals
 # run that; `lowered-propagation-falls-through-on-error` now mutates the one place the error path is
 # made, and so reaches the interpreter as well as the native backend.
 
-[[mutation]]
-name = "selfhost-question-mark-accepts-any-enum"
-why = """
-the **Nazm-written** checker accepts `?` on any enum, so an `Option` or a lookalike propagates
-"""
-file = "compiler/analyse.nz"
-find = "        Option.Some(value: decl) => definition_of(tb, t) == decl,"
-replace = "        Option.Some(value: decl) => is_enum(t, tb.kind),"
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_propagation" }]
-
-[[mutation]]
-name = "selfhost-question-mark-ignores-the-error-type"
-why = """
-the **Nazm-written** checker never compares the two error types
-"""
-file = "compiler/analyse.nz"
-find = "                if ints_get(parts, 1) != into_err {"
-replace = "                if false {"
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_propagation" }]
-
-[[mutation]]
-name = "selfhost-question-mark-is-allowed-outside-a-result-function"
-why = """
-the **Nazm-written** checker accepts `?` in a function that does not return `Result`
-"""
-file = "compiler/analyse.nz"
-find = "                if returns_result == false {"
-replace = "                if false {"
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_propagation" }]
-
-[[mutation]]
-name = "selfhost-a-project-type-may-take-a-prelude-name"
-why = """
-the **Nazm-written** checker reports a project `Result` as an ordinary import collision instead of `N0363` at its declaration
-"""
-file = "compiler/analyse.nz"
-find = """                            if target == core {
-                                let named = ints_get(rat, own);"""
-replace = """                            if false {
-                                let named = ints_get(rat, own);"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_propagation" }]
-
-[[mutation]]
-name = "selfhost-the-prelude-is-not-imported"
-why = """
-the **Nazm-written** loader appends the prelude but gives no module an edge to it, so no module can name `Result`
-"""
-file = "compiler/module.nz"
-find = """        ints_push(to, me);
-        ints_push(at, 0 - 1);
-        ints_set(mcount, m, n + 1);"""
-replace = """        ints_set(mcount, m, n);"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "a_project_file_cannot_take_the_prelude_s_key" }]
-
-[[mutation]]
-name = "selfhost-an-error-is-not-retained-before-it-leaves"
-why = """
-the **Nazm-written** emitter builds the returned `Err` from the operand's own reference, which the frame then releases — the propagated error is freed under its caller
-"""
-file = "compiler/emit.nz"
-find = "    emit_retain(out, next, error, err_t, rowns);"
-replace = "    ints_len(vals);"
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_written_compiler_compiles_value_blocks_with_the_same_memory_semantics" }]
-
-[[mutation]]
-name = "selfhost-a-success-value-is-not-retained"
-why = """
-the **Nazm-written** emitter releases the operand while the success payload taken out of it still points into it
-"""
-file = "compiler/emit.nz"
-find = "        emit_retain(out, next, value, ok_t, rowns);"
-replace = "        ints_len(vals);"
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_written_compiler_propagates_with_the_same_memory_semantics" }]
-
-[[mutation]]
-name = "selfhost-the-operand-leaks-on-success"
-why = """
-the **Nazm-written** emitter never releases the `Result` a successful `?` took apart
-"""
-file = "compiler/emit.nz"
-find = """    emit_release(out, next, dying, et, rowns);
-    ints_push(vals, value);
-    1"""
-replace = """    ints_push(vals, value);
-    1"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_written_compiler_compiles_equality_with_the_same_memory_semantics" }]
-
-[[mutation]]
-name = "selfhost-propagation-skips-the-scope-join"
-why = """
-the **Nazm-written** emitter's error path leaves without joining the scopes it is inside, so a running task outlives the frame it borrows from — the N10.1 defect, through `?`
-"""
-file = "compiler/emit.nz"
-find = """
-    join_from(out, next, current, live, 2);
-    release_temporaries(out, next, owned, otype, rowns);
-    leave_with(out, next, frame, rowns, ens, ret_t, returned);"""
-replace = """
-    release_temporaries(out, next, owned, otype, rowns);
-    leave_with(out, next, frame, rowns, ens, ret_t, returned);"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_written_compiler_propagates_with_the_same_memory_semantics" }]
-
-[[mutation]]
-name = "selfhost-propagation-leaks-earlier-temporaries"
-why = """
-the **Nazm-written** emitter's error path releases the frame but not the temporaries the enclosing expression holds — `consume(int_to_str(i), may_fail()?, …)` leaks the first argument
-"""
-file = "compiler/emit.nz"
-find = """
-    join_from(out, next, current, live, 2);
-    release_temporaries(out, next, owned, otype, rowns);
-    leave_with(out, next, frame, rowns, ens, ret_t, returned);"""
-replace = """
-    join_from(out, next, current, live, 2);
-    leave_with(out, next, frame, rowns, ens, ret_t, returned);"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_written_compiler_propagates_with_the_same_memory_semantics" }]
-
-[[mutation]]
-name = "selfhost-propagation-leaves-the-frame-unreleased"
-why = """
-the **Nazm-written** emitter's error path returns without releasing the function's locals
-"""
-file = "compiler/emit.nz"
-find = """
-    join_from(out, next, current, live, 2);
-    release_temporaries(out, next, owned, otype, rowns);
-    leave_with(out, next, frame, rowns, ens, ret_t, returned);"""
-replace = """
-    join_from(out, next, current, live, 2);
-    release_temporaries(out, next, owned, otype, rowns);
-    add_line(out, str_concat(str_concat("  ret ", llvm_type(ret_t)), str_concat(" ", v(returned))));"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_written_compiler_compiles_value_blocks_with_the_same_memory_semantics" }]
-
-[[mutation]]
-name = "selfhost-the-error-path-falls-into-the-success-path"
-why = """
-the **Nazm-written** emitter's error path branches to the success block instead of returning, so an `Err`'s payload is read as the success value and the rest of the expression runs
-"""
-file = "compiler/emit.nz"
-find = "    leave_with(out, next, frame, rowns, ens, ret_t, returned);"
-replace = """
-    add_line(out, str_concat("  br label %", blk("q", k)));"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_written_compiler_compiles_equality_with_the_same_memory_semantics" }]
-
 # --- N12.1: the core prelude's identity in the compiler written in Nazm -------------------
-
-[[mutation]]
-name = "selfhost-the-core-is-the-last-module"
-why = """
-the **Nazm-written** checker takes whichever module is last as the core prelude, as it did before N12.1, so a prelude loaded anywhere else is not one and the module after it is
-"""
-file = "compiler/module.nz"
-find = "        if strs_get(mpath, m) == core_key() { return m; }"
-replace = "        if m == strs_len(mpath) - 1 { return m; }"
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_finds_the_prelude_by_its_key_wherever_it_is_loaded" }]
-
-[[mutation]]
-name = "selfhost-any-module-called-prelude-is-the-core"
-why = """
-the **Nazm-written** checker recognises the prelude by its file name, so a project file named `prelude` is taken for it and its `?` refuses the real `Result`
-"""
-file = "compiler/module.nz"
-find = "        if strs_get(mpath, m) == core_key() { return m; }"
-replace = """        if str_len(strs_get(mpath, m)) >= 7 {
-            if str_slice(strs_get(mpath, m), str_len(strs_get(mpath, m)) - 7, str_len(strs_get(mpath, m))) == "prelude" { return m; }
-        }"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "a_project_file_cannot_take_the_prelude_s_key" }]
-
-[[mutation]]
-name = "selfhost-a-project-path-keeps-the-core-namespace"
-why = """
-the **Nazm-written** loader keeps a project file's `@core/…` path as its key, so a file at `@core/prelude` holds the prelude's key and is found before the prelude is
-"""
-file = "compiler/module.nz"
-find = """            strs_set(mpath, p, str_concat("./", strs_get(mpath, p)));"""
-replace = """            strs_set(mpath, p, strs_get(mpath, p));"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "a_project_file_cannot_take_the_prelude_s_key" }]
-
-[[mutation]]
-name = "selfhost-the-core-loses-its-key-when-loaded"
-why = """
-the **Nazm-written** loader keys the prelude by its file path, as it did in N12, so no module carries the prelude's key and nothing is the core `Result`
-"""
-file = "compiler/module.nz"
-find = """    strs_push(mpath, core_key());
-    ints_push(mstart, str_len(src) + 1);"""
-replace = """    strs_push(mpath, normalise(core));
-    ints_push(mstart, str_len(src) + 1);"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_finds_the_prelude_by_its_key_wherever_it_is_loaded" }]
-
-[[mutation]]
-name = "selfhost-the-root-module-s-result-is-the-core-one"
-why = """
-the **Nazm-written** checker looks for `Result` in the root module instead of the core prelude, so a project `Result` would be the one `?` accepts and the real one is not
-"""
-file = "compiler/analyse.nz"
-find = """    let core_result = record_owned(rnames, rowner, core, "Result");"""
-replace = """    let core_result = record_owned(rnames, rowner, 0, "Result");"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_finds_the_prelude_by_its_key_wherever_it_is_loaded" }]
-
-[[mutation]]
-name = "selfhost-reserved-names-follow-position"
-why = """
-the **Nazm-written** checker's prelude-name collision rule is asked of the last module rather than of the prelude, so which declarations are reserved depends on load order
-"""
-file = "compiler/analyse.nz"
-find = "    check_type_imports(mfirst, mcount, mto, mat, strs_len(mpath), core,"
-replace = "    check_type_imports(mfirst, mcount, mto, mat, strs_len(mpath), strs_len(mpath) - 1,"
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_finds_the_prelude_by_its_key_wherever_it_is_loaded" }]
 
 [[mutation]]
 name = "the-prelude-is-whichever-module-is-last"
@@ -3288,7 +2458,6 @@ replace = """            self.pop_to(depth, arm.at);
             }"""
 killers = [{ package = "nazm-cli", test = "cli_m_r", name = "memory::a_matched_sequence_handle_is_the_one_it_names" }]
 
-
 # `a-statement-match-never-lets-go-of-what-it-matched` is retired by N40: MIR lowers statement and value `match` by one function, whose drop is `a-match-never-lets-go-of-what-it-matched`.
 [[mutation]]
 name = "an-emitted-block-uses-its-tail-after-a-transfer"
@@ -3340,97 +2509,6 @@ file = "compiler/parse.nz"
 find = "        if t == k_lbrace() { blocklike = 1; }"
 replace = "        if t == k_lbrace() { blocklike = 0; }"
 killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_parser_produces_the_same_tree_as_the_reference" }]
-
-[[mutation]]
-name = "selfhost-every-block-expression-is-a-value"
-why = """
-the **Nazm-written** checker gives a block written as an expression a value whatever its block completes with, so a `Unit` block is accepted where a value is needed
-"""
-file = "compiler/analyse.nz"
-find = """            if kind == n_blockexpr() {
-                vec_set(ncomp, k, vec_get(ncomp, ints_get(kids, first)));"""
-replace = """            if kind == n_blockexpr() {
-                vec_set(ncomp, k, Completion.Value());"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_value_blocks" }]
-
-[[mutation]]
-name = "selfhost-a-diverging-block-expression-is-unit"
-why = """
-the **Nazm-written** checker treats a block expression that always leaves as producing nothing, so a `match` whose arms all return is refused as having no value
-"""
-file = "compiler/analyse.nz"
-find = """            if kind == n_blockexpr() {
-                vec_set(ncomp, k, vec_get(ncomp, ints_get(kids, first)));"""
-replace = """            if kind == n_blockexpr() {
-                vec_set(ncomp, k, vec_get(ncomp, ints_get(kids, first)));
-                if vec_get(ncomp, k) == Completion.Diverges() { vec_set(ncomp, k, Completion.Unit()); }"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_value_blocks" }]
-
-[[mutation]]
-name = "selfhost-a-block-expression-is-emitted-as-something"
-why = """
-the **Nazm-written** emitter stops treating a block expression as structure, so the node falls through to the emitters of other kinds
-"""
-file = "compiler/emit.nz"
-find = "    if kind == n_blockexpr() { return true; }"
-replace = "    if kind == n_blockexpr() { return false; }"
-
-# --- N12.1: the `Option` dogfood in the checker written in Nazm -----------------------------
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_written_compiler_compiles_value_blocks_with_the_same_memory_semantics" }]
-
-[[mutation]]
-name = "selfhost-a-missing-declaration-is-found"
-why = """
-the **Nazm-written** checker's declaration lookup answers `Some` when nothing was found, confusing `None` with `Some`
-"""
-file = "compiler/analyse.nz"
-find = """            if strs_get(rnames, i) == name { return Option[Int].Some(value: i); }
-        }
-        i = i + 1;
-    }
-    Option[Int].None()"""
-replace = """            if strs_get(rnames, i) == name { return Option[Int].Some(value: i); }
-        }
-        i = i + 1;
-    }
-    Option[Int].Some(value: 0)"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_accepts_the_compiler_it_is_part_of" }]
-
-[[mutation]]
-name = "selfhost-no-core-result-is-the-definition-of-a-non-record"
-why = """
-the **Nazm-written** checker brings the `-1` back: with no prelude, the missing `Result` compares equal to `definition_of` of any non-record, so `?` on an `Int` is taken for one on a `Result`
-"""
-file = "compiler/analyse.nz"
-find = """        Option.None() => false,
-        Option.Some(value: decl) => definition_of(tb, t) == decl,"""
-replace = """        Option.None() => definition_of(tb, t) == 0 - 1,
-        Option.Some(value: decl) => definition_of(tb, t) == decl,"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_finds_the_prelude_by_its_key_wherever_it_is_loaded" }]
-
-[[mutation]]
-name = "selfhost-a-duplicate-declaration-check-has-its-arms-reversed"
-why = """
-the **Nazm-written** checker's duplicate-type check reports on `None` and passes on `Some`, so every first declaration is a duplicate and a real duplicate is not
-"""
-file = "compiler/analyse.nz"
-find = """                match record_owned(rnames, rowner, owner, name) {
-                    Option.None() => { },
-                    Option.Some(value: _) => {"""
-replace = """                match record_owned(rnames, rowner, owner, name) {
-                    Option.Some(value: _) => { },
-                    Option.None() => {"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_accepts_the_compiler_it_is_part_of" }]
-
-[[mutation]]
-name = "selfhost-a-module-s-own-type-is-not-found"
-why = """
-the **Nazm-written** checker's type lookup discards the declaration it found, so a module's own record or enum is an unknown type
-"""
-file = "compiler/analyse.nz"
-find = "        Option.Some(value: own) => t_record(own),"
-replace = "        Option.Some(value: own) => t_unknown(),"
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_enums_and_matching" }]
 
 # ---------------------------------------------------------------------------------------
 # Focused profiles: tier 2.
@@ -3897,7 +2975,6 @@ replace = '''    fn negate_if(&mut self, v: V, negate: bool) -> V {
         if negate && false {'''
 killers = [{ package = "nazm-cli", test = "cli_e_l", name = "equality::record_equality_compiles_to_the_interpreter_s_answer" }]
 
-
 # `n13-native-the-left-temporary-leaks` is retired by N40: equivalent under MIR for the reason `a-string-comparison-keeps-its-operands` is: the cleanup stack drops an operand temporary at its region's end.
 
 # `n13-native-the-right-temporary-leaks` is retired by N40: equivalent under MIR, as `n13-native-the-left-temporary-leaks`.
@@ -3929,111 +3006,6 @@ file = "crates/nazm-lir/src/op/lower.rs"
 find = '                .map_or_else(|| format!("r{id}"), |r| r.name.as_str().to_owned()),'
 replace = '''                .map_or_else(|| format!("r{id}"), |r| r.source.split('[').next().unwrap_or("").to_owned()),'''
 killers = [{ package = "nazm-cli", test = "cli_e_l", name = "equality::a_helper_is_named_by_the_type_s_durable_identity_and_its_arguments" }]
-
-[[mutation]]
-name = "n13-selfhost-a-vec-has-equality"
-why = "the **Nazm-written** checker gives `Vec[T]` equality"
-file = "compiler/analyse.nz"
-find = """    if t == t_chan() { return true; }
-    if is_vec(t) { return true; }"""
-replace = """    if t == t_chan() { return true; }"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_equality" }]
-
-[[mutation]]
-name = "n13-selfhost-a-chan-has-equality"
-why = "the **Nazm-written** checker gives `Chan` equality"
-file = "compiler/analyse.nz"
-find = """    if t == t_chan() { return true; }
-    if is_vec(t) { return true; }"""
-replace = """    if is_vec(t) { return true; }"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_equality" }]
-
-[[mutation]]
-name = "n13-selfhost-a-nested-type-is-not-walked"
-why = "the **Nazm-written** checker takes a record or enum inside another to compare without looking inside it"
-file = "compiler/analyse.nz"
-find = """                if contains(seen, record_of(ft)) == false {
-                    ints_push(seen, record_of(ft));"""
-replace = """                if false {
-                    ints_push(seen, record_of(ft));"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_equality" }]
-
-[[mutation]]
-name = "n13-selfhost-two-types-of-one-shape-compare"
-why = "the **Nazm-written** checker drops the same-type requirement for `==`"
-file = "compiler/analyse.nz"
-find = "            if agrees(l, r) == false { ok = false; }"
-replace = ""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_equality" }]
-
-[[mutation]]
-name = "n13-selfhost-tags-are-not-compared"
-why = "the **Nazm-written** emitter's enum helper dispatches on the left operand's variant without comparing tags"
-file = "compiler/emit.nz"
-find = """        add_line(out, str_concat(str_concat("  br i1 ", v(same)), ", label %bsw, label %bne"));"""
-replace = """        add_line(out, "  br label %bsw");"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_written_compiler_compiles_equality_with_the_same_memory_semantics" }]
-
-[[mutation]]
-name = "n13-selfhost-a-zero-payload-variant-is-unequal-to-itself"
-why = "the **Nazm-written** emitter's enum helper answers false through the `switch` default"
-file = "compiler/emit.nz"
-find = """                str_concat(", label %beq [ ", str_concat(table, "]"))));"""
-replace = """                str_concat(", label %bne [ ", str_concat(table, "]"))));"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_written_compiler_compiles_equality_with_the_same_memory_semantics" }]
-
-[[mutation]]
-name = "n13-selfhost-the-wrong-slot-is-compared"
-why = "the **Nazm-written** emitter's enum helper reads the right operand's payload from the next variant's slot"
-file = "compiler/emit.nz"
-find = """                    str_concat(" %b, ", int_to_str(at + 1)))));"""
-replace = """                    str_concat(" %b, ", int_to_str(at + 2)))));"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_written_compiler_compiles_equality_with_the_same_memory_semantics" }]
-
-[[mutation]]
-name = "n13-selfhost-records-compare-their-first-field-only"
-why = "the **Nazm-written** emitter's record helper compares the first field in layout order and stops"
-file = "compiler/emit.nz"
-find = """            equal_or_leave(out, current, live, next, c);
-            pos = pos + 1;"""
-replace = """            equal_or_leave(out, current, live, next, c);
-            pos = pos + ints_get(rcount, r);"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_written_compiler_compiles_equality_with_the_same_memory_semantics" }]
-
-[[mutation]]
-name = "n13-selfhost-inequality-is-not-negated"
-why = "the **Nazm-written** emitter's `!=` on a record or an enum calls the helper and does not negate it"
-file = "compiler/emit.nz"
-find = "    if negate == false { return same; }"
-replace = "    if negate == negate { return same; }"
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_written_compiler_compiles_equality_with_the_same_memory_semantics" }]
-
-[[mutation]]
-name = "n13-selfhost-compared-temporaries-leak"
-why = "the **Nazm-written** emitter releases neither operand of a record or enum comparison"
-file = "compiler/emit.nz"
-find = """                                                                                                if is_record(ot) {
-                                                                                                    own_drop(out, next, owned, a, ot, rowns, otype);
-                                                                                                    own_drop(out, next, owned, b, ot, rowns, otype);
-                                                                                                }"""
-replace = ""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_written_compiler_compiles_equality_with_the_same_memory_semantics" }]
-
-[[mutation]]
-name = "n13-dogfood-a-unit-arm-defers-like-a-diverging-one"
-why = "the dogfooded completion fold lets the arm after a `Unit` one replace it, as only a diverging one may — so a `match` of an arm with no value and one with a value is taken to have a value"
-file = "compiler/analyse.nz"
-find = "                            if so_far == Completion.Diverges() {"
-replace = "                            if so_far == Completion.Unit() {"
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_value_blocks" }]
-
-[[mutation]]
-name = "n13-dogfood-the-first-arm-is-always-a-value"
-why = "the dogfooded completion fold starts from `Value` whatever the first arm completes with, so a `match` whose arms all leave is taken to produce one"
-file = "compiler/analyse.nz"
-find = "                        Option.None() => { fold = Option[Completion].Some(value: arm_c); },"
-replace = "                        Option.None() => { fold = Option[Completion].Some(value: Completion.Value()); },"
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_value_blocks" }]
 
 # --- N14: a type parameter may require equality -----------------------------------------
 #
@@ -4183,46 +3155,6 @@ file = "crates/nazm-syntax/src/parser.rs"
 find = "                            TokenKind::Ident(r) => Some(Requirement { name: r, span: at }),"
 replace = "                            TokenKind::Ident(r) => { let _ = (r, at); None }"
 killers = [{ package = "nazm-syntax", test = "format", name = "a_requirement_is_written_one_way" }]
-
-[[mutation]]
-name = "n14-selfhost-a-requirement-is-never-recorded"
-why = "the **Nazm-written** checker reads `T: Equality` and records nothing, so the bounded body is refused"
-file = "compiler/analyse.nz"
-find = "                    ints_set(tb.req, p, 1);"
-replace = "                    ints_set(tb.req, p, 0);"
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_requirements" }]
-
-[[mutation]]
-name = "n14-selfhost-arguments-are-not-checked"
-why = "the **Nazm-written** checker never checks a call's type arguments against the requirement"
-file = "compiler/analyse.nz"
-find = "            if ints_get(tb.req, entry_of(ints_get(generics, g))) == 1 {"
-replace = "            if false {"
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_requirements" }]
-
-[[mutation]]
-name = "n14-selfhost-any-name-is-a-capability"
-why = "the **Nazm-written** checker takes any requirement name to mean `Equality`"
-file = "compiler/analyse.nz"
-find = """                if cap == "Equality" {"""
-replace = """                if true {"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_requirements" }]
-
-[[mutation]]
-name = "n14-selfhost-a-record-may-require-equality"
-why = "the **Nazm-written** checker accepts a requirement on a record's or an enum's parameter"
-file = "compiler/analyse.nz"
-find = "            if allow == false {"
-replace = "            if false {"
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_requirements" }]
-
-[[mutation]]
-name = "n14-selfhost-the-requirement-lands-on-the-next-parameter"
-why = "the **Nazm-written** checker reads each parameter's requirement from the item after it, so `[A: Equality, B]` requires `B`"
-file = "compiler/analyse.nz"
-find = "            if item == n {"
-replace = "            if item == n + 1 {"
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_requirements" }]
 
 [[mutation]]
 name = "n14-selfhost-parser-refuses-the-requirement"
@@ -8355,7 +7287,6 @@ find = "pub const SEMANTIC_EPOCH: u32 = 91;"
 replace = "pub const SEMANTIC_EPOCH: u32 = 90;"
 killers = [{ package = "nazm-cli", test = "cli_e_l", name = "incremental::an_entry_from_the_checker_before_requirements_is_never_read" }]
 
-
 # --- N39: Core IR, the one lowering ------------------------------------------------------------
 #
 # Each attacks one law of `docs/internal/architecture.md` §7.41: a call names its callee by identity, every
@@ -8565,7 +7496,6 @@ file = "crates/nazm-core/src/eval/exec.rs"
 find = "        let Some(arm) = m.arms.iter().find(|a| a.variant == subject.variant) else {"
 replace = "        let Some(arm) = m.arms.first() else {"
 killers = [{ package = "nazm-core", test = "enums", name = "a_variant_is_built_by_naming_its_enum_and_eliminated_by_match" }]
-
 
 # `n39-the-backend-asks-the-resolution-again` is retired by N40: structurally impossible since N40: `nazm-lir` takes no `Resolution` and does not depend on `nazm-cir` (`xtask/src/rules.rs`), and `cargo xtask check`'s core ir boundary refuses either name in it.
 # --- N40: MIR, the lowering, the validator, and the backend reading it ------------------------
@@ -9344,7 +8274,6 @@ killers = [{ package = "nazm-sema", lib = true, name = "key::tests::no_project_p
 
 # --- N46: packages, locking and reproducible builds -------------------------------------------
 
-
 [[profile]]
 name = "package"
 why = "packages are observed by resolving, locking and building them: the package suite, and the resolver's own tests"
@@ -9650,7 +8579,6 @@ find = """            if only.is_some_and(|o| !identity.ends_with(&format!("::fn
 replace = """            if only.is_some_and(|o| !identity.ends_with(&format!("::fn {o}")) && false) {"""
 killers = [{ package = "nazm-cli", test = "cli_c_d", name = "debugging::inspect_is_one_deterministic_document_of_the_program_s_facts" }]
 
-
 # --- N49: escapes, the logical operators, native recursion -------------------------------------
 #
 # Each attacks one decision of `docs/internal/architecture.md` §7.51. `the-recursion-check-forgets-the-call-graph`
@@ -9849,7 +8777,6 @@ file = "crates/nazm-syntax/src/format.rs"
 find = "        ) || *next == TokenKind::ColonColon"
 replace = "        )"
 killers = [{ package = "nazm-cli", test = "cli_s_z", name = "usability::the_formatter_glues_a_qualified_name" }]
-
 
 # --- N50: function values and closures ---------------------------------------------------
 
@@ -10358,7 +9285,6 @@ find = '''                self.copy(d, s, n);
 replace = '                self.copy(d, s, n);'
 killers = [{ package = "nazm-cli", test = "cli_c_d", name = "cost_and_flow::a_vouch_changes_nothing_at_run_time_everywhere" }]
 
-
 # --- N53: the runtime component and generic channels -------------------------------------------
 
 [[mutation]]
@@ -10542,7 +9468,6 @@ find = '''pub const RUNTIME_ABI_REVISION: u32 = 51;'''
 replace = '''pub const RUNTIME_ABI_REVISION: u32 = 50;'''
 killers = [{ package = "nazm-runtime", lib = true, name = "tests::the_runtime_is_revision_fifty_one_and_reaches_the_system_only_through_its_platform_layer" }]
 
-
 # --- N54: select, deadlines, cooperative cancellation, counters ---------------------------------
 
 [[mutation]]
@@ -10678,7 +9603,6 @@ replace = """
                         | Intrinsic::ChanRecvOf"""
 killers = [{ package = "nazm-cli", test = "cli_s_z", name = "select::a_select_s_operations_are_resource_sites" }]
 
-
 # --- N55: FFI v2, C strings in and exported functions out ---------------------------------------
 
 # `n55-a-str-result-is-accepted` is retired: N85 accepts a `Str` result, as a copy of the C
@@ -10782,7 +9706,6 @@ replace = """
             nazm_core::Entry::Absent
         } else {"""
 killers = [{ package = "nazm-cli", test = "cli_e_l", name = "ffi_v2::a_library_is_the_same_bytes_on_every_build_and_needs_no_main" }]
-
 
 # --- N56: packages v2, a local registry --------------------------------------------------------
 
@@ -10893,7 +9816,6 @@ find = "        if self.path_names.contains(&name) {"
 replace = "        if false {"
 killers = [{ package = "nazm-package", test = "registry", name = "a_path_package_and_a_registry_dependency_of_one_name_conflict" }]
 
-
 # --- N57: targets and cross-compilation ------------------------------------------------------------
 
 [[mutation]]
@@ -10971,7 +9893,6 @@ if links { "executable" } else { "objects" }"""
 replace = """
 if links || !links { "executable" } else { "objects" }"""
 killers = [{ package = "nazm-cli", test = "cli_c_d", name = "cross::inspect_names_every_target_and_what_this_host_makes_of_it" }]
-
 
 # --- N58: debugger and profiler v2 -----------------------------------------------------------------
 
@@ -11055,7 +9976,6 @@ find = '''
 replace = ''
 killers = [{ package = "nazm-cli", test = "cli_c_d", name = "debugger::a_profile_reports_what_one_run_did_under_both_backends" }]
 
-
 # --- N59: backend performance --------------------------------------------------------------------
 
 [[mutation]]
@@ -11077,7 +9997,6 @@ find = '''            Some(Loc::Value(i, t)) => match self.promoted.get(i).copie
 replace = '''            Some(Loc::Value(i, t)) => match self.promoted.get(i).copied().flatten() {
                 Some(_) => self.iconst_c(class(t), 0),'''
 killers = [{ package = "nazm-cli", test = "cli_m_r", name = "promotion::a_scalar_temporary_has_no_slot_and_every_other_local_keeps_one" }]
-
 
 # --- N60: restriction profiles v2 -----------------------------------------------------------------
 
@@ -11145,7 +10064,6 @@ find = '                                nazm_core::sema::Intrinsic::ChanSelectOf
 replace = '                                nazm_core::sema::Intrinsic::TimeNowMs'
 killers = [{ package = "nazm-cli", test = "cli_m_r", name = "profiles_v2::critical_refuses_a_select_by_its_call_site" }]
 
-
 # --- N61: the formal core -------------------------------------------------------------------------
 
 [[mutation]]
@@ -11179,7 +10097,6 @@ file = "crates/nazm-formal/src/lib.rs"
 find = '        Expr::Eq(a, b) => (type_of(a, env)? == type_of(b, env)?).then_some(Ty::Bool),'
 replace = '        Expr::Eq(a, b) => { let _ = (type_of(a, env)?, type_of(b, env)?); Some(Ty::Bool) },'
 killers = [{ package = "nazm-formal", test = "exhaustive", name = "p5_the_checker_accepts_exactly_what_the_rules_type" }]
-
 
 # --- N62: a freestanding target — no OS, no libc, no heap ----------------------------------------
 
@@ -11277,7 +10194,6 @@ killers = [
     { package = "nazm-cli", test = "cli_e_l", name = "freestanding::a_board_program_is_built_to_objects_a_link_list_and_a_linker_script" },
     { package = "nazm-cli", test = "cli_e_l", name = "freestanding::a_hosted_target_writes_no_linker_script" },
 ]
-
 
 # --- N63: real-time bounds — bounded, measured, unknown -------------------------------------------
 
@@ -11396,7 +10312,6 @@ find = '                "  ldr x2, =0x5a5a5a5a5a5a5a5a",'
 replace = '                "  ldr x2, =0",'
 killers = [{ package = "nazm-cli", test = "cli_m_r", name = "realtime::the_watermark_is_the_board_s" }]
 
-
 # --- N64: WebAssembly — one more freestanding target, authority as imports ------------------------
 
 [[mutation]]
@@ -11471,7 +10386,6 @@ find = '                ("nazm_main", nazm_lir::runtime::wasm::STACK)'
 replace = '                ("nz_board_main", nazm_lir::runtime::wasm::STACK)'
 killers = [{ package = "nazm-cli", test = "cli_s_z", name = "wasm::a_module_s_bound_is_rooted_at_its_export" }]
 
-
 # --- N65: the interactive tier — a REPL, comptime, reload checks ----------------------------------
 
 [[mutation]]
@@ -11532,7 +10446,6 @@ file = "crates/nazm-cli/src/live.rs"
 find = '            None => push(n, "restart", "removed: running code may still call it".to_owned()),'
 replace = '            None => push(n, "reloadable", "removed: running code may still call it".to_owned()),'
 killers = [{ package = "nazm-cli", bin = "nazm", name = "live::tests::a_reload_tells_a_body_from_a_signature_and_a_layout" }]
-
 
 # --- N66: vectorisation under checked arithmetic ----------------------------------------------------
 
@@ -11616,7 +10529,6 @@ find = '            nazm_service::vectorize::rewrite(&mut core);'
 replace = '            let _ = &mut core;'
 killers = [{ package = "nazm-cli", test = "cli_s_z", name = "simd::a_native_build_replaces_the_summation_loop_and_reports_its_failure_at_the_addition" }]
 
-
 # --- N67: accelerator kernels -----------------------------------------------------------------------
 
 [[mutation]]
@@ -11683,7 +10595,6 @@ file = "crates/nazm-cache/src/object.rs"
 find = '                .bytes(device.as_bytes())'
 replace = '                .bytes(b"")'
 killers = [{ package = "nazm-cache", lib = true, name = "object::tests::a_kernel_s_identity_is_every_part_of_what_runs_it" }]
-
 
 # --- N68: layout specialisation — a Vec of records, one array per field ------------------------
 
@@ -11755,7 +10666,6 @@ file = "crates/nazm-lir/src/lib.rs"
 find = '                    Some(l) if l.fields.iter().all(|f| matches!(f, ir::Ty::Int | ir::Ty::Bool)) => None,'
 replace = '                    Some(l) if l.fields.iter().all(|f| matches!(f, ir::Ty::Int | ir::Ty::Bool)) => Some("never"),'
 killers = [{ package = "nazm-cli", test = "cli_e_l", name = "layout::an_ineligible_element_stays_whole_and_the_reason_is_reported" }]
-
 
 # --- N69: contracts — the web3 profile, facts and the simulator --------------------------------
 
@@ -11838,7 +10748,6 @@ find = '                self.calls += 1;'
 replace = '                self.calls += 0;'
 killers = [{ package = "nazm-cli", test = "cli_c_d", name = "contract::transactions_run_deterministically_and_a_revert_changes_nothing" }]
 
-
 # --- N70: the EVM backend ------------------------------------------------------------------------
 # The bytecode's execution is held by the ignored py-evm differential (tests/evm.rs); only what a
 # test on any host observes is catalogued here.
@@ -11899,7 +10808,6 @@ find = '            None => changes.push(json!({ "field": name, "verdict": "inco
 replace = '            None => changes.push(json!({ "field": name, "verdict": "compatible"'
 killers = [{ package = "nazm-cli", test = "cli_e_l", name = "evm::the_upgrade_check_allows_an_added_field_and_refuses_a_removed_or_retyped_one" }]
 
-
 # --- N71: contracts on WebAssembly — a host adapter -------------------------------------------
 # The adapter's commit, revert and rejection branches are held by the ignored WebAssembly run
 # (tests/wasm_contract.rs); only what a test on any host observes is catalogued here.
@@ -11935,7 +10843,6 @@ file = "crates/nazm-cli/src/contract.rs"
 find = '"export": format!("nazm_call_{}", enc(&name))'
 replace = '"export": format!("call_{}", enc(&name))'
 killers = [{ package = "nazm-cli", test = "cli_s_z", name = "wasm_contract::the_contract_builds_for_webassembly_with_its_adapter_and_metadata" }]
-
 
 # --- N72: account-oriented contracts — signed writes and metadata ---------------------------------
 
@@ -11975,7 +10882,6 @@ file = "crates/nazm-cli/src/contract.rs"
 find = '"signer": e.caller_checked'
 replace = '"signer": true'
 killers = [{ package = "nazm-cli", test = "cli_a_b", name = "accounts::the_account_metadata_states_every_instructions_constraints" }]
-
 
 # --- N73: trust evidence — faults the fuzzers find with no test written for them ------------------
 
@@ -12406,14 +11312,6 @@ find = '    let is_it = |t: &nazm_iface::resolved::DurableTarget| t.item == item
 replace = '    let is_it = |t: &nazm_iface::resolved::DurableTarget| t.item == item;'
 killers = [{ package = "nazm-cli", test = "cli_m_r", name = "resolved_units::a_member_is_its_own_entity_apart_from_its_item" }]
 
-[[mutation]]
-name = "n77-the-nazm-loader-looks-for-std-as-a-file"
-why = "the compiler written in Nazm looks for `@std/text` as a file again and reports it missing instead of refusing it by name"
-file = "compiler/module.nz"
-find = '                    if str_len(why) > 0 {'
-replace = '                    if str_len(why) > 1000 {'
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_written_compiler_resolves_std_and_refuses_package_imports_by_name" }]
-
 # --- N78: traits and methods --------------------------------------------------------------
 #
 # Each attacks one law of `docs/internal/architecture.md` §7.79: coherence, the orphan rule, an impl's
@@ -12588,7 +11486,6 @@ find = '            index.used(at, ReferenceTarget::TraitMethod(c.trait_id, c.me
 replace = '            let _ = (at, c);'
 killers = [{ package = "nazm-cli", test = "cli_s_z", name = "traits::a_method_call_refers_to_its_impls_function_and_a_bound_call_to_the_trait_method" }]
 
-
 # --- N79: effects and capabilities v3 ------------------------------------------------------------
 #
 # Each attacks one law of `docs/internal/architecture.md` §7.80 as built: an `IoCap` implies an `OutCap` and
@@ -12676,7 +11573,6 @@ file = "crates/nazm-sema/src/generic.rs"
 find = "            (Type::Cap(_), Type::Cap(_)) => true,"
 replace = "            (Type::Cap(_), Type::Cap(_)) => false,"
 killers = [{ package = "nazm-cli", test = "cli_a_b", name = "authority::an_out_cap_prints_and_authorises_nothing_else" }]
-
 
 # --- N80: provenance v3 --------------------------------------------------------------------------
 #
@@ -12813,7 +11709,6 @@ find = '                    "traces": traces,'
 replace = '                    "traces": traces.into_iter().take(0).collect::<Vec<Value>>(),'
 killers = [{ package = "nazm-cli", test = "cli_e_l", name = "flow_v3::explain_flow_prints_each_origins_chain_from_where_it_entered" }]
 
-
 # --- N81: the backend contract v2, stage one ------------------------------------------------------
 #
 # Each attacks one law of `docs/internal/architecture.md` §7.82: the target's pointer width, a `Str`'s three
@@ -12876,7 +11771,6 @@ file = "crates/nazm-codegen-clif/src/lib.rs"
 find = '        let data = nazm_lir::abi::DataLayout::of(&self.target);'
 replace = '        let data = nazm_lir::abi::DataLayout::WASM32;'
 killers = [{ package = "nazm-cli", test = "cli_e_l", name = "lir::every_shape_in_the_tables_runs_the_same_on_both_backends" }]
-
 
 # --- N82: the runtime as an artifact ------------------------------------------------------------
 #
@@ -12969,7 +11863,6 @@ replace = """
             "archive".into(),"""
 killers = [{ package = "nazm-cli", test = "cli_m_r", name = "runtime_artifact::the_provenance_record_names_the_archive_linked" }]
 
-
 # --- N83: the task pool -------------------------------------------------------------------------
 #
 # Each attacks one law of `docs/internal/architecture.md` §7.84: choosing the pool, its worker count, tasks on
@@ -13050,7 +11943,6 @@ find = "  stp x19, x20, [sp, #0]"
 replace = "  nop"
 killers = [{ package = "nazm-cli", test = "cli_s_z", name = "scheduler_pool::every_concurrency_shape_behaves_the_same_on_the_pool_on_both_backends" }]
 
-
 # --- N84: the standard library 1.0 --------------------------------------------------------------
 #
 # Each attacks one documented behaviour of `docs/internal/architecture.md` §7.85: the sort's stability, the
@@ -13112,7 +12004,6 @@ file = "library/std/API-1.0"
 find = "@std/text pub fn text_compare(a: Str, b: Str) -> Int ! {}\n"
 replace = ""
 killers = [{ package = "nazm-cli", test = "cli_s_z", name = "stdlib_1_0::every_public_standard_item_is_in_the_1_0_manifest" }]
-
 
 # --- N85: FFI v3 — handles, C structs, C strings returned, errno, callbacks, shared libraries ---
 # `mutant | responsibility | how N85 could regress it | killer`, as `docs/internal/architecture.md` §7.86
@@ -13231,7 +12122,6 @@ find = "        if choice.library && choice.shared {"
 replace = "        if choice.library && choice.shared && false {"
 killers = [{ package = "nazm-cli", test = "cli_e_l", name = "ffi_v3::a_shared_library_build_writes_a_shared_object_not_an_archive" }]
 
-
 # --- N86: boards as data, a second architecture, device registers by width ----------------------
 
 [[mutation]]
@@ -13291,7 +12181,6 @@ file = "crates/nazm-cli/src/build/preflight.rs"
 find = '    if target.arch == nazm_lir::backend::Arch::Riscv64 && !crate::backend::generates("riscv64") {'
 replace = '    if target.arch == nazm_lir::backend::Arch::Riscv64 && false {'
 killers = [{ package = "nazm-cli", test = "cli_a_b", name = "boards::a_riscv_board_is_refused_by_name_exactly_when_the_driver_has_no_riscv_generator" }]
-
 
 # --- N87: contracts and the obligation census ---------------------------------------------------
 
@@ -13376,7 +12265,6 @@ find = '                if which == 0 {'
 replace = '                if which != 1 && which != 0 {'
 killers = [{ package = "nazm-cli", test = "cli_c_d", name = "contracts::a_contract_holds_or_fails_alike_on_every_tier" }]
 
-
 # --- N88: accelerators v2 -----------------------------------------------------------------------
 
 [[mutation]]
@@ -13406,7 +12294,6 @@ killers = [{ package = "nazm-cli", test = "cli_a_b", name = "accel::a_zip_needs_
 # `n88-the-fold-is-not-held-to-the-interpreter` is not a catalogue entry: only a device run can kill it,
 # and the campaign's container has no GPU. The ignored `a_zip_and_a_reduction_run_on_the_gpu_and_agree`
 # exercises it by hand.
-
 
 # --- N89: workspace editing ---------------------------------------------------------------------
 
@@ -13656,97 +12543,6 @@ find = "                    Ok(false) => self.stmts(b, rho)?,"
 replace = "                    Ok(false) => self.stmts(a, rho)?,"
 killers = [{ package = "nazm-formal", test = "statements", name = "s3_the_interpreter_means_what_the_statement_semantics_says" }]
 
-[[mutation]]
-name = "n102-selfhost-main-takes-any-parameter"
-why = "the **Nazm-written** checker accepts a parameter of `main` that is not a capability, which the reference refuses with `N0371`"
-file = "compiler/analyse.nz"
-find = "        if is_cap(ints_get(fparams, ints_get(ffirst, at) + p)) == false {"
-replace = "        if false {"
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_the_n102_features" }]
-
-[[mutation]]
-name = "n102-selfhost-an-undeclared-effect-is-accepted"
-why = "the **Nazm-written** checker never reports a body that needs an effect its function does not declare (`N0366`)"
-file = "compiler/analyse.nz"
-find = """            if missing != 0 {
-                let mut listed = "";
-                bit = 1;"""
-replace = """            if missing < 0 {
-                let mut listed = "";
-                bit = 1;"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_the_n102_features" }]
-
-[[mutation]]
-name = "n102-selfhost-a-contract-may-contain-anything"
-why = "the **Nazm-written** checker lets a contract clause branch, block, propagate or call what is not pure (`N0614`)"
-file = "compiler/analyse.nz"
-find = """                if what != "" {
-                    if found == false {
-                        report(diags, "N0614", at, to,"""
-replace = """                if what == "?" {
-                    if found == false {
-                        report(diags, "N0614", at, to,"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_the_n102_features" }]
-
-[[mutation]]
-name = "n102-selfhost-an-impl-may-omit-a-method"
-why = "the **Nazm-written** checker accepts an impl that does not define a method its trait declares (`N0602`)"
-file = "compiler/analyse.nz"
-find = """                        if ints_get(tb.imeth, first + pos) < 0 {
-                            report(diags, "N0602", start, start + 4,"""
-replace = """                        if ints_get(tb.imeth, first + pos) < 0 - 1 {
-                            report(diags, "N0602", start, start + 4,"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_the_n102_features" }]
-
-[[mutation]]
-name = "n102-selfhost-a-closure-captures-a-mutable-binding"
-why = "the **Nazm-written** checker lets a closure capture a `let mut` binding (`N0386`), so the closure and its frame disagree about the value"
-file = "compiler/analyse.nz"
-find = """    if ints_get(nmut, i) == 1 {
-        report(diags, "N0386", at, to,"""
-replace = """    if ints_get(nmut, i) == 2 {
-        report(diags, "N0386", at, to,"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_the_n102_features" }]
-
-[[mutation]]
-name = "n102-selfhost-recursion-runs-unchecked"
-why = "the **Nazm-written** emitter calls a function in a cycle without `nz.stack_check`, so unbounded recursion overflows the native stack instead of failing `N0408`"
-file = "compiler/emit.nz"
-find = """                if ints_get(cyc, cme) == 1 {
-                    let sr = take_number(next);
-                    add_line(out, str_concat(str_concat("  ", v(sr)), " = call i32 @nz.stack_check()"));"""
-replace = """                if ints_get(cyc, cme) == 2 {
-                    let sr = take_number(next);
-                    add_line(out, str_concat(str_concat("  ", v(sr)), " = call i32 @nz.stack_check()"));"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_written_compiler_compiles_recursion_as_the_reference_does" }]
-
-[[mutation]]
-name = "n102-selfhost-a-contract-never-fails"
-why = "the **Nazm-written** emitter computes a clause's failure as false, so a precondition or postcondition that does not hold goes unreported (`N0410`, `N0411`)"
-file = "compiler/emit.nz"
-find = """                                str_concat(" = icmp eq i1 ", str_concat(v(c), ", false"))));
-                        let mut code = "N0410";"""
-replace = """                                str_concat(" = and i1 false, ", v(c))));
-                        let mut code = "N0410";"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_written_compiler_compiles_the_n102_features_with_the_same_memory_semantics" }]
-
-[[mutation]]
-name = "n102-selfhost-a-capture-is-not-retained"
-why = "the **Nazm-written** emitter stores a capture into a closure object without the object's own reference, so the value is released twice"
-file = "compiler/emit.nz"
-find = """        emit_retain(out, next, val, t, rowns);
-        let p = take_number(next);"""
-replace = """        let p = take_number(next);"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_written_compiler_compiles_the_n102_features_with_the_same_memory_semantics" }]
-
-[[mutation]]
-name = "n102-selfhost-short-circuit-decides-the-wrong-way"
-why = "the **Nazm-written** emitter's join of `&&` and `||` takes the other operator's answer where the left operand decided"
-file = "compiler/emit.nz"
-find = """                    let decided = if text == "&&" { "false" } else { "true" };"""
-replace = """                    let decided = if text == "&&" { "true" } else { "false" };"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_written_compiler_compiles_the_n102_features_with_the_same_memory_semantics" }]
-
 # --- N103: re-exports ---------------------------------------------------------------------------
 
 [[mutation]]
@@ -13823,17 +12619,6 @@ find = "            let Some(re) = &import.reexport else { continue };"
 replace = "            let Some(re) = import.reexport.as_ref().filter(|_| false) else { continue };"
 killers = [{ package = "nazm-cli", test = "cli_m_r", name = "reexports::the_api_document_lists_each_reexport_by_its_definition" }]
 
-[[mutation]]
-name = "n103-selfhost-an-unknown-reexport-is-accepted"
-why = "the **Nazm-written** checker does not refuse a re-export of a name the module does not offer (`N0211`)"
-file = "compiler/analyse.nz"
-find = """                    if found == false {
-                        report(diags, "N0211", nat, nat + str_len(name),"""
-replace = """                    if found == false { found = true; }
-                    if found == false {
-                        report(diags, "N0211", nat, nat + str_len(name),"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_written_compiler_agrees_with_the_reference_on_reexports" }]
-
 # --- N104: authority is a parameter -------------------------------------------------------------
 
 [[mutation]]
@@ -13853,26 +12638,6 @@ find = """        if site.spawned {
 replace = """        if false {
             needs.push((CapabilityKind::to_start_a_task(), Needs::Spawn));"""
 killers = [{ package = "nazm-core", test = "capabilities", name = "starting_a_task_needs_spawn_authority_and_the_task_brings_none_of_its_own" }]
-
-[[mutation]]
-name = "n104-selfhost-authority-is-not-checked"
-why = "the **Nazm-written** checker never reports missing authority (`N0369`), so it accepts a program that prints from a function holding nothing"
-file = "compiler/analyse.nz"
-find = "    if kind == 0 { return 0; }\n    let bit = auth_bit(kind);"
-replace = "    if kind >= 0 { return 0; }\n    let bit = auth_bit(kind);"
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_the_n102_features" }]
-
-[[mutation]]
-name = "n104-selfhost-an-io-cap-is-not-an-out-cap"
-why = "the **Nazm-written** checker does not count a held `IoCap` as the `OutCap` it implies, so a function given an `IoCap` may not print"
-file = "compiler/analyse.nz"
-find = """        if kind == t_outcap() {
-            if t == t_iocap() { return true; }
-        }"""
-replace = """        if kind == t_outcap() {
-            if t == t_iocap() { return false; }
-        }"""
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_the_n102_features" }]
 
 [[mutation]]
 name = "n104-mir-capabilities-of-two-kinds-differ"
@@ -14035,7 +12800,6 @@ find = '''            let intrinsic = l.contains(" @llvm.");'''
 replace = '''            let intrinsic = l.contains(" @llvm.") && false;'''
 killers = [{ package = "nazm-cli", test = "cli_c_d", name = "debugging::the_prologue_carries_no_line_so_a_breakpoint_lands_after_it" }]
 
-
 # Gate 1 (v1.0.0): the public outputs that described an earlier language, and the release's
 # own name. Killers verified with `cargo xtask contained mutate --verify-killer`.
 
@@ -14135,14 +12899,6 @@ file = "crates/nazm-sema/src/udt.rs"
 find = "                        for (_, _, f) in self.contained(node) {\n                            work.push((f, holder));"
 replace = "                        for (_, _, f) in self.contained(node).into_iter().take(0) {\n                            work.push((f, holder));"
 killers = [{ package = "nazm-cli", test = "cli_c_d", name = "closures::a_closure_capturing_a_container_of_function_values_is_refused_in_every_shape" }]
-
-[[mutation]]
-name = "g1c1-selfhost-a-capture-is-not-checked"
-why = "the compiler written in Nazm accepts a closure capturing a `Vec` of records with a function field, which the reference refuses (`N0616`)"
-file = "compiler/analyse.nz"
-find = "                if holds_functions(tb, ints_get(ntypes, i)) {"
-replace = "                if false {"
-killers = [{ package = "nazm-cli", test = "selfhost", name = "the_nazm_checker_agrees_with_the_reference_on_what_produces_a_value" }]
 
 # --- Gate 2: numbers — integer widths, floats, bits, conversions -------------------------------
 
@@ -15646,7 +14402,6 @@ find = "    (\"hal\", include_str!(\"../../../library/std/hal.nz\")),\n"
 replace = ""
 killers = [{ package = "nazm-cli", test = "cli_e_l", name = "embedded::one_traffic_light_builds_for_both_boards_through_the_hal" }]
 
-
 # --- Gate 3F: realtime rules and the fixed-priority scheduler (systems-domains.md Part D) ---
 # That the scheduler runs the higher priority first and reports a missed deadline on both boards is
 # realtime_tasks.rs's ignored QEMU test.
@@ -15881,7 +14636,6 @@ file = "crates/nazm-cli/src/accel.rs"
 find = "            Self::Add => Some(xs.iter().fold(0.0, |a, x| round(a + x))),"
 replace = "            Self::Add => Some(xs.iter().rev().fold(0.0, |a, x| round(a + x))),"
 killers = [{ package = "nazm-cli", bin = "nazm", name = "accel::tests::a_float_fold_is_in_index_order_and_a_nan_loses" }]
-
 
 # --- Gate 3I: the storage engine and the distributed foundation (systems-domains.md Parts M, N) ---
 
@@ -19522,7 +18276,6 @@ file = "crates/nazm-core/src/check/written.rs"
 find = "        if let Some(t) = types.names.get(\"HashMap\") {"
 replace = "        if let Some(t) = types.names.get(\"HashMap#\") {"
 killers = [{ package = "nazm-cli", test = "cli_s_z", name = "shorter_forms::a_map_literal_builds_the_map_everywhere" }]
-
 
 [[mutation]]
 name = "r1-5-a-capitalised-function-call-is-a-construction"

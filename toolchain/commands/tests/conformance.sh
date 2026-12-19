@@ -13,7 +13,7 @@
 #            with (`// expect: CODE`). `nazm build FILE` must refuse it with that code, and `nazm check --no-cache FILE`, where
 #            it refuses (exit 1), must name it too. If the seed and the port drifted together,
 #            the comparisons in `refusals.sh` would not notice; this does.
-#   parity   Each `compiler/parity/NAME.nz` is one of the 21 feature probes (closures, tasks, contracts, effects,
+#   parity   Each `toolchain/conformance/parity/NAME.nz` is one of the 21 feature probes (closures, tasks, contracts, effects,
 #            failures, FFI, modules, syntax, traits, types; `helper.nz` is the module `modules-files.nz` imports)
 #            and `NAME.expected` what it prints. `NAZM_RESULT_REPORT=1 nazm run NAME.nz` (a native build; standard
 #            output and error together) must equal `NAME.expected`, and end 2 where that is a run-time failure
@@ -34,7 +34,7 @@ stage_init "$(cd "$(dirname "$0")/../../.." && pwd)"
 ROOT=$stage_root
 NAZM=${NAZM:-$(stage_checkout_nazm "$ROOT")}
 CORPUS=${CONFORMANCE_DIR:-$ROOT/compiler/conformance}
-PARITY=${PARITY_DIR:-$ROOT/compiler/parity}
+PARITY=${PARITY_DIR:-$ROOT/toolchain/conformance/parity}
 OUT=${CONFORMANCE_OUT:-${TMPDIR:-/tmp}/nazm-conformance}
 mkdir -p "$OUT/bin" "$OUT/work"
 

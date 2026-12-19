@@ -206,7 +206,7 @@ mref() {
 # The toolchain on its own files, as scripts/windows-toolchain.sh asks it, and the corpus: per file,
 # run --interpret, check, fmt --check, build (the build's program run apart, in phase 2).
 files=()
-for f in "$tree"/bench/compare/nazm/*.nz "$tree"/examples/*.nz "$tree"/compiler/conformance/*.nz "$tree"/compiler/conformance/modules/*/main.nz "$tree"/compiler/parity/[!h]*.nz "$tree"/tests/compat/v1/run/*.nz "$tree"/toolchain/codegen/tests/programs/*.nz; do
+for f in "$tree"/bench/compare/nazm/*.nz "$tree"/examples/*.nz "$tree"/compiler/conformance/*.nz "$tree"/compiler/conformance/modules/*/main.nz "$tree"/toolchain/conformance/parity/[!h]*.nz "$tree"/tests/compat/v1/run/*.nz "$tree"/toolchain/codegen/tests/programs/*.nz; do
     [ -f "$f" ] && files+=("${f#"$tree"/}")
 done
 # WSB_LIMIT=N takes the first N files and N corpus programs only: a smoke run, never the evidence.
@@ -231,7 +231,7 @@ say "S17.4 references: ${#files[@]} files x 3 commands and $((${#files[@]} - cfi
 
 # The interpreter over the corpus: Core IR from the seed, here, as host-selfbuild.sh makes it.
 icorpus=()
-for f in "$tree"/compiler/conformance/*.nz "$tree"/compiler/conformance/modules/*/main.nz "$tree"/compiler/parity/[!h]*.nz "$tree"/tests/compat/v1/run/*.nz "$tree"/toolchain/codegen/tests/programs/*.nz; do
+for f in "$tree"/compiler/conformance/*.nz "$tree"/compiler/conformance/modules/*/main.nz "$tree"/toolchain/conformance/parity/[!h]*.nz "$tree"/tests/compat/v1/run/*.nz "$tree"/toolchain/codegen/tests/programs/*.nz; do
     [ -n "${WSB_LIMIT:-}" ] && [ ${#icorpus[@]} -ge "$WSB_LIMIT" ] && break
     rel=${f#"$tree"/}; n=$(echo "$rel" | tr '/.' '__'); dir=$(dirname "$f"); file=$(basename "$f")
     if ! (cd "$dir" && "$seed" core-ir --json "$file" > "$out/ir/$n.ir.json" 2> /dev/null) \

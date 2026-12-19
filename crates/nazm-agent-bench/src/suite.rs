@@ -249,7 +249,7 @@ impl Suite {
 /// is its own benchmark identity and never evidence.
 pub const PILOT: &[&str] = &["T4", "T8"];
 
-/// `analyse.nz::fn build_children` → `analyse.nz::build_children`.
+/// `parse.nz::fn parse_expr` → `parse.nz::parse_expr`.
 fn def(identity: &str) -> String {
     let (file, rest) = identity.split_once("::").unwrap_or(("", identity));
     let name = rest.rsplit(' ').next().unwrap_or(rest);
@@ -389,19 +389,19 @@ pub fn build() -> Result<Suite, String> {
         Ok(())
     };
 
-    // T1 — understand the checker's entry point.
-    let p = scenarios::packet("compiler/emit.nz", "analyse.nz::fn check_program");
+    // T1 — understand the parser's type-parameter reader.
+    let p = scenarios::packet("compiler/parser.nz", "parse.nz::fn read_type_params");
     let signature = p
         .target
         .signature
         .clone()
-        .ok_or("check_program has no signature")?;
+        .ok_or("read_type_params has no signature")?;
     let calls = set(p
         .dependencies
         .iter()
         .filter(|d| d.kind == "function")
         .filter_map(|d| d.identity.definition.as_deref())
-        .filter(|k| *k != "analyse.nz::fn check_program")
+        .filter(|k| *k != "parse.nz::fn read_type_params")
         .map(def));
     let types = set(p
         .related_types
@@ -417,8 +417,8 @@ pub fn build() -> Result<Suite, String> {
     add(
         "T1",
         Category::Understand,
-        "A understand check_program",
-        "In the compiler sources, take the function `check_program` in `analyse.nz`. Give its \
+        "A understand read_type_params",
+        "In the compiler sources, take the function `read_type_params` in `parse.nz`. Give its \
          signature exactly as declared, from `fn` through its return type; every function \
          defined in the compiler sources that its body refers to directly; and every record \
          type defined in the compiler sources that its signature names. Name each definition \
@@ -441,17 +441,17 @@ pub fn build() -> Result<Suite, String> {
         w,
     )?;
 
-    // T2 and T3 — attach_core, in every compilation that has it.
+    // T2 and T3 — lex, in every compilation that has it.
     let mut deps = BTreeSet::new();
     let mut callers = BTreeSet::new();
-    for r in ["compiler/emit.nz", "compiler/check.nz"] {
-        let p = scenarios::packet(r, "module.nz::fn attach_core");
+    for r in ["compiler/parser.nz", "compiler/lexer.nz"] {
+        let p = scenarios::packet(r, "lex.nz::fn lex");
         deps.extend(
             p.dependencies
                 .iter()
                 .filter(|d| d.kind == "function")
                 .filter_map(|d| d.identity.definition.as_deref())
-                .filter(|k| *k != "module.nz::fn attach_core")
+                .filter(|k| *k != "lex.nz::fn lex")
                 .map(def),
         );
         for c in p.callers.items.unwrap_or_default() {
@@ -470,8 +470,8 @@ pub fn build() -> Result<Suite, String> {
     add(
         "T2",
         Category::Understand,
-        "B edit attach_core",
-        "In the compiler sources, take the function `attach_core` in `module.nz`. Which \
+        "B edit lex",
+        "In the compiler sources, take the function `lex` in `lex.nz`. Which \
          functions defined in the compiler sources does its body refer to directly, and which \
          functions call it directly? Name each definition as `<file>::<name>`: the file's name \
          without its directory, then the definition's name.",
@@ -492,27 +492,27 @@ pub fn build() -> Result<Suite, String> {
         w,
     )?;
 
-    let decl = scenarios::packet("compiler/emit.nz", "module.nz::fn attach_core")
+    let decl = scenarios::packet("compiler/parser.nz", "lex.nz::fn lex")
         .target
         .source;
-    let guarding = killers_inside(&catalogue, "compiler/module.nz", (decl.start, decl.end))?;
+    let guarding = killers_inside(&catalogue, "compiler/lex.nz", (decl.start, decl.end))?;
     let tests = set(guarding.iter().map(|k| killer(k).1));
     let targets = set(guarding.iter().map(|k| killer(k).0));
     let mut edited = callers.clone();
-    edited.insert("module.nz::attach_core".to_owned());
+    edited.insert("lex.nz::lex".to_owned());
     let mut w = names(&edited);
     w.extend(tests.iter().cloned());
     w.extend(targets.iter().cloned());
     add(
         "T3",
         Category::Edit,
-        "B edit attach_core",
-        "You are about to add a parameter to the function `attach_core` in `module.nz`. Do not \
+        "B edit lex",
+        "You are about to add a parameter to the function `lex` in `lex.nz`. Do not \
          write the patch; plan it. List every definition whose source must change for the \
          compiler sources to keep checking: the function itself and each of its direct \
-         callers. List the tests that guard `attach_core`'s own source: the tests the mutation \
+         callers. List the tests that guard `lex`'s own source: the tests the mutation \
          catalogue names as killers of its entries whose mutated text lies inside \
-         `attach_core`, each by its function name without its module path. List the test \
+         `lex`, each by its function name without its module path. List the test \
          targets those tests are in, by name. Name each definition as `<file>::<name>`: the \
          file's name without its directory, then the definition's name.",
         vec![
@@ -767,21 +767,21 @@ pub fn build() -> Result<Suite, String> {
         tests.into_iter().collect(),
     )?;
 
-    let decl = scenarios::packet("compiler/emit.nz", "module.nz::fn core_module")
+    let decl = scenarios::packet("compiler/parser.nz", "parse.nz::fn parse_expr")
         .target
         .source;
     let tests = set(
-        killers_inside(&catalogue, "compiler/module.nz", (decl.start, decl.end))?
+        killers_inside(&catalogue, "compiler/parse.nz", (decl.start, decl.end))?
             .iter()
             .map(|k| killer(k).1),
     );
     add(
         "T8",
         Category::Tests,
-        "E tests of core_module",
-        "You changed the body of the function `core_module` in `module.nz`. Which tests does \
+        "E tests of parse_expr",
+        "You changed the body of the function `parse_expr` in `parse.nz`. Which tests does \
          the mutation catalogue name as killers of its entries whose mutated text lies inside \
-         `core_module`? Give each test by its function name, without its module path.",
+         `parse_expr`? Give each test by its function name, without its module path.",
         vec![Field {
             name: "tests",
             truth: Truth::Tests {

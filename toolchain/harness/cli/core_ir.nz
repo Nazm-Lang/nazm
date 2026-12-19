@@ -24,7 +24,7 @@ fn core_ir(h: Caps, file: Str, extra: Str) -> Ran ! { io, spawn } {
 @test
 fn the_printed_core_ir_is_the_same_bytes_in_every_process(io: IoCap, p: ProcessCap, sp: SpawnCap, v: VouchCap, t: TimeCap) -> Result[Int, Str] ! { io, spawn } {
     let h = caps(io, p, sp, v, t);
-    for example in words("examples/pipeline.nz examples/capabilities/ledger.nz compiler/emit.nz") {
+    for example in words("examples/pipeline.nz examples/capabilities/ledger.nz compiler/diagnose.nz") {
         let file = f"{repo_root(h)}/{example}";
         let first = core_ir(h, file, "--json");
         check_that(first.code == 0, f"{example}: {first.stderr}")?;

@@ -23,7 +23,7 @@ list() {
     # Supervision's scheduler-suite cases (`toolchain/commands/tests/sched/cases/sv.*`), `@std/supervise` and its
     # example (`examples/supervised-echo/`) are programs the frozen seed refuses by design (the toolchain's epoch is 92, the seed's 91): they are held to their own
     # answers by `sched.sh`, not compared with the seed here.
-    find tests/compat/v1 corpus examples compiler/conformance compiler/parity toolchain crates/nazm-cli/tests crates/nazm-cli/templates -name '*.nz' -type f 2> /dev/null | grep -v -e '^toolchain/commands/tests/sched/cases/sv\.' -e '^examples/supervised-echo/' -e '^library/std/supervise\.nz$'
+    find tests/compat/v1 corpus examples compiler/conformance toolchain crates/nazm-cli/tests crates/nazm-cli/templates -name '*.nz' -type f 2> /dev/null | grep -v -e '^toolchain/commands/tests/sched/cases/sv\.' -e '^examples/supervised-echo/' -e '^library/std/supervise\.nz$'
     ls compiler/*.nz
 }
 flat() { echo "$1" | tr '/' '_'; }

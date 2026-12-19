@@ -248,7 +248,7 @@ last="$out/stage$stages"
 corpus="$out/corpus"
 mkdir -p "$corpus"
 agree=0; disagree=0; unbuilt=0
-for f in "$root"/compiler/conformance/*.nz "$root"/compiler/conformance/modules/*/main.nz "$root"/compiler/parity/[!h]*.nz "$root"/tests/compat/v1/run/*.nz "$root"/toolchain/codegen/tests/programs/*.nz; do
+for f in "$root"/compiler/conformance/*.nz "$root"/compiler/conformance/modules/*/main.nz "$root"/toolchain/conformance/parity/[!h]*.nz "$root"/tests/compat/v1/run/*.nz "$root"/toolchain/codegen/tests/programs/*.nz; do
     [ -f "$f" ] || continue
     rel=${f#"$root"/}
     n=$(echo "$rel" | tr '/.' '__')
@@ -302,7 +302,7 @@ fi
 
 # --- the conformance corpus held to its own words, by the last stage's toolchain alone (bootstrap removal R3) ---
 # The module cases print their `expected` under `nazm run` and `run --interpret`; every refused case is refused
-# with the code its first line names; the parity probes (`compiler/parity/`) print their `.expected` built natively
+# with the code its first line names; the parity probes (`toolchain/conformance/parity/`) print their `.expected` built natively
 # (bootstrap removal R4). The seed's answers are not involved.
 if NAZM_PORT="$last/nazm" NAZM_PIPELINE="$last/pl" NAZM_NZCG="$last/cg" CONFORMANCE_OUT="$out/conformance" \
     bash "$root/toolchain/commands/tests/conformance.sh" > "$out/conformance.txt" 2>&1; then
@@ -317,7 +317,7 @@ fi
 # --interpret` does. A program that does not check, or has no `main`, is not an input.
 iagree=0; idisagree=0
 if [ -x "$last/interp" ]; then
-    for f in "$root"/compiler/conformance/*.nz "$root"/compiler/conformance/modules/*/main.nz "$root"/compiler/parity/[!h]*.nz "$root"/tests/compat/v1/run/*.nz "$root"/toolchain/codegen/tests/programs/*.nz; do
+    for f in "$root"/compiler/conformance/*.nz "$root"/compiler/conformance/modules/*/main.nz "$root"/toolchain/conformance/parity/[!h]*.nz "$root"/tests/compat/v1/run/*.nz "$root"/toolchain/codegen/tests/programs/*.nz; do
         [ -f "$f" ] || continue
         rel=${f#"$root"/}
         n=$(echo "$rel" | tr '/.' '__')

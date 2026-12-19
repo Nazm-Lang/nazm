@@ -7,7 +7,6 @@ pub(crate) mod docs;
 pub(crate) mod modules;
 pub(crate) mod mutations;
 pub(crate) mod reach;
-pub(crate) mod runtime_parity;
 
 use std::process::ExitCode;
 
@@ -22,7 +21,6 @@ use crate::checks::reach::{
     check_codegen_reach, check_emission_reach, check_layering, check_network_reach,
     check_tokenizer_reach, check_unsafe_policy,
 };
-use crate::checks::runtime_parity::check_runtime_parity;
 use crate::{claims, governance, guide, seed, supply};
 
 pub(crate) fn run_checks() -> ExitCode {
@@ -42,7 +40,6 @@ pub(crate) fn run_checks() -> ExitCode {
         ("cache soundness", check_cache_soundness()),
         ("native identity", check_native_identity()),
         ("object cache", check_object_cache()),
-        ("runtime parity", check_runtime_parity()),
         ("mutations apply", check_mutations_apply()),
         ("guide from grammar", guide::check()),
         ("docs corpus", check_docs_corpus()),

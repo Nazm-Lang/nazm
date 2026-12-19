@@ -188,7 +188,7 @@ ans() {
 
 # The corpus files whose answers are compared, in one order on both phases.
 corpus_files() {
-    for f in "$root"/bench/compare/nazm/*.nz "$root"/examples/*.nz "$root"/compiler/conformance/*.nz "$root"/compiler/conformance/modules/*/main.nz "$root"/compiler/parity/[!h]*.nz \
+    for f in "$root"/bench/compare/nazm/*.nz "$root"/examples/*.nz "$root"/compiler/conformance/*.nz "$root"/compiler/conformance/modules/*/main.nz "$root"/toolchain/conformance/parity/[!h]*.nz \
         "$root"/tests/compat/v1/run/*.nz "$root"/toolchain/codegen/tests/programs/*.nz; do
         [ -f "$f" ] && echo "${f#"$root"/}"
     done
@@ -313,7 +313,7 @@ if [ "$phase" = build ]; then
     # The Core IR the interpreter is given, from the seed; the fixtures.
     mkdir -p "$out/ir" "$out/fx"
     : > "$out/ir/list.txt"
-    for f in "$root"/compiler/conformance/*.nz "$root"/compiler/conformance/modules/*/main.nz "$root"/compiler/parity/[!h]*.nz "$root"/tests/compat/v1/run/*.nz "$root"/toolchain/codegen/tests/programs/*.nz; do
+    for f in "$root"/compiler/conformance/*.nz "$root"/compiler/conformance/modules/*/main.nz "$root"/toolchain/conformance/parity/[!h]*.nz "$root"/tests/compat/v1/run/*.nz "$root"/toolchain/codegen/tests/programs/*.nz; do
         [ -f "$f" ] || continue
         rel=${f#"$root"/}; n=$(echo "$rel" | tr '/.' '__'); dir=$(dirname "$rel"); file=$(basename "$f")
         if ! (cd "$root/$dir" && "$seed" core-ir --json "$file" > "$out/ir/$n.ir.json" 2> /dev/null) \
