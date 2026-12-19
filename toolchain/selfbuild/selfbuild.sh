@@ -293,6 +293,13 @@ else
     bad=$((bad + 1)); say "no-moves: FAILED (toolchain/commands/tests/no-moves.sh):"; sed 's/^/  /' "$out/no-moves.txt"
 fi
 
+# --- the unroll hints on small counted loops and `nazm build --no-unroll-hints`, which the seed has not got ---
+if bash "$root/toolchain/commands/tests/unroll.sh" "$last" "$out/unroll" --backend "$backend" --target "$target" > "$out/unroll.txt" 2>&1; then
+    say "unroll: $(tail -1 "$out/unroll.txt") (toolchain/commands/tests/unroll.sh)"
+else
+    bad=$((bad + 1)); say "unroll: FAILED (toolchain/commands/tests/unroll.sh):"; sed 's/^/  /' "$out/unroll.txt"
+fi
+
 # --- the self-built interpreter runs the corpus as the seed's does --------------------------------
 # The last stage's `interp` is given the seed's `nazm core-ir --json` of each corpus program (as
 # `toolchain/interp/tests/run.sh` gives it) and must print, fail and exit as the seed's `nazm run

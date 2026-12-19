@@ -187,10 +187,10 @@ one() {
         fi
         rm -rf "$o.scratch"
         # WASI: the program's units as LLVM text against the seed's IR, byte for byte (W1), and the
-        # runtime's units (W2).
+        # runtime's units (W2); without the unroll hints (`unroll.nz`), which the seed has not got.
         if [ "$TARGET" = wasm32-wasip1 ]; then
             rm -rf "$o.ll"; mkdir -p "$o.ll/rt"
-            if sr 300 "$OUT/pipeline" $TFLAG --llvm --no-moves $SEED build "$o.cir" "$o.ll" - - > /dev/null 2> "$o.llerr"; then
+            if sr 300 "$OUT/pipeline" $TFLAG --llvm --no-moves --no-unroll-hints $SEED build "$o.cir" "$o.ll" - - > /dev/null 2> "$o.llerr"; then
                 v=agree; n=0
                 for u in "$o.ll"/*.ll; do
                     n=$((n + 1))

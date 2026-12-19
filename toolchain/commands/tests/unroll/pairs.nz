@@ -1,0 +1,37 @@
+// Unroll hints (`toolchain/pipeline/unroll.nz`): every loop here is counted and small, so a build at
+// `--opt-level 2` marks each `llvm.loop.unroll.full` and LLVM unrolls it with its checks. The sums
+// and the order of the lines are the program's, with and without the hints.
+
+struct P { x: Float64, v: Float64 }
+
+fn step(ps: [P; 4]) -> [P; 4] {
+    let mut q = ps
+    for i in 0..4 {
+        for j in i + 1..4 {
+            let d = q[i].x - q[j].x
+            q[i].v -= d * 0.5
+            q[j].v += d * 0.5
+        }
+    }
+    for k in 0..4 { q[k].x += q[k].v }
+    q
+}
+
+fn main() {
+    let mut ps: [P; 4] = [P(x: 1.0, v: 0.0), P(x: 2.5, v: 0.0), P(x: -3.0, v: 0.0), P(x: 0.25, v: 0.0)]
+    let mut n = 0
+    for i in 0..3 {
+        for j in i..3 {
+            n += i * 10 + j
+            println(f"{i} {j} {n}")
+        }
+    }
+    for t in 0..3 { ps = step(ps) }
+    for k in 0..4 { println(f"{ps[k].x:.6} {ps[k].v:.6}") }
+    let mut w = 0
+    while w < 6 {
+        w += 1
+        if w == 4 { continue }
+        println(w)
+    }
+}
