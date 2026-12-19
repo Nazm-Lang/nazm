@@ -334,10 +334,13 @@ say "S17.4 phase 1: $(grep -c . "$steps/a.txt") steps on $host, one at a time"
 last=$(wrun a "$steps/a.txt")
 say "  $last"
 case $last in "win-run: "*" steps run") ;; *) cleanup; fail "phase 1 stopped on $host: $last" ;; esac
+# The results are gzipped on HOST before they cross the link: Windows' own tar (bsdtar) has gzip but
+# not zstd or xz, and the raw tar (about 463 MB of executables and outputs in 0.12.0's run 5) took
+# about 2.5 h over a home link.
 fetch() {
-    ssh "$host" "cd /d $R && tar -cf got.tar got cb" > /dev/null || fail "could not pack the results"
-    scp -q "$host:$(echo "$R" | tr '\\' '/')/got.tar" "$out/got.tar" || fail "could not fetch the results"
-    (cd "$out/got" && rm -rf got cb && tar -xf "$out/got.tar")
+    ssh "$host" "cd /d $R && tar -czf got.tgz got cb" > /dev/null || fail "could not pack the results"
+    scp -q "$host:$(echo "$R" | tr '\\' '/')/got.tgz" "$out/got.tgz" || fail "could not fetch the results"
+    (cd "$out/got" && rm -rf got cb && tar -xzf "$out/got.tgz")
 }
 fetch
 # Phase 2: each program the two builds wrote is run, where its executable carries the counted heap.
