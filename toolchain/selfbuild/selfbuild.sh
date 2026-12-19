@@ -248,7 +248,7 @@ last="$out/stage$stages"
 corpus="$out/corpus"
 mkdir -p "$corpus"
 agree=0; disagree=0; unbuilt=0
-for f in "$root"/compiler/conformance/*.nz "$root"/tests/compat/v1/run/*.nz "$root"/toolchain/codegen/tests/programs/*.nz; do
+for f in "$root"/compiler/conformance/*.nz "$root"/compiler/conformance/modules/*/main.nz "$root"/compiler/parity/[!h]*.nz "$root"/tests/compat/v1/run/*.nz "$root"/toolchain/codegen/tests/programs/*.nz; do
     [ -f "$f" ] || continue
     rel=${f#"$root"/}
     n=$(echo "$rel" | tr '/.' '__')
@@ -299,7 +299,7 @@ fi
 # --interpret` does. A program that does not check, or has no `main`, is not an input.
 iagree=0; idisagree=0
 if [ -x "$last/interp" ]; then
-    for f in "$root"/compiler/conformance/*.nz "$root"/tests/compat/v1/run/*.nz "$root"/toolchain/codegen/tests/programs/*.nz; do
+    for f in "$root"/compiler/conformance/*.nz "$root"/compiler/conformance/modules/*/main.nz "$root"/compiler/parity/[!h]*.nz "$root"/tests/compat/v1/run/*.nz "$root"/toolchain/codegen/tests/programs/*.nz; do
         [ -f "$f" ] || continue
         rel=${f#"$root"/}
         n=$(echo "$rel" | tr '/.' '__')
