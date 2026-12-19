@@ -229,9 +229,8 @@ fn a_corpus_runs_interpreted_and_compiled_and_both_must_agree(io: IoCap, p: Proc
 @test
 fn the_conformance_corpus_passes_under_nazm_test(io: IoCap, p: ProcessCap, sp: SpawnCap, v: VouchCap, t: TimeCap) -> Result[Int, Str] ! { io, spawn } {
     let h = caps(io, p, sp, v, t);
-    // The same five cases `compiler/bootstrap.sh` compares, through the command rather
-    // than through the script — so the convention has one implementation a person can
-    // run and one the bootstrap runs, and they are checked against the same files.
+    // The conformance cases, through `nazm test`: the `NAME.nz` beside `NAME.expected`
+    // convention is checked here and by `toolchain/commands/tests/conformance.sh` against the same files.
     let out = nazm_test_with_deadline(h, f"{repo_root(h)}/compiler/conformance")?;
     check_that(out.code == 0, ran_show(out))?;
     // Every case, and a floor rather than an exact count: the corpus grows, and a test

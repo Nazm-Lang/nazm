@@ -788,7 +788,7 @@ fn sanitize(s: &str) -> String {
 /// epoch and its code sets, not by the compiler binary. That is right for users: the
 /// same rules give the same answer. Under mutation it is wrong: a mutated checker has
 /// the same declared identity as the pristine one, so a test that compiles an in-repo
-/// program (`compiler/check.nz`, `examples/*.nz`) would read the verdict the *baseline*
+/// program (`compiler/diagnose.nz`, `examples/*.nz`) would read the verdict the *baseline*
 /// wrote and never exercise the mutant. That is a false survivor waiting to happen, and
 /// the legacy runner had the channel open too.
 ///

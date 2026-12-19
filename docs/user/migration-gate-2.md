@@ -49,6 +49,6 @@ metadata-only: `nazm doc` publishes it, and no build reports a use (G2-C1).
 
 ## Not carried
 
-The compiler written in Nazm (`compiler/`) does not carry Gate 2: it refuses the new numbers,
-arrays, constants, `Bytes`, `Text`, attributes and their built-ins, and the bootstrap holds the
-subset it does carry (`limitations.md`).
+The first-generation compiler written in Nazm did not carry Gate 2: it refused the new numbers,
+arrays, constants, `Bytes`, `Text`, attributes and their built-ins. It was removed in December 2026
+(`docs/internal/bootstrap.md`, section 5); the toolchain built by the self-build is not limited to a subset.

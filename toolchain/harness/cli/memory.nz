@@ -601,8 +601,8 @@ fn the_report_is_silent_unless_it_is_asked_for(io: IoCap, p: ProcessCap, sp: Spa
 @test
 fn a_program_that_calls_exit_with_reclaims_nothing_and_says_nothing(io: IoCap, p: ProcessCap, sp: SpawnCap, v: VouchCap, t: TimeCap) -> Result[Int, Str] ! { io, spawn } {
     let h = caps(io, p, sp, v, t);
-    // A real boundary, found by measuring the self-hosted compiler and getting no report
-    // at all: `compiler/emit.nz` ends with `exit_with` rather than returning, so the
+    // A real boundary, found by measuring the first-generation compiler (since removed) and
+    // getting no report at all: its `main` ended with `exit_with` rather than returning, so the
     // process is gone before any frame unwinds.
     //
     // That is correct rather than a gap. Reclamation is about storage *while a program

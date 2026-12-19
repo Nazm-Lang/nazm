@@ -699,8 +699,8 @@ fn missing_expected(path: &std::path::Path) -> String {
 
 /// Every program must produce its recorded answer, interpreted and compiled.
 ///
-/// The `.expected` file beside each program is the same convention `nazm test` and
-/// `compiler/bootstrap.sh` use. A program with none is refused rather than skipped: an
+/// The `.expected` file beside each program is the same convention `nazm test`, the
+/// conformance corpus and the parity probes use. A program with none is refused rather than skipped: an
 /// unverified benchmark is a number nobody can defend, and skipping it silently is how
 /// it becomes one.
 fn verify(nazm: &Path, scratch: &Path, programs: &[PathBuf]) -> Result<(), String> {

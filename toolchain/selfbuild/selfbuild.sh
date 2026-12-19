@@ -38,7 +38,7 @@
 #
 # Every program the builder builds is given the bounded heap (`--heap-limit`, R1d) the seed gives
 # stage 0, so no stage of the chain allocates without a ceiling of its own. The container is the
-# other ceiling: this script refuses to start outside it, as `compiler/bootstrap.sh` does. Each
+# other ceiling: this script refuses to start outside it. Each
 # build's peak resident memory — the largest of the driver and the stages it waited for — is read
 # from the kernel (`getrusage` of the waited child) and written to OUT/memory.txt; no time is
 # taken.

@@ -101,8 +101,8 @@ Collected from the sections that justify them; each keeps a WATCH area from gett
    `xtask` gate a module of `xtask/src/checks/`, a new built-in family a sibling function in
    `eval/intrinsic.rs` and a sibling module in `nazm-lir/src/op/`. The **module boundaries** gate
    holds the split modules' entries to their façade, context and orchestration (§14, §20).
-3. A new runtime service is a `Part` with its own text constant, outside the parity-checked texts
-   unless the self-hosted compiler needs it, calling the OS only through `os.rs` (§8).
+3. A new runtime service is a `Part` with its own text constant (the `runtime parity` gate that
+   once held some texts line for line against the first-generation compiler was removed in December 2026), calling the OS only through `os.rs` (§8).
 4. A new machine output ships with its schema file and its stability class (§11).
 5. New test suites use `tests/common`'s harness; a test needing an external service is
    `integration-external` (§12, `docs/internal/integration-testing.md`).
@@ -114,16 +114,16 @@ Guarded means a test or gate fails on drift.
 
 | Vocabulary | Canonical | Guarded copies | Unguarded copies |
 | --- | --- | --- | --- |
-| Built-in types | `Type::ALL` (`nazm-sema/src/types.rs`) | `nazm capabilities`, completion | `compiler/analyse.nz` `type_of_name` (a subset, checked only by behaviour); prose in spec / stability |
-| Built-ins | `Intrinsic::ALL` | `analyse.nz` `add_builtin` (selfhost test, with `NOT_CARRIED`); the LIR's `Builtin` is a type alias; **interpreter coverage (M1)** | `emit.nz` lowering by name; `analyse.nz` `fx_of_builtin`, `auth_kind_of_builtin`; prose |
-| Capabilities, effects | `CapabilityKind::ALL`, `Effect::ALL` | `Type::ALL` | spec's capability table (stale on `mmio` widths until M1 fixed it); stability list; `grammar.ebnf`; `analyse.nz` bits |
+| Built-in types | `Type::ALL` (`nazm-sema/src/types.rs`) | `nazm capabilities`, completion | `compiler/sema.nz` (the Nazm-written front end's own table, checked only by behaviour); prose in spec / stability |
+| Built-ins | `Intrinsic::ALL` | `compiler/builtins.nz` (checked by behaviour); the LIR's `Builtin` is a type alias; **interpreter coverage (M1)** | `toolchain/pipeline/` lowering by name; prose |
+| Capabilities, effects | `CapabilityKind::ALL`, `Effect::ALL` | `Type::ALL` | spec's capability table (stale on `mmio` widths until M1 fixed it); stability list; `grammar.ebnf` |
 | Diagnostic codes | `nazm_diag::codes` | `CHECKER_CODES` (`cache soundness`); every code asserted or excused (`tests/codes.rs`) | no catalogue in docs; 14 codes appear in neither `diagnostics.md` nor `spec.md` |
 | Targets | `nazm_lir::backend::SUPPORT` | `inspect::TARGETS`, `support.md`, the matrix's table, README's note | `Target::parse`'s error sentence; board triples |
 | Restriction profiles | `Profile::ALL` (`nazm-service`) | **`--profile` help (M1 guard; it named 4 of 8)** | `support.md`, `master-architecture.md` prose |
 | Schemas | `schema/*.json` | validated against output; documented; classified | 25 emitted ids with no file and no class (§11) |
 | CLI commands | clap `Command` | README table; stability classes | mentions in guide, getting-started, runbook, mcp |
 | Version identities | `SEMANTIC_EPOCH`, `RUNTIME_ABI_REVISION`, `wire::SCHEMA`, `CARGO_PKG_VERSION` | `--version`; the epoch pin; **`stability.md`'s table (M1 guard)** | `general-purpose.md`'s baseline header (deliberately historical), README |
-| Runtime functions | `INVENTORY` / `IMPORTS` | runtime's own tests; `runtime parity` for eight texts; reserved C symbols (`tests/ffi.rs`) | `emit.nz`'s declares; ~30 `nz.*` names in `architecture.md` |
+| Runtime functions | `INVENTORY` / `IMPORTS` | runtime's own tests; reserved C symbols (`tests/ffi.rs`) | `toolchain/pipeline/`'s declares; ~30 `nz.*` names in `architecture.md` |
 | Agent instructions | `AGENTS.md` + `docs/internal/agent-governance.md` | **`agent governance` gate (M1)** | — |
 
 Rule for Gate 2: **a new vocabulary item is added to its canonical source, and any copy it needs is
@@ -146,9 +146,10 @@ The flow is semantic decision → Core IR → MIR → LIR → backend. Findings:
   `(Intrinsic, args)` is not practical; **M1 added a guard instead**:
   `every_front_end_builtin_is_evaluated_by_the_interpreter` (`tests/build.rs`) runs every built-in
   and fails on the wildcard. Classified: historical debt, now guarded.
-- **Selfhost** (`compiler/*.nz`) re-implements the checker and emitter for the language subset it
-  compiles; its built-in table is guarded, its type and effect tables are not (§5). Acceptable for
-  a bootstrap compiler with a declared `NOT_CARRIED` boundary.
+- **Selfhost** (`compiler/*.nz`) re-implements the lexer, parser and checker facts of the front end in
+  Nazm; the lexer and parser are held to the seed's by the selfhost suite, and the rest by the
+  self-build's Core IR comparison (`bootstrap.md`). (Until December 2026 it also held a first-generation
+  checker and emitter with a `NOT_CARRIED` boundary; those were removed.)
 - No Gate-2 risk was found where a semantic rule is decided in a backend.
 
 ## 7. Platform
@@ -202,8 +203,8 @@ it (`emit_runtime`), with every function in `INVENTORY` and every import in `IMP
 runtime**: a new constant (`NUMBER_RUNTIME`, `TEXT_RUNTIME`), inventory rows, LIR oracle models,
 the reserved symbols. Files, networking, process and time can be added the same way:
 
-- **one `Part` and one text constant per service**, outside the parity-checked texts unless the
-  self-hosted compiler needs it (`crates/nazm-runtime/AGENTS.md`);
+- **one `Part` and one text constant per service** (`crates/nazm-runtime/AGENTS.md`, whose
+  parity paragraph predates the removal of the `runtime parity` gate in December 2026);
 - **OS calls only through `os.rs`'s declarations** (and, after §7, the platform-facts table);
 - **blocking I/O through the scheduler's existing park and wake** (`nz.pool_park`, `nz.cwake`) — a
   reactor is a new part, not an edit to the pool;
@@ -352,7 +353,7 @@ substring, so a commented copy of the line would pass — WATCH.
 Sampled against code-owned facts: versions (drifted in prose — `stability.md` now guarded),
 builtins and capabilities (the spec's capability table was stale — fixed), profiles (the CLI help
 was stale — fixed and guarded), targets (guarded), schemas (25 unclassified), selfhost scope
-(declared by `NOT_CARRIED`). The structural cause is that most prose inventories restate a canonical
+(then declared by `NOT_CARRIED`, since removed). The structural cause is that most prose inventories restate a canonical
 list; the rule in §5 stops new ones.
 
 ## 18. Gate 2 readiness
