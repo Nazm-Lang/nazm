@@ -224,8 +224,6 @@ tests p4w2t2|--profile p4w2t2 tests
 tests p4w3t2|--profile p4w3t2 tests
 tests p4w4t1|--profile p4w4t1 tests
 tests p4w2t4|--profile p4w2t4 tests
-bootstrap|bootstrap
-bootstrap p8t8|--profile p8t8 bootstrap
 selfbuild|selfbuild
 selfbuild p8t8|--profile p8t8 selfbuild
 selfbuild stages|selfbuild stages=2

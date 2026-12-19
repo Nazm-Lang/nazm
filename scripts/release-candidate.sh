@@ -88,8 +88,16 @@ cargo test --workspace
 say "release build"
 cargo build --release -p nazm-cli
 
-say "the bootstrap chain"
-sh compiler/bootstrap.sh
+# The Nazm toolchain builds itself: the seed builds the builder, and each stage's builder builds
+# the next to a fixpoint, with the corpus, the interpreter and `nazm-check` held to the seed's
+# (`toolchain/selfbuild/linux-selfbuild.sh`). It replaces the retired bootstrap chain
+# (`compiler/bootstrap.sh`, C1 -> C2 -> C3), and its record, `fixpoint.txt`, is written only when
+# every check passed.
+say "the self-build chain"
+cargo build --locked -p nazm-cli
+bash toolchain/selfbuild/linux-selfbuild.sh "$target/linux-selfbuild"
+[ "$(tail -1 "$target/linux-selfbuild/fixpoint.txt")" = "result passed" ] \
+    || fail "the self-build wrote no passed record"
 
 if [ "$skip_bench" = no ]; then
     say "benchmarks against the recorded baseline"
@@ -110,19 +118,9 @@ rm -rf "$out"
 mkdir -p "$out/bin" "$out/docs/user" "$out/docs/internal" "$out/schema" "$out/examples/tour" "$out/scripts" \
          "$out/compiler/conformance" "$out/bench/programs" "$out/bench/reference"
 
-# Two different executables, named so they cannot be mistaken for one another.
-#
 # `nazm` is the Rust implementation: the interpreter, the reference front end, and the
-# compiler that builds C1. `nazmc-selfhosted` is the compiler *written in Nazm* — stage 2
-# of the bootstrap, built by C1 from `compiler/emit.nz`, and byte-identical to stage 3.
-# A package carrying only the first would be claiming a self-hosted compiler and shipping
-# the thing that produced it.
+# seed that builds the first stage of the Nazm toolchain.
 cp "$target/release/nazm" "$out/bin/"
-if [ -x "$target/bootstrap/stage2/nazmc" ]; then
-    cp "$target/bootstrap/stage2/nazmc" "$out/bin/nazmc-selfhosted"
-else
-    fail "the bootstrap produced no stage-2 compiler to package"
-fi
 # Nazm's own code generator (R9, D15), where `--backend nazm` builds before 1.0 — macOS — built
 # from toolchain/codegen/ by the `nazm` being packaged and installed where the backend looks for
 # it, `../libexec/nazm/nzcg` from `bin/nazm`. Without a cache, and from the target directory,
@@ -142,9 +140,9 @@ cp schema/*.json "$out/schema/"
 cp examples/*.nz "$out/examples/"
 cp examples/tour/*.nz "$out/examples/tour/"
 
-# The bootstrap's own inputs. A candidate that claims a byte-identical C2 and C3 and
-# does not carry the source they were built from is asking to be taken on trust.
-cp compiler/*.nz compiler/bootstrap.sh "$out/compiler/"
+# The compiler's own sources. A candidate that claims a byte-identical self-build and
+# does not carry the source it was built from is asking to be taken on trust.
+cp compiler/*.nz "$out/compiler/"
 # Recursively — the module and refusal corpora are directories (N14E), which a plain `cp` refuses —
 # and without the per-directory `.nazm` caches a checkout may hold.
 tar -C compiler/conformance --exclude=.nazm -cf - . | tar -C "$out/compiler/conformance" -xf -
@@ -161,7 +159,7 @@ for b in bench/baseline*.json; do
     [ -e "$b" ] || continue
     cp "$b" "$out/docs/internal/performance-$(basename "$b")"
 done
-cp "$target/bootstrap/record.txt" "$out/docs/internal/bootstrap-record.txt"
+cp "$target/linux-selfbuild/fixpoint.txt" "$out/docs/internal/selfbuild-record.txt"
 
 
 # --- provenance ---------------------------------------------------------------------
@@ -191,8 +189,8 @@ cp "$target/bootstrap/record.txt" "$out/docs/internal/bootstrap-record.txt"
     printf 'container-image:    %s\n' "${NAZM_IMAGE:-nazm-contained:1.98.1}"
     printf 'contained:          %s\n' "${NAZM_CONTAINED:-0}"
     printf '\n'
-    printf 'bootstrap:\n'
-    sed 's/^/  /' "$target/bootstrap/record.txt"
+    printf 'self-build record:\n'
+    sed 's/^/  /' "$target/linux-selfbuild/fixpoint.txt"
     printf '\n'
     printf 'verification (this run, this revision):\n'
     printf '  cargo fmt --all -- --check           passed\n'
@@ -200,7 +198,7 @@ cp "$target/bootstrap/record.txt" "$out/docs/internal/bootstrap-record.txt"
     printf '  cargo lint                           passed\n'
     printf '  cargo xtask check                    passed\n'
     printf '  cargo test --workspace               %s\n' "${suite_line:-passed}"
-    printf '  compiler/bootstrap.sh                passed, C2 and C3 byte-identical\n'
+    printf '  linux-selfbuild.sh                   passed, stages 1 to 3 byte-identical\n'
     if [ "$skip_bench" = no ]; then
         printf '  cargo xtask bench --check            passed\n'
     else
@@ -209,17 +207,14 @@ cp "$target/bootstrap/record.txt" "$out/docs/internal/bootstrap-record.txt"
     printf '\n'
     printf 'binaries:\n'
     printf '  bin/nazm                             the Rust implementation, release build,\n'
-    printf '                                       for %s. This is what builds C1.\n' "$(uname -sm)"
-    printf '  bin/nazmc-selfhosted                 the compiler written in Nazm, as C2 —\n'
-    printf '                                       built by C1 from compiler/emit.nz, for %s.\n' "$(uname -sm)"
-    printf '                                       Byte-identical to C3.\n'
+    printf '                                       for %s. This is the seed of the self-build.\n' "$(uname -sm)"
     if [ "$nzcg" = yes ]; then
         printf '  libexec/nazm/nzcg                    Nazm'"'"'s own code generator, `--backend nazm`,\n'
         printf '                                       built by bin/nazm from toolchain/codegen/.\n'
         printf '                                       sha256 %s\n' "$(sha256 "$out/libexec/nazm/nzcg")"
     fi
     printf '\n'
-    printf 'Neither binary is portable off %s. The sources are; see docs/internal/bootstrap.md.\n' "$(uname -sm)"
+    printf 'The binaries are not portable off %s. The sources are; see docs/internal/bootstrap.md.\n' "$(uname -sm)"
     printf '\n'
     # `%s` rather than a bare format string: one of these lines begins with `--`, and
     # dash's printf reads that as an option and refuses. Caught by the release gate.
@@ -258,7 +253,7 @@ cp "$target/bootstrap/record.txt" "$out/docs/internal/bootstrap-record.txt"
     printf '\n'
     [ "$nzcg" = yes ] && printf 'nzcg-sha:    %s (libexec/nazm/nzcg)\n\n' "$(sha256 "$out/libexec/nazm/nzcg")"
     printf 'contains: the binary, the documentation, the JSON schemas, the examples,\n'
-    printf 'the compiler written in Nazm with its bootstrap script and conformance\n'
+    printf 'the compiler written in Nazm with its conformance\n'
     printf 'corpus, the benchmark programs, and the scripts the documentation names.\n'
     printf 'Not the Rust source: this repository is that, and the commit above names it.\n'
     printf '\n'
@@ -268,7 +263,7 @@ cp "$target/bootstrap/record.txt" "$out/docs/internal/bootstrap-record.txt"
     printf '  cargo lint\n'
     printf '  cargo xtask check\n'
     printf '  cargo test --workspace\n'
-    printf '  compiler/bootstrap.sh (C1 -> C2 -> C3, byte-identical)\n'
+    printf '  toolchain/selfbuild/linux-selfbuild.sh (stages 1 to 3, byte-identical)\n'
     [ "$skip_bench" = no ] && printf '  cargo xtask bench --check\n'
     printf '\n'
     printf 'contents:\n'

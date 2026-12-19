@@ -134,7 +134,7 @@ pub fn bounds_with_cache(b: Bounds, volume: Str) -> Bounds ! {} {
 /// Which cache a workload builds in, if any (`""` for none): two namespaces, never one.
 pub fn cache_namespace(workload: Str) -> Str ! {} {
     if workload == "mutate" || workload == "mutate-seed" { return "mutate"; }
-    if workload == "tests" || workload == "selfhost" || workload == "bootstrap" || workload == "selfbuild" || workload == "fuzz" {
+    if workload == "tests" || workload == "selfhost" || workload == "selfbuild" || workload == "fuzz" {
         return "src";
     }
     ""
@@ -275,11 +275,6 @@ pub fn forbidden_in(argv: Strs, image: Str) -> Str ! {} {
 
 pub fn script_selfhost(p: Profile) -> Str ! {} {
     cargo_test("-p nazm-cli --test selfhost", p)
-}
-
-/// The reference front end is **built here**, not taken from the image.
-pub fn script_bootstrap(j: Int) -> Str ! {} {
-    f"cargo build --locked -p nazm-cli --jobs {j} && sh compiler/bootstrap.sh /work/bootstrap"
 }
 
 /// `settings` is each argument of `selfbuild`, a space before it.

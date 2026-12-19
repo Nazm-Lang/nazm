@@ -157,7 +157,7 @@ pub(crate) fn plan(paths: &[String]) -> Plan {
 }
 
 /// The stages every MILESTONE gate runs, whatever changed.
-pub(crate) const CORE: &[&str] = &["mutation", "workspace", "selfhost", "bootstrap", "gates"];
+pub(crate) const CORE: &[&str] = &["mutation", "workspace", "selfhost", "selfbuild", "gates"];
 
 impl Plan {
     /// Every stage and responsibility this plan runs: the core stages, the lifecycle tests
