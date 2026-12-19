@@ -1,0 +1,526 @@
+// Unroll hints for the LLVM backend: a counted loop whose trip count is small and known to the
+// compiler is marked `llvm.loop.unroll.full`, so that LLVM unrolls it at `-O2` as it would at `-O3`
+// (n-body's pair loop, `for j in i + 1..5`: S2 of the 2026-12-18 goal, `docs/internal/performance-log.md`).
+//
+// A hint changes no meaning. Every check stays in the text the hint is attached to: LLVM unrolls the
+// loop with its checks, and folds a check only where it proves it cannot fail, as it does without the
+// hint. The hint is only the threshold: without it LLVM's `-O2` cost model leaves such a loop rolled,
+// which keeps the array it indexes in memory instead of in registers.
+//
+// Read off one function's LIR (the instructions, blocks and terminators `ll_function` has split):
+//
+//   - the loops: a back edge of a depth-first walk from the entry block, grouped by the block it
+//     returns to (the header), and each loop's blocks, those that reach a back edge without the header;
+//   - the loop's condition: the header ends in `branch vK, bT, bF`, `vK = cmp lt|le vA, vB`, `vA = get
+//     xC` (the counter), `vB` a constant or `get xE` where every write of `xE` is a constant (the limit),
+//     `bT` in the loop and `bF` out of it;
+//   - the counter's least value: the least of what any write to it can store, where a stored value is
+//     a constant, another variable's least value, or an addition of a constant that is not negative
+//     (an overflow fails the program, so a stored sum is never smaller); any other write leaves it
+//     unknown, and so does a walk that does not settle;
+//   - the bound: the limit's largest value less the counter's least one (one more for `le`): at most
+//     `ur_max_turns`, and the loop's hot instructions (those of blocks a failure does not end), with
+//     every inner loop already hinted counted as unrolled, times the bound at most `ur_budget`.
+//
+// The marks are written as `; nz.unroll H` lines before the latch's terminator (`ll_function`), and
+// `lp_unroll_hints` turns them into metadata once the unit's text is final (after debug information,
+// whose metadata numbers come first). `pipeline --no-unroll-hints` (`nazm build --no-unroll-hints`)
+// leaves them out: the comparisons with the frozen seed, which has no hints, are taken so.
+
+use "@std/text"
+
+/// The most turns a hinted loop may take.
+fn ur_max_turns() -> Int { 16 }
+
+/// The most hot LIR instructions a hinted loop may become once unrolled: a guard against code growth
+/// only (LIR has several instructions for each one LLVM keeps after promotion, and LLVM's own limit for a
+/// hinted loop still holds).
+fn ur_budget() -> Int { 16384 }
+
+/// A least value not known: below every value a loop can start from.
+fn ur_low() -> Int { 0 - 4611686018427387904 }
+
+/// No write seen yet.
+fn ur_high() -> Int { 4611686018427387904 }
+
+fn ur_nl() -> Str { str_from_byte(10) }
+
+// The tokens of a line: split at spaces and commas.
+fn ur_tok(line: Str) -> Strs {
+    let out = strs_new()
+    let n = str_len(line)
+    let mut i = 0
+    let mut start = 0 - 1
+    while i <= n {
+        let c = if i < n { str_byte(line, i) } else { 32 }
+        if c == 32 || c == 44 {
+            if start >= 0 {
+                strs_push(out, str_slice(line, start, i))
+                start = 0 - 1
+            }
+        } else if start < 0 {
+            start = i
+        }
+        i += 1
+    }
+    out
+}
+
+// `vN`, `xN` or `bN` (letter `prefix`): N, or -1.
+fn ur_num(tok: Str, prefix: Int) -> Int {
+    let mut t = tok
+    // A switch's cases: `[k:`, `bK]`.
+    if str_len(t) > 0 && str_byte(t, str_len(t) - 1) == 93 { t = str_slice(t, 0, str_len(t) - 1) }
+    let n = str_len(t)
+    if n < 2 || str_byte(t, 0) != prefix { return 0 - 1 }
+    for i in 1..n {
+        let b = str_byte(t, i)
+        if b < 48 || b > 57 { return 0 - 1 }
+    }
+    match text_parse_int(str_slice(t, 1, n)) {
+        Ok(v) => v,
+        Err(_) => 0 - 1,
+    }
+}
+
+// An `i64` constant's text as its value: [1, value], or [0, 0].
+fn ur_int(tok: Str) -> Ints {
+    let out = ints_new()
+    match text_parse_int(tok) {
+        Ok(v) => {
+            if v > ur_low() && v < ur_high() {
+                ints_push(out, 1)
+                ints_push(out, v)
+                return out
+            }
+        },
+        Err(_) => { },
+    }
+    ints_push(out, 0)
+    ints_push(out, 0)
+    out
+}
+
+// The blocks a terminator goes to.
+fn ur_succ(term: Str) -> Ints {
+    let out = ints_new()
+    let t = ur_tok(term)
+    if strs_len(t) == 0 { return out }
+    let w = strs_get(t, 0)
+    if w == "jump" || w == "branch" || w == "switch" {
+        for k in 1..strs_len(t) {
+            let b = ur_num(strs_get(t, k), 98)
+            if b >= 0 { ints_push(out, b) }
+        }
+    }
+    out
+}
+
+fn ur_add(a: Int, c: Int) -> Int {
+    if a <= ur_low() { return ur_low() }
+    if a >= ur_high() { return ur_high() }
+    if a >= ur_high() - c { return ur_high() - 1 }
+    a + c
+}
+
+/// What each value of a function is, read once from its instructions: `kind[v]` 0 for a value this
+/// file does not follow, 1 an `i64` constant (`c[v]` its value), 2 `get xA`, 3 an addition `vA + vB`
+/// (`add.ovf`'s sum or `add`), 4 `cmp lt vA, vB` and 5 `cmp le vA, vB`; `at[v]` is the instruction that
+/// defines it. `set_x[w]`, `set_v[w]`: the function's writes, `set xX, vV`.
+struct UrDefs {
+    kind: Ints,
+    a: Ints,
+    b: Ints,
+    c: Ints,
+    at: Ints,
+    set_x: Ints,
+    set_v: Ints,
+    vars: Int,
+}
+
+fn ur_grow(d: UrDefs, v: Int) {
+    while ints_len(d.kind) <= v {
+        ints_push(d.kind, 0)
+        ints_push(d.a, 0 - 1)
+        ints_push(d.b, 0 - 1)
+        ints_push(d.c, 0)
+        ints_push(d.at, 0 - 1)
+    }
+}
+
+fn ur_def(d: UrDefs, v: Int, kind: Int, a: Int, b: Int, c: Int, at: Int) {
+    if v < 0 { return }
+    ur_grow(d, v)
+    ints_set(d.kind, v, kind)
+    ints_set(d.a, v, a)
+    ints_set(d.b, v, b)
+    ints_set(d.c, v, c)
+    ints_set(d.at, v, at)
+}
+
+// Whether an instruction can matter here, read off its bytes without making any: a write (`set`), or a
+// value made by `const`, `get`, `add`, `add.ovf` or `cmp`. A value made any other way is one this file does
+// not follow, which is what a value with no definition read is taken for.
+fn ur_followed(line: Str) -> Bool {
+    let n = str_len(line)
+    if n < 4 { return false }
+    let first = str_byte(line, 0)
+    if first == 115 { return str_byte(line, 1) == 101 && str_byte(line, 2) == 116 && str_byte(line, 3) == 32 }
+    if first != 118 { return false }
+    let mut i = 1
+    while i + 2 < n && str_byte(line, i) != 61 { i += 1 }
+    if i + 4 >= n || str_byte(line, i + 1) != 32 { return false }
+    let o = str_byte(line, i + 2)
+    let o2 = str_byte(line, i + 3)
+    // const, cmp (not call); get; add and add.ovf (not addr, and).
+    if o == 99 { return o2 == 111 || o2 == 109 }
+    if o == 103 { return o2 == 101 }
+    if o == 97 { return o2 == 100 && str_byte(line, i + 4) == 100 && i + 5 < n && (str_byte(line, i + 5) == 32 || str_byte(line, i + 5) == 46) }
+    false
+}
+
+fn ur_defs(ins: Strs) -> UrDefs {
+    let d = UrDefs(kind: ints_new(), a: ints_new(), b: ints_new(), c: ints_new(), at: ints_new(), set_x: ints_new(), set_v: ints_new(), vars: 0)
+    let mut vars = 0
+    for k in 0..strs_len(ins) {
+        let line = strs_get(ins, k)
+        if !ur_followed(line) { continue }
+        let t = ur_tok(line)
+        let n = strs_len(t)
+        if n == 3 && strs_get(t, 0) == "set" {
+            let x = ur_num(strs_get(t, 1), 120)
+            ints_push(d.set_x, x)
+            ints_push(d.set_v, ur_num(strs_get(t, 2), 118))
+            if x + 1 > vars { vars = x + 1 }
+        } else if n >= 3 && strs_get(t, 1) == "=" {
+            let v = ur_num(strs_get(t, 0), 118)
+            let w = strs_get(t, 2)
+            if n == 5 && w == "const" && strs_get(t, 3) == "i64" {
+                let c = ur_int(strs_get(t, 4))
+                ur_def(d, v, if ints_get(c, 0) == 1 { 1 } else { 0 }, 0 - 1, 0 - 1, ints_get(c, 1), k)
+            } else if n == 4 && w == "get" {
+                let x = ur_num(strs_get(t, 3), 120)
+                ur_def(d, v, 2, x, 0 - 1, 0, k)
+                if x + 1 > vars { vars = x + 1 }
+            } else if n == 5 && w == "add" {
+                ur_def(d, v, 3, ur_num(strs_get(t, 3), 118), ur_num(strs_get(t, 4), 118), 0, k)
+            } else if n == 6 && w == "cmp" && (strs_get(t, 3) == "lt" || strs_get(t, 3) == "le") {
+                ur_def(d, v, if strs_get(t, 3) == "lt" { 4 } else { 5 }, ur_num(strs_get(t, 4), 118), ur_num(strs_get(t, 5), 118), 0, k)
+            } else {
+                ur_def(d, v, 0, 0 - 1, 0 - 1, 0, k)
+            }
+        } else if n >= 4 && strs_get(t, 2) == "=" {
+            // `vD, vO = OP vA, vB`: the sum of `add.ovf` is followed; anything else, and the overflow bit, are not.
+            let dv = ur_num(strs_get(t, 0), 118)
+            if n == 6 && strs_get(t, 3) == "add.ovf" {
+                ur_def(d, dv, 3, ur_num(strs_get(t, 4), 118), ur_num(strs_get(t, 5), 118), 0, k)
+            } else {
+                ur_def(d, dv, 0, 0 - 1, 0 - 1, 0, k)
+            }
+            ur_def(d, ur_num(strs_get(t, 1), 118), 0, 0 - 1, 0 - 1, 0, k)
+        }
+    }
+    UrDefs(kind: d.kind, a: d.a, b: d.b, c: d.c, at: d.at, set_x: d.set_x, set_v: d.set_v, vars: vars)
+}
+
+fn ur_kind(d: UrDefs, v: Int) -> Int {
+    if v < 0 || v >= ints_len(d.kind) { 0 } else { ints_get(d.kind, v) }
+}
+
+// The least value `v` can be, given each variable's least value so far (`lb`).
+fn ur_least(d: UrDefs, lb: Ints, v: Int, depth: Int) -> Int {
+    let k = ur_kind(d, v)
+    if depth > 16 { return ur_low() }
+    if k == 1 { return ints_get(d.c, v) }
+    if k == 2 {
+        let x = ints_get(d.a, v)
+        return if x >= 0 && x < ints_len(lb) { ints_get(lb, x) } else { ur_low() }
+    }
+    if k == 3 {
+        let a = ints_get(d.a, v)
+        let b = ints_get(d.b, v)
+        if ur_kind(d, b) == 1 && ints_get(d.c, b) >= 0 { return ur_add(ur_least(d, lb, a, depth + 1), ints_get(d.c, b)) }
+        if ur_kind(d, a) == 1 && ints_get(d.c, a) >= 0 { return ur_add(ur_least(d, lb, b, depth + 1), ints_get(d.c, a)) }
+    }
+    ur_low()
+}
+
+/// For each block of one function, the header of the hinted loop it is a latch of, or -1 (above).
+/// `ins` are the function's instructions, block `b`'s from `first[b]` to `bend[b]`, ending in
+/// `terms[b]`; `cold[b]` is 1 for a block only a failure ends.
+pub fn ur_latches(ins: Strs, first: Ints, bend: Ints, terms: Strs, cold: Ints) -> Ints ! {} {
+    let nb = strs_len(terms)
+    let out = ints_new()
+    for b in 0..nb { ints_push(out, 0 - 1) }
+    if nb == 0 { return out }
+    let succ: Vec[Ints] = vec_new()
+    let preds: Vec[Ints] = vec_new()
+    for b in 0..nb { vec_push(preds, ints_new()) }
+    for b in 0..nb {
+        let s = ur_succ(strs_get(terms, b))
+        let ok = ints_new()
+        for x in s {
+            if x >= 0 && x < nb {
+                ints_push(ok, x)
+                ints_push(vec_get(preds, x), b)
+            }
+        }
+        vec_push(succ, ok)
+    }
+    // Back edges: a depth-first walk from the entry, an edge to a block still on the walk's path.
+    let state = ints_new()
+    for b in 0..nb { ints_push(state, 0) }
+    let latch_of = ints_new()
+    for b in 0..nb { ints_push(latch_of, 0 - 1) }
+    let headers = ints_new()
+    let stack = ints_new()
+    let next = ints_new()
+    ints_push(stack, 0)
+    ints_push(next, 0)
+    ints_set(state, 0, 1)
+    while ints_len(stack) > 0 {
+        let top = ints_len(stack) - 1
+        let u = ints_get(stack, top)
+        let k = ints_get(next, top)
+        let s = vec_get(succ, u)
+        if k < ints_len(s) {
+            ints_set(next, top, k + 1)
+            let h = ints_get(s, k)
+            if ints_get(state, h) == 0 {
+                ints_set(state, h, 1)
+                ints_push(stack, h)
+                ints_push(next, 0)
+            } else if ints_get(state, h) == 1 {
+                // A latch of two loops gets neither hint: LLVM takes one loop's mark from all its latches.
+                let was = ints_get(latch_of, u)
+                ints_set(latch_of, u, if was < 0 || was == h { h } else { 0 - 2 })
+                let mut known = false
+                for q in headers { if q == h { known = true } }
+                if !known { ints_push(headers, h) }
+            }
+        } else {
+            ints_set(state, u, 2)
+            ints_pop(stack)
+            ints_pop(next)
+        }
+    }
+    if ints_len(headers) == 0 { return out }
+    // What each value is, and the variables' writes; then each variable's least value, walked until it settles.
+    let d = ur_defs(ins)
+    let lb = ints_new()
+    for x in 0..d.vars { ints_push(lb, ur_high()) }
+    let mut settled = false
+    let mut rounds = 0
+    while !settled && rounds < d.vars + 3 {
+        settled = true
+        rounds += 1
+        for w in 0..ints_len(d.set_x) {
+            let x = ints_get(d.set_x, w)
+            if x < 0 || x >= ints_len(lb) { continue }
+            let v = ur_least(d, lb, ints_get(d.set_v, w), 0)
+            if v < ints_get(lb, x) {
+                ints_set(lb, x, v)
+                settled = false
+            }
+        }
+    }
+    if !settled { return out }
+    // Each loop: its blocks, its bound, its hot size.
+    let bodies: Vec[Ints] = vec_new()
+    let bounds = ints_new()
+    let sizes = ints_new()
+    for h in headers {
+        let inl = ints_new()
+        for b in 0..nb { ints_push(inl, 0) }
+        ints_set(inl, h, 1)
+        let work = ints_new()
+        for u in 0..nb {
+            if ints_get(latch_of, u) == h && ints_get(inl, u) == 0 {
+                ints_set(inl, u, 1)
+                ints_push(work, u)
+            }
+        }
+        while ints_len(work) > 0 {
+            let c = ints_pop(work)
+            for p in vec_get(preds, c) {
+                if ints_get(inl, p) == 0 {
+                    ints_set(inl, p, 1)
+                    ints_push(work, p)
+                }
+            }
+        }
+        vec_push(bodies, inl)
+        let mut size = 0
+        for b in 0..nb { if ints_get(inl, b) == 1 { size += 1 } }
+        ints_push(sizes, size)
+        ints_push(bounds, ur_bound(d, lb, first, bend, terms, h, inl))
+    }
+    // Inner loops first (fewer blocks), so an outer loop counts an inner hinted one as unrolled.
+    let nl = ints_len(headers)
+    let order = ints_new()
+    for i in 0..nl { ints_push(order, i) }
+    for i in 1..nl {
+        let mut j = i
+        while j > 0 && ints_get(sizes, ints_get(order, j - 1)) > ints_get(sizes, ints_get(order, j)) {
+            let tmp = ints_get(order, j - 1)
+            ints_set(order, j - 1, ints_get(order, j))
+            ints_set(order, j, tmp)
+            j -= 1
+        }
+    }
+    let hinted = ints_new()
+    for i in 0..nl { ints_push(hinted, 0) }
+    let chosen = ints_new()
+    for oi in 0..nl {
+        let li = ints_get(order, oi)
+        let bound = ints_get(bounds, li)
+        if bound < 1 || bound > ur_max_turns() { continue }
+        let inl = vec_get(bodies, li)
+        let mut cost = 0
+        for b in 0..nb {
+            if ints_get(inl, b) != 1 || ints_get(cold, b) == 1 { continue }
+            let mut mult = 1
+            for mi in chosen {
+                if ints_get(vec_get(bodies, mi), b) == 1 && ints_get(inl, ints_get(headers, mi)) == 1 && mult <= ur_budget() {
+                    mult = mult * ints_get(bounds, mi)
+                }
+            }
+            let here = ints_get(bend, b) - ints_get(first, b) + 1
+            // Past the budget the sum stops growing: the loop is not hinted either way.
+            if cost > ur_budget() || mult > ur_budget() || here > ur_budget() {
+                cost = ur_budget() + 1
+            } else {
+                cost += here * mult
+            }
+        }
+        if cost <= ur_budget() && cost * bound <= ur_budget() {
+            ints_set(hinted, li, 1)
+            ints_push(chosen, li)
+        }
+    }
+    for u in 0..nb {
+        let h = ints_get(latch_of, u)
+        if h < 0 { continue }
+        for i in 0..nl {
+            if ints_get(headers, i) == h && ints_get(hinted, i) == 1 { ints_set(out, u, h) }
+        }
+    }
+    out
+}
+
+// The bound of the loop whose header is `h` and whose blocks are `inl` (1 for a block in it): its most
+// turns, or -1 where the compiler does not know it.
+fn ur_bound(d: UrDefs, lb: Ints, first: Ints, bend: Ints, terms: Strs, h: Int, inl: Ints) -> Int {
+    let tt = ur_tok(strs_get(terms, h))
+    if strs_len(tt) != 4 || strs_get(tt, 0) != "branch" { return 0 - 1 }
+    let cond = ur_num(strs_get(tt, 1), 118)
+    let bt = ur_num(strs_get(tt, 2), 98)
+    let bf = ur_num(strs_get(tt, 3), 98)
+    if bt < 0 || bf < 0 || bt >= ints_len(inl) || bf >= ints_len(inl) { return 0 - 1 }
+    if ints_get(inl, bt) != 1 || ints_get(inl, bf) == 1 { return 0 - 1 }
+    let ck = ur_kind(d, cond)
+    if ck != 4 && ck != 5 { return 0 - 1 }
+    // The comparison is the header's own.
+    let at = ints_get(d.at, cond)
+    if at < ints_get(first, h) || at >= ints_get(bend, h) { return 0 - 1 }
+    let a = ints_get(d.a, cond)
+    let b = ints_get(d.b, cond)
+    if ur_kind(d, a) != 2 { return 0 - 1 }
+    let counter = ints_get(d.a, a)
+    if counter < 0 || counter >= ints_len(lb) { return 0 - 1 }
+    let least = ints_get(lb, counter)
+    if least <= ur_low() || least >= ur_high() { return 0 - 1 }
+    // The limit: a constant, or a variable every write of which is a constant.
+    let mut limit = ur_low()
+    if ur_kind(d, b) == 1 {
+        limit = ints_get(d.c, b)
+    } else {
+        if ur_kind(d, b) != 2 { return 0 - 1 }
+        let e = ints_get(d.a, b)
+        if e < 0 || e == counter { return 0 - 1 }
+        let mut any = false
+        for w in 0..ints_len(d.set_x) {
+            if ints_get(d.set_x, w) == e {
+                let v = ints_get(d.set_v, w)
+                if ur_kind(d, v) != 1 { return 0 - 1 }
+                if !any || ints_get(d.c, v) > limit { limit = ints_get(d.c, v) }
+                any = true
+            }
+        }
+        if !any { return 0 - 1 }
+    }
+    if limit <= least { return 0 }
+    let span = limit - least
+    if ck == 5 { span + 1 } else { span }
+}
+
+/// The first line of a unit's text that carries marks (`ll_module` writes it): `lp_unroll_hints` looks
+/// no further than the start of a unit without it.
+pub fn ur_sentinel() -> Str ! {} { "; nz.unroll marks" + ur_nl() }
+
+/// The marks `; nz.unroll H` a unit's text carries (`ur_latches`) made metadata: the next branch after
+/// each gets `!llvm.loop !N`, one distinct node for each loop (function and header), numbered after the
+/// largest metadata number the text defines, with `llvm.loop.unroll.full`. Text that does not begin with
+/// `ur_sentinel` is returned as it is.
+pub fn lp_unroll_hints(text: Str) -> Str ! {} {
+    let head = ur_sentinel()
+    let hn = str_len(head)
+    if str_len(text) < hn || str_slice(text, 0, hn) != head { return text }
+    let lines = text_split(str_slice(text, hn, str_len(text)), ur_nl())
+    let mut last = strs_len(lines)
+    if last > 0 && str_len(strs_get(lines, last - 1)) == 0 { last -= 1 }
+    // The largest metadata number defined: every node is a line `!N = ...` of its own.
+    let mut top = 0 - 1
+    for k in 0..last {
+        let line = strs_get(lines, k)
+        let n = str_len(line)
+        if n > 1 && str_byte(line, 0) == 33 && str_byte(line, 1) >= 48 && str_byte(line, 1) <= 57 {
+            let mut v = 0
+            let mut j = 1
+            while j < n && str_byte(line, j) >= 48 && str_byte(line, j) <= 57 && v < 100000000 {
+                v = v * 10 + (str_byte(line, j) - 48)
+                j += 1
+            }
+            if v > top { top = v }
+        }
+    }
+    let full = top + 1
+    let mut next_id = top + 2
+    let out = strs_new()
+    let keys = strs_new()
+    let ids = ints_new()
+    let mut fn_no = 0
+    let mut pending = ""
+    for k in 0..last {
+        let line = strs_get(lines, k)
+        let n = str_len(line)
+        if n > 7 && str_byte(line, 0) == 100 && text_starts_with(line, "define ") {
+            fn_no += 1
+            pending = ""
+        }
+        // `  ; nz.unroll H` and `  br ...`, as `ll_function` writes them.
+        if n > 14 && str_byte(line, 2) == 59 && text_starts_with(line, "  ; nz.unroll ") {
+            pending = int_to_str(fn_no) + "." + str_slice(line, 14, n)
+            continue
+        }
+        if pending != "" && n > 5 && str_byte(line, 2) == 98 && text_starts_with(line, "  br ") {
+            let mut id = 0 - 1
+            for q in 0..strs_len(keys) { if strs_get(keys, q) == pending { id = ints_get(ids, q) } }
+            if id < 0 {
+                id = next_id
+                next_id += 1
+                strs_push(keys, pending)
+                ints_push(ids, id)
+            }
+            strs_push(out, line + ", !llvm.loop !" + int_to_str(id))
+            pending = ""
+            continue
+        }
+        strs_push(out, line)
+    }
+    if ints_len(ids) > 0 {
+        for id in ids { strs_push(out, "!" + int_to_str(id) + " = distinct !{!" + int_to_str(id) + ", !" + int_to_str(full) + "}") }
+        strs_push(out, "!" + int_to_str(full) + " = !{!\"llvm.loop.unroll.full\"}")
+    }
+    str_join(out, ur_nl()) + ur_nl()
+}

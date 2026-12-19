@@ -293,6 +293,13 @@ else
     bad=$((bad + 1)); say "no-moves: FAILED (toolchain/commands/tests/no-moves.sh):"; sed 's/^/  /' "$out/no-moves.txt"
 fi
 
+# --- the unroll hints on small counted loops and `nazm build --no-unroll-hints`, which the seed has not got ---
+if bash "$root/toolchain/commands/tests/unroll.sh" "$last" "$out/unroll" --backend "$backend" --target "$target" > "$out/unroll.txt" 2>&1; then
+    say "unroll: $(tail -1 "$out/unroll.txt") (toolchain/commands/tests/unroll.sh)"
+else
+    bad=$((bad + 1)); say "unroll: FAILED (toolchain/commands/tests/unroll.sh):"; sed 's/^/  /' "$out/unroll.txt"
+fi
+
 # --- the conformance corpus held to its own words, by the last stage's toolchain alone (bootstrap removal R3) ---
 # The module cases print their `expected` under `nazm run` and `run --interpret`; every refused case is refused
 # with the code its first line names. The seed's answers are not involved.

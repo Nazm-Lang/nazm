@@ -150,7 +150,7 @@ Ranked by measured gain per unit of effort.
 | --- | --- | --- | --- | --- |
 | 1 | Region or scope allocation for trees that die together, plus Perceus-style reuse and a smaller box header | binary-trees: 7.2x to Goose, 2.5x Rust's memory | L | section 4 |
 | 2 | Strings and maps: hashing, string representation, map growth | words: 1.7x Rust, 2.3x Zig (#140 since: −9.6% instructions, −60% memory; 871M against Rust's 649M) | M | section 2 |
-| 3 | Vectorisation: range analysis to hoist overflow and bounds checks, then -O3-style loop vectorisation (a SIMD type later) | n-body: 1.5x Rust and Zig | M | section 2; `limitations.md` |
+| 3 | Vectorisation: range analysis to hoist overflow and bounds checks, then -O3-style loop vectorisation (a SIMD type later) | n-body: 1.5x Rust and Zig | M | section 2; `limitations.md`. *Since (S2, 2026-12-19):* no check was left in the optimised loop; the inner loops were rolled, and unroll hints took n-body from 2,291M to 1,256M instructions (Rust 1,195M): `performance-log.md` |
 | 4 | Fix channel hand-off placement (bimodal pingpong, fan-in and channels) | median 2–3x the best run | M | below |
 | 5 | Cold build: `nzcg` for -O0, and a warm user cache that actually saves time on a one-file program | fib build 7x C's; the warm cache is no faster than cold | M | 3.4 |
 | 6 | PGO and ThinLTO on Linux and Windows | expected 2–14% (Go's PGO) | M | desk B |
