@@ -258,6 +258,9 @@ OWN = [
     # wasi-numbers: the C library the number runtime calls (`snprintf`, `strtod`, `strtof`, `atoll`), which
     # a WASI module has none of (D5); written by `wasi-number/make.sh` from `wasi-number/wasi_number.c`.
     "rt_wasi_NUMBER_LIBC",
+    # string equality (runtime ABI 64): `nz.str_eq`, the bytes of two strings of one length compared by
+    # two overlapping loads where there are at most 16, `memcmp` past that; `==` on `Str` calls it.
+    "rt_core_TEXT_RUNTIME",
 ]
 
 fresh = [(re.match(r"pub fn ([A-Za-z0-9_]+)\(", f).group(1), f) for f in fns]

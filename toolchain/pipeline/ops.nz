@@ -4205,6 +4205,9 @@ fn negate(fx: Fx, v: Int) -> Int {
     bin(fx, "xor", v, one)
 }
 
+/// Whether two strings are equal: their lengths, then, where those agree, their bytes — through the
+/// runtime's `nz.str_eq` (runtime ABI 64), which answers a short string without a call into the C
+/// library, or, compared with the frozen seed (`--seed-boxes`), through `memcmp` as the seed does.
 fn string_equal(fx: Fx, a: Int, b: Int) -> Int {
     let la = load(fx, "i64", a, 8)
     let lb = load(fx, "i64", b, 8)
@@ -4218,9 +4221,14 @@ fn string_equal(fx: Fx, a: Int, b: Int) -> Int {
     switch_to(fx.fb, compare_at);
     let pa = load(fx, "ptr", a, 0)
     let pb = load(fx, "ptr", b, 0)
-    let diff = rt_v(fx, "memcmp", ints_of3(pa, pb, la), "i32")
-    let eq = cmp_imm(fx, "eq", diff, "i32", 0)
-    set_var(fx, out, eq);
+    if fx.lo.p.seed_boxes {
+        let diff = rt_v(fx, "memcmp", ints_of3(pa, pb, la), "i32")
+        let eq = cmp_imm(fx, "eq", diff, "i32", 0)
+        set_var(fx, out, eq);
+    } else {
+        let eq = rt_v(fx, "nz.str_eq", ints_of3(pa, pb, la), "bit")
+        set_var(fx, out, eq);
+    }
     jump(fx, join);
     switch_to(fx.fb, join);
     get_var(fx, out)

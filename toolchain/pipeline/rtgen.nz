@@ -361,7 +361,7 @@ pub fn emit_runtime(needs: Needs) -> Str ! {} {
     }
     if n.strings {
         strs_push(out, rt_core_FOREIGN_STRING_RUNTIME())
-        strs_push(out, rt_core_TEXT_RUNTIME())
+        strs_push(out, if n.seed { rt_seed_core_TEXT_RUNTIME() } else { rt_core_TEXT_RUNTIME() })
     }
     if n.foreign || n.files { strs_push(out, "\ndeclare ptr @nz_errno_location()\n") }
     if n.foreign { strs_push(out, rt_core_ERRNO_RUNTIME()) }
@@ -935,7 +935,7 @@ pub fn emit_wasi_runtime(n: Needs) -> Str ! {} {
     }
     if n.strings || n.join {
         strs_push(out, rt_core_STRING_RUNTIME())
-        strs_push(out, rt_core_TEXT_RUNTIME())
+        strs_push(out, if n.seed { rt_seed_core_TEXT_RUNTIME() } else { rt_core_TEXT_RUNTIME() })
     }
     if n.join { strs_push(out, rt_core_JOIN_RUNTIME()) }
     if n.closures { strs_push(out, rt_core_CLOSURE_RUNTIME()) }

@@ -4842,3 +4842,36 @@ start, 3.8 at end):
 
 The fix recovers about two thirds of the regression on the median, four fifths on the best run.
 The 3–5% left is inside this host's spread under load; it is re-measured at the release gate.
+
+## 2026-12-19: word frequency, profiled and counted (instructions, not time)
+
+`bench/compare/nazm/words.nz` on the comparison's input (`gen_words.py`, 2,000,000 words, 5,000 distinct), built
+`--opt-level 2 --heap-limit 2G` by stage-0 toolchains of `origin/main` (`347c5953`) and of each change, run five
+times through `cargo xtask host-run`; every run printed `words.expected`. Instructions retired, not wall time: the
+host was loaded by other work (load 15–50), so no time here is a result.
+
+Where `main`'s time went (`sample`, the input fifteen times over): `hashmap_find` 36%, `text_split_end` 21%, C's
+`memcmp` 16%, `hashmap_at_or` (with the hash) 9%, `hashmap_set` 8%, `main` 8%. Counted by programs that stop part
+way (the same input): reading the lines 140M instructions, splitting 197M, FNV-1a 117M, the map's probe 266M,
+`m[w] += 1`'s second call and its check 242M. And `for line in file_lines(...)` built the whole list: the Nazm
+front end had not ported the seed's chunked loop (R1.5 3.5).
+
+| change | instructions retired | peak resident |
+| --- | ---: | ---: |
+| `origin/main` | 963.6M | 22.0 MB |
+| the front end reads `for line in file_lines` a chunk at a time, as the seed does | 943.1M (−2.1%) | 8.9 MB |
+| `@std/file`'s newline scan in a function of its own (seven instructions a byte to six) | 929.7M (−1.4%) | 8.9 MB |
+| `==` on `Str` calls `nz.str_eq` (runtime ABI 64), not `memcmp` | 871.2M (−6.3%) | 8.9 MB |
+
+Together −9.6% instructions and −60% memory. `fib`, `nbody` (5,000,000 steps) and `bintrees` (depth 18) are
+unchanged within ±0.3% (503M, 2,291M, 34,029M). Rust's `words.rs` (`rustc -C opt-level=3`) retires 648.6M on the same
+input. Tried and dropped: a byte loop for `Str`'s `same` (993M, slower than `memcmp`), `text_split_end`'s one-byte
+path split from the rest (−0.4%: the linker's ThinLTO still does not inline it), and higher ThinLTO import and
+inline limits (no change).
+
+What is left, by estimate: the FNV-1a byte loop is a chain of multiplies, about 4 cycles a byte, and its two
+finalisers (59 instructions a word) — a word-at-a-time hash would change `hash_bytes`, which `spec.md` fixes, and
+every map's order; `m[k] += n` probes once in `hashmap_at_or` and checks the key again in `hashmap_set` (about 100
+instructions a word), which a single update call needs both front ends to lower; a vector's key read for a
+comparison is retained and released (about 18 instructions a word); and the byte scans of `split` and `file_lines`
+(5–6 instructions a byte, a mispredicted exit a word) want a `memchr`-like built-in.
