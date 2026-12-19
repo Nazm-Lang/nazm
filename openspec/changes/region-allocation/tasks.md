@@ -1,13 +1,13 @@
 ## 0. Decisions for the copyright holder (before R1 starts)
 
-- [ ] 0.1 Regions under a heap limit: (a) chunks counted, `N0406` up to one chunk earlier
+- [x] 0.1 Regions under a heap limit: (a) chunks counted, `N0406` up to one chunk earlier
       (recommended); (b) exact per-box reservation, which edits the counted heap; or (c) no regions
       under a limit (proposal, open question 1)
-- [ ] 0.2 Peak memory: may a slice raise peak RSS on a program if the A/B shows a speed gain, or
+- [x] 0.2 Peak memory: may a slice raise peak RSS on a program if the A/B shows a speed gain, or
       must the bench set never rise (open question 2)
-- [ ] 0.3 Reuse: owned-parameter clones (`f@own`), owned locals only, or no P2 until a program
+- [x] 0.3 Reuse: owned-parameter clones (`f@own`), owned locals only, or no P2 until a program
       needs it (open question 3)
-- [ ] 0.4 Accept the seed comparisons that differ by design, taken with the passes off, with
+- [x] 0.4 Accept the seed comparisons that differ by design, taken with the passes off, with
       `expected.txt` digests for the rest (open question 4)
 
 ## 1. P1: borrowed reads (no runtime change)

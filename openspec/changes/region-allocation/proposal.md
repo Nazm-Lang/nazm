@@ -163,3 +163,14 @@ later slice could add a drop list).
 4. **The seed comparisons that differ by design.** As with `small-object-allocator` 5.1: accept
    that MIR, LIR and the runtime units differ from the seed's for programs these passes apply to,
    with the seed comparisons taken with the passes off, and `expected.txt` digests for the rest?
+
+### Decided 2026-12-19 (under the 2026-10-20 decision policy: detail-level, decided and logged)
+
+1. **(a)**: region chunks are reserved through the counted heap. A program may stop with `N0406` up
+   to one chunk earlier than the seed's build. This is documented in the stability notes when R1 ships.
+2. A slice may raise one bench program's peak RSS by **at most 10%**, and only when its A/B shows a
+   speed gain. binary-trees' peak must fall (R1 + H). A larger rise needs the holder's decision.
+3. P2 reuse applies to **owned locals only**. There are no `f@own` clones until a bench program shows
+   the need (task 5.1).
+4. **Accepted**, as with `small-object-allocator` 5.1: the seed comparisons are taken with the passes
+   off, and `expected.txt` digests cover the rest.
