@@ -1,7 +1,7 @@
 # Continuous integration: the host-safe gates, on every push and pull request.
 #
 # **This is not the release gate.** `docs/internal/runbook.md` (*Mandatory containment*) allows the
-# generated compiler stages, the selfhost suite, `compiler/bootstrap.sh`, fuzzing, the
+# generated compiler stages, the selfhost suite, the self-build, fuzzing, the
 # mutation catalogue and heavy benchmarks to run only through the verified contained runner,
 # `cargo xtask contained`, and that runner has not been verified on GitHub's runners. So this
 # workflow runs everything that may run on a host and leaves those out by name; they run in

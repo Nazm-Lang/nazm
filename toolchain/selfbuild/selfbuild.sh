@@ -248,7 +248,7 @@ last="$out/stage$stages"
 corpus="$out/corpus"
 mkdir -p "$corpus"
 agree=0; disagree=0; unbuilt=0
-for f in "$root"/compiler/conformance/*.nz "$root"/tests/compat/v1/run/*.nz "$root"/toolchain/codegen/tests/programs/*.nz; do
+for f in "$root"/compiler/conformance/*.nz "$root"/compiler/conformance/modules/*/main.nz "$root"/compiler/parity/[!h]*.nz "$root"/tests/compat/v1/run/*.nz "$root"/toolchain/codegen/tests/programs/*.nz; do
     [ -f "$f" ] || continue
     rel=${f#"$root"/}
     n=$(echo "$rel" | tr '/.' '__')
@@ -300,13 +300,23 @@ else
     bad=$((bad + 1)); say "unroll: FAILED (toolchain/commands/tests/unroll.sh):"; sed 's/^/  /' "$out/unroll.txt"
 fi
 
+# --- the conformance corpus held to its own words, by the last stage's toolchain alone (bootstrap removal R3) ---
+# The module cases print their `expected` under `nazm run` and `run --interpret`; every refused case is refused
+# with the code its first line names. The seed's answers are not involved.
+if NAZM_PORT="$last/nazm" NAZM_PIPELINE="$last/pl" NAZM_NZCG="$last/cg" CONFORMANCE_OUT="$out/conformance" \
+    bash "$root/toolchain/commands/tests/conformance.sh" > "$out/conformance.txt" 2>&1; then
+    say "conformance: $(tail -1 "$out/conformance.txt") (toolchain/commands/tests/conformance.sh)"
+else
+    bad=$((bad + 1)); say "conformance: FAILED (toolchain/commands/tests/conformance.sh):"; sed 's/^/  /' "$out/conformance.txt"
+fi
+
 # --- the self-built interpreter runs the corpus as the seed's does --------------------------------
 # The last stage's `interp` is given the seed's `nazm core-ir --json` of each corpus program (as
 # `toolchain/interp/tests/run.sh` gives it) and must print, fail and exit as the seed's `nazm run
 # --interpret` does. A program that does not check, or has no `main`, is not an input.
 iagree=0; idisagree=0
 if [ -x "$last/interp" ]; then
-    for f in "$root"/compiler/conformance/*.nz "$root"/tests/compat/v1/run/*.nz "$root"/toolchain/codegen/tests/programs/*.nz; do
+    for f in "$root"/compiler/conformance/*.nz "$root"/compiler/conformance/modules/*/main.nz "$root"/compiler/parity/[!h]*.nz "$root"/tests/compat/v1/run/*.nz "$root"/toolchain/codegen/tests/programs/*.nz; do
         [ -f "$f" ] || continue
         rel=${f#"$root"/}
         n=$(echo "$rel" | tr '/.' '__')

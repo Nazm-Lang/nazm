@@ -299,7 +299,7 @@ say "core-ir: $coreagree documents identical to the reference's, $corediffer dif
 corpus="$out/corpus"
 mkdir -p "$corpus"
 agree=0; disagree=0; unbuilt=0
-for f in "$root"/compiler/conformance/*.nz "$root"/tests/compat/v1/run/*.nz "$root"/toolchain/codegen/tests/programs/*.nz; do
+for f in "$root"/compiler/conformance/*.nz "$root"/compiler/conformance/modules/*/main.nz "$root"/compiler/parity/[!h]*.nz "$root"/tests/compat/v1/run/*.nz "$root"/toolchain/codegen/tests/programs/*.nz; do
     [ -f "$f" ] || continue
     rel=${f#"$root"/}
     n=$(echo "$rel" | tr '/.' '__')
@@ -339,7 +339,7 @@ fi
 
 # --- (4): the interpreter and nazm-check -------------------------------------------------------------------
 iagree=0; idisagree=0
-for f in "$root"/compiler/conformance/*.nz "$root"/tests/compat/v1/run/*.nz "$root"/toolchain/codegen/tests/programs/*.nz; do
+for f in "$root"/compiler/conformance/*.nz "$root"/compiler/conformance/modules/*/main.nz "$root"/compiler/parity/[!h]*.nz "$root"/tests/compat/v1/run/*.nz "$root"/toolchain/codegen/tests/programs/*.nz; do
     [ -f "$f" ] || continue
     rel=${f#"$root"/}
     n=$(echo "$rel" | tr '/.' '__')

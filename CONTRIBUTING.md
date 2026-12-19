@@ -20,13 +20,13 @@ The toolchain is pinned in `rust-toolchain.toml`; `clang` is required.
 
 ## Containment is not optional
 
-The generated compiler stages, the selfhost suite, `compiler/bootstrap.sh`, fuzzing, the mutation
+The generated compiler stages, the selfhost suite, the self-build, fuzzing, the mutation
 catalogue and heavy benchmarks run **only** through the bounded runner:
 
 ```sh
 cargo xtask contained tests       # the whole suite, selfhost included
 cargo xtask contained selfhost
-cargo xtask contained bootstrap
+cargo xtask contained selfbuild
 cargo xtask contained mutate --only NAME
 ```
 

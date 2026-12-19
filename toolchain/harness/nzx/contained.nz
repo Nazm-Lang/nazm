@@ -133,9 +133,6 @@ fn build_plan(c: Ctx, args: Strs, profile: Profile, b0: Bounds, print_argv: Bool
     if w == "selfhost" {
         return Result[Plan, Str].Ok(value: Plan(name: "selfhost", argv: shell(script_selfhost(profile)), bounds: b0));
     }
-    if w == "bootstrap" {
-        return Result[Plan, Str].Ok(value: Plan(name: "bootstrap", argv: shell(script_bootstrap(j)), bounds: bounds_with_deadline(b0, 1800)));
-    }
     if w == "selfbuild" {
         let settings = selfbuild_settings(args)?;
         return Result[Plan, Str].Ok(value: Plan(name: "selfbuild", argv: shell(script_selfbuild(j, settings)), bounds: bounds_with_deadline(b0, 3600)));
@@ -149,7 +146,7 @@ fn build_plan(c: Ctx, args: Strs, profile: Profile, b0: Bounds, print_argv: Bool
         strs_push(allowed, "nazm-release-candidate.tar.gz");
         strs_push(allowed, "MANIFEST.txt");
         strs_push(allowed, "PROVENANCE.txt");
-        let b = bounds_with_export(bounds_with_deadline(b0, 2400), Export(manifest: "/work/rc/EXPORTS", dest: dest, allowed: allowed, max_bytes: 67108864));
+        let b = bounds_with_export(bounds_with_deadline(b0, 5400), Export(manifest: "/work/rc/EXPORTS", dest: dest, allowed: allowed, max_bytes: 67108864));
         make_dir(c, dest, "prepare", print_argv)?;
         // The revision, established here rather than inside: `git` is not in the image.
         let commit = match git(c, "rev-parse HEAD") {
@@ -282,7 +279,7 @@ fn build_plan(c: Ctx, args: Strs, profile: Profile, b0: Bounds, print_argv: Bool
         return Result[Plan, Str].Ok(value: Plan(name: "run", argv: shell(cmd), bounds: b0));
     }
     let shown = if str_len(w) == 0 && strs_len(args) == 0 { "<none>" } else { w };
-    Result[Plan, Str].Err(error: f"contained: unknown workload {debug_quote(shown)}\n  probe | tests | selfhost | bootstrap | selfbuild | bench | bench-seed | mutate | mutate-seed | fuzz [SECONDS] [TARGET...] | fuzz-seed [SECONDS] [TARGET...] | archive | run <command>")
+    Result[Plan, Str].Err(error: f"contained: unknown workload {debug_quote(shown)}\n  probe | tests | selfhost | selfbuild | bench | bench-seed | mutate | mutate-seed | fuzz [SECONDS] [TARGET...] | fuzz-seed [SECONDS] [TARGET...] | archive | run <command>")
 }
 
 fn tenths(ms: Int) -> Str ! {} {
