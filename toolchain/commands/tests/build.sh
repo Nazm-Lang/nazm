@@ -222,10 +222,22 @@ native_own() {
     bx=$(own_box "$no/probe/gen"); if [ -n "$bx" ]; then echo "a box ($bx)"; return 0; fi
     # Every line of the difference must name a unit made with the runtime: not the program's own, not a file
     # one side alone wrote.
+    progs=$(diff -rq "$no/probe/ref" "$no/probe/gen" 2>&1 | grep -E '/([0-9]+-[mg][0-9]+\.o|[^/ ]+\.[mg][0-9]+\.ll) and ' | head -1)
+    if [ -n "$progs" ]; then
+        # The program's own units (`m0`, ..., and generic instances `g0`, ...) differ: its own only when they call the runtime's string equality
+        # (`nz.str_eq`, runtime ABI 64) and, built again with the seed's (`nazm build --seed-boxes`: `memcmp`), are the
+        # seed's bytes, with only the units made with the runtime different.
+        find "$no/probe/gen" -name '*.[mg][0-9]*.ll' -exec grep -l '@nz\.str_eq' {} + 2> /dev/null | grep -q . || return 1
+        own_probe_seed "$no" || return 1
+        others=$(diff -rq "$no/probe/ref" "$no/probe/seed" 2>&1 | grep -v -E '^Files [^ ]*/([0-9]+-[a-z]+\.o|[^/ ]+\.[a-z]+\.ll) and ' | head -1)
+        [ -z "$others" ] || return 1
+        progs=$(diff -rq "$no/probe/ref" "$no/probe/seed" 2>&1 | grep -E '/([0-9]+-[mg][0-9]+\.o|[^/ ]+\.[mg][0-9]+\.ll) and ' | head -1)
+        [ -z "$progs" ] || return 1
+        echo "string equality (nz.str_eq, runtime ABI $(own_abi)): with the seed's, the program's units are the seed's"
+        return 0
+    fi
     others=$(diff -rq "$no/probe/ref" "$no/probe/gen" 2>&1 | grep -v -E '^Files [^ ]*/([0-9]+-[a-z]+\.o|[^/ ]+\.[a-z]+\.ll) and ' | head -1)
     [ -z "$others" ] || return 1
-    progs=$(diff -rq "$no/probe/ref" "$no/probe/gen" 2>&1 | grep -E '/([0-9]+-m[0-9]+\.o|[^/ ]+\.m[0-9]+\.ll) and ' | head -1)
-    [ -z "$progs" ] || return 1
     diff -rq "$no/probe/ref" "$no/probe/gen" > /dev/null 2>&1 && return 1
     echo "the toolchain's runtime (ABI $(own_abi))"
     return 0
@@ -246,6 +258,24 @@ own_probe() {
     run_gen "$1/probe/gen" "$1/probe/gen.out" "$1/probe/gen.err" "$1/probe/gen.status" build ${cur_backend[@]+"${cur_backend[@]}"} --no-cache --no-moves --no-unroll-hints ${pa[@]+"${pa[@]}"} --emit-ir --objects objs "$cur_src"
     [ "$(cat "$1/probe/ref.status")" = 0 ] && [ "$(cat "$1/probe/gen.status")" = 0 ] || return 1
     rm -f "$1/probe/ref.out" "$1/probe/gen.out" "$1/probe/ref.err" "$1/probe/gen.err" "$1/probe/ref.status" "$1/probe/gen.status"
+}
+
+# `own_probe_seed W`: `own_probe`'s Nazm side again with the seed's string equality (`nazm build --seed-boxes`,
+# hidden), into W/probe/seed.
+own_probe_seed() {
+    [ -d "$1/probe/seed" ] && return 0
+    mkdir -p "$1/probe/seed"
+    sa=()
+    skip=0
+    for a in "${cur_args[@]}"; do
+        if [ "$skip" = 1 ]; then skip=0; continue; fi
+        if [ "$a" = -o ]; then skip=1; continue; fi
+        sa+=("$a")
+    done
+    run_gen "$1/probe/seed" "$1/probe/seed.out" "$1/probe/seed.err" "$1/probe/seed.status" \
+        build ${cur_backend[@]+"${cur_backend[@]}"} --no-cache --no-moves --seed-boxes ${sa[@]+"${sa[@]}"} --emit-ir --objects objs "$cur_src"
+    [ "$(cat "$1/probe/seed.status")" = 0 ] || return 1
+    rm -f "$1/probe/seed.out" "$1/probe/seed.err" "$1/probe/seed.status"
 }
 
 # `own_probe_box W`: whether the probe build of W gives the Nazm side a box unit (a box program's report and
