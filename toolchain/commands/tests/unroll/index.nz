@@ -1,0 +1,15 @@
+// Unroll hints: the inner loop is counted and small (it runs to 6 over an array of 5), so it is marked
+// and unrolled; its index check still fails at `a[j]` with `j` 5, after the lines before it are out,
+// with the message and position of a build without the hints.
+
+fn main() {
+    let a: [Int; 5] = [1, 2, 3, 4, 5]
+    let mut s = 0
+    for i in 0..3 {
+        for j in i + 1..6 {
+            s += a[j]
+            println(f"{i} {j} {s}")
+        }
+    }
+    println(s)
+}

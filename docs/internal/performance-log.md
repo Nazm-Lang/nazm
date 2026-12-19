@@ -4919,3 +4919,54 @@ The cost: nzcg on `toolchain/pipeline/main.nz`'s LIR (666,907 lines) retires 21.
 26.94G after (+23.6%, nzcg built at the default level; +19.7% built `--opt-level 2`, 7.14G to 8.55G), peak
 resident 195 MB to 201 MB; the objects written are 2.4% smaller (7,600,512 bytes to 7,421,040). Every new pass is linear (counting sorts, one
 merge for the call test, an `ALIAS_SPAN` of 64 instructions).
+
+## 2026-12-19: n-body at -O2, diagnosed and counted: unroll hints on small counted loops (instructions, not time)
+
+`bench/compare/nazm/nbody.nz` at 5,000,000 steps, built `--opt-level 2 --heap-limit 2G` by this tree's toolchain
+(the seed-built `nazm` of `ca3628b7` with its pipeline, then with this change's), run three times each through
+`cargo xtask host-run`. Instructions retired, not wall time: a gate run had the host (load 13–50). Every run
+printed the same bytes (`-0.169075164`, `-0.169083134`).
+
+**The diagnosis.** The language study (`language-study.md` 5.1, row 3) put n-body's gap (Nazm 228 ms, Rust 154,
+Zig 160) on overflow and bounds checks in the inner loop. They are in the text the pipeline writes: per turn of
+`for j in i + 1..5`, the counter's `llvm.sadd.with.overflow`, an `icmp uge` index check on each of the 24
+`b[i]`/`b[j]` reads and writes, and a copy of the 56-byte record before each field read; no stack check (the
+loop calls nothing). After `-O2` and the ThinLTO link none of them is left: LLVM's induction-variable analysis
+proves both counters inside `0..5` (`add nuw nsw`), folds every index check, and SROA removes the copies. So
+range analysis to hoist them, or a versioned unchecked copy, has nothing to remove. (`bounds.nz` is a
+different thing — the loop-bound report of `nazm explain-cost`, not check elimination — and `vectorize.nz`
+knows one idiom, the `Ints` sum, which n-body does not have.)
+
+What the optimised code does have is shape. The outer loop (five turns) is unrolled; each inner loop (four,
+three, two, one turns) stays rolled, because LLVM's `-O2` full-unroll threshold is below its size. Rolled, the
+array of bodies is indexed by a variable and stays in memory, so every pair loads and stores it. Counted the same
+way: clang -O2 C 2,111M, clang -O3 C 1,571M, `rustc -C opt-level=3` 1,195M, Nazm 2,291M. The same Nazm text
+with `-unroll-threshold=600` at the link retires 1,431M, and with `llvm.loop.unroll.full` placed by hand on
+`advance`'s and `energy`'s loops 1,256M.
+
+**The change.** `toolchain/pipeline/unroll.nz` marks a loop `llvm.loop.unroll.full` when the compiler knows it
+is counted and small, read off the function's LIR: a back edge of a depth-first walk, a header ending in a
+`cmp lt|le` of a counter variable with a constant limit (or a variable written only constants), the counter's
+least value from its writes (constants, copies, additions of a non-negative constant — an overflow fails, so a
+stored sum is never smaller), at most 16 turns, and at most 16,384 hot LIR instructions once unrolled (inner
+hinted loops counted as unrolled). A hint changes no meaning: every check stays in the text, and LLVM unrolls the
+loop with them. The comparisons with the frozen seed are taken without the hints (`pipeline --no-unroll-hints`,
+`nazm build --no-unroll-hints`, hidden); `toolchain/commands/tests/unroll.sh` holds the marks, that nothing but
+the marks changes, and that the programs, two of which fail inside an unrolled loop, print, fail and exit the
+same with and without them.
+
+| program (argument) | before | after | change |
+| --- | ---: | ---: | ---: |
+| `nbody` (5,000,000) | 2,291.8M | 1,256.2M | −45.2% |
+| `fib` | 503.5M | 503.5M | 0 (no loop marked; the same text) |
+| `words` (`gen_words.py`) | 871.9M | 871.9M | 0 (one loop marked, `hash_u64`, which `words` does not run) |
+| `bintrees` (18) | 34,043M | 34,041M | 0 (no loop marked; the same text) |
+
+Medians of three runs, interleaved; `fib` and `bintrees` built to the same LLVM text on both sides, so their spread
+(±0.1%, one `bintrees` run +1.1%) is the counter's. n-body's step is now about 250 instructions, fully unrolled and vectorised in pairs
+(`fsqrt.2d`), with no check and no copy of the state left in the loop; Rust's is about 239 — the 5% left is
+register spills. n-body's executable grows 48 bytes. The pipeline pays for the analysis: 1.4% more instructions
+building the pipeline itself (137.9G to 139.8G), 2.6% for n-body's units.
+
+Held: disabling the pass (no loop marked) fails `unroll.sh`'s `marks` for `pairs`, `index` and `overflow`;
+dropping the 16-turn limit marks `unmarked.nz`'s 100-turn loop and fails `marks unmarked`.
