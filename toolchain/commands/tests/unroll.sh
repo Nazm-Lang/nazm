@@ -63,14 +63,14 @@ no() { failed=$((failed + 1)); printf 'unroll: FAILED %s: %s\n' "$1" "$2"; }
 skip() { skipped=$((skipped + 1)); printf 'unroll: skipped %s: %s\n' "$1" "$2"; }
 err() { tr '\n' ' ' < "$work/$1/err" | head -c 400; }
 
-# `build NAME FILE [FLAG...]`: FILE built at `--opt-level 2` in WORK/NAME (its standard streams in out and err).
+# `build NAME FILE [FLAG...]`: FILE built at `--opt-level ${OPT:-2}` in WORK/NAME (its standard streams in out and err).
 build() {
     n=$1 f=$2
     shift 2
     rm -rf "${work:?}/$n"
     mkdir -p "$work/$n"
     (cd "$work/$n" && env NAZM_LIBRARY="$root/library" NAZM_PIPELINE="$bin/pl" NAZM_NZCG="$bin/cg" \
-        "$STAGE_RUN" 600 "$bin/nazm" build --no-cache --opt-level 2 ${heap[@]+"${heap[@]}"} ${flags[@]+"${flags[@]}"} "$@" "$f" \
+        "$STAGE_RUN" 600 "$bin/nazm" build --no-cache --opt-level "${OPT:-2}" ${heap[@]+"${heap[@]}"} ${flags[@]+"${flags[@]}"} "$@" "$f" \
         > "$work/$n/out" 2> "$work/$n/err" < /dev/null)
 }
 
@@ -131,6 +131,12 @@ for spec in pairs:8 index:2 overflow:1 unmarked:0; do
     fi
     if [ -z "$bad" ]; then ok "same $name"; else no "same $name" "$bad"; fi
 done
+
+# At -O0 (the default) `nazm build` leaves the hints out: the text is the seed's, as the comparisons need.
+OPT=0 build pairs-o0 "$src/pairs.nz" --emit-ir --objects objs
+if [ ! -d "$work/pairs-o0/objs" ]; then no "none at -O0" "the build made no objects: $(err pairs-o0)"
+elif [ "$(marks "$work/pairs-o0" "")" = 0 ]; then ok "none at -O0"
+else no "none at -O0" "the -O0 build marks loops"; fi
 
 printf 'unroll: %s passed, %s failed, %s skipped\n' "$passed" "$failed" "$skipped"
 [ "$failed" -eq 0 ]
