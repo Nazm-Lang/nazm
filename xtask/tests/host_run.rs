@@ -43,6 +43,8 @@ fn host_run(state: &Path, args: &[&str]) -> Output {
         .env("NAZM_HOST_RUN_DIR", state)
         .env_remove("NAZM_CONTAINED")
         .env_remove("NAZM_ALLOW_UNCONTAINED")
+        // A gate that runs legs side by side exports the slot wait; these tests hold the refusal itself.
+        .env_remove("NAZM_HOST_RUN_WAIT_SECS")
         .output()
         .unwrap()
 }
