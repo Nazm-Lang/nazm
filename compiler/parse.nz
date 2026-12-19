@@ -1364,7 +1364,8 @@ fn top(a: Ints) -> Int { ints_get(a, ints_len(a) - 1) }
 // An item's auxiliary word: whether `pub` was written, and where the item's **name** is —
 // which its node's span, starting at `pub` or the keyword, does not say. Two facts in one
 // column because the column already exists and every item has exactly these two; read back
-// by `is_public` and `name_offset` in `analyse.nz`.
+// by whatever reads the tree (the first-generation checker, since removed, did it in `is_public` and
+// `name_offset`).
 pub fn item_aux(vis: Int, name_at: Int) -> Int { vis + 2 * name_at }
 
 fn bump(a: Ints) -> Int {

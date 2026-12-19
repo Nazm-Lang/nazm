@@ -2246,7 +2246,7 @@ aliasing, nothing tracks lifetimes, nothing detects a sequence used after the co
 built it has finished, and nothing is ever reclaimed. Peak memory grows with everything
 a program ever allocates.
 
-That is a deliberate bootstrap trade (`docs/internal/bootstrap.md` §1, *the memory model*): a
+That is a deliberate bootstrap trade (`docs/internal/bootstrap.md` §5, *the memory model it was designed under*): a
 compiler reads input, writes output and exits, and reclaiming inside that lifetime buys
 nothing while costing an ownership system the bootstrap does not otherwise need. It is a
 **stated limitation with a cost that must be measured**, not a design anybody should
@@ -3023,10 +3023,9 @@ and anything built on durable keys declines rather than guesses.
 #### Symbolic links, and the one place the two implementations differ
 
 The reference loader reads each file once keyed by its **canonical** path, so two spellings
-that reach one file through a symbolic link are one module. The compiler written in Nazm
-keys by a **textually normalised** path — its runtime has no `realpath` — so the same two
-spellings are two modules to it. That difference predates durable identity and is recorded
-in `bootstrap.md`.
+that reach one file through a symbolic link are one module. The loader written in Nazm
+(`compiler/load.nz`) keys by a **textually normalised** path — its runtime has no `realpath` — so the same two
+spellings are two modules to it. That difference predates durable identity.
 
 Durable identity does not resolve it in favour of either. It **declines** where they could
 disagree: a module reached under two different normalised paths has no `ModuleKey`, in
@@ -5781,8 +5780,8 @@ false in four of five clauses. Collections, string concatenation, modules and I/
 and the compiler written in Nazm reaches a C2 ≡ C3 fixpoint. User-defined types and pattern
 matching were still absent then; the compiler was written around them with parallel `Ints`/`Strs`
 arrays rather than waiting. *Corrected 2026-10-07, Gate 1:* records, enums and `match` arrived in
-N9 and N10, and the compiler written in Nazm handles them since N102. The fixpoint shows that
-compiler reproduces itself, not that it is correct or that it covers the language: it compiles a
-declared subset (`limitations.md`, `bootstrap.md`). The heading above — *"the current interpreter milestone"* — no
+N9 and N10, and the first-generation compiler written in Nazm handled them from N102. The fixpoint showed that
+compiler reproduced itself, not that it was correct or covered the language: it compiled a
+declared subset. It was removed in December 2026 (`bootstrap.md`, section 5). The heading above — *"the current interpreter milestone"* — no
 longer describes the project either. What this list still correctly records is what that
 milestone chose not to do.

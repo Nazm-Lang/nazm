@@ -28,7 +28,7 @@ fn main(io: IoCap) -> Int {
 
     // One allocation for the whole output. `str_concat` in a loop is quadratic in time
     // *and* memory, and with nothing ever freed that is what exhausted memory on large
-    // inputs — the same measurement that made `str_join` a built-in (see `emit.nz`).
+    // inputs — the same measurement that made `str_join` a built-in (the first-generation compiler, since removed, measured it).
     let nl = str_from_byte(10);
     let out = strs_new();
     let mut i = 0;

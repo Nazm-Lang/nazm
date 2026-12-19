@@ -90,8 +90,8 @@ cargo build --release -p nazm-cli
 
 # The Nazm toolchain builds itself: the seed builds the builder, and each stage's builder builds
 # the next to a fixpoint, with the corpus, the interpreter and `nazm-check` held to the seed's
-# (`toolchain/selfbuild/linux-selfbuild.sh`). It replaces the retired bootstrap chain
-# (`compiler/bootstrap.sh`, C1 -> C2 -> C3), and its record, `fixpoint.txt`, is written only when
+# (`toolchain/selfbuild/linux-selfbuild.sh`). It replaced the first-generation bootstrap chain
+# (C1 -> C2 -> C3, removed in December 2026; `docs/internal/bootstrap.md`, section 5), and its record, `fixpoint.txt`, is written only when
 # every check passed.
 say "the self-build chain"
 cargo build --locked -p nazm-cli

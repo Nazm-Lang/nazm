@@ -130,8 +130,8 @@ safety.
 **5 — Concurrency is part of the language, not a library.**
 *Honoured.* `scope`, `spawn` and `Chan` are grammar (`docs/user/grammar.ebnf`), are checked
 (`N0320` outside a scope, `N0321` for a sequence crossing into a task), lower natively,
-and are compiled by the compiler written in Nazm — `Chan` of `Int`; `Chan[T]` of another
-element type and selection are outside its subset (*corrected Gate 1, 2026-10-07*). There is no library alternative and no
+and (since R8) are compiled by the toolchain written in Nazm; until December 2026 the first-generation
+compiler written in Nazm carried only `Chan` of `Int` (*corrected Gate 1, 2026-10-07*). There is no library alternative and no
 way to express a task without them.
 
 **6 — AI-native means machine-consumable compiler interfaces, never AI-themed syntax.**
@@ -374,7 +374,7 @@ disorganisation.
 | **Bootstrap or self-hosting** | `bootstrap.md` · the relevant `spec.md` section · `runbook.md` · the capability row |
 | **Performance** | `performance.md` · `runbook.md` · the capability row |
 | **AI tooling or diagnostics** | `diagnostics.md` · the Goals token-efficiency sections (§6) · the capability row. `research/evaluation.md` **only** when running a comparative agent evaluation |
-| **Anything heavy — generated stages, selfhost, bootstrap, mutation, benchmarks** | **`runbook.md`, always, first** |
+| **Anything heavy — generated stages, selfhost, self-build, mutation, benchmarks** | **`runbook.md`, always, first** |
 | **"Is X implemented?"** | `capability-matrix.md`. For a construct or built-in, ask `nazm capabilities --json` instead — it is read from the compiler's own tables and cannot drift |
 
 Two rules that save more context than any routing table. **Ask the compiler before asking a
