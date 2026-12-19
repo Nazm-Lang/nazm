@@ -710,7 +710,7 @@ fn the_printed_mir_is_the_same_bytes_in_every_process() {
 
 #[test]
 fn lowering_twice_gives_the_same_mir() {
-    let file = repo().join("compiler/emit.nz");
+    let file = repo().join("compiler/sema.nz");
     let a = mir_of_file(&file);
     let b = mir_of_file(&file);
     assert_eq!(a, b);
@@ -1230,7 +1230,7 @@ fn many_nested_early_returns_neither_duplicate_nor_omit_cleanup() {
 #[test]
 #[ignore = "a measurement, not a check: run with --ignored --nocapture"]
 fn what_mir_looks_like_on_the_compiler() {
-    let p = mir_of_file(&repo().join("compiler/emit.nz"));
+    let p = mir_of_file(&repo().join("compiler/sema.nz"));
     let blocks: usize = p.functions.iter().map(|f| f.blocks.len()).sum();
     let stmts: usize = p
         .functions
@@ -1241,7 +1241,7 @@ fn what_mir_looks_like_on_the_compiler() {
     let locals: usize = p.functions.iter().map(|f| f.locals.len()).sum();
     let largest = p.functions.iter().max_by_key(|f| f.blocks.len()).unwrap();
     println!(
-        "compiler/emit.nz: {} functions, {blocks} blocks, {stmts} statements, {locals} locals; \
+        "compiler/sema.nz: {} functions, {blocks} blocks, {stmts} statements, {locals} locals; \
          largest `{}`: {} blocks, {} locals",
         p.functions.len(),
         largest.name,

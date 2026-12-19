@@ -787,7 +787,7 @@ fn every_resolved_member_is_among_what_its_site_offers() {
     let root = workspace();
     // The compiler's files that hold its records and enums, each the root of its own
     // compilation, so each structure is asked about in the document it is written in.
-    let mut roots: Vec<PathBuf> = ["analyse.nz", "emit.nz", "module.nz", "lex.nz"]
+    let mut roots: Vec<PathBuf> = ["syntax.nz", "package.nz", "configure.nz", "lex.nz"]
         .iter()
         .map(|f| root.join("compiler").join(f))
         .collect();

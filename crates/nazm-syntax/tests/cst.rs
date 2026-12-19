@@ -1344,7 +1344,7 @@ fn a_valid_program_with_one_token_removed_round_trips_and_keeps_its_first_diagno
     // what the parser reports first must be what `parse_file` reports first for the same
     // text — they are one parse, so this is a check on the harness as much as the parser.
     let root = workspace();
-    let files: Vec<String> = ["compiler/lex.nz", "compiler/parse.nz", "compiler/module.nz"]
+    let files: Vec<String> = ["compiler/lex.nz", "compiler/parse.nz", "compiler/diag.nz"]
         .iter()
         .map(|f| std::fs::read_to_string(root.join(f)).unwrap())
         .collect();

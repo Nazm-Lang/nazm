@@ -523,7 +523,7 @@ fn signature_help_never_reinterprets_a_call() {
     // and the service, asked inside each call of the root file, reports that call.
     use nazm_core::__syntax::SyntaxKind;
     let root = workspace();
-    let mut roots = vec![root.join("compiler/emit.nz")];
+    let mut roots = vec![root.join("compiler/diagnose.nz")];
     for e in walk(&root.join("compiler/conformance/modules")) {
         if e.file_name().is_some_and(|n| n == "main.nz") {
             roots.push(e);

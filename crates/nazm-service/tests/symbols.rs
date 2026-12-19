@@ -1089,11 +1089,11 @@ fn every_written_declaration_of_the_repository_is_one_symbol() {
 #[test]
 fn the_compilers_workspace_is_every_declaration_of_its_files_once() {
     // The compiler opened as four programs whose imports overlap — `lex.nz` is loaded by
-    // all four, and `diag.nz` by `lex.nz` since R2 — lists every declaration of the nine files those
-    // programs load, each
-    // exactly once, and nothing from anywhere else.
+    // all four (`sema.nz` and `tree.nz` through `syntax.nz`), and `diag.nz` by `lex.nz` since
+    // R2 — lists every declaration of the ten files those programs load, each exactly once,
+    // and nothing from anywhere else.
     let compiler = workspace().join("compiler");
-    let roots: Vec<PathBuf> = ["check.nz", "emit.nz", "parser.nz", "lexer.nz"]
+    let roots: Vec<PathBuf> = ["sema.nz", "tree.nz", "parser.nz", "lexer.nz"]
         .iter()
         .map(|f| compiler.join(f))
         .collect();
@@ -1116,15 +1116,16 @@ fn the_compilers_workspace_is_every_declaration_of_its_files_once() {
         let mut expected = Vec::new();
         let mut files = BTreeSet::new();
         for f in [
-            "analyse.nz",
-            "check.nz",
+            "builtins.nz",
             "diag.nz",
-            "emit.nz",
             "lex.nz",
             "lexer.nz",
-            "module.nz",
             "parse.nz",
             "parser.nz",
+            "sema.nz",
+            "stdlib_data.nz",
+            "syntax.nz",
+            "tree.nz",
         ] {
             let path = compiler.join(f).canonicalize().unwrap();
             let text = std::fs::read_to_string(&path).unwrap();
