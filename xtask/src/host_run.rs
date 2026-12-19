@@ -14,7 +14,8 @@
 //!   most 2 GiB.
 //!
 //! Then it admits at most two stages at once (a kernel lock on one of two files, plus a look for
-//! a contained workload's container; two since 2026-10-22, the copyright holder's decision), runs it in the foreground in its own process group under a deadline
+//! a contained workload's container; two since 2026-10-22, the copyright holder's decision; with
+//! `NAZM_HOST_RUN_WAIT_SECS=N` a third waits up to N seconds for a slot instead of being refused), runs it in the foreground in its own process group under a deadline
 //! with its output drained and capped, and records its peak resident memory
 //! (`/usr/bin/time -l`) and its wall time (the monotonic clock, spawn to reap, in the report line). A peak more than 256 MiB past the limit, or an
 //! `N0406` that did not end the program with status 2, is the rule's **withdrawal condition**: it
@@ -226,6 +227,8 @@ fn contained_running() -> bool {
 
 /// The lock files of the two stages that may run at once.
 pub(crate) const SLOTS: [&str; 2] = ["lock", "lock-2"];
+/// How long a stage may wait for a free slot, in seconds; unset, it is refused at once.
+const WAIT_VAR: &str = "NAZM_HOST_RUN_WAIT_SECS";
 
 /// Where the lock and the withdrawal marker live. `NAZM_HOST_RUN_DIR` moves them, for the tests.
 fn state_dir() -> PathBuf {
@@ -394,23 +397,43 @@ fn run(args: &[String], host: &Host) -> Result<ExitCode, Refusal> {
             marker.display()
         )));
     }
-    // Two slots, each a file whose kernel lock a running stage holds until it exits.
-    let mut held = None;
-    for slot in [SLOTS[0], SLOTS[1]] {
-        let lock = fs::File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(dir.join(slot))
-            .map_err(state)?;
-        if lock.try_lock().is_ok() {
-            held = Some(lock);
-            break;
+    // Two slots, each a file whose kernel lock a running stage holds until it exits. With
+    // `NAZM_HOST_RUN_WAIT_SECS=N` (1..=MAX_DEADLINE) a stage that finds both taken waits up to N
+    // seconds for one to free instead of being refused at once: the limit stays two, a gate that
+    // runs legs side by side only queues behind it.
+    let wait = (host.env)(WAIT_VAR)
+        .map(|v| {
+            v.trim()
+                .parse::<u64>()
+                .ok()
+                .filter(|n| (1..=MAX_DEADLINE).contains(n))
+                .ok_or_else(|| {
+                    Refusal::Usage(format!("{WAIT_VAR} takes 1..={MAX_DEADLINE}, not `{v}`"))
+                })
+        })
+        .transpose()?
+        .unwrap_or(0);
+    let until = Instant::now() + Duration::from_secs(wait);
+    let _lock = loop {
+        let mut held = None;
+        for slot in [SLOTS[0], SLOTS[1]] {
+            let lock = fs::File::options()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(dir.join(slot))
+                .map_err(state)?;
+            if lock.try_lock().is_ok() {
+                held = Some(lock);
+                break;
+            }
         }
-    }
-    let Some(_lock) = held else {
-        return Err(Refusal::AnotherStage);
+        match held {
+            Some(lock) => break lock,
+            None if Instant::now() < until => std::thread::sleep(Duration::from_millis(200)),
+            None => return Err(Refusal::AnotherStage),
+        }
     };
     if (host.contained)() {
         return Err(Refusal::ContainedWorkload);
@@ -855,7 +878,65 @@ mod tests {
         assert_eq!(refusal_of(run(&a, &host)), "another-stage-running");
         // A slot is free once a stage ends.
         drop(first);
-        assert!(run(&a, &host).is_ok(), "a slot is free once a stage ends");
+        // A parallel test's fork can hold an inherited copy of the freed slot until its exec;
+        // a short wait rides that out (the slot itself is free).
+        let patient = Host {
+            env: Box::new(|v| (v == WAIT_VAR).then(|| "5".to_string())),
+            ..macos_like(d.path(), 1)
+        };
+        assert!(
+            run(&a, &patient).is_ok(),
+            "a slot is free once a stage ends"
+        );
+        drop(second);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stage_told_to_wait_queues_for_a_slot_and_is_refused_when_the_wait_ends() {
+        let d = tempfile::tempdir().unwrap();
+        let state = d.path().join("state");
+        fs::create_dir_all(&state).unwrap();
+        let exe = stage(d.path(), "ok", "4194304", "echo ran\n");
+        let a = args(&["--", exe.to_str().unwrap()]);
+        let waiting = |secs: &'static str| Host {
+            env: Box::new(move |v| (v == WAIT_VAR).then(|| secs.to_string())),
+            ..macos_like(d.path(), 1)
+        };
+        let hold = |name: &str| {
+            let f = fs::File::options()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(state.join(name))
+                .unwrap();
+            let mut waited = 0;
+            while f.try_lock().is_err() {
+                assert!(waited < 500, "slot {name} never became free");
+                waited += 1;
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            f
+        };
+        // A bad value is a usage refusal, not a silent zero.
+        assert_eq!(refusal_of(run(&a, &waiting("soon"))), "usage");
+        let first = hold(SLOTS[0]);
+        let second = hold(SLOTS[1]);
+        // Both slots stay taken: the wait ends and the stage is refused as before.
+        let t0 = Instant::now();
+        assert_eq!(refusal_of(run(&a, &waiting("1"))), "another-stage-running");
+        assert!(t0.elapsed() >= Duration::from_millis(900), "it waited");
+        // A slot frees while it waits: the stage is admitted and runs.
+        let freer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(500));
+            drop(first);
+        });
+        assert!(
+            run(&a, &waiting("30")).is_ok(),
+            "admitted once a slot frees"
+        );
+        freer.join().unwrap();
         drop(second);
     }
 
