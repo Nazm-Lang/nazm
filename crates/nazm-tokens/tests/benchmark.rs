@@ -366,7 +366,7 @@ fn one_byte_budget_is_one_selection_and_a_range_of_token_counts() {
     for max_entities in [3, 8, 20] {
         let request = nazm_repo::TaskRequest {
             intent: Some(nazm_repo::Intent::Understand),
-            seeds: vec!["def:compiler:analyse.nz::fn check_program".to_owned()],
+            seeds: vec!["def:compiler:parse.nz::fn read_type_params".to_owned()],
             state: None,
             budget: nazm_repo::Budget {
                 max_entities: Some(max_entities),

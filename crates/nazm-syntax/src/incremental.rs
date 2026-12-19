@@ -33,6 +33,10 @@ use crate::cst::{Cst, GreenChild};
 use crate::lexer::{self, FPiece, Lexeme, Token, TokenKind};
 use crate::parser::{self, Item, Region};
 
+/// How many bytes past a number's end the lexer may read to know where it ends: two, for an
+/// exponent (`e`, a sign, then the digit that decides it). Every other lexeme reads one.
+const LOOKAHEAD: usize = 2;
+
 /// Replace the bytes `start..end` of a revision's text with `text`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextEdit {
@@ -192,8 +196,21 @@ impl Revision {
         let old_tok_lex = token_lexemes(old);
 
         // The first lexeme the edit can change: the first whose end reaches the edit's start,
-        // because the lexer read one byte past every lexeme's end to know where it ended.
-        let first_changed = old.partition_point(|l| (l.span().end as usize) < a);
+        // because the lexer read one byte past every lexeme's end to know where it ended — or
+        // a number before it that ends within `LOOKAHEAD` bytes of it, since a number's `e`
+        // counts as an exponent only when a digit, after an optional sign, follows it: `1ex`
+        // is `1` and `ex`, and an edit that turns the `x` into a `1` makes the `1` `1e1`.
+        let mut first_changed = old.partition_point(|l| (l.span().end as usize) < a);
+        let mut j = first_changed;
+        while let Some(l) = j.checked_sub(1).and_then(|k| old.get(k)) {
+            if (l.span().end as usize) + LOOKAHEAD < a {
+                break;
+            }
+            j -= 1;
+            if is_number(l) {
+                first_changed = j;
+            }
+        }
         // The first token at or after it, by index into the old token list.
         let first_changed_tok = old_tok_lex.partition_point(|&li| li < first_changed);
 
@@ -597,6 +614,17 @@ fn assign_children(
         }
         offset += text_len(child);
     }
+}
+
+/// Whether `l` is a number, the one lexeme the lexer reads more than a byte past.
+fn is_number(l: &Lexeme) -> bool {
+    matches!(
+        l,
+        Lexeme::Token(Token {
+            kind: TokenKind::Int(_) | TokenKind::Float(_) | TokenKind::IntTooLarge(_),
+            ..
+        })
+    )
 }
 
 const fn signed(n: usize) -> i64 {

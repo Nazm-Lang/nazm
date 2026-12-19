@@ -40,12 +40,12 @@ pub const NAZM: Layout = Layout {
 };
 
 /// The compiler written in Nazm, the example programs, and the programs every diagnostic
-/// example is. The compiler's four drivers are its roots; its other files are modules.
+/// example is. The compiler's two drivers, the parser and the lexer, are its roots; its other files are modules.
 pub const SOURCES: &[SourceRoot] = &[
     SourceRoot {
         id: "compiler",
         dir: "compiler",
-        roots: &["emit.nz", "check.nz", "parser.nz", "lexer.nz"],
+        roots: &["parser.nz", "lexer.nz"],
         docs: &["bootstrap", "bootstrap:2"],
     },
     SourceRoot {

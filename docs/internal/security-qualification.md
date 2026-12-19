@@ -137,7 +137,7 @@ with `kill -0`, which fails for a live process the user does not own — so Comp
 carry an owner label with their supervisor's pid and host, and only such containers of this host
 whose pid `ps` reports gone are removed. Fixed: `NAZM_CONTAINED=1` was a bare declaration — it is
 now honoured only under a numeric cgroup `memory.max`, and `xtask mutate`, `xtask bench`,
-`fuzz/run.sh` and `bootstrap.sh` refuse a host (Q1-A2-02); subnet overlap now compares prefix bits
+`fuzz/run.sh` and `bootstrap.sh` (since removed) refuse a host (Q1-A2-02); subnet overlap now compares prefix bits
 (Q1-A2-08). Testcontainers was not adopted (`docs/internal/integration-testing.md`); its ownership law is the
 bench sandbox's, whose overstated wording Q1 corrected (Q1-A2-09). Carried: the contained workload
 runs as root with default capabilities (Q1-A2-10, post-v1).

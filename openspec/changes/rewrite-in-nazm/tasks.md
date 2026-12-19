@@ -14,7 +14,7 @@
 
 - [x] 3.1 Every construct `compiler/*.nz` refused is carried by the new front end (`r2-front-end` 3.1*, 5.1f, 7.8: the whole
       corpus checked and lowered, nothing stopped; remaining stops: `r2-front-end/stops-audit.md`). The bootstrap chain
-      (`analyse.nz`, `emit.nz`) still refuses them and is retired by `r2-front-end` 2.8b
+      (`analyse.nz`, `emit.nz`) still refuses them and is retired by `r2-front-end` 2.8b (removed 2026-12-19, bootstrap removal R4: commits `4c1fcc9d`, `abe29094`; `docs/internal/bootstrap.md`, section 5)
 - [x] 3.2 Diagnostics identical to Rust's, text and JSON, with error recovery (`r2-front-end` 2.7, 4.1, 4.2: check, render, facts, keys 0 differ)
 - [x] 3.3 Per-module output; the performance budgets measured (R2: `r2-front-end` D26, D28)
 - [ ] 3.4 The black-box tests that check, build or run programs pass with `NAZM_BIN` = the Nazm compiler. Open: `r8-cut-over`

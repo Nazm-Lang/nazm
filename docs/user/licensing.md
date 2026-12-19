@@ -70,7 +70,7 @@ tokenizer data `nazm-tokens` records (two MIT, two Apache-2.0) is not embedded i
 
 `scripts/release-candidate.sh` copies `README.md`, `LICENSE`, `LICENSE-CC-BY-4.0`, `NOTICE`,
 `THIRD-PARTY-NOTICES.md` (since the 0.9.0 preview), `SECURITY.md` and `CONTRIBUTING.md` beside
-`bin/nazm`, `bin/nazmc-selfhosted`, the documentation, schemas,
+`bin/nazm`, the documentation, schemas,
 examples, the compiler written in Nazm, the benchmark and scripts. `THIRD-PARTY-NOTICES.md` is
 generated from `Cargo.lock` by `cargo xtask notices` — the crates `bin/nazm` and `bin/nazm-mcp`
 link for `aarch64-apple-darwin`, each with its licence expression, authors and every licence or

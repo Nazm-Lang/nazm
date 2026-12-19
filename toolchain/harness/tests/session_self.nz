@@ -205,7 +205,7 @@ fn a_killer_maps_only_to_a_ported_test_that_does_not_stay_rust(io: IoCap, p: Pro
     check_that(vec_len(m) == 1, f"{vec_len(m)} mapped")?;
     let k = vec_get(m, 0);
     expect("the mapping", f"{k.path} {k.filter}", "toolchain/harness/cli/foo.nz foo::the_sum")?;
-    check_that(is_nazm_entry("library/std/text.nz") && is_nazm_entry("compiler/emit.nz") && is_nazm_entry("toolchain/codegen/a64.nz"), "the Nazm entries")?;
+    check_that(is_nazm_entry("library/std/text.nz") && is_nazm_entry("compiler/diagnose.nz") && is_nazm_entry("toolchain/codegen/a64.nz"), "the Nazm entries")?;
     check_that(!is_nazm_entry("crates/nazm-cli/src/main.rs") && !is_nazm_entry("xtask/src/mutate.rs") && !is_nazm_entry("scripts/x.sh"), "the seed entries")
 }
 

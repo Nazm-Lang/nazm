@@ -117,10 +117,10 @@ fn what_a_map_and_a_task_cost() {
             "diagnostic:examples-bad:return_type_mismatch.nz:N0300@return_type_mismatch.nz:59-69#0",
         ),
         (Intent::Understand, "def:compiler:lex.nz::fn is_alnum"),
-        (Intent::Edit, "def:compiler:module.nz::fn attach_core"),
+        (Intent::Edit, "def:compiler:lex.nz::fn lex"),
         (
             Intent::Understand,
-            "def:compiler:analyse.nz::fn check_program",
+            "def:compiler:parse.nz::fn read_type_params",
         ),
     ] {
         let runs: Vec<f64> = (0..3).map(|_| task(intent, seed).2).collect();

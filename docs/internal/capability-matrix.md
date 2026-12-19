@@ -1051,7 +1051,7 @@ every `.nz` file in the repository (220 files, 2,604 edits, each compared field 
 `Revision::new` and `parse_both` of the same text), sixteen edits at the hard places (an item's first
 byte, merged tokens, an unclosed delimiter, inside a string and a comment, the whole file), and the
 one cross-item read, recovery skipping to the next `fn NAME`, with a test that fails if an item's
-lookahead is not recorded. A one-word edit in the middle of `compiler/emit.nz` reparses one of 126
+lookahead is not recorded. A one-word edit in the middle of the first-generation `emit.nz` (retired 2026-12-19) reparses one of 126
 items and 618 of 40,284 tokens, relexes 2 lexemes, and takes 1.2 ms against 8.2 ms for a full parse
 in a release build (`performance.md`, *Incremental reparse*).
 Recovery reaches inside lists: a malformed record field, enum variant or payload field, parameter,
@@ -1178,14 +1178,15 @@ reused modules' units instead of checking their bodies: warm, `checked` is 0, an
 equals the language service's references from a fresh in-process check, the independent oracle.
 `nazm resolve FILE` prints the units. Both schemas are validated against real output
 (`schemas.rs`); a missing, foreign or mis-versioned unit is a miss (`crates/nazm-cache/tests/store.rs`).
-The compiler written in Nazm's loader, `compiler/module.nz`, refuses `@std/` and `NAME:` imports by
-name (`selfhost.rs`), where it used to report a missing file; it resolves relative paths only.
+The first-generation compiler written in Nazm refused `@std/` and `NAME:` imports by name in its loader
+(`module.nz`, retired with that compiler on 2026-12-19); the live front end written in Nazm loads them all —
+`compiler/load.nz`, with `@std/` from `compiler/stdlib_data.nz` and `NAME:path` through `compiler/package.nz`.
 
 **Evidence** · Lexical scoping with shadowing rules and a separate function namespace,
 `crates/nazm-core/src/check/`. `use "relative/path.nz";` resolved by the driver,
 `crates/nazm-service/src/load.rs` — canonical-path keyed, read-once, depth-first, cycles
-terminate rather than erroring. A second resolver written in Nazm, `compiler/module.nz`,
-serves the bootstrap stages. Codes `N0200`–`N0210` in `crates/nazm-diag/src/lib.rs`.
+terminate rather than erroring. The second resolver, written in Nazm, is the live front end's
+`compiler/load.nz` (the first-generation `module.nz` that served the bootstrap stages was retired on 2026-12-19). Codes `N0200`–`N0210` in `crates/nazm-diag/src/lib.rs`.
 
 **N49 (2026-10-01)** · qualified names: an import under a name keeps its module's exports out of
 the unqualified namespace and holds them as `alias::name` in the same environments, so `NAME::item`
@@ -1784,13 +1785,17 @@ channels: 2.38 MiB → **1.80 MiB**. Sequences, a genuinely live 2,000,000-eleme
 and a sieve are unchanged, which is the control. `performance.md` has the runtime cost:
 about 13–16 ns per string operation, and nothing measurable anywhere else.
 
-**Self-hosted parity — VERIFIED**, records included. `compiler/emit.nz` emits the same model. Its runtime
-text is **derived** from `crates/nazm-runtime/src/core.rs` rather than transcribed, and
-`cargo xtask check`'s `runtime parity` gate re-derives it and refuses a difference; its
-*decisions* are held by `the_nazm_written_compiler_emits_the_same_memory_semantics`, which
-builds eight programs with both compilers and requires the same reclamation report from
-each. Between N7 and N8 the two disagreed for a whole milestone and every behavioural test
-passed throughout, which is what the gate exists to prevent.
+**Self-hosted parity — VERIFIED**, records included, now by the toolchain written in Nazm: its pipeline
+(`toolchain/pipeline/main.nz`, which carries the runtime generator) and code generator
+(`toolchain/codegen/main.nz`) build every program of the self-build corpus and the parity probes
+(`toolchain/conformance/parity/`, held to their `.expected` output by `toolchain/commands/tests/conformance.sh`),
+and each self-build leg (`toolchain/selfbuild/selfbuild.sh`, `toolchain/selfbuild/host-selfbuild.sh`) requires
+its programs to agree with the seed's. *History:* until 2026-12-19 the first-generation `emit.nz` emitted the same
+model, its runtime text derived from `crates/nazm-runtime/src/core.rs` and re-derived by `cargo xtask check`'s
+`runtime parity` gate, its decisions held by `the_nazm_written_compiler_emits_the_same_memory_semantics`; that
+compiler, the gate and the test were retired together (bootstrap removal, R4). Between N7 and N8 the two
+disagreed for a whole milestone and every behavioural test passed throughout, which is what the gate existed
+to prevent.
 
 **Completion is part of it since N10.1.** A `break`, `continue` or `return` inside a value
 position — an argument, an operand, an initialiser, a condition, a scrutinee, an arm, the
@@ -1827,7 +1832,7 @@ correct and is tested so nobody later treats it as a bug.
 
 **Limitation, in the words this row carried before N7** · *"Compiled programs allocate and
 never release: `@free` appears zero times in [the Rust emitter, `emit.rs`, retired by N105] and zero times
-in `compiler/emit.nz`, against 11 `@malloc` and 2 `@realloc` sites in each."* Both halves
+in [the first-generation compiler written in Nazm, `emit.nz`, retired 2026-12-19], against 11 `@malloc` and 2 `@realloc` sites in each."* Both halves
 are false now, and the second was still true between N7 and N8. **Whole-language leak
 freedom is still NOT VERIFIED and is still not claimed** — the sentence above about types
 that do not exist is the reason, and it is not a formality.
@@ -1840,7 +1845,7 @@ handle, a weak or shared reference — has to satisfy `docs/user/spec.md`'s *Cyc
 **Accepted when** · A compiled program's peak RSS is bounded by live data rather than by
 total allocation, demonstrated on the self-hosting compiler compiling itself. **Met since
 N8**, and unmoved by N9: contained on Linux aarch64, the compiler written in Nazm compiling
-`compiler/emit.nz` peaks at 32.75 MiB against a 3,756-line input, and 80,000 short-lived
+the first-generation `emit.nz` (retired 2026-12-19) peaked at 32.75 MiB against a 3,756-line input, and 80,000 short-lived
 records with heap fields peak at the empty-program floor.
 
 ### 5. Effects — VERIFIED as scoped (N107)
@@ -2063,7 +2068,7 @@ parameters and captures, fields, variants, a field write and `?`, bounds, an exp
 over all 237 `.nz` files in the repository gave identical codes on every one — no new refusal and no
 other change (`architecture.md` §7.81, as built). **Still PARTIAL**, for named reasons: implicit
 flow is not tracked, so this is not non-interference; precision is by type, not by handle, index
-or across a call; there are no labels a program writes. Cost: `nazm check` of `compiler/emit.nz`
+or across a call; there are no labels a program writes. Cost: `nazm check` of the first-generation `emit.nz` (retired 2026-12-19)
 1.125× (`performance.md`).
 
 **N52 (2026-10-02)** · a sink registry (`SinkClass`: `path`, `output`, `file-data`, and `vouch`
@@ -2119,7 +2124,7 @@ because aliasing hides their writers — conservative, and over-restrictive for 
 sink, `write_file`'s path; no user labels, sanitisers, declassification or policy. **The bridge**: a
 function with no declared effect set is not checked itself, though explicit code cannot launder
 through it. Authority has no restriction of its own, since types already keep it out of every output.
-Static only: nothing is tracked at runtime. Checking `compiler/emit.nz` costs about 10 % more.
+Static only: nothing is tracked at runtime. Checking the first-generation `emit.nz` (retired 2026-12-19) cost about 10 % more.
 
 **Next dependency** · For implicit flow, a control-dependence model; for precision, a MIR that tracks
 places; for more sinks and declassification, a policy design; for foreign code, FFI summaries.
@@ -2544,8 +2549,9 @@ the whole runtime text, the platform entry and the inventory — enters every ob
 revision under both backends (`the_runtime_s_digest_is_part_of_every_configuration`,
 `the_runtime_is_revision_five_and_its_digest_covers_generic_channels`, renamed with each revision since — `…_revision_twenty_eight_…` at v1). *N49:* runtime ABI revision 3 — `nz.stack_check`
 and its thread-local limit, emitted only where a function in a call cycle calls it, and task
-threads started with an 8 MiB stack (`a_task_thread_has_the_stack_the_check_budgets_for_on_every_host`). `compiler/emit.nz`'s copy is **derived** from
-`core.rs` line by line, re-derived by `cargo xtask check`'s `runtime parity` gate since N8.
+threads started with an 8 MiB stack (`a_task_thread_has_the_stack_the_check_budgets_for_on_every_host`). The first-generation `emit.nz`'s copy was **derived** from
+`core.rs` line by line, re-derived by `cargo xtask check`'s `runtime parity` gate from N8 until both were retired (2026-12-19); the toolchain's runtime
+generator is `toolchain/pipeline/main.nz`'s.
 
 | Claim | Status | Evidence |
 | --- | --- | --- |
@@ -2577,7 +2583,7 @@ policy stated.
 (`crates/nazm-core/src/eval/`, 18 tests in `crates/nazm-core/tests/concurrency.rs`), then
 compiled (17 tests in `crates/nazm-cli/tests/concurrent.rs` at `-O0` and `-O2`, each
 against a written expectation *and* the interpreter), **then compiled by the compiler
-written in Nazm** — `compiler/emit.nz` carries the task and channel runtime. Every test
+written in Nazm** — the first-generation `emit.nz` carried the task and channel runtime until it was retired (2026-12-19); the toolchain's pipeline, `toolchain/pipeline/main.nz`, carries it now. Every test
 carries a deadline, so a hang fails by name. Static rules are real: `N0320` for `spawn`
 outside a `scope`, `N0321` for a sequence crossing into a task.
 
@@ -2686,7 +2692,7 @@ program's tasks run on `NAZM_WORKERS` threads (default: the processors online, a
 (`crates/nazm-runtime/src/switch.rs`); the four suspension points park the task and free the worker
 (`nz.cwait`, `nz.ctimedwait`, `nz.cwake`, `nz.join_one`), its failure state and stack limit saved and
 restored at every switch. The thread model's runtime texts are unchanged and the pool is joined to
-them as they are emitted, so `compiler/emit.nz`'s copy still matches (`runtime parity`). Evidence:
+them as they are emitted, so the first-generation `emit.nz`'s copy still matched (`runtime parity`, both retired 2026-12-19). Evidence:
 `crates/nazm-cli/tests/scheduler_pool.rs` — four concurrency shapes (fan-in, a three-stage pipeline
 of `Chan[Str]`, a select, nested scopes) giving the same output, ending and memory report on the pool
 as on threads, on both backends; ten thousand tasks all alive at once on two workers
@@ -3152,7 +3158,7 @@ named; `unknown` where a call goes through a function value — and `critical` a
 call site, so with `no-spawn` and `no-ambient-time` a `critical` program's behaviour is a function of
 its inputs. Composition: a dependency declaring `general` does not weaken a root requiring
 `embedded`. Evidence: `crates/nazm-cli/tests/profiles_v2.rs` (4), the profile tables in
-`profiles.rs`; overhead on `compiler/emit.nz`: `general` 652, `critical` 653, `embedded` 739 ms
+`profiles.rs`; overhead on the first-generation `emit.nz` (retired 2026-12-19): `general` 652, `critical` 653, `embedded` 739 ms
 (medians of five). Constant-time rules are RESEARCH; bounded loops, queues and tasks are N63's.
 
 **What `--profile critical` enforces now** · *N47, 2026-10-01: restriction profiles v1 (`architecture.md` §7.49).* `--profile NAME` on `check`,
@@ -3983,7 +3989,7 @@ first failing case identical across legs and runs, six shape refusals, a diagnos
 and a benchmark's row; `schemas.rs` validates both outputs.
 
 **Evidence** · Multi-file builds work through path-relative `use`, two independent
-implementations: `crates/nazm-service/src/load.rs` and `compiler/module.nz`.
+implementations: `crates/nazm-service/src/load.rs` and `compiler/load.nz` (until 2026-12-19, also the first-generation `module.nz`).
 
 *N46, 2026-10-01: packages v1 — VERIFIED for path dependencies, one host.* `architecture.md`
 §7.48 first. `crates/nazm-package`: the `nazm.package/1` manifest (unknown keys refused), exact
@@ -4291,7 +4297,7 @@ native and requires agreement. `crates/nazm-cli/tests/selfhost.rs` — the Nazm-
 lexer, parser and checker against the Rust ones, token-for-token and span-for-span, over
 every `.nz` in the tree including their own sources, and eleven programs built by **both**
 compilers and required to report the same reclamation — plus, since N10.1, the 32-case
-transfer corpus run five ways. `compiler/bootstrap.sh` — at N10.1, thirteen conformance cases (twenty at v1), six of
+transfer corpus run five ways. The bootstrap (`bootstrap.sh`, retired 2026-12-19; its conformance cases run under `toolchain/commands/tests/conformance.sh` now) — at N10.1, thirteen conformance cases (twenty at v1), six of
 them the N10.1 transfer shapes and one the original reproducer byte for byte, and seven
 multi-module ones, under C2, C3 and the interpreter. *Since N12, propagation: 22 programs
 through both checkers by code and span, four `?` programs built by both compilers with equal
@@ -5159,7 +5165,7 @@ carries; it does not carry Gate 2 or Gate 3 (`selfhost.rs`, `NOT_CARRIED`; `limi
 refusals N98 measured are gone: effects and capabilities, recursion (the reference's stack check,
 derived and gated by `check-runtime`), contracts, foreign declarations (`Int` only), `@std`, traits,
 closures and function values, and with them tasks and channels; `&&`, `||` and `!` too.
-`compiler/parity.json`: **21 equal, 0 refused, none differs**. The checker's answers are compared
+The parity record (`parity.json`, retired 2026-12-19 with the first-generation compiler): **21 equal, 0 refused, none differs**. The checker's answers are compared
 with the reference's — codes and spans — on 39 sources of the N102 features and four new refusals
 (`N0602`, `N0386`, `N0366`, `N0614`); `compiler/conformance/features.nz` and a two-module case run
 through C2, C3 and the reference with the same memory counters, closures included. Contained:
@@ -5173,27 +5179,32 @@ its declared killer. Parity on the probes is not parity on the language: what re
 profiles, escapes, `::`, `as`). A fixpoint is self-reproduction, not correctness.
 
 *N98, 2026-10-04: parity of the compiler written in Nazm — measured and gated; not reached.*
-`architecture.md` §7.99 first. `compiler/parity/` holds 21 probes, one per feature; the contained
-test `the_parity_record_is_what_both_compilers_do_with_each_feature` (`crates/nazm-cli/tests/selfhost.rs`)
-builds each with the reference and with `compiler/emit.nz`, runs both natively, and holds
-`compiler/parity.json` to the verdicts: **13 equal** — arithmetic, loops, both failure traps, modules
+`architecture.md` §7.99 first. 21 probes, one per feature (now `toolchain/conformance/parity/`); the contained
+test `the_parity_record_is_what_both_compilers_do_with_each_feature` (retired 2026-12-19)
+built each with the reference and with the first-generation `emit.nz`, ran both natively, and held
+the parity record to the verdicts: **13 equal** — arithmetic, loops, both failure traps, modules
 of files, records, enums, generics, `Result` with `?`, sequences, `Vec`, strings, equality — **8
 refused** — closures, traits, effects with `IoCap`, tasks and channels, contracts, `@std`, foreign
 declarations, and a recursive function with `if` as its value (`N0101`) — and **none differs**. The
 bootstrap stays VERIFIED; parity with the reference's native subset is not.
 
 
-**Evidence** · `compiler/bootstrap.sh` runs C1 → C2 → C3 from one source and compares two
-things: the emitted IR byte for byte, and the linker-normalised executables byte for byte.
-Five conformance cases under `compiler/conformance/` must agree across C2, C3 and the
-interpreter. The script refuses to run without an external memory ceiling. `docs/internal/bootstrap.md`
-states what this does and does not establish, and the answer is narrower than it sounds.
+**Evidence** · *R4, 2026-12-19: the first-generation bootstrap is retired.* The chain is the toolchain's
+self-build: `toolchain/selfbuild/selfbuild.sh` (contained) and `toolchain/selfbuild/host-selfbuild.sh`
+(serial, macOS) build the builder with the seed (stage 0), then with itself (stages 1–3), and require
+stages 2 and 3 byte-identical, every executable, and stage 1 equal to stage 2; the conformance
+corpus (`compiler/conformance/`) and the parity probes (`toolchain/conformance/parity/`) are held to
+their `.expected` output by `toolchain/commands/tests/conformance.sh`. The script refuses to run without
+an external memory ceiling. Until 2026-12-19, `bootstrap.sh` ran C1 → C2 → C3 of the first-generation
+compiler from one source and compared the emitted IR and the linker-normalised executables byte for byte.
+`docs/internal/bootstrap.md` states what a fixpoint does and does not establish, and the answer is narrower
+than it sounds.
 
 **Limitation** · A fixpoint establishes self-consistency, not correctness — a compiler with
 a bug that reproduces itself reaches a fixpoint too.
 
-**The reference compiler was stale until 2026-09-22.** `compiler/bootstrap.sh` requires
-`$nazm` to exist and does not build it, and inside the contained runner `CARGO_TARGET_DIR`
+**The reference compiler was stale until 2026-09-22.** The bootstrap (`bootstrap.sh`, retired 2026-12-19) required
+`$nazm` to exist and did not build it, and inside the contained runner `CARGO_TARGET_DIR`
 is `/work/target` — which `docker/contained.Dockerfile` warms with a binary at *image build
 time*. Every contained bootstrap between the image's build and this date therefore used
 that binary for the reference check and for stage 1, whatever the tree said, and reported

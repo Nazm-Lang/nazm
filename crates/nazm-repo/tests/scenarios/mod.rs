@@ -208,10 +208,10 @@ pub(crate) fn all() -> Vec<Scenario> {
     let mut rows: Vec<Scenario> = Vec::new();
     let catalogue = catalogue();
 
-    // A — understand one definition: the checker's entry point.
-    let seed = "def:compiler:analyse.nz::fn check_program";
+    // A — understand one definition: the parser's type-parameter reader.
+    let seed = "def:compiler:parse.nz::fn read_type_params";
     let (v, size, ms) = task(Intent::Understand, seed);
-    let p = packet("compiler/emit.nz", "analyse.nz::fn check_program");
+    let p = packet("compiler/parser.nz", "parse.nz::fn read_type_params");
     let mut checks = 0;
     let s = item(&v, seed);
     assert_eq!(
@@ -224,7 +224,7 @@ pub(crate) fn all() -> Vec<Scenario> {
         .dependencies
         .iter()
         .filter_map(|d| d.identity.definition.clone())
-        .filter(|k| k != "analyse.nz::fn check_program")
+        .filter(|k| k != "parse.nz::fn read_type_params")
         .collect();
     assert!(deps.len() <= nazm_repo::FAN_OUT + p.related_types.len());
     for k in &deps {
@@ -249,10 +249,10 @@ pub(crate) fn all() -> Vec<Scenario> {
         .iter()
         .map(|k| format!("compiler/{}", k.split_once("::").unwrap().0))
         .collect();
-    files.insert("compiler/analyse.nz".into());
+    files.insert("compiler/parse.nz".into());
     files.insert("docs/internal/bootstrap.md".into());
     rows.push(scenario(
-        "A understand check_program",
+        "A understand read_type_params",
         texts(&files),
         v,
         size,
@@ -261,15 +261,15 @@ pub(crate) fn all() -> Vec<Scenario> {
     ));
 
     // B — edit one definition: what uses it in every compilation, and its catalogue tests.
-    let seed = "def:compiler:module.nz::fn attach_core";
+    let seed = "def:compiler:lex.nz::fn lex";
     let (v, size, ms) = task(Intent::Edit, seed);
     let mut checks = 0;
     let mut files = BTreeSet::from([
-        "compiler/module.nz".to_owned(),
+        "compiler/lex.nz".to_owned(),
         "docs/internal/bootstrap.md".to_owned(),
     ]);
-    for r in ["compiler/emit.nz", "compiler/check.nz"] {
-        let p = packet(r, "module.nz::fn attach_core");
+    for r in ["compiler/parser.nz", "compiler/lexer.nz"] {
+        let p = packet(r, "lex.nz::fn lex");
         assert_eq!(
             item(&v, seed)["content"]["source"],
             p.target.source.text.as_str()
@@ -292,13 +292,11 @@ pub(crate) fn all() -> Vec<Scenario> {
             files.insert(format!("compiler/{}", d.split_once("::").unwrap().0));
         }
     }
-    let text = read("compiler/module.nz");
-    let decl = &packet("compiler/emit.nz", "module.nz::fn attach_core")
-        .target
-        .source;
+    let text = read("compiler/lex.nz");
+    let decl = &packet("compiler/parser.nz", "lex.nz::fn lex").target.source;
     let mut entries = Vec::new();
     for (name, path, find, block, killers) in &catalogue {
-        if path != "compiler/module.nz" {
+        if path != "compiler/lex.nz" {
             continue;
         }
         entries.push(entry(name, block));
@@ -317,7 +315,7 @@ pub(crate) fn all() -> Vec<Scenario> {
     checks += 1;
     let mut naive = texts(&files);
     naive.extend(entries);
-    rows.push(scenario("B edit attach_core", naive, v, size, ms, checks));
+    rows.push(scenario("B edit lex", naive, v, size, ms, checks));
 
     // C — diagnose one diagnostic, with its owner.
     let seed =
@@ -393,15 +391,16 @@ pub(crate) fn all() -> Vec<Scenario> {
     naive.extend(entries);
     rows.push(scenario("E tests of nazm-docs", naive, v, size, ms, checks));
 
-    let seed = "def:compiler:module.nz::fn core_module";
+    let seed = "def:compiler:parse.nz::fn parse_expr";
     let (v, size, ms) = task(Intent::Test, seed);
-    let decl = &packet("compiler/emit.nz", "module.nz::fn core_module")
+    let text = read("compiler/parse.nz");
+    let decl = &packet("compiler/parser.nz", "parse.nz::fn parse_expr")
         .target
         .source;
     let mut checks = 0;
     let mut entries = Vec::new();
     for (name, path, find, block, killers) in &catalogue {
-        if path != "compiler/module.nz" {
+        if path != "compiler/parse.nz" {
             continue;
         }
         entries.push(entry(name, block));
@@ -421,9 +420,9 @@ pub(crate) fn all() -> Vec<Scenario> {
     }
     assert!(checks > 0);
     let mut naive = entries;
-    naive.push(file("compiler/module.nz"));
+    naive.push(file("compiler/parse.nz"));
     rows.push(scenario(
-        "E tests of core_module",
+        "E tests of parse_expr",
         naive,
         v,
         size,
