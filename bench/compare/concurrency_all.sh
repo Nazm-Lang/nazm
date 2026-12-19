@@ -13,6 +13,10 @@
 #   httpd ADDR        HTTP/1.1 requests/s under go/httpload (64 keep-alive connections, 10 s)
 #   primes W          the parallel CPU job, W = 1 and the processors
 #
+# Erlang, Haskell, Kotlin (kotlinx-coroutines), Crystal, Pony, Swift and Julia run the same five
+# programs (no httpd) in their own lightweight-task model; see the language-study concurrency-batch note
+# for the deviations (unbounded mailboxes, credit windows, AsyncStream).
+#
 #     bash bench/compare/concurrency_all.sh NAZM OUT [--wait | --force]
 #
 # Same refusal rule as concurrency.sh: nothing is timed while the 1-minute load is 2 or more or a
@@ -93,7 +97,51 @@ if [ -x "$DOTNET" ]; then
 else SKIPPED+=("csharp: no dotnet"); fi
 have node && { note "node: $(node --version)"; LANGS+=(node); } || SKIPPED+=("node: not installed")
 have python3 && { note "python: $(python3 --version)"; LANGS+=(python); } || SKIPPED+=("python: not installed")
-for l in erl elixir kotlinc ghc; do have $l || SKIPPED+=("$l: not installed"); done
+# the lightweight-concurrency batch: each language in its own model (docs: language-study/concurrency-batch.md)
+if have erlc && have erl; then
+    note "erlang: OTP $(erl -noshell -eval 'io:format("~s",[erlang:system_info(otp_release)]),halt().')"
+    mkdir -p "$B/erlang"
+    erlc -o "$B/erlang" "$HERE"/erlang/{spawn,pingpong,fanin,idle,primes}.erl || note "erlang build failed"
+    LANGS+=(erlang)
+else SKIPPED+=("erlang: erl/erlc not installed"); fi
+if have ghc; then
+    note "haskell: $(ghc --version)"
+    for p in spawn pingpong fanin idle primes; do
+        ghc -O2 -threaded -rtsopts "-with-rtsopts=-N" -outputdir "$B/hs-$p.o" -o "$B/hs-$p" "$HERE/haskell/$p.hs" >/dev/null 2>&1 || note "haskell $p failed to build"
+    done
+    LANGS+=(haskell)
+else SKIPPED+=("haskell: ghc not installed"); fi
+KLIB=""
+have kotlinc && KLIB=$(cd "$(dirname "$(readlink -f "$(command -v kotlinc)")")/../libexec/lib" 2>/dev/null && pwd)
+KCP=$KLIB/kotlin-stdlib.jar:$KLIB/kotlinx-coroutines-core-jvm.jar
+if [ -n "$KLIB" ] && [ -f "$KLIB/kotlinx-coroutines-core-jvm.jar" ] && [ -x "$JAVA_HOME_BIN/java" ]; then
+    note "kotlin: $(kotlinc -version 2>&1 | head -1) (kotlinx-coroutines)"
+    mkdir -p "$B/kotlin"
+    for p in Spawn Pingpong Fanin Idle Primes; do
+        JAVA_HOME=${JAVA_HOME_BIN%/bin} kotlinc -cp "$KLIB/kotlinx-coroutines-core-jvm.jar" -d "$B/kotlin" "$HERE/kotlin/$p.kt" >/dev/null 2>&1 || note "kotlin $p failed to build"
+    done
+    LANGS+=(kotlin)
+else SKIPPED+=("kotlin: no kotlinc, kotlinx-coroutines jar or JDK"); fi
+if have crystal; then
+    note "crystal: $(crystal --version | head -1)"
+    for p in spawn pingpong fanin idle primes; do crystal build --release -o "$B/cr-$p" "$HERE/crystal/$p.cr" >/dev/null 2>&1 || note "crystal $p failed to build"; done
+    LANGS+=(crystal)
+else SKIPPED+=("crystal: not installed"); fi
+if have ponyc; then
+    note "pony: ponyc $(ponyc --version | head -1)"
+    for p in spawn pingpong fanin idle primes; do
+        mkdir -p "$B/pony-$p.src"; cp "$HERE/pony/$p.pony" "$B/pony-$p.src/main.pony"
+        ponyc -b "pony-$p" -o "$B" "$B/pony-$p.src" >/dev/null 2>&1 || note "pony $p failed to build"
+    done
+    LANGS+=(pony)
+else SKIPPED+=("pony: ponyc not installed"); fi
+if have swiftc; then
+    note "swift: $(swiftc --version 2>&1 | head -1)"
+    for p in spawn pingpong fanin idle primes; do swiftc -O -o "$B/swift-$p" "$HERE/swift/$p.swift" >/dev/null 2>&1 || note "swift $p failed to build"; done
+    LANGS+=(swift)
+else SKIPPED+=("swift: not installed"); fi
+have julia && { note "julia: $(julia --version)"; LANGS+=(julia); } || SKIPPED+=("julia: not installed")
+for l in elixir; do have $l || SKIPPED+=("$l: not installed"); done
 SKIPPED+=("tokio: not available offline (no cargo registry cache)")
 note "skipped: ${SKIPPED[*]}"
 
@@ -106,6 +154,13 @@ cmd() {
         csharp) echo "$B/cs-$2.dir/p $3" ;;
         node) echo "node $HERE/javascript/$2.js $3" ;;
         python) echo "python3 $HERE/python/$2.py $3" ;;
+        erlang) echo "erl +P 2000000 -noshell -pa $B/erlang -run $2 main $3" ;;
+        haskell) echo "$B/hs-$2 $3" ;;
+        kotlin) c=$(echo "$2" | awk '{print toupper(substr($0,1,1)) substr($0,2)}'); echo "$JAVA_HOME_BIN/java -cp $B/kotlin:$KCP ${c}Kt $3" ;;
+        crystal) echo "$B/cr-$2 $3" ;;
+        pony) echo "$B/pony-$2 $3" ;;
+        swift) echo "$B/swift-$2 $3" ;;
+        julia) echo "julia -t auto $HERE/julia/$2.jl $3" ;;
     esac
 }
 has() { # LANG PROG
@@ -115,6 +170,13 @@ has() { # LANG PROG
         csharp) [ -x "$B/cs-$2.dir/p" ] ;;
         node) [ -f "$HERE/javascript/$2.js" ] ;;
         python) [ -f "$HERE/python/$2.py" ] ;;
+        erlang) [ -f "$B/erlang/$2.beam" ] ;;
+        haskell) [ -x "$B/hs-$2" ] ;;
+        kotlin) c=$(echo "$2" | awk '{print toupper(substr($0,1,1)) substr($0,2)}'); [ -f "$B/kotlin/${c}Kt.class" ] ;;
+        crystal) [ -x "$B/cr-$2" ] ;;
+        pony) [ -x "$B/pony-$2" ] ;;
+        swift) [ -x "$B/swift-$2" ] ;;
+        julia) [ -f "$HERE/julia/$2.jl" ] ;;
     esac
 }
 JAVA_PRIMES=Primes
