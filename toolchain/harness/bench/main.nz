@@ -164,16 +164,17 @@ fn run_all(h: Caps, o: Opts) -> Int ! { io, spawn } {
             };
         }
     }
-    // The compiler compiling itself: the largest Nazm program that exists, and the one whose compile time
-    // anybody actually waits for.
-    let whole = f"{o.src}/compiler/emit.nz";
+    // The compiler's front end compiled: `compiler/diagnose.nz`, the toolchain's `fe`. `compiler-diagnose` is its
+    // own series, begun 2026-12-19 when the first-generation compiler (`compiler/emit.nz`, measured as `compiler`
+    // until then) was retired: about three times the source, so not comparable.
+    let whole = f"{o.src}/compiler/diagnose.nz";
     if str_len(o.only) == 0 {
         if file_exists_at(h.io, whole) {
             let exe = f"{scratch}/selfcompile";
             for stage in words("check build-O0") {
-                match measure(h, clock, "compiler", stage, o.runs, stage_cmd(nazm, stage, whole, exe), env) {
+                match measure(h, clock, "compiler-diagnose", stage, o.runs, stage_cmd(nazm, stage, whole, exe), env) {
                     Result.Ok(value: m) => { vec_push(ms, m); 0 },
-                    Result.Err(error: e) => { eprintln(f"bench: compiler/{stage} failed: {e}"); return 1; },
+                    Result.Err(error: e) => { eprintln(f"bench: compiler-diagnose/{stage} failed: {e}"); return 1; },
                 };
             }
         } else {

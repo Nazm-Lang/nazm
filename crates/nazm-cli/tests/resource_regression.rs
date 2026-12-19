@@ -46,7 +46,7 @@ fn repo_root() -> PathBuf {
 const DRIVERS: &[&str] = &[
     "compiler/lexer.nz",
     "compiler/parser.nz",
-    "compiler/check.nz",
+    "compiler/diagnose.nz",
 ];
 
 #[test]
@@ -61,7 +61,7 @@ fn no_stage_driver_rebuilds_its_output_with_str_concat() {
                 "{}:{}: the output accumulator is being rebuilt with `str_concat`, which is \
                  quadratic in time and memory and has already stopped this machine once. \
                  Push the parts with `strs_push` and assemble them with `str_join`, the way \
-                 `compiler/emit.nz` does.\n    {}",
+                 `compiler/diagnose.nz` does.\n    {}",
                 driver,
                 n + 1,
                 line.trim()

@@ -13,6 +13,14 @@
 #            with (`// expect: CODE`). `nazm build FILE` must refuse it with that code, and `nazm check --no-cache FILE`, where
 #            it refuses (exit 1), must name it too. If the seed and the port drifted together,
 #            the comparisons in `refusals.sh` would not notice; this does.
+#   parity   Each `compiler/parity/NAME.nz` is one of the 21 feature probes (closures, tasks, contracts, effects,
+#            failures, FFI, modules, syntax, traits, types; `helper.nz` is the module `modules-files.nz` imports)
+#            and `NAME.expected` what it prints. `NAZM_RESULT_REPORT=1 nazm run NAME.nz` (a native build; standard
+#            output and error together) must equal `NAME.expected`, and end 2 where that is a run-time failure
+#            (`nazm: error[...]`), 0 otherwise. Native only: the interpreter renders a failure as a diagnostic
+#            and cannot call C, so `nazm test` (both legs, one expectation) does not fit three of them. Until
+#            this (bootstrap removal, step R4) only the retired compiler's parity record ran them; the self-build
+#            corpus legs also build them and compare with the seed's build. PARITY_DIR names another directory.
 #
 # The Nazm `nazm` and its pipeline are built by the checkout's `nazm` ($NAZM) with a heap limit of at most
 # 2 GiB and run through `stage-run` (one `host-run` at a time on the macOS host, or contained). NAZM_PORT and
@@ -26,6 +34,7 @@ stage_init "$(cd "$(dirname "$0")/../../.." && pwd)"
 ROOT=$stage_root
 NAZM=${NAZM:-$(stage_checkout_nazm "$ROOT")}
 CORPUS=${CONFORMANCE_DIR:-$ROOT/compiler/conformance}
+PARITY=${PARITY_DIR:-$ROOT/compiler/parity}
 OUT=${CONFORMANCE_OUT:-${TMPDIR:-/tmp}/nazm-conformance}
 mkdir -p "$OUT/bin" "$OUT/work"
 
@@ -96,5 +105,20 @@ for case in "$CORPUS"/refused/*.nz; do
     refused=$((refused + 1))
 done
 
-echo "conformance: $modules module cases run by nazm run and run --interpret, $refused refusals named by build ($refused_by_check of them by check too), $fails failures"
-[ "$modules" -gt 0 ] && [ "$refused" -gt 0 ] && [ "$fails" -eq 0 ]
+parity=0
+for case in "$PARITY"/*.nz; do
+    [ -f "$case" ] || continue
+    name=$(basename "$case" .nz)
+    [ "$name" = helper ] && continue
+    [ -f "$PARITY/$name.expected" ] || { fail "parity/$name: no $name.expected beside it"; continue; }
+    expected=$(cat "$PARITY/$name.expected")
+    case $expected in "nazm: error["*) want=2 ;; *) want=0 ;; esac
+    port 600 "$PARITY" run "$name.nz"
+    got=$(cat "$OUT/work/got")
+    status=$(cat "$OUT/work/status")
+    [ "$got" = "$expected" ] && [ "$status" = "$want" ] || fail "parity/$name: nazm run gave '$got' (status $status), expected '$expected' (status $want)"
+    parity=$((parity + 1))
+done
+
+echo "conformance: $modules module cases run by nazm run and run --interpret, $refused refusals named by build ($refused_by_check of them by check too), $parity parity probes run by nazm run, $fails failures"
+[ "$modules" -gt 0 ] && [ "$refused" -gt 0 ] && [ "$parity" -gt 0 ] && [ "$fails" -eq 0 ]
