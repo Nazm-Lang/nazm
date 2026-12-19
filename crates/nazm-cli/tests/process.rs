@@ -156,6 +156,43 @@ fn the_environment_and_standard_input_read_alike_everywhere() {
     }
 }
 
+/// The environment built-ins under `@std/env`, called by name: `os_env_has` sees a variable the
+/// test set and not one it did not; `os_env_count` bounds the entries `os_env_at` reads, every one
+/// of them `NAME=value`; and among them are the two the test set, each exactly once and whole.
+#[test]
+fn the_environment_built_ins_answer_by_name_alike_everywhere() {
+    let src = "fn line(out: OutCap, s: Str) -> Int { print(str_concat(s, \"\\n\")) }\n\
+        fn named(e: Str) -> Bool { let mut i = 1; while i < str_len(e) { if str_byte(e, i) == 61 { return true; } i = i + 1; } false }\n\
+        fn main(io: IoCap) -> Int {\n\
+            line(io, if os_env_has(\"NAZM_TEST_RAW\") { \"set\" } else { \"missing\" });\n\
+            line(io, if os_env_has(\"NAZM_SURELY_UNSET\") { \"set\" } else { \"missing\" });\n\
+            let n = os_env_count();\n\
+            let mut raw = 0;\n\
+            let mut other = 0;\n\
+            let mut malformed = 0;\n\
+            let mut i = 0;\n\
+            while i < n {\n\
+                let e = os_env_at(i);\n\
+                if e == \"NAZM_TEST_RAW=x=y z\" { raw = raw + 1; }\n\
+                if e == \"NAZM_TEST_OTHER=1\" { other = other + 1; }\n\
+                if named(e) == false { malformed = malformed + 1; }\n\
+                i = i + 1;\n\
+            }\n\
+            line(io, str_concat(str_concat(int_to_str(raw), \" \"), int_to_str(other)));\n\
+            line(io, if n >= 2 && malformed == 0 { \"every entry is NAME=value\" } else { str_concat(\"malformed: \", int_to_str(malformed)) });\n\
+            0\n\
+        }\n";
+    let env = [("NAZM_TEST_RAW", "x=y z"), ("NAZM_TEST_OTHER", "1")];
+    for (label, code, out) in everywhere_with(src, &env, "") {
+        assert_eq!(code, Some(0), "{label}");
+        assert_eq!(
+            out.trim_end(),
+            "set\nmissing\n1 1\nevery entry is NAME=value\n0",
+            "{label}"
+        );
+    }
+}
+
 const POOL: &str = "use \"@std/ioerror\";\nuse \"@std/file\";\nuse \"@std/process\";\n\
 fn reader(c: OsHandle, done: Chan) -> Int ! { io } {\n\
     let buf = bytes_new(16);\n\

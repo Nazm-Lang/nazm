@@ -11114,9 +11114,17 @@ killers = [{ package = "nazm-syntax", test = "incremental", name = "an_edit_past
 name = "n76-the-lexeme-ending-at-the-edit-is-kept"
 why = "the lexeme whose end is the edit's start is kept although the lexer read the byte the edit changed, so typing after a name makes two tokens where a fresh scan makes one"
 file = "crates/nazm-syntax/src/incremental.rs"
-find = '        let first_changed = old.partition_point(|l| (l.span().end as usize) < a);'
-replace = '        let first_changed = old.partition_point(|l| (l.span().end as usize) <= a);'
+find = '        let mut first_changed = old.partition_point(|l| (l.span().end as usize) < a);'
+replace = '        let mut first_changed = old.partition_point(|l| (l.span().end as usize) <= a);'
 killers = [{ package = "nazm-syntax", test = "incremental", name = "edits_at_the_hard_places_converge" }]
+
+[[mutation]]
+name = "r4-a-number-before-the-edit-is-kept"
+why = "a number that ends within the lexer's two-byte exponent lookahead of the edit is kept, so turning `1ex` into `1e1` leaves `1` and `e1` where a fresh scan makes one `Float`"
+file = "crates/nazm-syntax/src/incremental.rs"
+find = "                first_changed = j;"
+replace = "                let _ = j;"
+killers = [{ package = "nazm-syntax", test = "incremental", name = "an_edit_that_completes_an_exponent_relexes_the_number_before_it" }]
 
 [[mutation]]
 name = "n76-the-tail-is-not-moved"

@@ -385,3 +385,48 @@ fn the_network_is_its_own_authority() {
         codes(sink)
     );
 }
+
+/// The socket built-ins under `@std/net`, called by name: `os_udp_send_to` sends a datagram to
+/// the socket's own address and reports its size; `os_set_timeout` bounds the next wait, which
+/// ends `TimedOut`; `os_peer_addr` names each end of a loopback connection as the other sees it;
+/// and `os_shutdown` of the writing side is the end of the stream on the other side, after
+/// everything written before it.
+#[test]
+fn the_socket_built_ins_answer_by_name_alike_everywhere() {
+    let src = prog(
+        "fn main(net: NetCap, out: OutCap) -> Int {\n\
+             let u = os_udp_bind(\"127.0.0.1:0\");\n\
+             let me = os_local_addr(u);\n\
+             line(out, str_concat(\"sent \", int_to_str(os_udp_send_to(u, bytes_from_str(\"ping!\"), me))));\n\
+             let buf = bytes_new(8);\n\
+             let from = bytes_new(80);\n\
+             line(out, str_concat(\"received \", int_to_str(os_udp_recv_from(u, buf, from))));\n\
+             line(out, str_concat(\"deadline \", int_to_str(os_set_timeout(u, 50))));\n\
+             let r = os_udp_recv_from(u, buf, from);\n\
+             line(out, if r < 0 { io_kind_name(io_error_from(r).kind) } else { \"got one\" });\n\
+             os_close(u);\n\
+             let l = os_tcp_listen(\"127.0.0.1:0\");\n\
+             let addr = os_local_addr(l);\n\
+             let c = os_tcp_connect(addr, 2000);\n\
+             let a = os_tcp_accept(l);\n\
+             line(out, if os_peer_addr(c) == addr { \"the client's peer is the listener\" } else { os_peer_addr(c) });\n\
+             line(out, if os_peer_addr(a) == os_local_addr(c) { \"the server's peer is the client\" } else { os_peer_addr(a) });\n\
+             os_write(c, bytes_from_str(\"bye\"));\n\
+             line(out, str_concat(\"shutdown \", int_to_str(os_shutdown(c, 1))));\n\
+             let got = bytes_new(8);\n\
+             let mut total = 0;\n\
+             let mut n = os_read(a, got);\n\
+             while n > 0 { total = total + n; n = os_read(a, bytes_slice(got, total, 8)); }\n\
+             line(out, str_concat(str_concat(bytes_to_str(bytes_slice(got, 0, total)), \", then \"), int_to_str(n)));\n\
+             os_close(a);\n\
+             os_close(c);\n\
+             os_close(l);\n\
+             0\n\
+         }\n",
+    );
+    agrees(
+        &src,
+        "sent 5\nreceived 5\ndeadline 0\nTimedOut\nthe client's peer is the listener\n\
+         the server's peer is the client\nshutdown 0\nbye, then 0\n0",
+    );
+}
