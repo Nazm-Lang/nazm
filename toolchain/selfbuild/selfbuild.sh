@@ -293,6 +293,16 @@ else
     bad=$((bad + 1)); say "no-moves: FAILED (toolchain/commands/tests/no-moves.sh):"; sed 's/^/  /' "$out/no-moves.txt"
 fi
 
+# --- the conformance corpus held to its own words, by the last stage's toolchain alone (bootstrap removal R3) ---
+# The module cases print their `expected` under `nazm run` and `run --interpret`; every refused case is refused
+# with the code its first line names. The seed's answers are not involved.
+if NAZM_PORT="$last/nazm" NAZM_PIPELINE="$last/pl" NAZM_NZCG="$last/cg" CONFORMANCE_OUT="$out/conformance" \
+    bash "$root/toolchain/commands/tests/conformance.sh" > "$out/conformance.txt" 2>&1; then
+    say "conformance: $(tail -1 "$out/conformance.txt") (toolchain/commands/tests/conformance.sh)"
+else
+    bad=$((bad + 1)); say "conformance: FAILED (toolchain/commands/tests/conformance.sh):"; sed 's/^/  /' "$out/conformance.txt"
+fi
+
 # --- the self-built interpreter runs the corpus as the seed's does --------------------------------
 # The last stage's `interp` is given the seed's `nazm core-ir --json` of each corpus program (as
 # `toolchain/interp/tests/run.sh` gives it) and must print, fail and exit as the seed's `nazm run
