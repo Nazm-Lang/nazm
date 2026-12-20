@@ -24,12 +24,17 @@ compiles the same program to a native executable that does the same. `nazm check
 running anything, and `nazm test` runs a directory of programs against recorded outputs
 — interpreted and compiled, requiring both to agree.
 
-`nazm build` has two code generators. The default, `--backend llvm`, writes LLVM IR as text and
-has clang compile it; `--backend cranelift` compiles every function in process with Cranelift,
-which built the compiler's own source at `-O0` in 0.74 s against LLVM's 1.21 s on the measured host
-(`docs/internal/performance-log.md`, N41). They produce programs that behave identically — the same output,
-the same failures, the same memory report — and neither ever stands in for the other: a program
-one cannot compile is refused, never quietly built by the other. `--target` names the target
+`nazm build` has two code generators. `--backend llvm` writes LLVM IR as text and has clang compile it;
+`--backend nazm` uses Nazm's own, `nzcg`, which compiles each unit itself and is the faster to compile with.
+Without `--backend`, a build at `--opt-level 0` (the default level) uses `nzcg`, and a build at `--opt-level 1`
+and above uses LLVM, whose optimiser is the point there. The `nzcg` choice is made only for a plain executable or
+library for a target `nzcg` carries: `--debug`, `--release`, `--emit-ir`, `--link`, `--runtime`, `--board` and WASI
+builds stay on LLVM, as does an installation without `nzcg`. To get LLVM at `-O0`, pass `--backend llvm`, or set
+`NAZM_BACKEND=llvm` for builds whose command line you cannot change (`NAZM_BACKEND=nazm` asks for the other; the
+flag beats the variable). The two produce programs that behave identically — the same output, the same
+failures, the same memory report — and neither ever stands in for the other once named: a program
+one cannot compile is refused, never quietly built by the other. (`--backend cranelift`, the seed's third
+generator, is not carried by the toolchain in Nazm.) `--target` names the target
 triple: one of nine (`docs/user/support.md`), built to an executable where this host can link it and to
 objects with `--objects` elsewhere; an unknown triple is refused rather than built for this one.
 

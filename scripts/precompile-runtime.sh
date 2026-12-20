@@ -38,13 +38,20 @@ for opt in 0 1 2 3; do
     for mode in plain release; do
         flags=()
         [ $mode = release ] && flags=(--release)
+        # A plain `-O0` build is `nzcg`'s by default (0.13 M2): its runtime units are not the LLVM backend's, so both are
+        # built (`--backend llvm` is still what a user asks for to get LLVM at `-O0`). Every other build is LLVM's.
+        backends=("")
+        [ "$opt" = 0 ] && [ $mode = plain ] && backends=("--backend nazm" "--backend llvm")
         for src in "${programs[@]}"; do
-            env NAZM_PRECOMPILE_TO="$out" NAZM_USER_CACHE_DIR="$work/user" NAZM_LIBRARY="$root/library" \
-                NAZM_PIPELINE="$bin/pl" NAZM_NZCG="$bin/cg" \
-                "$STAGE_RUN" 900 "$bin/nazm" build --no-cache --opt-level "$opt" ${flags[@]+"${flags[@]}"} ${target[@]+"${target[@]}"} \
-                "$src" -o "$work/prog" > /dev/null 2> "$work/err" < /dev/null \
-                || stage_fail "the build of $src (-O$opt, $mode) failed: $(tail -c 400 "$work/err")"
-            built=$((built + 1))
+            for backend in "${backends[@]}"; do
+                # shellcheck disable=SC2086
+                env NAZM_PRECOMPILE_TO="$out" NAZM_USER_CACHE_DIR="$work/user" NAZM_LIBRARY="$root/library" \
+                    NAZM_PIPELINE="$bin/pl" NAZM_NZCG="$bin/cg" \
+                    "$STAGE_RUN" 900 "$bin/nazm" build --no-cache --opt-level "$opt" $backend ${flags[@]+"${flags[@]}"} ${target[@]+"${target[@]}"} \
+                    "$src" -o "$work/prog" > /dev/null 2> "$work/err" < /dev/null \
+                    || stage_fail "the build of $src (-O$opt, $mode${backend:+, $backend}) failed: $(tail -c 400 "$work/err")"
+                built=$((built + 1))
+            done
         done
     done
 done

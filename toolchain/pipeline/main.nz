@@ -130,7 +130,7 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
     // LLVM backend's flags (`--llvm`, `--debug`, `--release`, `--no-small`), which `build` reads.
     let mut target = "aarch64-apple-darwin"
     let mut from = 0
-    let mut fl = Flags(llvm: false, debug: false, release: false, small_ok: true, soa: false, prebuilt: false, lib: false, seed_boxes: false, seed_runtime: false, moves: false, no_moves: false, unroll: true)
+    let mut fl = Flags(llvm: false, debug: false, release: false, small_ok: true, soa: false, prebuilt: false, lib: false, seed_boxes: false, seed_runtime: false, moves: false, no_moves: false, unroll: true, abi: "", gen_id: "")
     let mut more = true
     while more && from < strs_len(given) {
         let a = strs_get(given, from)
@@ -141,6 +141,12 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
                 eprint("pipeline: target `" + target + "` is not ported: only aarch64-apple-darwin, x86_64-apple-darwin, x86_64-pc-windows-gnu, aarch64-unknown-linux-gnu, x86_64-unknown-linux-gnu and wasm32-wasip1 are\n")
                 return 2
             }
+        } else if a == "--abi" && from + 1 < strs_len(given) {
+            fl.abi = strs_get(given, from + 1)
+            from += 2
+        } else if a == "--generator-id" && from + 1 < strs_len(given) {
+            fl.gen_id = strs_get(given, from + 1)
+            from += 2
         } else if a == "--llvm" {
             fl.llvm = true
             from += 1
@@ -198,7 +204,7 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
         return objects(io, v, args)
     }
     if strs_len(args) == 4 && strs_get(args, 0) == "backend" {
-        let tc = backend_of_runtime(read_file(strs_get(args, 1)), strs_get(args, 2), strs_get(args, 3), fl.seed_runtime)
+        let tc = if fl.abi != "" { backend_of_abi(read_file(strs_get(args, 1)), strs_get(args, 2), strs_get(args, 3), fl.abi) } else { backend_of_runtime(read_file(strs_get(args, 1)), strs_get(args, 2), strs_get(args, 3), fl.seed_runtime) }
         print(strs_get(tc, 0) + " " + strs_get(tc, 1) + "\n")
         return 0
     }
@@ -206,8 +212,8 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
     // identity's for the compile arguments ARG... (as `shipped` writes it), from one runtime digest: making the
     // digest writes the whole runtime's text, which a second process would pay for again (0.12.0 quiet window).
     if strs_len(args) >= 5 && strs_get(args, 0) == "backend" && strs_get(args, 4) == "--shipped" {
-        let abi = runtime_abi()
-        let tc = if fl.seed_runtime {
+        let abi = abi_or_made(fl)
+        let tc = if fl.seed_runtime && fl.abi == "" {
             backend_of_runtime(read_file(strs_get(args, 1)), strs_get(args, 2), strs_get(args, 3), true)
         } else {
             backend_of_abi(read_file(strs_get(args, 1)), strs_get(args, 2), strs_get(args, 3), abi)
@@ -222,12 +228,12 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
     if strs_len(args) >= 1 && strs_get(args, 0) == "shipped" {
         let compile = strs_new()
         for i in 1..strs_len(args) { strs_push(compile, strs_get(args, i)) }
-        let sid = shipped_identity(target, compile)
+        let sid = shipped_identity_with(target, compile, abi_or_made(fl))
         print(strs_get(sid, 0) + " " + strs_get(sid, 1) + "\n")
         return 0
     }
     if strs_len(args) == 4 && strs_get(args, 0) == "put" {
-        return put(io, v, target, strs_get(args, 1), strs_get(args, 2), strs_get(args, 3))
+        return put(io, v, target, strs_get(args, 1), strs_get(args, 2), strs_get(args, 3), fl)
     }
     if strs_len(args) >= 6 && (strs_get(args, 0) == "llvm-get" || strs_get(args, 0) == "llvm-put") {
         return llvm_store(io, v, args)
@@ -414,6 +420,10 @@ struct Flags {
     /// and `--no-moves` off everywhere.
     moves: Bool,
     no_moves: Bool,
+    /// `--abi` and `--generator-id`: the runtime's contract (`nazm-runtime-abi=R+DIGEST`, as `runtime-abi` says it) and
+    /// the BLAKE3 hex of the code generator's image, when the driver already has them; "" for none, made here.
+    abi: Str,
+    gen_id: Str,
     /// Unroll hints on small counted loops in the LLVM text (`unroll.nz`): on unless `--no-unroll-hints`,
     /// which the comparisons with the seed pass (the seed has none).
     unroll: Bool,
@@ -670,8 +680,8 @@ fn build(io: IoCap, v: VouchCap, c: Cir, tt: TypeTable, p: MirProgram, target: S
     // Each unit's object is looked up in the store by its key (design S4.5): a hit is written as
     // DIR/NAME.o and left out of lir.txt; a miss's text is kept as DIR/units/NAME.lir for `put`.
     let plans = unit_plans(c, p)
-    let tool = if store == "-" { "" } else { generator_identity(io, v, generator, target) }
-    let config = if store == "-" { "" } else { generator_config(target, single) }
+    let tool = if store == "-" { "" } else { generator_identity(io, v, generator, target, fl) }
+    let config = if store == "-" { "" } else { generator_config(target, single, fl) }
     let lir = strs_new()
     let plan = strs_new()
     let mut k = 0
@@ -808,27 +818,36 @@ fn build(io: IoCap, v: VouchCap, c: Cir, tt: TypeTable, p: MirProgram, target: S
 
 /// The Nazm code generator's identity, as an object key carries it (design S4.5): the generator's
 /// BLAKE3 digest and the target.
-fn generator_identity(io: IoCap, v: VouchCap, generator: Str, target: Str) -> Str {
-    backend_identity("nzcg", "nzcg-" + blake3_hex(bytes_from_str(read_file(str_vouch(generator)))) + " " + target)
+/// The driver may hand over the digest it already has of the generator's image (`--generator-id`), which it
+/// remembers per file, size and modification time, so the image is not read and hashed by every stage run.
+fn generator_identity(io: IoCap, v: VouchCap, generator: Str, target: Str, fl: Flags) -> Str {
+    let digest = if fl.gen_id != "" { fl.gen_id } else { blake3_hex(bytes_from_str(read_file(str_vouch(generator)))) }
+    backend_identity("nzcg", "nzcg-" + digest + " " + target)
+}
+
+/// The runtime's contract (`runtime_abi`), or the one the driver handed over (`--abi`): making it writes the
+/// whole runtime's text for every target and hashes it, which the driver remembers per stage image.
+fn abi_or_made(fl: Flags) -> Str {
+    if fl.abi != "" { fl.abi } else { runtime_abi() }
 }
 
 /// How the generator was asked to generate: the target, whether the program has one thread, and
 /// the runtime's contract.
-fn generator_config(target: Str, single: Bool) -> Str {
+fn generator_config(target: Str, single: Bool, fl: Flags) -> Str {
     let a = strs_new()
     strs_push(a, target)
     strs_push(a, "one-thread=" + yes(single))
-    strs_push(a, runtime_abi())
+    strs_push(a, abi_or_made(fl))
     codegen_config(a)
 }
 
 /// `pipeline put STORE GENERATOR DIR`: every unit `nazm build` generated (its `units/NAME.lir`
 /// beside `NAME.o`, as `build` left them) filed in the store under its key.
-fn put(io: IoCap, v: VouchCap, target: Str, store: Str, generator: Str, dir: Str) -> Int ! { io } {
+fn put(io: IoCap, v: VouchCap, target: Str, store: Str, generator: Str, dir: Str, fl: Flags) -> Int ! { io } {
     let plan = read_file(str_vouch(dir + "/plan.txt"))
     let single = text_contains(plan, "one-thread yes")
-    let tool = generator_identity(io, v, generator, target)
-    let config = generator_config(target, single)
+    let tool = generator_identity(io, v, generator, target, fl)
+    let config = generator_config(target, single, fl)
     let mut bad = 0
     for line in text_split(plan, nl()) {
         if text_starts_with(line, "unit ") {
