@@ -5457,6 +5457,15 @@ t0.fsent.go:
 fshut:
   ret i1 false
 slow:
+  %rs = tail call i1 @nz.chq_send_wait(ptr %c, ptr %src, ptr %at)
+  ret i1 %rs
+}
+
+; `nz.chq_send` past its look without the lock: its own function (SV8), so the send that finds room
+; keeps a frame as small as before the wait's site was passed — the site is live only here.
+define hidden i1 @nz.chq_send_wait(ptr %c, ptr %src, ptr %at) noinline {
+entry:
+  %nwp = getelementptr i8, ptr %c, i64 512
   %t1.slow.on = load i64, ptr @nz.trace_on
   %t1.slow.is = icmp ne i64 %t1.slow.on, 0
   br i1 %t1.slow.is, label %t1.slow.trace, label %t1.slow.go
@@ -5602,6 +5611,14 @@ t2.ftaken.go:
 fdrained:
   ret i1 false
 slow:
+  %rs = tail call i1 @nz.chq_recv_wait(ptr %c, ptr %dst, ptr %at)
+  ret i1 %rs
+}
+
+; `nz.chq_recv` past its look without the lock: its own function (SV8), as `nz.chq_send_wait`.
+define hidden i1 @nz.chq_recv_wait(ptr %c, ptr %dst, ptr %at) noinline {
+entry:
+  %nwp = getelementptr i8, ptr %c, i64 512
   %t3.slow.on = load i64, ptr @nz.trace_on
   %t3.slow.is = icmp ne i64 %t3.slow.on, 0
   br i1 %t3.slow.is, label %t3.slow.trace, label %t3.slow.go
