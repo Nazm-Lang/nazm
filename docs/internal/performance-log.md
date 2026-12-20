@@ -5015,3 +5015,28 @@ slice at every byte, through data lines of hundreds of kilobytes; every number p
 What is left, by the same measure: the reader is still the largest part (the lines are split, trimmed and cut
 into tokens as strings), then the allocator; both would gain most from the instructions held as one vector per
 field throughout, which would change every pass's signature.
+
+## 2026-12-20: an index failure's site adds one datum, not two (IR bytes and globals, not time)
+
+Every index failure's site gave its unit two data: the text before the index, and its own suffix
+`) at FILE:LINE:COLUMN` and a newline. The suffix duplicates the end of the site's out-of-memory message
+(`nazm: error[N0406]: out of memory at FILE:LINE:COLUMN` and a newline), which the site passes anyway, so the
+unit's `nz.h.fail.index` now writes `)` and copies that message from its 33rd byte on: one datum per site fewer,
+and two arguments fewer per call. The text printed is the same bytes (checked, both backends against the seed, for
+a sequence, an array and a `Str` index, at two positions). The helper is generated in each unit, not imported from
+the runtime: the runtime's ABI is unchanged. Under `--seed-boxes`, and in the modes that print LIR (`nazm lir`,
+`--ops`), the seed's layout stays, so every comparison with the frozen seed still agrees (`tests/expected.txt`,
+`inspect.sh`'s `lir`).
+
+`compiler/diagnose.nz` built natively with `--emit-ir --no-cache` (23 units, 4,483 index-failure sites):
+
+| | before | after | change |
+| --- | ---: | ---: | ---: |
+| `.ll` bytes | 44,103,704 | 43,570,837 | −1.2% |
+| `@nz.l.s` (string) globals | 16,684 | 12,212 | −4,472 (−26.8%) |
+| all `@nz.l` globals | 60,775 | 56,303 | −7.4% |
+| object bytes | 14,813,584 | 14,437,408 | −2.5% |
+| `clang -O0 -c` instructions over the 21 program units (least of 6) | 1.475G | 1.474G | −0.1% |
+
+LLVM's `-O0` cost hardly moves (the six runs of each spread over 6%, so −0.1% is noise): a constant string is
+cheap to compile. The IR and the objects shrink.

@@ -353,14 +353,16 @@ fn message(lo: Lo, code: Str, what: Str, at: Str) -> Ints {
 /// `nz.h.fail.index` writes `, length ` and the two numbers between them.
 fn message_parts(lo: Lo, code: Str, what: Str, at: Str) -> Ints {
     let before = "nazm: error[" + code + "]: " + what + " (index "
-    let after = ") at " + position(lo, at) + "\n"
     let b = blob(lo, before)
-    let a = blob(lo, after)
     let out = ints_new()
     ints_push(out, b);
     ints_push(out, str_len(before));
-    ints_push(out, a);
-    ints_push(out, str_len(after));
+    // The site's own suffix only as the frozen seed lays it out (B6: see `fail_index`).
+    if lo.p.index_seed {
+        let after = ") at " + position(lo, at) + "\n"
+        ints_push(out, blob(lo, after));
+        ints_push(out, str_len(after));
+    }
     out
 }
 
@@ -1014,6 +1016,12 @@ fn guard(fx: Fx, bad: Int, code: Str, what: Str) {
 /// Record the failure of an index outside its sequence, array or string, saying which index and
 /// how long (F8; `Fx::fail_index`): one call to the unit's `nz.h.fail.index`, which builds the
 /// text in memory the failure owns and hands it to `nz.fail`; then leave along the failure edge.
+///
+/// The text after the length, `) at FILE:LINE:COLUMN` and a newline, is not a datum of its own
+/// (B6): the helper writes `)` and then the site's out-of-memory message from its ` at` on, which
+/// ends in the same position, so a site adds one datum, not two. With the seed's layout
+/// (`index_seed`: `--seed-boxes`, and the modes that print LIR) the site passes its own suffix
+/// datum, as the frozen seed does.
 fn fail_index(fx: Fx, code: Str, what: Str, i: Int, len: Int) {
     let parts = message_parts(fx.lo, code, what, here(fx))
     let m = message(fx.lo, "N0406", "out of memory", here(fx))
@@ -1023,8 +1031,10 @@ fn fail_index(fx: Fx, code: Str, what: Str, i: Int, len: Int) {
     ints_push(args, iconst(fx, ints_get(parts, 1)));
     ints_push(args, i);
     ints_push(args, len);
-    ints_push(args, addr_of(fx, ints_get(parts, 2)));
-    ints_push(args, iconst(fx, ints_get(parts, 3)));
+    if fx.lo.p.index_seed {
+        ints_push(args, addr_of(fx, ints_get(parts, 2)));
+        ints_push(args, iconst(fx, ints_get(parts, 3)));
+    }
     ints_push(args, addr_of(fx, ints_get(m, 0)));
     ints_push(args, iconst(fx, ints_get(m, 1)));
     call(fx, h, args);
@@ -4728,7 +4738,7 @@ fn helper(lo: Lo, what: Str, t: Str) -> Int {
         Some(h) => { return h },
         None => {},
     }
-    let params = if what == "fail" { "(ptr, i64, i64, i64, ptr, i64, ptr, i64)" } else if what == "ret" || what == "hash" || what == "clo" { "(ptr)" } else { "(ptr, ptr)" }
+    let params = if what == "fail" && lo.p.index_seed { "(ptr, i64, i64, i64, ptr, i64, ptr, i64)" } else if what == "fail" { "(ptr, i64, i64, i64, ptr, i64)" } else if what == "ret" || what == "hash" || what == "clo" { "(ptr)" } else { "(ptr, ptr)" }
     let ret = if what == "eq" { " -> bit" } else if what == "ord" || what == "hash" { " -> i64" } else { "" }
     let sym = symbol(lo, name, "local", "func", "plain " + params + ret, sig_ret(ret), false)
     hashmap_set(lo.helpers, name, sym)
@@ -5309,22 +5319,36 @@ fn helper_fx(lo: Lo) -> Fx {
         promoted: ints_new(), blocks: ints_new(), reg: reg, at: at)
 }
 
+/// Where the position starts in a site's out-of-memory message: the bytes of
+/// `nazm: error[N0406]: out of memory` (B6).
+const OOM_AT: Int = 33
+
 /// `nz.h.fail.index` (F8; `helpers::fail_index`): `before`, the index, `, length `, the length and
 /// `after`, written into memory the failure owns and recorded with `nz.fail`; with no memory for
 /// it, the site's out-of-memory failure instead. The site leaves along its failure edge once this
 /// returns.
+///
+/// Without the seed's layout (`index_seed`; B6) it takes no suffix: `after` is `)` and the out-of-memory message
+/// from its ` at` on (the message is `nazm: error[N0406]: out of memory at FILE:LINE:COLUMN` and a
+/// newline, so that is `OOM_AT` bytes in).
 fn fail_index_helper(fx: Fx) {
+    let seed = fx.lo.p.index_seed
     let pb = param(fx, 0)
     let nb = param(fx, 1)
     let i = param(fx, 2)
     let len = param(fx, 3)
-    let pa = param(fx, 4)
-    let na = param(fx, 5)
-    let pm = param(fx, 6)
-    let nm = param(fx, 7)
+    let mut pa = 0 - 1
+    let mut na = 0 - 1
+    if seed {
+        pa = param(fx, 4)
+        na = param(fx, 5)
+    }
+    let pm = param(fx, if seed { 6 } else { 4 })
+    let nm = param(fx, if seed { 7 } else { 5 })
     let mid = blob(fx.lo, ", length ")
-    // The two pieces, `, length `, and room for two numbers of 20 characters at most.
-    let room0 = bin(fx, "add", nb, na)
+    // The two pieces, `, length `, and room for two numbers of 20 characters at most (and the
+    // `)`, without the seed's layout).
+    let room0 = if seed { bin(fx, "add", nb, na) } else { bin(fx, "add", nb, nm) }
     let room = add_imm(fx, room0, 49)
     let buf = rt_v(fx, "malloc", ints_of(room), "ptr")
     let none = is_null(fx, buf)
@@ -5345,7 +5369,20 @@ fn fail_index_helper(fx: Fx) {
     let at_n = ptr_add(fx, at_m, nmid)
     let nl = rt_v(fx, "nz.format_int", ints_of2(at_n, len), "i64")
     let end = ptr_add(fx, at_n, nl)
-    rt(fx, "memcpy", ints_of3(end, pa, na));
+    if !seed {
+        // `)`, then the message's tail: the site's position and the newline.
+        let close = blob(fx.lo, ")")
+        let one = iconst(fx, 1)
+        rt(fx, "memcpy", ints_of3(end, addr_of(fx, close), one));
+        let skip = iconst(fx, OOM_AT)
+        pa = ptr_add(fx, pm, skip)
+        let tail = bin(fx, "sub", nm, skip)
+        na = bin(fx, "add", tail, one)
+        let after = ptr_add(fx, end, one)
+        rt(fx, "memcpy", ints_of3(after, pa, tail));
+    } else {
+        rt(fx, "memcpy", ints_of3(end, pa, na));
+    }
     let sum = bin(fx, "add", nb, ni)
     let sum2 = bin(fx, "add", sum, nmid)
     let sum3 = bin(fx, "add", sum2, nl)
