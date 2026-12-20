@@ -1460,6 +1460,27 @@ fn primitive_base(fx: Fx, dst: Int, op: Str, elem: Str, args: Vec[Operand]) {
         let a = ptr_add(fx, ints_get(pn, 0), i)
         let byte = load(fx, "i8", a, 0)
         set(fx, dst, ext(fx, "i64", byte, false));
+    } else if op == "str_scan" {
+        // `while i < m && str_byte(s, i) != b { i = i + 1 }` as one call (`scan.nz`, runtime ABI 65):
+        // `nz.str_scan` finds the first `b` in `s` from `i` up to `max(i, min(m, len))`, and the checks
+        // are the loop's. A negative `i` below `m` is the first byte read outside `s`; and a scan that
+        // reached the end of `s` with `m` past it read the byte at `max(i, len)` next, which is outside.
+        let s = arg_place(fx, args, 0)
+        let b = arg_value(fx, args, 1)
+        let i = arg_value(fx, args, 2)
+        let m = arg_value(fx, args, 3)
+        let pn = str_parts(fx, s)
+        let n = ints_get(pn, 1)
+        let runs = cmp(fx, "lt", i, m)
+        let neg = cmp_imm(fx, "lt", i, "i64", 0)
+        guard_index(fx, bin(fx, "and", runs, neg), "N0405", "this byte index is outside the `Str`", i, n);
+        let within = select(fx, cmp(fx, "lt", m, n), m, n)
+        let upto = select(fx, runs, select(fx, cmp(fx, "lt", within, i), i, within), i)
+        let r = rt_v(fx, "nz.str_scan", ints_of4(ints_get(pn, 0), i, upto, b), "i64")
+        let ended = bin(fx, "and", cmp(fx, "eq", r, upto), cmp(fx, "gt", m, n))
+        let next = select(fx, cmp(fx, "lt", i, n), n, i)
+        guard_index(fx, bin(fx, "and", runs, ended), "N0405", "this byte index is outside the `Str`", next, n);
+        set(fx, dst, r);
     } else if op == "str_from_byte" {
         let b = arg_value(fx, args, 0)
         let low = cmp_imm(fx, "lt", b, "i64", 0)

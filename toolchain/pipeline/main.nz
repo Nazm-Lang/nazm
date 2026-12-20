@@ -90,6 +90,7 @@ use "expand.nz"
 use "foreign.nz"
 use "bounds.nz"
 use "vectorize.nz"
+use "scan.nz"
 use "unroll.nz"
 use "llvm.nz"
 use "llpost.nz"
@@ -267,6 +268,8 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
     }
     // A native build's rewrite of Core IR (N66), as `nazm build` makes it before MIR.
     if mode == "build" { vectorize(c) }
+    // The byte scan (runtime ABI 65): the toolchain's own, never in a build compared with the seed's.
+    if mode == "build" && !fl.seed_boxes { scan_bytes(c) }
     let lowered = match lower_program(c) {
         Ok(p) => MirProgram(fns: p.fns, entry: p.entry, seed_boxes: fl.seed_boxes, index_seed: fl.seed_boxes || (mode != "build" && mode != "runtime"), pointer: target_pointer(target)),
         Err(e) => {

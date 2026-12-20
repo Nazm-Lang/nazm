@@ -5040,3 +5040,33 @@ the runtime: the runtime's ABI is unchanged. Under `--seed-boxes`, and in the mo
 
 LLVM's `-O0` cost hardly moves (the six runs of each spread over 6%, so −0.1% is noise): a constant string is
 cheap to compile. The IR and the objects shrink.
+
+## 2026-12-21: word frequency, round 2 (instructions, not time)
+
+`bench/compare/nazm/words.nz` on the comparison's input (`gen_words.py`), built `--opt-level 2 --heap-limit 2G`
+by stage-0 toolchains of `origin/main` (`2d4123d8`) and of each change, run three times through `cargo xtask
+host-run`; every run printed `words.expected`. Instructions retired (the median of three), not time: the host
+was shared with contained work. Rust's `words.rs` (`rustc -C opt-level=3`) retires 648.8M on the same input.
+
+Where `main`'s instructions went, by programs that stop part way (same input, one run each): reading the lines
+117.0M; splitting them into words 196.5M more (98 a word); hashing each word 118.6M (59 a word); one look-up
+(`hashmap_has`) 246.6M (123 a word); and `m[w] += 1`'s write, `hashmap_set` with the entry just found,
+186.4M (93 a word). Every byte was scanned twice, for the line's end and for the word's, at six or seven
+instructions a byte.
+
+| change | instructions retired | / Rust |
+| --- | ---: | ---: |
+| `origin/main` | 865.2M | 1.33 |
+| a map's slot holds the top 15 bits of its entry's hash: the probe reads no `hashes` | 863.4M (−0.2%) | 1.33 |
+| the byte scan: `while i < m && str_byte(s, i) != b { i = i + 1 }` is one `nz.str_scan`, eight bytes a step (runtime ABI 65) | 776.5M (−10.1%) | 1.20 |
+
+The slot's hash bits save a dependent load of `hashes` on every probe, which instructions barely show; whether
+it shows in time is for the quiet window. Tried and dropped: the map's first slot tried in a small
+`hashmap_find` with the probe and the insertion in functions of their own (`hashmap_probe`, `hashmap_put`,
+`slot_holds`), 897M (+3.7%): ThinLTO inlined none of them, so a look-up made three calls where it had made
+one. `nz.str_scan` is inlined where it is called (`text_split_end`, `line_break`).
+
+What is left, by estimate: the two key comparisons a word, each a retain and release of the stored key's
+buffer around it (about 20 instructions a word, a borrowed element read in the pipeline would remove them);
+`m[k] += n` probing in `hashmap_at_or` and checking the key again in `hashmap_set` (a single update needs both
+front ends, and the seed is frozen); FNV-1a and its two finalisers, which `spec.md` fixes.
