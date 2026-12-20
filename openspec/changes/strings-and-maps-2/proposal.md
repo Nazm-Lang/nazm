@@ -19,7 +19,7 @@ then its key, three dependent loads.
    compares those bits without reading `hashes`. A position is below 2^48 because its hash alone
    takes eight bytes. Where each key goes, the table's size and growth, and so every map's order,
    are unchanged.
-2. **The byte scan** (runtime ABI 65): `pipeline build` (never a build compared with the seed)
+2. **The byte scan** (runtime ABI 66): `pipeline build` (never a build compared with the seed)
    replaces the loop `while i < m && str_byte(s, i) != b { i = i + 1 }` by one operation,
    `str_scan`, which keeps the loop's checks — an index outside `s` stops the program at the same
    index, with the same message and position — and calls the runtime's `nz.str_scan`, which reads
@@ -32,7 +32,7 @@ No program's output, failure or exit status changes; no language rule changes.
 
 - `library/std/hashmap.nz` (and `compiler/stdlib_data.nz`, generated);
   `xtask/mutations/mutations.toml` (four mutants repointed at the lines that carry their rules)
-- `toolchain/pipeline/scan.nz` (new), `main.nz`, `ops.nz`, `rtbox.nz` (runtime ABI 65, the
+- `toolchain/pipeline/scan.nz` (new), `main.nz`, `ops.nz`, `rtbox.nz` (runtime ABI 66, the
   runtime table and parts), `rtext.nz` (`nz.str_scan` in the `Strings` text, its inventory entry),
   `tests/expected.txt`
-- `docs/user/stability.md` (runtime ABI 65), `docs/internal/performance-log.md`
+- `docs/user/stability.md` (runtime ABI 66), `docs/internal/performance-log.md`

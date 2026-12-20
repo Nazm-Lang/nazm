@@ -4764,6 +4764,59 @@ Rust (the OS-thread languages join in batches of 1,000); fan-in from sixth to se
 unchanged within its spread, as no fix touched it. Not claimed: any lead in spawn or fan-in; the 1,000,000-connection
 run (item 1's second half) is still to come, on Linux in Docker.
 
+## 2026-12-05: SV8's deadlock check, the A/B (`supervision` 6.3)
+
+A = `main` 33baca09, B = `supervise-slice8` b6f87be2 (PR #94, runtime ABI 63), each built by its own seed's stage 0
+(`--opt-level 2 --heap-limit 2G`), run through `cargo xtask host-run` on the holder's Mac in a quiet window (load
+under 3), interleaved A B A B after one warm-up. Medians of wall time in seconds (min–max); round 1 took 10 runs
+each, round 2 re-ran the short pool cells with 30 (fanin) or a longer input (pingpong 1,000,000), and `spawn` under
+`threads` at 10,000 (at 1,000,000 a thread per task passes the 900 s deadline).
+
+| scheduler | program | A | B | B/A |
+| --- | --- | ---: | ---: | ---: |
+| pool | spawn 1,000,000 | 0.461 (0.450–0.481) | 0.465 (0.455–0.482) | 1.008 |
+| threads | pingpong 100,000 | 0.443 (0.427–0.451) | 0.421 (0.411–0.430) | 0.952 |
+| threads | fanin 8 | 0.253 (0.233–0.262) | 0.246 (0.230–0.260) | 0.973 |
+| threads | spawn 10,000 | 0.631 (0.623–0.642) | 0.650 (0.642–0.656) | **1.031** |
+| pool | pingpong 1,000,000 | 0.956 (0.402–1.118) | 0.682 (0.411–1.112) | 0.713 |
+| pool | fanin 8 (30 runs) | 0.114 (0.031–0.256) | 0.099 (0.031–0.197) | 0.868 |
+| pool | fanin 1 (30 runs) | 0.047 (0.031–0.076) | 0.048 (0.035–0.063) | 1.030 |
+| pool | fanin 16 (30 runs) | 0.068 (0.031–0.150) | 0.074 (0.030–0.152) | 1.083 |
+
+**Verdict: not shipped.** `spawn` under `threads` is 3.1% slower with the check, and the two sides' ranges barely
+touch, so it is not noise. The pool's ping-pong and fan-in cells are bimodal (the known bimodality above: minima
+equal, medians set by which mode a run lands in) and decide nothing either way; pool `spawn`, the one steady pool
+cell, is within 1%. By the protocol the design stays and the check does not ship in this form; a cheaper check on
+the thread model's spawn path, then a new A/B, is what would let it ship. Records: `~/nazm-sv8ab` on the holder's Mac.
+
+## 2026-12-10: SV8's deadlock check, round 3 (`supervision` 6.3)
+
+B = `supervise-slice8` ed42d7ee (round 2's B plus a thread's end and join touching no deadlock registry), A and the
+method as round 2: each side built by its own seed's stage 0, every run through `cargo xtask host-run`, interleaved
+A B A B after one warm-up, in the holder's quiet window of 2026-12-10 (load 2.4 at the start; the multi-worker cells
+lift it to about 6 while they run). Round 3a (08:49) ran while macOS's `knowledgeconstructiond` held one core at
+about 90% and is not used; round 3b (09:16, after that process was put at background priority) is the table.
+Medians of wall time in seconds (min–max):
+
+| scheduler | program | A | B | B/A | runs |
+| --- | --- | ---: | ---: | ---: | ---: |
+| threads | spawn 10,000 | 0.614 (0.606–0.620) | 0.614 (0.603–0.624) | 0.999 | 10 |
+| threads | pingpong 100,000 | 0.402 (0.390–0.450) | 0.385 (0.379–0.438) | 0.958 | 10 |
+| threads | fanin 8 | 0.243 (0.235–0.248) | 0.236 (0.229–0.243) | 0.972 | 10 |
+| pool | spawn 1,000,000 | 0.481 (0.454–0.493) | 0.462 (0.442–0.520) | 0.962 | 10 |
+| pool | pingpong 1,000,000 | 0.860 (0.396–0.945) | 0.840 (0.400–0.911) | 0.977 | 10 |
+| pool | fanin 8 | 0.180 (0.065–0.258) | 0.130 (0.030–0.243) | 0.719 | 30 |
+| pool | fanin 16 | 0.133 (0.029–0.183) | 0.119 (0.074–0.319) | 0.894 | 30 |
+| pool | fanin 1 | 0.027 (0.026–0.033) | 0.030 (0.029–0.033) | **1.086** | 30 |
+
+**Verdict: not shipped.** The thread model's cost is gone (`spawn` under `threads` 0.999, was 1.031), and every
+`threads` cell and pool `spawn` is within 1%. Pool `fanin` with one producer is over in both rounds (3a 1.123, 3b
+1.086), and it is not the pool's bimodality: that cell is steady, B's minimum (0.029) is above A's median (0.027),
+about 3 ms on a 27 ms program. The pool's other fan-in and ping-pong cells are bimodal as before and decide nothing.
+By the protocol the check does not ship in this form; what is left is the pool's check at the last sleeper on the
+single-producer path (one sender, one receiver: the check runs on every park of the receiver). Records:
+`~/nazm-sv8ab/runs.tsv`, `~/nazm-quiet/sv8-round3{a,b}.log` on the holder's Mac.
+
 ## 2026-12-10: binary-trees on main, with 0.11.0 on the same harness (`small-object-allocator` 4.1)
 
 The holder's Mac (Apple M1 Pro, 10 processors, 32 GiB, macOS 27.2.1) in a quiet window, `knowledgeconstructiond` held
@@ -5058,7 +5111,7 @@ instructions a byte.
 | --- | ---: | ---: |
 | `origin/main` | 865.2M | 1.33 |
 | a map's slot holds the top 15 bits of its entry's hash: the probe reads no `hashes` | 863.4M (−0.2%) | 1.33 |
-| the byte scan: `while i < m && str_byte(s, i) != b { i = i + 1 }` is one `nz.str_scan`, eight bytes a step (runtime ABI 65) | 776.5M (−10.1%) | 1.20 |
+| the byte scan: `while i < m && str_byte(s, i) != b { i = i + 1 }` is one `nz.str_scan`, eight bytes a step (runtime ABI 66) | 776.5M (−10.1%) | 1.20 |
 
 The slot's hash bits save a dependent load of `hashes` on every probe, which instructions barely show; whether
 it shows in time is for the quiet window. Tried and dropped: the map's first slot tried in a small

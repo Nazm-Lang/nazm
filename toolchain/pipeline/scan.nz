@@ -1,4 +1,4 @@
-// The byte scan (runtime ABI 65), as a native build makes it: one loop idiom recognised in Core IR
+// The byte scan (runtime ABI 66), as a native build makes it: one loop idiom recognised in Core IR
 // and replaced by `str_scan`, every other loop left as it is — `vectorize.nz`'s way, applied by
 // `pipeline build` only, so `nazm lir --ops` and every comparison with the seed see the loop.
 //

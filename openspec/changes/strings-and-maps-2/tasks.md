@@ -9,7 +9,7 @@
 
 ## 2. The byte scan
 
-- [x] 2.1 `nz.str_scan` (runtime ABI 65): checked against a byte loop in C for every string of 0
+- [x] 2.1 `nz.str_scan` (runtime ABI 66): checked against a byte loop in C for every string of 0
       to 40 bytes, every start and end, eleven byte values including -1 and 256, under
       AddressSanitizer (no load outside the string)
 - [x] 2.2 `scan.nz` rewrites the idiom in `pipeline build` only; `ops.nz` lowers `str_scan` with

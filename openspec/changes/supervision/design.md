@@ -477,7 +477,16 @@ freedom; *What this model does not promise* keeps **No deadlock freedom**.
   decremented before such a wait and incremented **by the waker** before it wakes (so the count never
   reads zero while a wake is in flight). Every wait in these models already takes a mutex and a
   condition variable, so one atomic add on that path is small beside it, but it is a shared line;
-  measured on `pingpong` and `fanin` under `NAZM_SCHEDULER=threads`.
+  measured on `pingpong` and `fanin` under `NAZM_SCHEDULER=threads`. *As built, round 2 (2026-12-05)*:
+  the report needs each waiter's site, so a thread about to block registers a record in a hashed table
+  (a bucket lock) as well; the first build did so at every thread's end and every join too (an end
+  marker, `malloc`'d, then found and freed by the join), which cost `spawn` under `threads` 3.1% in the
+  A/B. A spawn, a thread's end and a join of an ended thread now touch no table: the end is one bit on
+  the task's own spawn block, published before the thread counts out, and a check that finds a joiner
+  of an ended thread stands down, as it does when the word moved — the joiner counts itself in on
+  return. Per spawn the thread model adds two atomic adds on the shared count (the spawner's, the end's)
+  and a store and a load on the block; the table is touched only by a thread that is about to sleep in
+  the kernel (`architecture.md` §7.122, *As built (SV8)*).
 - **Wait sites.** Each indefinite wait records its kind and source location in the waiter (task record
   or thread state, one word), which the report reads.
 - **Agreement.** All three implementations detect the same states, since the rule is the program's,

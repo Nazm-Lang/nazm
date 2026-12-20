@@ -1,0 +1,19 @@
+// a thread in C (`usleep`) while `main` receives from a channel only that task will send on
+extern "C" fn usleep(us: Int) -> Int = "usleep";
+
+fn in_c(r: Chan[Int], f: ForeignCap) -> Int {
+    let z = usleep(300000)
+    chan_send_of(r, 1)
+    0
+}
+
+fn main(tasks: SpawnCap, f: ForeignCap) -> Int {
+    let r = chan_new_of[Int](1)
+    scope {
+        spawn in_c(r, f)
+        let got = vec_new[Int]()
+        chan_recv_of(r, got)
+        println("back from C: " + int_to_str(vec_get(got, 0)));
+    }
+    0
+}
