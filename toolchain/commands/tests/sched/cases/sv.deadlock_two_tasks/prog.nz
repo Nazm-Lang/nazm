@@ -1,0 +1,25 @@
+// two tasks each receive from a channel only the other sends on
+fn left(a: Chan[Int], b: Chan[Int]) -> Int {
+    let got = vec_new[Int]()
+    chan_recv_of(a, got)
+    chan_send_of(b, 1)
+    0
+}
+
+fn right(a: Chan[Int], b: Chan[Int]) -> Int {
+    let got = vec_new[Int]()
+    chan_recv_of(b, got)
+    chan_send_of(a, 1)
+    0
+}
+
+fn main(tasks: SpawnCap) -> Int {
+    let a = chan_new_of[Int](1)
+    let b = chan_new_of[Int](1)
+    scope {
+        spawn left(a, b)
+        spawn right(a, b)
+    }
+    println("never")
+    0
+}
