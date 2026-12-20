@@ -1,0 +1,10 @@
+// Range analysis: `i * big` is 2^62 on the first turn and overflows on the second; the check stays.
+// `i * 1000`, at most 3,000, is proved and its check goes.
+
+fn main() {
+    let big = 4611686018427387904
+    for i in 1..4 {
+        println(i * 1000)
+        println(i * big)
+    }
+}

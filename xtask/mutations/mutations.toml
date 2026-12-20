@@ -20487,3 +20487,47 @@ replace = '''    if true { return }
         if ints_get(h.hdel, 2 * i) == c {
             vec_push'''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.monitors_and_delivery` (its mutant is run under `--interpret`: the case's interpreter line); verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+
+# --- range-hoist (M6): the range analysis, `toolchain/pipeline/range.nz` -------------------------------
+# No cargo test runs a Nazm-built program on the host, so each is killed by
+# `toolchain/commands/tests/range.sh` (in the contained self-build), verified by applying it by hand.
+
+[[mutation]]
+name = "range-overflow-bit-known-false-without-exact-arithmetic"
+why = "an overflow-checked operation's bit is taken as false whatever its operands' bounds: checks that can fail are removed"
+file = "toolchain/pipeline/range.nz"
+find = '''a < ints_len(s.vex) && ints_get(s.vex, a) == 1 {'''
+replace = '''a < ints_len(s.vex) {'''
+no_killer = "killed by `toolchain/commands/tests/range.sh` (`removed`/`same` for wrap, minimum, product: the overflow no longer fails as without the analysis); verified by applying the mutant by hand (openspec/changes/range-hoist/tasks.md 3.3)"
+
+[[mutation]]
+name = "range-a-strict-comparison-narrows-one-too-far"
+why = "on the edge where `a < b`, `a` is narrowed below `b - 1`: an index at the length is taken as inside"
+file = "toolchain/pipeline/range.nz"
+find = '''        return rh_narrow_value(f, s, p, a, rh_low(), rh_sub_sat(bhi, 1)) && rh_narrow_value(f, s, p, b, rh_add_sat(alo, 1), rh_high())'''
+replace = '''        return rh_narrow_value(f, s, p, a, rh_low(), rh_sub_sat(bhi, 2)) && rh_narrow_value(f, s, p, b, rh_add_sat(alo, 1), rh_high())'''
+no_killer = "killed by `toolchain/commands/tests/range.sh` (`removed atlen`, `same atlen`: the index 5 of an array of 5 no longer fails); verified by applying the mutant by hand (openspec/changes/range-hoist/tasks.md 3.3)"
+
+[[mutation]]
+name = "range-an-unsigned-comparison-read-as-signed-with-a-negative-side"
+why = "an unsigned comparison is evaluated as the signed one even when a side can be negative: a negative index passes `cmp uge`"
+file = "toolchain/pipeline/range.nz"
+find = '''        if alo < 0 || blo < 0 { return 0 - 1 }'''
+replace = '''        if false { return 0 - 1 }'''
+no_killer = "killed by `toolchain/commands/tests/range.sh` (`removed negative`, `same negative`: the index -1 no longer fails); verified by applying the mutant by hand (openspec/changes/range-hoist/tasks.md 3.3)"
+
+[[mutation]]
+name = "range-a-write-to-memory-keeps-the-place-facts"
+why = "an instruction that may write memory (a call that shortens a sequence) leaves an index's bound by the old length standing"
+file = "toolchain/pipeline/range.nz"
+find = '''        if ints_get(f.lw, r) == 1 {'''
+replace = '''        if false {'''
+no_killer = "killed by `toolchain/commands/tests/range.sh` (`removed sequence`, `same sequence`: the index 3 of a sequence shortened to 3 no longer fails); verified by applying the mutant by hand (openspec/changes/range-hoist/tasks.md 3.3)"
+
+[[mutation]]
+name = "range-a-loop-header-widens-every-variable"
+why = "a loop header widens the variables its loop does not write as well: an outer counter read in an inner loop loses its bounds and fewer checks go"
+file = "toolchain/pipeline/range.nz"
+find = '''        if widen && x < ints_len(written) && ints_get(written, x) == 1 {'''
+replace = '''        if widen {'''
+no_killer = "killed by `toolchain/commands/tests/range.sh` (`removed fixed`: fewer checks removed in `pairs`' inner loop); verified by applying the mutant by hand (openspec/changes/range-hoist/tasks.md 3.3)"

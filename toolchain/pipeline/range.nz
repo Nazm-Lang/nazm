@@ -1,0 +1,1622 @@
+// Range analysis over LIR: an overflow or bounds check the compiler proves cannot fail is removed,
+// and nothing else changes (`openspec/changes/range-hoist/`, M6 of the 0.13 plan).
+//
+// A check is a `branch vC, bT, bF` one of whose successors fails: every path from it ends in `fail` or
+// in the runtime's `nz.report` (which does not return). The check is removed only when the analysis
+// proves its condition always takes the other successor; the branch becomes a `jump` there. Nothing
+// is moved: a check that can fail stays where it was, so a failing program fails at the same index,
+// the same place and with the same diagnostic as before — the failing path itself is never edited,
+// only left without a way in. Then, in a function where a check went:
+//
+//   - an overflow-checked operation (`add.ovf`, `sub.ovf`, `mul.ovf` on `i64`) whose check went, and
+//     whose overflow bit nothing else reads, becomes the plain operation: `add.nsw` and so on for the
+//     LLVM backend (`llvm.nz` writes `add nsw`, so LLVM keeps knowing it cannot wrap), `add` for nzcg;
+//   - a block no longer reached from the entry (a failure path whose last check went) keeps its label
+//     and becomes `unreachable`, its instructions dropped;
+//   - a comparison, logic or arithmetic value that only a removed check read is dropped.
+//
+// The analysis is an abstract interpretation of each function's integer variables over intervals:
+//
+//   - the domain: an interval [lo, hi] inside the `i64` range of each `i64` variable (`var xK i64`) at
+//     each block's entry, and of each `i64` value, which is *exact* when its arithmetic could not wrap;
+//     the analysis' own arithmetic is checked, so a bound it computes is always an `i64`;
+//   - only blocks that do not fail are analysed, from the entry, in reverse post-order, until no
+//     block's entry changes; a loop header (a back edge's target) whose entry has changed three times
+//     is widened — a bound that moved goes to the `i64` limit — for the variables its own loop writes
+//     only (an outer counter read in an inner loop keeps its bounds); then three narrowing rounds make
+//     every entry afresh from its predecessors' edges; a function that does not settle in 64 rounds,
+//     or has more than 2,000,000 entries times variables, is left as it is;
+//   - a value: a constant is itself; `get xK` the variable's interval; `add`, `sub`, `mul` the
+//     interval arithmetic when every bound is an `i64` (exact; otherwise unknown: the plain operation
+//     wraps); an overflow-checked operation the same, and, not exact but with its check failing into a
+//     failing block, the bounds of the true result that are `i64`s (only the path where it did not
+//     overflow goes on); its overflow bit is false when exact; `zext` and `sext` of narrower integers
+//     and bits, `srem` and `sdiv` by a positive constant, `and` with a value not negative, `select`,
+//     comparisons (unsigned ones only when neither side can be negative) and the logic of bits as their
+//     definitions say; anything else (a load, a call, a parameter) is unknown;
+//   - an edge: `branch vC, bT, bF` refines, on each edge, the variables whose current value the
+//     comparison reads (`lt`, `le`, `gt`, `ge`, `eq`, and the unsigned forms when the bound is not
+//     negative: `ult` against a length also proves the index not negative), through `or` on the
+//     false edge and `and` on the true edge; an edge whose refined interval is empty is not taken;
+//   - places: an `i64` in memory at a value, or at a pointer variable set once at the top of the entry
+//     block, and an offset (a sequence's or a string's length). A variable or value may be known equal
+//     to a place, or below one (`i < n` with `n = ints_len(v)`), so `cmp ge vI, vL` with `vL` loaded
+//     from that place is false. Any instruction not known to be pure (a store, a copy, a call) may
+//     write memory and ends every such fact; a new block ends the values' facts.
+//
+// Vectorisation's groundwork: the loops of each unit, and those left with no check, are counted
+// (`pipeline range`); a loop with no check is the first thing a vectoriser asks for. No loop is
+// transformed here.
+//
+// Variables are the function's own: LIR reads and writes them only with `get` and `set`, so no call
+// or store can change one. Signed and unsigned comparisons are only evaluated on `i64` values.
+//
+// `pipeline --no-range-hoist` (`nazm build --no-range-hoist`, and `nazm build` at -O0) leaves every unit
+// as it is: the comparisons with the frozen seed, which has no such pass, are taken so.
+
+use "@std/text"
+
+/// The least `i64`: an interval's lower bound when nothing better is known.
+fn rh_low() -> Int { 0 - 9223372036854775807 - 1 }
+
+/// The largest `i64`.
+fn rh_high() -> Int { 9223372036854775807 }
+
+/// The most rounds over a function before it is left as it is.
+fn rh_rounds() -> Int { 64 }
+
+/// The most block entries times `i64` variables a function may have to be analysed.
+fn rh_largest() -> Int { 2000000 }
+
+/// The narrowing rounds after the analysis settles.
+fn rh_narrowings() -> Int { 3 }
+
+/// How many times a loop header's entry may change before it is widened.
+fn rh_widen_after() -> Int { 3 }
+
+fn rh_nl() -> Str { str_from_byte(10) }
+
+// Whether a + b, a - b and a * b are `i64`s (the analysis' own arithmetic must not overflow either).
+fn rh_add_ok(a: Int, b: Int) -> Bool { if b >= 0 { a <= rh_high() - b } else { a >= rh_low() - b } }
+
+fn rh_sub_ok(a: Int, b: Int) -> Bool { if b >= 0 { a >= rh_low() + b } else { a <= rh_high() + b } }
+
+fn rh_mul_ok(a: Int, b: Int) -> Bool {
+    if a == 0 || b == 0 { return true }
+    if a == rh_low() || b == rh_low() { return a == 1 || b == 1 }
+    let x = if a < 0 { 0 - a } else { a }
+    let y = if b < 0 { 0 - b } else { b }
+    x <= rh_high() / y
+}
+
+// a + b and a - b, saturated at the `i64` range: for a bound, the weaker side is always sound.
+fn rh_add_sat(a: Int, b: Int) -> Int { if rh_add_ok(a, b) { a + b } else if b >= 0 { rh_high() } else { rh_low() } }
+
+fn rh_sub_sat(a: Int, b: Int) -> Int { if rh_sub_ok(a, b) { a - b } else if b >= 0 { rh_low() } else { rh_high() } }
+
+fn rh_min(a: Int, b: Int) -> Int { if a < b { a } else { b } }
+
+fn rh_max(a: Int, b: Int) -> Int { if a > b { a } else { b } }
+
+// The tokens of a line: split at spaces and commas.
+fn rh_tok(line: Str) -> Strs {
+    let out = strs_new()
+    let n = str_len(line)
+    let mut i = 0
+    let mut start = 0 - 1
+    while i <= n {
+        let c = if i < n { str_byte(line, i) } else { 32 }
+        if c == 32 || c == 44 {
+            if start >= 0 {
+                strs_push(out, str_slice(line, start, i))
+                start = 0 - 1
+            }
+        } else if start < 0 {
+            start = i
+        }
+        i += 1
+    }
+    out
+}
+
+// `vN`, `xN` or `bN` (letter `prefix`): N, or -1.
+fn rh_num(tok: Str, prefix: Int) -> Int {
+    let mut t = tok
+    // A switch's cases: `[k:`, `bK]`.
+    if str_len(t) > 0 && str_byte(t, str_len(t) - 1) == 93 { t = str_slice(t, 0, str_len(t) - 1) }
+    let n = str_len(t)
+    if n < 2 || str_byte(t, 0) != prefix { return 0 - 1 }
+    let mut v = 0
+    for i in 1..n {
+        let b = str_byte(t, i)
+        if b < 48 || b > 57 { return 0 - 1 }
+        if v > 100000000 { return 0 - 1 }
+        v = v * 10 + (b - 48)
+    }
+    v
+}
+
+// The blocks a terminator goes to.
+fn rh_succ(term: Str) -> Ints {
+    let out = ints_new()
+    let t = rh_tok(term)
+    if strs_len(t) == 0 { return out }
+    let w = strs_get(t, 0)
+    if w == "jump" || w == "branch" || w == "switch" {
+        for k in 1..strs_len(t) {
+            let b = rh_num(strs_get(t, k), 98)
+            if b >= 0 { ints_push(out, b) }
+        }
+    }
+    out
+}
+
+fn rh_is_term(word: Str) -> Bool {
+    text_starts_with(word, "jump ") || text_starts_with(word, "branch ") || text_starts_with(word, "switch ")
+            || word == "return" || text_starts_with(word, "return ") || word == "fail" || word == "unreachable"
+}
+
+// Value kinds.
+fn vk_unknown() -> Int { 0 }
+fn vk_const() -> Int { 1 }
+fn vk_get() -> Int { 2 }
+fn vk_add() -> Int { 3 }
+fn vk_sub() -> Int { 4 }
+fn vk_mul() -> Int { 5 }
+fn vk_cmp() -> Int { 6 }
+fn vk_or() -> Int { 7 }
+fn vk_and() -> Int { 8 }
+fn vk_xor() -> Int { 9 }
+fn vk_select() -> Int { 10 }
+fn vk_ovf() -> Int { 11 }
+fn vk_bit() -> Int { 12 }
+fn vk_srem() -> Int { 13 }
+fn vk_sdiv() -> Int { 14 }
+fn vk_load() -> Int { 15 }
+fn vk_zext() -> Int { 16 }
+fn vk_sext() -> Int { 17 }
+// `get xK` of a variable that is not an `i64` (a pointer): no interval, but a place's base (`rh_key`).
+fn vk_pget() -> Int { 18 }
+
+// Comparison codes.
+fn rh_cmp_code(o: Str) -> Int {
+    if o == "lt" { return 1 }
+    if o == "le" { return 2 }
+    if o == "gt" { return 3 }
+    if o == "ge" { return 4 }
+    if o == "eq" { return 5 }
+    if o == "ne" { return 6 }
+    if o == "ult" { return 7 }
+    if o == "ule" { return 8 }
+    if o == "ugt" { return 9 }
+    if o == "uge" { return 10 }
+    0
+}
+
+// The comparison that holds when `code` does not.
+fn rh_cmp_not(code: Int) -> Int {
+    if code == 1 { return 4 }
+    if code == 2 { return 3 }
+    if code == 3 { return 2 }
+    if code == 4 { return 1 }
+    if code == 5 { return 6 }
+    if code == 6 { return 5 }
+    if code == 7 { return 10 }
+    if code == 8 { return 9 }
+    if code == 9 { return 8 }
+    if code == 10 { return 7 }
+    0
+}
+
+/// One function, read: its lines (`lines[from..to]` of the unit), its blocks and what each value is.
+struct RhFn {
+    /// Each block's label line, first instruction line, and terminator line (unit line numbers).
+    lab: Ints,
+    first: Ints,
+    term: Ints,
+    terms: Strs,
+    /// Each instruction line's kind: 0 other, 1 `set xA, vB`, 2 a value `vD` (`vkind[vD]`), 3 an
+    /// overflow-checked operation `vD, vO = OP vA, vB`; and `la`, `lb` its operands (unit line numbers
+    /// index them, relative to `from`).
+    lkind: Ints,
+    la: Ints,
+    lb: Ints,
+    ld: Ints,
+    /// Each instruction line's `lw`: 1 when it may write memory (a store, a copy, a call, anything this
+    /// file does not know to be pure), which ends every fact about what memory holds.
+    lw: Ints,
+    /// Each variable's writes (`set`) in the function, and how many of them are in the entry block.
+    xsets: Ints,
+    xsets0: Ints,
+    /// Each value's kind, operands, constant or comparison code, class (1 `i64`, 2 a bit, 0 other),
+    /// defining block and line.
+    vkind: Ints,
+    va: Ints,
+    vb: Ints,
+    vc: Ints,
+    vcls: Ints,
+    vblock: Ints,
+    vline: Ints,
+    /// Each variable's class: 1 when `i64`.
+    xcls: Ints,
+    from: Int,
+}
+
+fn rh_grow(f: RhFn, v: Int) {
+    while ints_len(f.vkind) <= v {
+        ints_push(f.vkind, 0)
+        ints_push(f.va, 0 - 1)
+        ints_push(f.vb, 0 - 1)
+        ints_push(f.vc, 0)
+        ints_push(f.vcls, 0)
+        ints_push(f.vblock, 0 - 1)
+        ints_push(f.vline, 0 - 1)
+    }
+}
+
+fn rh_def(f: RhFn, v: Int, kind: Int, a: Int, b: Int, c: Int, cls: Int, blk: Int, line: Int) {
+    if v < 0 { return }
+    rh_grow(f, v)
+    ints_set(f.vkind, v, kind)
+    ints_set(f.va, v, a)
+    ints_set(f.vb, v, b)
+    ints_set(f.vc, v, c)
+    ints_set(f.vcls, v, cls)
+    ints_set(f.vblock, v, blk)
+    ints_set(f.vline, v, line)
+}
+
+fn rh_cls_of(f: RhFn, v: Int) -> Int { if v < 0 || v >= ints_len(f.vcls) { 0 } else { ints_get(f.vcls, v) } }
+
+fn rh_kind_of(f: RhFn, v: Int) -> Int { if v < 0 || v >= ints_len(f.vkind) { 0 } else { ints_get(f.vkind, v) } }
+
+fn rh_cls_name(c: Str) -> Int { if c == "i64" { 1 } else if c == "bit" { 2 } else if c == "i8" { 3 } else if c == "i16" { 4 } else if c == "i32" { 5 } else { 0 } }
+
+// Whether `vD = OP ...` reads or computes without writing memory.
+fn rh_pure_op(w: Str) -> Bool {
+    w == "const" || w == "get" || w == "param" || w == "load" || w == "cmp" || w == "select" || w == "sext" || w == "zext" || w == "trunc"
+            || w == "ptradd" || w == "addr" || w == "slot" || w == "add" || w == "sub" || w == "mul" || w == "sdiv" || w == "srem" || w == "udiv"
+            || w == "urem" || w == "and" || w == "or" || w == "xor" || w == "shl" || w == "lshr" || w == "ashr" || w == "rotl" || w == "rotr"
+            || w == "fadd" || w == "fsub" || w == "fmul" || w == "fdiv" || w == "fneg" || w == "fsqrt" || w == "fabs" || w == "ffloor" || w == "fceil"
+            || w == "ftrunc" || w == "popcnt" || w == "clz" || w == "ctz" || w == "bswap" || w == "stof" || w == "utof" || w == "ftos" || w == "ftou"
+            || w == "fext" || w == "bits" || w == "ptrtoint" || w == "inttoptr"
+}
+
+// Parses `lines[from..to]` (its `function` line first). The block count is -1 when the function is not
+// one this pass reads (a label that is not its position).
+fn rh_read(lines: Strs, from: Int, to: Int) -> RhFn {
+    let f = RhFn(lab: ints_new(), first: ints_new(), term: ints_new(), terms: strs_new(), lkind: ints_new(), la: ints_new(), lb: ints_new(),
+            ld: ints_new(), vkind: ints_new(), va: ints_new(), vb: ints_new(), vc: ints_new(), vcls: ints_new(), vblock: ints_new(),
+            vline: ints_new(), xcls: ints_new(), lw: ints_new(), xsets: ints_new(), xsets0: ints_new(), from: from)
+    for i in from..to {
+        ints_push(f.lkind, 0)
+        ints_push(f.la, 0 - 1)
+        ints_push(f.lb, 0 - 1)
+        ints_push(f.ld, 0 - 1)
+        ints_push(f.lw, 1)
+    }
+    let mut inblocks = false
+    let mut bad = false
+    let mut i = from + 1
+    while i < to {
+        let line = strs_get(lines, i)
+        let r = i - from
+        i += 1
+        if str_len(line) == 0 { continue }
+        if str_byte(line, 0) == 98 && text_ends_with(line, ":") {
+            inblocks = true
+            let b = rh_num(str_slice(line, 0, str_len(line) - 1), 98)
+            if b != ints_len(f.lab) { bad = true }
+            ints_push(f.lab, i - 1)
+            ints_push(f.first, i)
+            ints_push(f.term, 0 - 1)
+            strs_push(f.terms, "")
+            continue
+        }
+        let body = text_trim(line)
+        if !inblocks {
+            if text_starts_with(body, "var ") {
+                let t = rh_tok(body)
+                if strs_len(t) >= 3 {
+                    let x = rh_num(strs_get(t, 1), 120)
+                    while x >= 0 && ints_len(f.xcls) <= x {
+                        ints_push(f.xcls, 0)
+                        ints_push(f.xsets, 0)
+                        ints_push(f.xsets0, 0)
+                    }
+                    if x >= 0 { ints_set(f.xcls, x, rh_cls_name(strs_get(t, 2))) }
+                }
+            }
+            continue
+        }
+        let nb = ints_len(f.lab)
+        if nb == 0 { continue }
+        let blk = nb - 1
+        if rh_is_term(body) {
+            if ints_get(f.term, blk) >= 0 { bad = true }
+            ints_set(f.term, blk, i - 1)
+            strs_set(f.terms, blk, body)
+            continue
+        }
+        if ints_get(f.term, blk) >= 0 { bad = true }
+        rh_read_inst(f, body, r, blk, i - 1)
+    }
+    for b in 0..ints_len(f.term) { if ints_get(f.term, b) < 0 { bad = true } }
+    if bad { ints_push(f.lab, 0 - 1) }
+    f
+}
+
+// One instruction (`body`, relative line `r`, unit line `line`, in block `blk`).
+fn rh_read_inst(f: RhFn, body: Str, r: Int, blk: Int, line: Int) {
+    let n0 = str_len(body)
+    if n0 < 4 { return }
+    let c0 = str_byte(body, 0)
+    // `set xA, vB`
+    if c0 == 115 && str_byte(body, 1) == 101 && str_byte(body, 2) == 116 && str_byte(body, 3) == 32 {
+        let t = rh_tok(body)
+        if strs_len(t) == 3 {
+            ints_set(f.lkind, r, 1)
+            ints_set(f.lw, r, 0)
+            let x = rh_num(strs_get(t, 1), 120)
+            ints_set(f.la, r, x)
+            ints_set(f.lb, r, rh_num(strs_get(t, 2), 118))
+            if x >= 0 && x < ints_len(f.xsets) {
+                ints_set(f.xsets, x, ints_get(f.xsets, x) + 1)
+                if blk == 0 { ints_set(f.xsets0, x, ints_get(f.xsets0, x) + 1) }
+            }
+        }
+        return
+    }
+    // A position: `loc FILE LINE COLUMN`.
+    if c0 == 108 && text_starts_with(body, "loc ") {
+        ints_set(f.lw, r, 0)
+        return
+    }
+    if c0 != 118 { return }
+    // A call defines what it defines as unknown: nothing to read.
+    if text_contains(body, " = call ") { return }
+    let t = rh_tok(body)
+    let n = strs_len(t)
+    if n >= 3 && strs_get(t, 1) == "=" {
+        let d = rh_num(strs_get(t, 0), 118)
+        if d < 0 { return }
+        ints_set(f.lkind, r, 2)
+        ints_set(f.ld, r, d)
+        let w = strs_get(t, 2)
+        if rh_pure_op(w) { ints_set(f.lw, r, 0) }
+        if w == "load" && n == 5 {
+            // `vD = load CLS vA+OFF`: the base value and the offset.
+            let at = strs_get(t, 4)
+            let mut base = 0 - 1
+            let mut off = 0 - 1
+            match text_find(at, "+") {
+                Some(p) => {
+                    base = rh_num(str_slice(at, 0, p), 118)
+                    match text_parse_int(str_slice(at, p + 1, str_len(at))) {
+                        Ok(o) => { if o >= 0 && o < 65536 { off = o } },
+                        Err(_) => {},
+                    }
+                },
+                None => {},
+            }
+            rh_def(f, d, vk_load(), base, 0 - 1, off, rh_cls_name(strs_get(t, 3)), blk, line)
+        } else if (w == "zext" || w == "sext") && n == 5 {
+            rh_def(f, d, if w == "zext" { vk_zext() } else { vk_sext() }, rh_num(strs_get(t, 4), 118), 0 - 1, 0, rh_cls_name(strs_get(t, 3)), blk, line)
+        } else if w == "const" && n == 5 {
+            let cls = rh_cls_name(strs_get(t, 3))
+            if cls == 1 {
+                let mut known = false
+                let mut value = 0
+                match text_parse_int(strs_get(t, 4)) {
+                    Ok(v) => {
+                        if v > rh_low() && v < rh_high() {
+                            known = true
+                            value = v
+                        }
+                    },
+                    Err(_) => {},
+                }
+                if known {
+                    rh_def(f, d, vk_const(), 0 - 1, 0 - 1, value, 1, blk, line)
+                } else {
+                    rh_def(f, d, vk_unknown(), 0 - 1, 0 - 1, 0, 1, blk, line)
+                }
+            } else if cls == 2 {
+                let v = strs_get(t, 4)
+                let one = if v == "0" || v == "false" { 0 } else { 1 }
+                rh_def(f, d, vk_const(), 0 - 1, 0 - 1, one, 2, blk, line)
+            } else {
+                rh_def(f, d, vk_unknown(), 0 - 1, 0 - 1, 0, 0, blk, line)
+            }
+        } else if w == "get" && n == 4 {
+            let x = rh_num(strs_get(t, 3), 120)
+            let cls = if x >= 0 && x < ints_len(f.xcls) { ints_get(f.xcls, x) } else { 0 }
+            // Read before its write in the entry block: not a variable written once (`rh_key`).
+            if blk == 0 && x >= 0 && x < ints_len(f.xsets) && ints_get(f.xsets0, x) == 0 { ints_set(f.xsets, x, ints_get(f.xsets, x) + 2) }
+            rh_def(f, d, if cls == 1 { vk_get() } else { vk_pget() }, x, 0 - 1, 0, cls, blk, line)
+        } else if n == 5 && (w == "add" || w == "sub" || w == "mul" || w == "or" || w == "and" || w == "xor" || w == "srem" || w == "sdiv") {
+            let a = rh_num(strs_get(t, 3), 118)
+            let b = rh_num(strs_get(t, 4), 118)
+            let k = if w == "add" { vk_add() } else if w == "sub" { vk_sub() } else if w == "mul" { vk_mul() } else if w == "or" { vk_or() } else if w == "and" { vk_and() } else if w == "xor" { vk_xor() } else if w == "srem" { vk_srem() } else { vk_sdiv() }
+            rh_def(f, d, k, a, b, 0, rh_cls_of(f, a), blk, line)
+        } else if w == "cmp" && n == 6 {
+            let code = rh_cmp_code(strs_get(t, 3))
+            rh_def(f, d, if code > 0 { vk_cmp() } else { vk_unknown() }, rh_num(strs_get(t, 4), 118), rh_num(strs_get(t, 5), 118), code, 2, blk, line)
+        } else if w == "select" && n == 6 {
+            let a = rh_num(strs_get(t, 4), 118)
+            // The condition is kept in `vc`.
+            rh_def(f, d, vk_select(), a, rh_num(strs_get(t, 5), 118), rh_num(strs_get(t, 3), 118), rh_cls_of(f, a), blk, line)
+        } else {
+            rh_def(f, d, vk_unknown(), 0 - 1, 0 - 1, 0, 0, blk, line)
+        }
+        return
+    }
+    // `vD, vO = OP vA, vB`
+    if n == 6 && strs_get(t, 2) == "=" {
+        let o = strs_get(t, 3)
+        let d = rh_num(strs_get(t, 0), 118)
+        let ov = rh_num(strs_get(t, 1), 118)
+        let a = rh_num(strs_get(t, 4), 118)
+        let b = rh_num(strs_get(t, 5), 118)
+        let code = if o == "add.ovf" { 1 } else if o == "sub.ovf" { 2 } else if o == "mul.ovf" { 3 } else { 0 }
+        if d < 0 || ov < 0 { return }
+        ints_set(f.lkind, r, 3)
+        ints_set(f.lw, r, 0)
+        ints_set(f.ld, r, d)
+        ints_set(f.la, r, a)
+        ints_set(f.lb, r, b)
+        if code > 0 {
+            rh_def(f, d, vk_ovf(), a, b, code, rh_cls_of(f, a), blk, line)
+            rh_def(f, ov, vk_bit(), d, 0 - 1, 0, 2, blk, line)
+        } else {
+            rh_def(f, d, vk_unknown(), 0 - 1, 0 - 1, 0, 0, blk, line)
+            rh_def(f, ov, vk_unknown(), 0 - 1, 0 - 1, 0, 2, blk, line)
+        }
+    }
+}
+
+// Which blocks fail: a block ending in `fail`, one calling the runtime's `nz.report` (it does not return),
+// and one with successors that all fail. The least such set: a loop that does not fail is never in it.
+fn rh_failing(lines: Strs, f: RhFn) -> Ints {
+    let nb = ints_len(f.term)
+    let out = ints_new()
+    let succ: Vec[Ints] = vec_new()
+    for b in 0..nb {
+        let mut is = strs_get(f.terms, b) == "fail"
+        if !is {
+            for k in ints_get(f.first, b)..ints_get(f.term, b) {
+                if text_contains(strs_get(lines, k), "call @nz.report(") { is = true }
+            }
+        }
+        ints_push(out, if is { 1 } else { 0 })
+        vec_push(succ, rh_succ(strs_get(f.terms, b)))
+    }
+    let mut more = true
+    while more {
+        more = false
+        for b in 0..nb {
+            if ints_get(out, b) == 1 { continue }
+            let s = vec_get(succ, b)
+            let mut all = ints_len(s) > 0
+            for x in s { if x < 0 || x >= nb || ints_get(out, x) != 1 { all = false } }
+            if all {
+                ints_set(out, b, 1)
+                more = true
+            }
+        }
+    }
+    out
+}
+
+/// The analysis' state: an interval per variable at each block's entry, and per value.
+struct RhState {
+    /// The function's `i64` variables, numbered densely: `xd[x]` is variable `x`'s number, or -1.
+    xd: Ints,
+    nx: Int,
+    /// Each loop header's variables written in its loop (dense numbers, 1 when written): only these are widened there.
+    written: Vec[Ints],
+    /// Block `b`'s entry: `elo[b * nx + x]`, `ehi[b * nx + x]`; `seen[b]` 1 once reached, `changes[b]`.
+    elo: Ints,
+    ehi: Ints,
+    seen: Ints,
+    changes: Ints,
+    /// `header[b]` 1 for a loop header (the target of a back edge of the depth-first walk): only these are widened.
+    header: Ints,
+    vlo: Ints,
+    vhi: Ints,
+    /// The narrowing rounds after the analysis settles (`narrowing[0]` 1): each block's entry made again from
+    /// its predecessors' edges in `nlo`, `nhi`, `nseen`, without widening. From a state every edge respects,
+    /// such a round gives another (the transfer is monotone), so every round's state is sound.
+    narrowing: Ints,
+    nlo: Ints,
+    nhi: Ints,
+    nseen: Ints,
+    /// `vex[v]` 1 when an arithmetic value's interval is its exact result: no operand could make it wrap.
+    vex: Ints,
+    /// What memory holds, as far as the analysis follows it: a place is `KEY * 65536 + OFFSET`, the `i64` at
+    /// a pointer and a byte offset, the pointer a value (KEY `2v`) or a pointer variable written once, at the
+    /// top of the entry block, which nothing jumps back to (KEY `2x + 1`). At each block entry, for each
+    /// variable, the place it equals (`eeq`) and the place it is less than (`elt`), or -1; for the values of
+    /// the block being walked, `vsym` and `vlt`, valid while `vstamp[v]` is `epoch[0]`. A write to memory, or
+    /// a new block, ends every one of them; facts about variables also go at a write.
+    eeq: Ints,
+    elt: Ints,
+    neq: Ints,
+    nlt: Ints,
+    vsym: Ints,
+    vlt: Ints,
+    vstamp: Ints,
+    epoch: Ints,
+    /// 1 when a variable written once may stand for its pointer (nothing jumps to the entry block).
+    keyed: Int,
+}
+
+/// The facts at one point of a block: each variable's interval, place facts, and current value.
+struct RhPt {
+    lo: Ints,
+    hi: Ints,
+    eq: Ints,
+    lt: Ints,
+    cur: Ints,
+}
+
+fn rh_pt_copy(p: RhPt) -> RhPt {
+    let q = RhPt(lo: ints_new(), hi: ints_new(), eq: ints_new(), lt: ints_new(), cur: ints_new())
+    for x in 0..ints_len(p.lo) {
+        ints_push(q.lo, ints_get(p.lo, x))
+        ints_push(q.hi, ints_get(p.hi, x))
+        ints_push(q.eq, ints_get(p.eq, x))
+        ints_push(q.lt, ints_get(p.lt, x))
+        ints_push(q.cur, ints_get(p.cur, x))
+    }
+    q
+}
+
+// The place a value equals, and the place it is less than: -1 when not known here.
+fn rh_sym(s: RhState, v: Int) -> Int {
+    if v < 0 || v >= ints_len(s.vsym) || ints_get(s.vstamp, v) != ints_get(s.epoch, 0) { return 0 - 1 }
+    ints_get(s.vsym, v)
+}
+
+fn rh_lt(s: RhState, v: Int) -> Int {
+    if v < 0 || v >= ints_len(s.vlt) || ints_get(s.vstamp, v) != ints_get(s.epoch, 0) { return 0 - 1 }
+    ints_get(s.vlt, v)
+}
+
+fn rh_set_facts(s: RhState, v: Int, sym: Int, lt: Int) {
+    if v < 0 || v >= ints_len(s.vsym) { return }
+    ints_set(s.vsym, v, sym)
+    ints_set(s.vlt, v, lt)
+    ints_set(s.vstamp, v, ints_get(s.epoch, 0))
+}
+
+// Whether value `a` is known less than value `b`: `a` is less than the place `b` equals.
+fn rh_less(s: RhState, a: Int, b: Int) -> Bool {
+    let l = rh_lt(s, a)
+    l >= 0 && l == rh_sym(s, b)
+}
+
+// The place `load i64 vBASE+OFF` reads (above), or -1.
+fn rh_key(f: RhFn, s: RhState, base: Int, off: Int) -> Int {
+    if base < 0 || off < 0 || off >= 65536 { return 0 - 1 }
+    let mut k = base * 2
+    if s.keyed == 1 && (rh_kind_of(f, base) == vk_get() || rh_kind_of(f, base) == vk_pget()) {
+        let x = ints_get(f.va, base)
+        if x >= 0 && x < ints_len(f.xsets) && ints_get(f.xsets, x) == 1 && ints_get(f.xsets0, x) == 1 { k = x * 2 + 1 }
+    }
+    k * 65536 + off
+}
+
+fn rh_dense(s: RhState, x: Int) -> Int { if x < 0 || x >= ints_len(s.xd) { 0 - 1 } else { ints_get(s.xd, x) } }
+
+// For each loop header (`header[b]` 1), the variables written in its loop: its back edges' sources
+// (`latches[b]`) and the blocks that reach one of them without passing through it. Empty for every other block.
+fn rh_written(f: RhFn, header: Ints, latches: Vec[Ints], xd: Ints, nx: Int, failing: Ints) -> Vec[Ints] {
+    let nb = ints_len(f.term)
+    let out: Vec[Ints] = vec_new()
+    let preds: Vec[Ints] = vec_new()
+    for b in 0..nb { vec_push(preds, ints_new()) }
+    for b in 0..nb {
+        for x in rh_succ(strs_get(f.terms, b)) {
+            if x >= 0 && x < nb { ints_push(vec_get(preds, x), b) }
+        }
+    }
+    for h in 0..nb {
+        let w = ints_new()
+        if ints_get(header, h) == 1 {
+            for x in 0..nx { ints_push(w, 0) }
+            let inl = rh_loop(nb, preds, h, latches, failing)
+            for b in 0..nb {
+                if ints_get(inl, b) == 0 { continue }
+                for k in ints_get(f.first, b)..ints_get(f.term, b) {
+                    let r = k - f.from
+                    if ints_get(f.lkind, r) == 1 {
+                        let x = ints_get(f.la, r)
+                        if x >= 0 && x < ints_len(xd) && ints_get(xd, x) >= 0 { ints_set(w, ints_get(xd, x), 1) }
+                    }
+                }
+            }
+        }
+        vec_push(out, w)
+    }
+    out
+}
+
+// The blocks of header `h`'s loop that do not fail (1 in the result): the header, its back edges' sources
+// (`latches[h]`), and every block that reaches one of them without passing through the header.
+fn rh_loop(nb: Int, preds: Vec[Ints], h: Int, latches: Vec[Ints], failing: Ints) -> Ints {
+    let inl = ints_new()
+    for b in 0..nb { ints_push(inl, 0) }
+    ints_set(inl, h, 1)
+    let work = ints_new()
+    for p in vec_get(latches, h) {
+        if ints_get(inl, p) == 0 && ints_get(failing, p) == 0 {
+            ints_set(inl, p, 1)
+            ints_push(work, p)
+        }
+    }
+    while ints_len(work) > 0 {
+        let b = ints_pop(work)
+        for p in vec_get(preds, b) {
+            if ints_get(inl, p) == 0 && ints_get(failing, p) == 0 {
+                ints_set(inl, p, 1)
+                ints_push(work, p)
+            }
+        }
+    }
+    inl
+}
+
+// Vectorisation's groundwork: of the function's loops (`header[h]` 1, reached), how many have no check
+// left once the folds `fold` are made — `counts[3]` and `counts[4]` are added to. A loop with no check is
+// one whose turns only an ordinary exit can end: the first thing a vectoriser asks of a loop.
+fn rh_loops(f: RhFn, s: RhState, header: Ints, latches: Vec[Ints], failing: Ints, fold: Ints, counts: Ints) {
+    let nb = ints_len(f.term)
+    let preds: Vec[Ints] = vec_new()
+    for b in 0..nb { vec_push(preds, ints_new()) }
+    for b in 0..nb {
+        for x in rh_succ(strs_get(f.terms, b)) {
+            if x >= 0 && x < nb { ints_push(vec_get(preds, x), b) }
+        }
+    }
+    for h in 0..nb {
+        if ints_get(header, h) == 0 || ints_get(s.seen, h) == 0 { continue }
+        let inl = rh_loop(nb, preds, h, latches, failing)
+        let mut clean = true
+        for b in 0..nb {
+            if ints_get(inl, b) == 0 || ints_get(fold, b) >= 0 { continue }
+            for x in rh_succ(strs_get(f.terms, b)) {
+                if x >= 0 && x < nb && ints_get(failing, x) == 1 { clean = false }
+            }
+        }
+        ints_set(counts, 3, ints_get(counts, 3) + 1)
+        if clean { ints_set(counts, 4, ints_get(counts, 4) + 1) }
+    }
+}
+
+fn rh_vlo(s: RhState, v: Int) -> Int { if v < 0 || v >= ints_len(s.vlo) { rh_low() } else { ints_get(s.vlo, v) } }
+
+fn rh_vhi(s: RhState, v: Int) -> Int { if v < 0 || v >= ints_len(s.vhi) { rh_high() } else { ints_get(s.vhi, v) } }
+
+fn rh_setv(s: RhState, v: Int, lo: Int, hi: Int) {
+    if v < 0 || v >= ints_len(s.vlo) { return }
+    ints_set(s.vlo, v, lo)
+    ints_set(s.vhi, v, hi)
+}
+
+// The value `v` computes, given the facts `p` at its point.
+fn rh_eval(f: RhFn, s: RhState, p: RhPt, v: Int, failing: Ints) {
+    let k = rh_kind_of(f, v)
+    let a = ints_get(f.va, v)
+    let b = ints_get(f.vb, v)
+    let c = ints_get(f.vc, v)
+    let cls = ints_get(f.vcls, v)
+    let mut lo = rh_low()
+    let mut hi = rh_high()
+    let mut ex = 0
+    if cls == 2 {
+        lo = 0
+        hi = 1
+    }
+    if k == vk_const() {
+        lo = c
+        hi = c
+    } else if k == vk_get() {
+        let x = rh_dense(s, a)
+        if x >= 0 {
+            lo = ints_get(p.lo, x)
+            hi = ints_get(p.hi, x)
+        }
+    } else if cls == 1 && (k == vk_zext() || k == vk_sext()) {
+        // A narrower integer widened: its own range.
+        let from = rh_cls_of(f, a)
+        let z = k == vk_zext()
+        if from == 2 {
+            lo = if z { 0 } else { 0 - 1 }
+            hi = if z { 1 } else { 0 }
+        } else if from == 3 {
+            lo = if z { 0 } else { 0 - 128 }
+            hi = if z { 255 } else { 127 }
+        } else if from == 4 {
+            lo = if z { 0 } else { 0 - 32768 }
+            hi = if z { 65535 } else { 32767 }
+        } else if from == 5 {
+            lo = if z { 0 } else { 0 - 2147483648 }
+            hi = if z { 4294967295 } else { 2147483647 }
+        }
+    } else if cls == 1 && (k == vk_add() || k == vk_sub() || k == vk_mul() || k == vk_ovf()) && rh_cls_of(f, a) == 1 && rh_cls_of(f, b) == 1 {
+        let op = if k == vk_ovf() { c } else if k == vk_add() { 1 } else if k == vk_sub() { 2 } else { 3 }
+        let alo = rh_vlo(s, a)
+        let ahi = rh_vhi(s, a)
+        let blo = rh_vlo(s, b)
+        let bhi = rh_vhi(s, b)
+        // The true result's bounds, each when it is an `i64`.
+        let mut lo_ok = false
+        let mut hi_ok = false
+        let mut rlo = rh_low()
+        let mut rhi = rh_high()
+        if op == 1 {
+            lo_ok = rh_add_ok(alo, blo)
+            hi_ok = rh_add_ok(ahi, bhi)
+            if lo_ok { rlo = alo + blo }
+            if hi_ok { rhi = ahi + bhi }
+        } else if op == 2 {
+            lo_ok = rh_sub_ok(alo, bhi)
+            hi_ok = rh_sub_ok(ahi, blo)
+            if lo_ok { rlo = alo - bhi }
+            if hi_ok { rhi = ahi - blo }
+        } else if rh_mul_ok(alo, blo) && rh_mul_ok(alo, bhi) && rh_mul_ok(ahi, blo) && rh_mul_ok(ahi, bhi) {
+            let p1 = alo * blo
+            let p2 = alo * bhi
+            let p3 = ahi * blo
+            let p4 = ahi * bhi
+            lo_ok = true
+            hi_ok = true
+            rlo = rh_min(rh_min(p1, p2), rh_min(p3, p4))
+            rhi = rh_max(rh_max(p1, p2), rh_max(p3, p4))
+        }
+        if lo_ok && hi_ok {
+            // Exact: every result is an `i64`, so nothing wrapped and nothing overflows.
+            lo = rlo
+            hi = rhi
+            ex = 1
+        } else if k == vk_ovf() && op != 3 && rh_ovf_guarded(f, v, failing) {
+            // Only the path where it did not overflow goes on: the true result, within the `i64`s.
+            lo = rlo
+            hi = rhi
+        }
+    } else if k == vk_bit() {
+        // The overflow bit of `a`: false when `a`'s arithmetic is exact.
+        let src = ints_get(f.va, a)
+        let srcb = ints_get(f.vb, a)
+        if rh_kind_of(f, a) == vk_ovf() && rh_cls_of(f, a) == 1 && rh_cls_of(f, src) == 1 && rh_cls_of(f, srcb) == 1 && a < ints_len(s.vex) && ints_get(s.vex, a) == 1 {
+            lo = 0
+            hi = 0
+        }
+    } else if k == vk_cmp() {
+        let r = rh_cmp_eval(f, s, c, a, b)
+        if r >= 0 {
+            lo = r
+            hi = r
+        }
+    } else if cls == 2 && (k == vk_or() || k == vk_and() || k == vk_xor()) && rh_cls_of(f, b) == 2 {
+        let alo = rh_vlo(s, a)
+        let ahi = rh_vhi(s, a)
+        let blo = rh_vlo(s, b)
+        let bhi = rh_vhi(s, b)
+        if k == vk_or() {
+            if alo == 1 || blo == 1 {
+                lo = 1
+                hi = 1
+            } else if ahi == 0 && bhi == 0 {
+                lo = 0
+                hi = 0
+            }
+        } else if k == vk_and() {
+            if ahi == 0 || bhi == 0 {
+                lo = 0
+                hi = 0
+            } else if alo == 1 && blo == 1 {
+                lo = 1
+                hi = 1
+            }
+        } else if alo == ahi && blo == bhi && alo >= 0 && alo <= 1 && blo >= 0 && blo <= 1 {
+            lo = if alo == blo { 0 } else { 1 }
+            hi = lo
+        }
+    } else if cls == 1 && k == vk_and() && rh_cls_of(f, b) == 1 {
+        let alo = rh_vlo(s, a)
+        let ahi = rh_vhi(s, a)
+        let blo = rh_vlo(s, b)
+        let bhi = rh_vhi(s, b)
+        if alo >= 0 && blo >= 0 {
+            lo = 0
+            hi = rh_min(ahi, bhi)
+        } else if alo >= 0 {
+            lo = 0
+            hi = ahi
+        } else if blo >= 0 {
+            lo = 0
+            hi = bhi
+        }
+    } else if cls == 1 && (k == vk_srem() || k == vk_sdiv()) && rh_cls_of(f, b) == 1 {
+        let alo = rh_vlo(s, a)
+        let ahi = rh_vhi(s, a)
+        let blo = rh_vlo(s, b)
+        let bhi = rh_vhi(s, b)
+        // By a positive constant only: no division by zero, no `MIN / -1`.
+        if blo == bhi && blo > 0 {
+            if k == vk_srem() {
+                hi = blo - 1
+                lo = if alo >= 0 { 0 } else { 0 - (blo - 1) }
+                if alo >= 0 && ahi < blo { hi = ahi }
+            } else if alo >= 0 {
+                lo = alo / blo
+                hi = ahi / blo
+            }
+        }
+    } else if k == vk_select() {
+        let cv = c
+        let clo = rh_vlo(s, cv)
+        let chi = rh_vhi(s, cv)
+        if rh_cls_of(f, cv) == 2 && clo == 1 && chi == 1 {
+            lo = rh_vlo(s, a)
+            hi = rh_vhi(s, a)
+        } else if rh_cls_of(f, cv) == 2 && clo == 0 && chi == 0 {
+            lo = rh_vlo(s, b)
+            hi = rh_vhi(s, b)
+        } else if cls == 1 && rh_cls_of(f, b) == 1 {
+            lo = rh_min(rh_vlo(s, a), rh_vlo(s, b))
+            hi = rh_max(rh_vhi(s, a), rh_vhi(s, b))
+        }
+    }
+    if cls != 1 && cls != 2 {
+        lo = rh_low()
+        hi = rh_high()
+        ex = 0
+    }
+    rh_setv(s, v, lo, hi)
+    if v >= 0 && v < ints_len(s.vex) { ints_set(s.vex, v, ex) }
+}
+
+// Whether the overflow-checked operation defining `v` is followed, as its block's terminator, by
+// `branch vO, bF, bK` on its own overflow bit with bF failing: only the path where it did not
+// overflow goes on.
+fn rh_ovf_guarded(f: RhFn, v: Int, failing: Ints) -> Bool {
+    let blk = ints_get(f.vblock, v)
+    if blk < 0 { return false }
+    let t = rh_tok(strs_get(f.terms, blk))
+    if strs_len(t) != 4 || strs_get(t, 0) != "branch" { return false }
+    let o = rh_num(strs_get(t, 1), 118)
+    if rh_kind_of(f, o) != vk_bit() || ints_get(f.va, o) != v { return false }
+    let bf = rh_num(strs_get(t, 2), 98)
+    let bk = rh_num(strs_get(t, 3), 98)
+    bf >= 0 && bf < ints_len(failing) && ints_get(failing, bf) == 1 && bk >= 0 && bk < ints_len(failing) && ints_get(failing, bk) == 0
+}
+
+// A comparison of two values: 1, 0, or -1 when not known.
+fn rh_cmp_eval(f: RhFn, s: RhState, code: Int, a: Int, b: Int) -> Int {
+    if rh_cls_of(f, a) != 1 || rh_cls_of(f, b) != 1 { return 0 - 1 }
+    let alo = rh_vlo(s, a)
+    let ahi = rh_vhi(s, a)
+    let blo = rh_vlo(s, b)
+    let bhi = rh_vhi(s, b)
+    // Known order: a below the place b equals (an index against the length it was bounded by).
+    if rh_less(s, a, b) {
+        if code == 1 { return 1 }
+        if code == 4 { return 0 }
+        if code == 6 { return 1 }
+        if code == 5 { return 0 }
+        // Unsigned, with a not negative: b is above it, so both are not negative.
+        if code == 7 && alo >= 0 { return 1 }
+        if code == 10 && alo >= 0 { return 0 }
+    }
+    if rh_less(s, b, a) {
+        if code == 3 { return 1 }
+        if code == 2 { return 0 }
+        if code == 6 { return 1 }
+        if code == 5 { return 0 }
+        if code == 9 && blo >= 0 { return 1 }
+        if code == 8 && blo >= 0 { return 0 }
+    }
+    let mut c = code
+    if c >= 7 {
+        // Unsigned: the same as signed when neither can be negative.
+        if alo < 0 || blo < 0 { return 0 - 1 }
+        c = c - 6
+    }
+    if c == 1 {
+        if ahi < blo { return 1 }
+        if alo >= bhi { return 0 }
+    } else if c == 2 {
+        if ahi <= blo { return 1 }
+        if alo > bhi { return 0 }
+    } else if c == 3 {
+        if alo > bhi { return 1 }
+        if ahi <= blo { return 0 }
+    } else if c == 4 {
+        if alo >= bhi { return 1 }
+        if ahi < blo { return 0 }
+    } else if c == 5 {
+        if alo == ahi && blo == bhi && alo == blo { return 1 }
+        if ahi < blo || bhi < alo { return 0 }
+    } else if c == 6 {
+        if alo == ahi && blo == bhi && alo == blo { return 0 }
+        if ahi < blo || bhi < alo { return 1 }
+    }
+    0 - 1
+}
+
+// Narrows variable `x` to [lo, hi] in `xlo`, `xhi`; false when that leaves nothing.
+fn rh_narrow(xlo: Ints, xhi: Ints, x: Int, lo: Int, hi: Int) -> Bool {
+    if x < 0 || x >= ints_len(xlo) { return true }
+    let nlo = rh_max(ints_get(xlo, x), lo)
+    let nhi = rh_min(ints_get(xhi, x), hi)
+    ints_set(xlo, x, nlo)
+    ints_set(xhi, x, nhi)
+    nlo <= nhi
+}
+
+// Narrows every variable whose current value is `v` (`cur[x] == v`) to [lo, hi]; false when empty.
+fn rh_narrow_value(f: RhFn, s: RhState, p: RhPt, v: Int, lo: Int, hi: Int) -> Bool {
+    let mut ok = true
+    for x in 0..ints_len(p.cur) {
+        if ints_get(p.cur, x) == v {
+            if !rh_narrow(p.lo, p.hi, x, lo, hi) { ok = false }
+        }
+    }
+    // The value's own interval, met with the bound: an empty meet is an edge not taken.
+    if rh_max(rh_vlo(s, v), lo) > rh_min(rh_vhi(s, v), hi) { ok = false }
+    ok
+}
+
+// Refines the variables for the edge on which bit `v` is `truth`; false when the edge cannot be taken.
+fn rh_refine(f: RhFn, s: RhState, p: RhPt, v: Int, truth: Bool, depth: Int) -> Bool {
+    if depth > 8 { return true }
+    let vl = rh_vlo(s, v)
+    let vh = rh_vhi(s, v)
+    if rh_cls_of(f, v) == 2 {
+        if truth && vh == 0 { return false }
+        if !truth && vl == 1 { return false }
+    }
+    let k = rh_kind_of(f, v)
+    let a = if v >= 0 && v < ints_len(f.va) { ints_get(f.va, v) } else { 0 - 1 }
+    let b = if v >= 0 && v < ints_len(f.vb) { ints_get(f.vb, v) } else { 0 - 1 }
+    if k == vk_or() && !truth && rh_cls_of(f, a) == 2 && rh_cls_of(f, b) == 2 {
+        return rh_refine(f, s, p, a, false, depth + 1) && rh_refine(f, s, p, b, false, depth + 1)
+    }
+    if k == vk_and() && truth && rh_cls_of(f, a) == 2 && rh_cls_of(f, b) == 2 {
+        return rh_refine(f, s, p, a, true, depth + 1) && rh_refine(f, s, p, b, true, depth + 1)
+    }
+    if k != vk_cmp() || rh_cls_of(f, a) != 1 || rh_cls_of(f, b) != 1 { return true }
+    let code = if truth { ints_get(f.vc, v) } else { rh_cmp_not(ints_get(f.vc, v)) }
+    // Place facts: a variable holding `a` is below the place `b` equals on an edge where `a < b`.
+    if code == 1 || code == 3 {
+        let lower = if code == 1 { a } else { b }
+        let place = rh_sym(s, if code == 1 { b } else { a })
+        if place >= 0 {
+            for x in 0..ints_len(p.cur) { if ints_get(p.cur, x) == lower { ints_set(p.lt, x, place) } }
+        }
+    }
+    let alo = rh_vlo(s, a)
+    let ahi = rh_vhi(s, a)
+    let blo = rh_vlo(s, b)
+    let bhi = rh_vhi(s, b)
+    let mut c = code
+    if c >= 7 {
+        // `a <u b` with b not negative: a is in [0, b); `a >u b` with a not negative: b is in [0, a).
+        if (c == 7 || c == 8) && blo >= 0 {
+            let top = if c == 7 { rh_sub_sat(bhi, 1) } else { bhi }
+            let ok1 = rh_narrow_value(f, s, p, a, 0, top)
+            let bot = if c == 7 { rh_add_sat(alo, 1) } else { alo }
+            let ok2 = if alo >= 0 { rh_narrow_value(f, s, p, b, bot, rh_high()) } else { true }
+            return ok1 && ok2
+        }
+        if (c == 9 || c == 10) && alo >= 0 {
+            let top = if c == 9 { rh_sub_sat(ahi, 1) } else { ahi }
+            let ok1 = rh_narrow_value(f, s, p, b, 0, top)
+            let bot = if c == 9 { rh_add_sat(blo, 1) } else { blo }
+            let ok2 = if blo >= 0 { rh_narrow_value(f, s, p, a, bot, rh_high()) } else { true }
+            return ok1 && ok2
+        }
+        if alo < 0 || blo < 0 { return true }
+        c = c - 6
+    }
+    if c == 1 {
+        return rh_narrow_value(f, s, p, a, rh_low(), rh_sub_sat(bhi, 1)) && rh_narrow_value(f, s, p, b, rh_add_sat(alo, 1), rh_high())
+    }
+    if c == 2 {
+        return rh_narrow_value(f, s, p, a, rh_low(), bhi) && rh_narrow_value(f, s, p, b, alo, rh_high())
+    }
+    if c == 3 {
+        return rh_narrow_value(f, s, p, a, rh_add_sat(blo, 1), rh_high()) && rh_narrow_value(f, s, p, b, rh_low(), rh_sub_sat(ahi, 1))
+    }
+    if c == 4 {
+        return rh_narrow_value(f, s, p, a, blo, rh_high()) && rh_narrow_value(f, s, p, b, rh_low(), ahi)
+    }
+    if c == 5 {
+        let lo = rh_max(alo, blo)
+        let hi = rh_min(ahi, bhi)
+        return rh_narrow_value(f, s, p, a, lo, hi) && rh_narrow_value(f, s, p, b, lo, hi)
+    }
+    true
+}
+
+// Joins the facts `p` into block `t`'s entry; true when the entry changed.
+fn rh_join(s: RhState, t: Int, p: RhPt) -> Bool {
+    let nx = s.nx
+    let base = t * nx
+    if ints_get(s.narrowing, 0) == 1 {
+        // A narrowing round: the entries are made afresh from this round's edges, never widened.
+        if ints_get(s.nseen, t) == 0 {
+            ints_set(s.nseen, t, 1)
+            for x in 0..nx {
+                ints_set(s.nlo, base + x, ints_get(p.lo, x))
+                ints_set(s.nhi, base + x, ints_get(p.hi, x))
+                ints_set(s.neq, base + x, ints_get(p.eq, x))
+                ints_set(s.nlt, base + x, ints_get(p.lt, x))
+            }
+        } else {
+            for x in 0..nx {
+                ints_set(s.nlo, base + x, rh_min(ints_get(s.nlo, base + x), ints_get(p.lo, x)))
+                ints_set(s.nhi, base + x, rh_max(ints_get(s.nhi, base + x), ints_get(p.hi, x)))
+                if ints_get(s.neq, base + x) != ints_get(p.eq, x) { ints_set(s.neq, base + x, 0 - 1) }
+                if ints_get(s.nlt, base + x) != ints_get(p.lt, x) { ints_set(s.nlt, base + x, 0 - 1) }
+            }
+        }
+        return false
+    }
+    if ints_get(s.seen, t) == 0 {
+        ints_set(s.seen, t, 1)
+        for x in 0..nx {
+            ints_set(s.elo, base + x, ints_get(p.lo, x))
+            ints_set(s.ehi, base + x, ints_get(p.hi, x))
+            ints_set(s.eeq, base + x, ints_get(p.eq, x))
+            ints_set(s.elt, base + x, ints_get(p.lt, x))
+        }
+        return true
+    }
+    let widen = ints_get(s.header, t) == 1 && ints_get(s.changes, t) >= rh_widen_after()
+    let written = vec_get(s.written, t)
+    let mut changed = false
+    let mut grew = false
+    for x in 0..nx {
+        let olo = ints_get(s.elo, base + x)
+        let ohi = ints_get(s.ehi, base + x)
+        let mut nlo = rh_min(olo, ints_get(p.lo, x))
+        let mut nhi = rh_max(ohi, ints_get(p.hi, x))
+        // A variable the loop does not write is not widened: it only takes what enters the loop.
+        if widen && x < ints_len(written) && ints_get(written, x) == 1 {
+            if nlo < olo { nlo = rh_low() }
+            if nhi > ohi { nhi = rh_high() }
+        }
+        if nlo != olo || nhi != ohi {
+            ints_set(s.elo, base + x, nlo)
+            ints_set(s.ehi, base + x, nhi)
+            changed = true
+            grew = true
+        }
+        // Place facts only ever go (a finite descent): no widening needed.
+        if ints_get(s.eeq, base + x) >= 0 && ints_get(s.eeq, base + x) != ints_get(p.eq, x) {
+            ints_set(s.eeq, base + x, 0 - 1)
+            changed = true
+        }
+        if ints_get(s.elt, base + x) >= 0 && ints_get(s.elt, base + x) != ints_get(p.lt, x) {
+            ints_set(s.elt, base + x, 0 - 1)
+            changed = true
+        }
+    }
+    if grew { ints_set(s.changes, t, ints_get(s.changes, t) + 1) }
+    changed
+}
+
+// The blocks that do not fail, reachable from the entry, in reverse post-order; `header[b]` set to 1 for
+// each target of a back edge (every cycle has one).
+fn rh_order(f: RhFn, failing: Ints, header: Ints, latches: Vec[Ints]) -> Ints {
+    let nb = ints_len(f.term)
+    let post = ints_new()
+    let mark = ints_new()
+    let onstack = ints_new()
+    for b in 0..nb {
+        ints_push(mark, 0)
+        ints_push(onstack, 0)
+    }
+    if nb == 0 || ints_get(failing, 0) == 1 { return post }
+    let stack = ints_new()
+    let idx = ints_new()
+    let succ: Vec[Ints] = vec_new()
+    for b in 0..nb { vec_push(succ, rh_succ(strs_get(f.terms, b))) }
+    ints_push(stack, 0)
+    ints_push(idx, 0)
+    ints_set(mark, 0, 1)
+    ints_set(onstack, 0, 1)
+    while ints_len(stack) > 0 {
+        let top = ints_len(stack) - 1
+        let b = ints_get(stack, top)
+        let i = ints_get(idx, top)
+        let s = vec_get(succ, b)
+        if i < ints_len(s) {
+            ints_set(idx, top, i + 1)
+            let x = ints_get(s, i)
+            if x >= 0 && x < nb && ints_get(failing, x) == 0 {
+                if ints_get(onstack, x) == 1 {
+                    ints_set(header, x, 1)
+                    ints_push(vec_get(latches, x), b)
+                }
+                if ints_get(mark, x) == 0 {
+                    ints_set(mark, x, 1)
+                    ints_set(onstack, x, 1)
+                    ints_push(stack, x)
+                    ints_push(idx, 0)
+                }
+            }
+        } else {
+            ints_push(post, b)
+            ints_set(onstack, b, 0)
+            ints_pop(stack)
+            ints_pop(idx)
+        }
+    }
+    let out = ints_new()
+    let mut k = ints_len(post) - 1
+    while k >= 0 {
+        ints_push(out, ints_get(post, k))
+        k -= 1
+    }
+    out
+}
+
+/// What the pass did to a unit: `[checks, removed, overflow operations made plain, loops, loops left with
+/// no check]`, added to.
+pub fn rh_counts() -> Ints ! {} {
+    let out = ints_new()
+    for i in 0..5 { ints_push(out, 0) }
+    out
+}
+
+// Whether a function is worth reading: it has an overflow-checked operation or a call to a failure.
+fn rh_worth(lines: Strs, from: Int, to: Int) -> Bool {
+    for i in from..to {
+        let l = strs_get(lines, i)
+        if text_contains(l, ".ovf ") || text_contains(l, "call @nz.fail(") || text_contains(l, "call @nz.h.fail.") || text_contains(l, "call @nz.report(") { return true }
+    }
+    false
+}
+
+/// One unit's LIR with the checks the analysis proves cannot fail removed (above). `llvm` chooses how
+/// an overflow-checked operation made plain is written: `add.nsw` (LLVM) or `add` (nzcg). `counts` is
+/// added to (`rh_counts`).
+pub fn rh_unit(text: Str, llvm: Bool, counts: Ints) -> Str ! {} {
+    if !text_contains(text, ".ovf ") && !text_contains(text, "fail") { return text }
+    let lines = text_split(text, rh_nl())
+    let n = strs_len(lines)
+    let mut edited = false
+    let mut i = 0
+    while i < n {
+        if !text_starts_with(strs_get(lines, i), "function ") {
+            i += 1
+            continue
+        }
+        let mut j = i + 1
+        while j < n && !text_starts_with(strs_get(lines, j), "function ") { j += 1 }
+        if rh_worth(lines, i, j) {
+            if rh_function(lines, i, j, llvm, counts) { edited = true }
+        }
+        i = j
+    }
+    if !edited { return text }
+    let kept = strs_new()
+    for l in lines { if !rh_is_gone(l) { strs_push(kept, l) } }
+    str_join(kept, rh_nl())
+}
+
+// The pass over `lines[from..to]`, editing `lines` in place; true when anything changed.
+fn rh_function(lines: Strs, from: Int, to: Int, llvm: Bool, counts: Ints) -> Bool {
+    let f = rh_read(lines, from, to)
+    let nb = ints_len(f.term)
+    if nb == 0 || ints_len(f.lab) != nb { return false }
+    let failing = rh_failing(lines, f)
+    let header = ints_new()
+    for b in 0..nb { ints_push(header, 0) }
+    let latches: Vec[Ints] = vec_new()
+    for b in 0..nb { vec_push(latches, ints_new()) }
+    let order = rh_order(f, failing, header, latches)
+    if ints_len(order) == 0 { return false }
+    let xd = ints_new()
+    let mut nx = 0
+    for x in 0..ints_len(f.xcls) {
+        if ints_get(f.xcls, x) == 1 {
+            ints_push(xd, nx)
+            nx += 1
+        } else {
+            ints_push(xd, 0 - 1)
+        }
+    }
+    // A function too large to analyse within bounds is left as it is.
+    if nx * nb > rh_largest() { return false }
+    let written = rh_written(f, header, latches, xd, nx, failing)
+    let nv = ints_len(f.vkind)
+    let s = RhState(xd: xd, nx: nx, written: written, elo: ints_new(), ehi: ints_new(), seen: ints_new(), changes: ints_new(), header: header, vlo: ints_new(), vhi: ints_new(), narrowing: ints_new(), nlo: ints_new(), nhi: ints_new(), nseen: ints_new(), vex: ints_new(),
+            eeq: ints_new(), elt: ints_new(), neq: ints_new(), nlt: ints_new(), vsym: ints_new(), vlt: ints_new(), vstamp: ints_new(), epoch: ints_new(),
+            keyed: if rh_jumps_to_entry(f) { 0 } else { 1 })
+    ints_push(s.narrowing, 0)
+    ints_push(s.epoch, 0)
+    for b in 0..nb {
+        ints_push(s.seen, 0)
+        ints_push(s.changes, 0)
+        for x in 0..nx {
+            ints_push(s.elo, rh_low())
+            ints_push(s.ehi, rh_high())
+            ints_push(s.eeq, 0 - 1)
+            ints_push(s.elt, 0 - 1)
+        }
+    }
+    for v in 0..nv {
+        ints_push(s.vlo, rh_low())
+        ints_push(s.vhi, rh_high())
+        ints_push(s.vex, 0)
+        ints_push(s.vsym, 0 - 1)
+        ints_push(s.vlt, 0 - 1)
+        ints_push(s.vstamp, 0 - 1)
+    }
+    // The entry: every variable unknown.
+    ints_set(s.seen, 0, 1)
+    let mut rounds = 0
+    let mut settled = false
+    while !settled {
+        if rounds >= rh_rounds() { return false }
+        rounds += 1
+        settled = true
+        for b in order {
+            if ints_get(s.seen, b) == 0 { continue }
+            if rh_block(f, s, b, failing, lines) { settled = false }
+        }
+    }
+    // Narrowing: a widened bound an edge still bounds (an outer loop's counter seen in an inner loop) comes back.
+    ints_set(s.narrowing, 0, 1)
+    for b in 0..nb {
+        ints_push(s.nseen, 0)
+        for x in 0..nx {
+            ints_push(s.nlo, rh_low())
+            ints_push(s.nhi, rh_high())
+            ints_push(s.neq, 0 - 1)
+            ints_push(s.nlt, 0 - 1)
+        }
+    }
+    for round in 0..rh_narrowings() {
+        for b in 0..nb { ints_set(s.nseen, b, if b == 0 { 1 } else { 0 }) }
+        for i in 0..ints_len(s.nlo) {
+            ints_set(s.nlo, i, rh_low())
+            ints_set(s.nhi, i, rh_high())
+            ints_set(s.neq, i, 0 - 1)
+            ints_set(s.nlt, i, 0 - 1)
+        }
+        for b in order {
+            if ints_get(s.seen, b) == 0 { continue }
+            rh_block(f, s, b, failing, lines)
+        }
+        if round + 1 < rh_narrowings() {
+            for i in 0..ints_len(s.elo) {
+                ints_set(s.elo, i, ints_get(s.nlo, i))
+                ints_set(s.ehi, i, ints_get(s.nhi, i))
+                ints_set(s.eeq, i, ints_get(s.neq, i))
+                ints_set(s.elt, i, ints_get(s.nlt, i))
+            }
+            for b in 0..nb { ints_set(s.seen, b, ints_get(s.nseen, b)) }
+        }
+    }
+    // The checks: a branch in a block that does not fail, reached, one successor failing.
+    let fold = ints_new()
+    for b in 0..nb { ints_push(fold, 0 - 1) }
+    let mut checks = 0
+    let mut removed = 0
+    for b in order {
+        if ints_get(s.seen, b) == 0 { continue }
+        let t = rh_tok(strs_get(f.terms, b))
+        if strs_len(t) != 4 || strs_get(t, 0) != "branch" { continue }
+        let cv = rh_num(strs_get(t, 1), 118)
+        let bt = rh_num(strs_get(t, 2), 98)
+        let bf = rh_num(strs_get(t, 3), 98)
+        if bt < 0 || bf < 0 || bt >= nb || bf >= nb { continue }
+        let ft = ints_get(failing, bt) == 1
+        let ff = ints_get(failing, bf) == 1
+        if ft == ff { continue }
+        checks += 1
+        if rh_cls_of(f, cv) != 2 { continue }
+        let lo = rh_vlo(s, cv)
+        let hi = rh_vhi(s, cv)
+        // Removed only toward the successor that does not fail.
+        if ft && lo == 0 && hi == 0 {
+            ints_set(fold, b, bf)
+            removed += 1
+        } else if ff && lo == 1 && hi == 1 {
+            ints_set(fold, b, bt)
+            removed += 1
+        }
+    }
+    ints_set(counts, 0, ints_get(counts, 0) + checks)
+    rh_loops(f, s, header, latches, failing, fold, counts)
+    if removed == 0 { return false }
+    ints_set(counts, 1, ints_get(counts, 1) + removed)
+    rh_apply(lines, f, fold, llvm, counts)
+    true
+}
+
+// Whether any block jumps to the entry block.
+fn rh_jumps_to_entry(f: RhFn) -> Bool {
+    for b in 0..ints_len(f.term) {
+        for x in rh_succ(strs_get(f.terms, b)) { if x == 0 { return true } }
+    }
+    false
+}
+
+// One block, from its entry: its values, then its successors' entries. True when an entry changed.
+fn rh_block(f: RhFn, s: RhState, b: Int, failing: Ints, lines: Strs) -> Bool {
+    let nx = s.nx
+    let p = RhPt(lo: ints_new(), hi: ints_new(), eq: ints_new(), lt: ints_new(), cur: ints_new())
+    let base = b * nx
+    for x in 0..nx {
+        ints_push(p.lo, ints_get(s.elo, base + x))
+        ints_push(p.hi, ints_get(s.ehi, base + x))
+        ints_push(p.eq, ints_get(s.eeq, base + x))
+        ints_push(p.lt, ints_get(s.elt, base + x))
+        ints_push(p.cur, 0 - 1)
+    }
+    // A new block: no value of another block has place facts here.
+    ints_set(s.epoch, 0, ints_get(s.epoch, 0) + 1)
+    for k in ints_get(f.first, b)..ints_get(f.term, b) {
+        let r = k - f.from
+        let lk = ints_get(f.lkind, r)
+        if ints_get(f.lw, r) == 1 {
+            // A write to memory: nothing is known of what memory holds any more.
+            ints_set(s.epoch, 0, ints_get(s.epoch, 0) + 1)
+            for x in 0..nx {
+                ints_set(p.eq, x, 0 - 1)
+                ints_set(p.lt, x, 0 - 1)
+            }
+        }
+        if lk == 1 {
+            let x = rh_dense(s, ints_get(f.la, r))
+            let v = ints_get(f.lb, r)
+            if x >= 0 {
+                if rh_cls_of(f, v) == 1 {
+                    ints_set(p.lo, x, rh_vlo(s, v))
+                    ints_set(p.hi, x, rh_vhi(s, v))
+                } else {
+                    ints_set(p.lo, x, rh_low())
+                    ints_set(p.hi, x, rh_high())
+                }
+                ints_set(p.eq, x, rh_sym(s, v))
+                ints_set(p.lt, x, rh_lt(s, v))
+                ints_set(p.cur, x, v)
+            }
+        } else if lk == 2 || lk == 3 {
+            let d = ints_get(f.ld, r)
+            if d >= 0 && d < ints_len(f.vkind) {
+                rh_eval(f, s, p, d, failing)
+                let vk = rh_kind_of(f, d)
+                if vk == vk_get() {
+                    let x = rh_dense(s, ints_get(f.va, d))
+                    if x >= 0 {
+                        ints_set(p.cur, x, d)
+                        rh_set_facts(s, d, ints_get(p.eq, x), ints_get(p.lt, x))
+                    }
+                } else if vk == vk_load() && rh_cls_of(f, d) == 1 {
+                    rh_set_facts(s, d, rh_key(f, s, ints_get(f.va, d), ints_get(f.vc, d)), 0 - 1)
+                }
+                if lk == 3 {
+                    // The overflow bit, after its result.
+                    let t = rh_tok(text_trim(strs_get(lines, k)))
+                    let o = rh_num(strs_get(t, 1), 118)
+                    if o >= 0 && o < ints_len(f.vkind) { rh_eval(f, s, p, o, failing) }
+                }
+            }
+        }
+    }
+    let term = strs_get(f.terms, b)
+    let t = rh_tok(term)
+    let mut changed = false
+    if strs_len(t) == 4 && strs_get(t, 0) == "branch" {
+        let cv = rh_num(strs_get(t, 1), 118)
+        let bt = rh_num(strs_get(t, 2), 98)
+        let bf = rh_num(strs_get(t, 3), 98)
+        for side in 0..2 {
+            let to = if side == 0 { bt } else { bf }
+            if to < 0 || to >= ints_len(f.term) || ints_get(failing, to) == 1 { continue }
+            let q = rh_pt_copy(p)
+            if rh_refine(f, s, q, cv, side == 0, 0) {
+                if rh_join(s, to, q) { changed = true }
+            }
+        }
+    } else {
+        for to in rh_succ(term) {
+            if to < 0 || to >= ints_len(f.term) || ints_get(failing, to) == 1 { continue }
+            if rh_join(s, to, p) { changed = true }
+        }
+    }
+    changed
+}
+
+// Whether `line` reads value `v` as an operand: the token `vN` after its `=` (or anywhere in a line
+// with no `=`).
+fn rh_reads(line: Str, v: Int) -> Bool {
+    let t = rh_tok(text_trim(line))
+    let mut from = 0
+    for k in 0..strs_len(t) { if strs_get(t, k) == "=" { from = k + 1 } }
+    for k in from..strs_len(t) {
+        let w = strs_get(t, k)
+        if rh_num(w, 118) == v { return true }
+        // A call's arguments: `@f(vA` and `vB)`.
+        let n = str_len(w)
+        if n > 0 && text_contains(w, "v") {
+            let mut start = 0
+            for p in 0..n {
+                let c = str_byte(w, p)
+                if c == 40 { start = p + 1 }
+            }
+            let mut end = n
+            if str_byte(w, n - 1) == 41 { end = n - 1 }
+            if start > 0 || end < n {
+                if start < end && rh_num(str_slice(w, start, end), 118) == v { return true }
+            }
+        }
+    }
+    false
+}
+
+// Applies the folds: each folded branch a `jump`, each overflow-checked operation whose bit only that
+// branch read made plain, each block no longer reached `unreachable`, and the values only removed
+// checks read dropped.
+fn rh_apply(lines: Strs, f: RhFn, fold: Ints, llvm: Bool, counts: Ints) {
+    let nb = ints_len(f.term)
+    let before = rh_reach(f, fold, false)
+    let read = rh_uses(lines, f)
+    for b in 0..nb {
+        let to = ints_get(fold, b)
+        if to < 0 { continue }
+        let k = ints_get(f.term, b)
+        let old = strs_get(lines, k)
+        let t = rh_tok(text_trim(old))
+        strs_set(lines, k, rh_indent(old) + "jump b" + int_to_str(to))
+        // The condition, if it is an overflow bit: its operation made plain when nothing else reads the bit.
+        let cv = rh_num(strs_get(t, 1), 118)
+        if rh_kind_of(f, cv) == vk_bit() {
+            let d = ints_get(f.va, cv)
+            let at = ints_get(f.vline, d)
+            if at >= 0 && rh_kind_of(f, d) == vk_ovf() && !rh_read_elsewhere(lines, f, cv) {
+                let ot = rh_tok(text_trim(strs_get(lines, at)))
+                let op = strs_get(ot, 3)
+                let plain = str_slice(op, 0, str_len(op) - 4)
+                let w = if llvm { plain + ".nsw" } else { plain }
+                strs_set(lines, at, rh_indent(strs_get(lines, at)) + "v" + int_to_str(d) + " = " + w + " " + strs_get(ot, 4) + ", " + strs_get(ot, 5))
+                ints_set(counts, 2, ints_get(counts, 2) + 1)
+            }
+        }
+    }
+    let after = rh_reach(f, fold, true)
+    // The blocks only the removed checks reached.
+    for b in 0..nb {
+        if ints_get(before, b) == 1 && ints_get(after, b) == 0 {
+            for k in ints_get(f.first, b)..ints_get(f.term, b) { strs_set(lines, k, rh_gone()) }
+            let k = ints_get(f.term, b)
+            strs_set(lines, k, rh_indent(strs_get(lines, k)) + "unreachable")
+        }
+    }
+    rh_drop_dead(lines, f, after, read)
+}
+
+fn rh_indent(line: Str) -> Str {
+    let mut i = 0
+    while i < str_len(line) && str_byte(line, i) == 32 { i += 1 }
+    str_slice(line, 0, i)
+}
+
+// Whether any line but the folded branches reads overflow bit `o`.
+fn rh_read_elsewhere(lines: Strs, f: RhFn, o: Int) -> Bool {
+    let nb = ints_len(f.term)
+    for b in 0..nb {
+        for k in ints_get(f.first, b)..(ints_get(f.term, b) + 1) {
+            let l = strs_get(lines, k)
+            if rh_is_gone(l) { continue }
+            if !text_contains(l, "v" + int_to_str(o)) { continue }
+            if rh_reads(l, o) { return true }
+        }
+    }
+    false
+}
+
+// The blocks reached from the entry, through the folds when `folded`.
+fn rh_reach(f: RhFn, fold: Ints, folded: Bool) -> Ints {
+    let nb = ints_len(f.term)
+    let out = ints_new()
+    for b in 0..nb { ints_push(out, 0) }
+    let work = ints_new()
+    ints_push(work, 0)
+    ints_set(out, 0, 1)
+    while ints_len(work) > 0 {
+        let b = ints_pop(work)
+        let s = if folded && ints_get(fold, b) >= 0 {
+            let one = ints_new()
+            ints_push(one, ints_get(fold, b))
+            one
+        } else { rh_succ(strs_get(f.terms, b)) }
+        for x in s {
+            if x >= 0 && x < nb && ints_get(out, x) == 0 {
+                ints_set(out, x, 1)
+                ints_push(work, x)
+            }
+        }
+    }
+    out
+}
+
+// Each value's readers among the function's lines still in it.
+fn rh_uses(lines: Strs, f: RhFn) -> Ints {
+    let uses = ints_new()
+    for v in 0..ints_len(f.vkind) { ints_push(uses, 0) }
+    for b in 0..ints_len(f.term) {
+        for k in ints_get(f.first, b)..(ints_get(f.term, b) + 1) {
+            let l = strs_get(lines, k)
+            if !rh_is_gone(l) { rh_count_uses(l, uses) }
+        }
+    }
+    uses
+}
+
+// Drops, in the reached blocks, each constant, `get`, comparison or logic value that was read before the
+// folds (`before`) and is read by nothing now — a removed check's condition — until none is left.
+fn rh_drop_dead(lines: Strs, f: RhFn, reached: Ints, before: Ints) {
+    let nv = ints_len(f.vkind)
+    let nb = ints_len(f.term)
+    let mut more = true
+    let mut guard = 0
+    while more && guard < 16 {
+        more = false
+        guard += 1
+        let uses = rh_uses(lines, f)
+        for b in 0..nb {
+            if ints_get(reached, b) == 0 { continue }
+            for k in ints_get(f.first, b)..ints_get(f.term, b) {
+                let r = k - f.from
+                if ints_get(f.lkind, r) != 2 { continue }
+                if rh_is_gone(strs_get(lines, k)) { continue }
+                let d = ints_get(f.ld, r)
+                if d < 0 || d >= nv || ints_get(uses, d) > 0 || ints_get(before, d) == 0 { continue }
+                let vk = rh_kind_of(f, d)
+                if vk == vk_cmp() || vk == vk_or() || vk == vk_and() || vk == vk_xor() || vk == vk_const() || vk == vk_get() || vk == vk_select() {
+                    strs_set(lines, k, rh_gone())
+                    more = true
+                }
+            }
+        }
+    }
+}
+
+// Counts each operand `vN` a line reads into `uses`.
+fn rh_count_uses(line: Str, uses: Ints) {
+    let t = rh_tok(text_trim(line))
+    let mut from = 0
+    for k in 0..strs_len(t) { if strs_get(t, k) == "=" { from = k + 1 } }
+    for k in from..strs_len(t) {
+        let w = strs_get(t, k)
+        let n = str_len(w)
+        let mut start = 0
+        for p in 0..n { if str_byte(w, p) == 40 { start = p + 1 } }
+        let mut end = n
+        if n > 0 && str_byte(w, n - 1) == 41 { end = n - 1 }
+        if start >= end { continue }
+        let mut x = str_slice(w, start, end)
+        // `vA+OFF` (a load's or store's address).
+        match text_find(x, "+") {
+            Some(p) => { x = str_slice(x, 0, p) },
+            None => {},
+        }
+        let v = rh_num(x, 118)
+        if v >= 0 && v < ints_len(uses) { ints_set(uses, v, ints_get(uses, v) + 1) }
+    }
+}
+
+/// A line the pass took out: left out when the unit is joined again.
+fn rh_gone() -> Str { str_from_byte(1) }
+
+fn rh_is_gone(l: Str) -> Bool { str_len(l) == 1 && str_byte(l, 0) == 1 }

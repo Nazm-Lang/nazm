@@ -1,0 +1,7 @@
+0 1
+1 3
+2 6
+3 10
+4 15
+status 2
+nazm: error[N0405]: this index is outside the array (index 5, length 5) at atlen.nz:8:15

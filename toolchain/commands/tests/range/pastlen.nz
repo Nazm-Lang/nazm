@@ -1,0 +1,13 @@
+// Range analysis: `a[i * 2]` reaches 6 past an array of 5 on the fourth turn; its check stays and
+// fails there. `a[i]` beside it, `i` below 5, is proved and goes.
+
+fn main() {
+    let a: [Int; 5] = [1, 2, 3, 4, 5]
+    let mut s = 0
+    for i in 0..5 {
+        s += a[i]
+        s += a[i * 2]
+        println(f"{i} {s}")
+    }
+    println(s)
+}

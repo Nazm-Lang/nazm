@@ -1,0 +1,5 @@
+0 2
+1 7
+2 15
+status 2
+nazm: error[N0405]: this index is outside the array (index 6, length 5) at pastlen.nz:9:15

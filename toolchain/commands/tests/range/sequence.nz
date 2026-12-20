@@ -1,0 +1,31 @@
+// Range analysis over a sequence: `v[i]` for `i` below `ints_len(v)`, with nothing written to memory
+// in the loop, is proved and its check goes. In `shrink`, a call can change the length (and does: three
+// values come off on the fourth turn), so its check stays, and fails with index 3, length 3.
+
+fn total(v: Ints) -> Int {
+    let mut s = 0
+    for i in 0..ints_len(v) { s += v[i] }
+    s
+}
+
+fn shrink(w: Ints) -> Int {
+    let n = ints_len(w)
+    let mut s = 0
+    for i in 0..n {
+        if i == 3 {
+            ints_pop(w)
+            ints_pop(w)
+            ints_pop(w)
+        }
+        s += w[i]
+        println(f"{i} {s}")
+    }
+    s
+}
+
+fn main() {
+    let w = ints_new()
+    for k in 0..6 { ints_push(w, k * 10) }
+    println(total(w))
+    println(shrink(w))
+}

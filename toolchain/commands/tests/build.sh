@@ -85,8 +85,9 @@
 # The toolchain's own (counted apart, never as agreeing, each line saying why): the seed is frozen, and the
 # toolchain has moved past it by decision (small-object-allocator 5.1, 2026-11-28; supervision, 2026-11-29): a
 # move pass, a box lowering, a runtime past the seed's ABI (51) and a semantic epoch past its (91). The Nazm side
-# builds with `--no-moves` and `--no-unroll-hints` (the LLVM text's unroll hints, `toolchain/pipeline/unroll.nz`,
-# held by unroll.sh) in every mode. A native mode's difference is its own only as `native_own` checks it
+# builds with `--no-moves`, `--no-unroll-hints` (the LLVM text's unroll hints, `toolchain/pipeline/unroll.nz`,
+# held by unroll.sh) and `--no-range-hoist` (the range analysis, `toolchain/pipeline/range.nz`, held by range.sh)
+# in every mode. A native mode's difference is its own only as `native_own` checks it
 # (a box unit, or every object and unit text but the runtime's the same bytes, output and status the same); a
 # command line's only as `build_own.py` checks it (each side's identity, and nothing else, different; the
 # seed's runtime artifact refused by name; WASI linked where the seed has no linker; or a box).
@@ -200,7 +201,7 @@ wasi_own() {
     if find "$wo/gen" -name '*.[mg][0-9]*.ll' -exec grep -l '@nz\.h\.fail\.index' {} + 2> /dev/null | grep -q .; then
         mkdir -p "$wo/seed"
         run_gen "$wo/seed" "$wo/seed.out" "$wo/seed.err" "$wo/seed.status" \
-            build --no-cache --no-moves --no-unroll-hints --seed-boxes "${cur_args[@]}" "$cur_src"
+            build --no-cache --no-moves --no-unroll-hints --no-range-hoist --seed-boxes "${cur_args[@]}" "$cur_src"
         [ "$(cat "$wo/seed.status")" = 0 ] || return 1
         rm -f "$wo/seed.out" "$wo/seed.err" "$wo/seed.status"
         others=$(diff -rq "$wo/ref" "$wo/seed" 2>&1 | grep -v -E '/[^/ ]*runtime\.(o|ll) (and|differ)' | grep -v -E 'runtime\.(o|ll) differ$')
@@ -278,7 +279,7 @@ own_probe() {
         pa+=("$a")
     done
     run_ref "$1/probe/ref" "$1/probe/ref.out" "$1/probe/ref.err" "$1/probe/ref.status" build ${cur_backend[@]+"${cur_backend[@]}"} --no-cache ${pa[@]+"${pa[@]}"} --emit-ir --objects objs "$cur_src"
-    run_gen "$1/probe/gen" "$1/probe/gen.out" "$1/probe/gen.err" "$1/probe/gen.status" build ${cur_backend[@]+"${cur_backend[@]}"} --no-cache --no-moves --no-unroll-hints ${pa[@]+"${pa[@]}"} --emit-ir --objects objs "$cur_src"
+    run_gen "$1/probe/gen" "$1/probe/gen.out" "$1/probe/gen.err" "$1/probe/gen.status" build ${cur_backend[@]+"${cur_backend[@]}"} --no-cache --no-moves --no-unroll-hints --no-range-hoist ${pa[@]+"${pa[@]}"} --emit-ir --objects objs "$cur_src"
     [ "$(cat "$1/probe/ref.status")" = 0 ] && [ "$(cat "$1/probe/gen.status")" = 0 ] || return 1
     rm -f "$1/probe/ref.out" "$1/probe/gen.out" "$1/probe/ref.err" "$1/probe/gen.err" "$1/probe/ref.status" "$1/probe/gen.status"
 }
@@ -431,7 +432,7 @@ for src in "${inputs[@]}"; do
         pre=()
         # The Nazm side's flags the seed has not got: the move pass off (small-object-allocator, design *M*) and
         # the unroll hints off (`unroll.nz`), so the WASI and LLVM modes compare what the seed lowers.
-        genonly=(--no-moves --no-unroll-hints)
+        genonly=(--no-moves --no-unroll-hints --no-range-hoist)
         case $mode in
             exe) args=(-o prog) ;;
             cached) args=(-o prog); nocache=(); rounds=2 ;;
@@ -477,9 +478,9 @@ for src in "${inputs[@]}"; do
             prov-lib) args=(--lib --provenance p.json --sbom s.json -o libx.a); backend=() ;;
             prov-objects) args=(--objects objs --provenance p.json --sbom s.json); backend=() ;;
             link) args=(--link "$OUT/foreign/foreign.o" -o prog); backend=() ;;
-            wasi) args=(--emit-ir --objects objs --target wasm32-wasip1); backend=(); genonly=(--no-moves --no-unroll-hints) ;;
-            wasi-O2) args=(--opt-level 2 --emit-ir --objects objs --target wasm32-wasip1); backend=(); genonly=(--no-moves --no-unroll-hints) ;;
-            wasi-debug) args=(--debug --emit-ir --objects objs --target wasm32-wasip1); backend=(); genonly=(--no-moves --no-unroll-hints) ;;
+            wasi) args=(--emit-ir --objects objs --target wasm32-wasip1); backend=(); genonly=(--no-moves --no-unroll-hints --no-range-hoist) ;;
+            wasi-O2) args=(--opt-level 2 --emit-ir --objects objs --target wasm32-wasip1); backend=(); genonly=(--no-moves --no-unroll-hints --no-range-hoist) ;;
+            wasi-debug) args=(--debug --emit-ir --objects objs --target wasm32-wasip1); backend=(); genonly=(--no-moves --no-unroll-hints --no-range-hoist) ;;
             *) echo "build-compare: no mode $mode"; exit 2 ;;
         esac
         case $mode in

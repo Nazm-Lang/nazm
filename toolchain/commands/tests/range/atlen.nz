@@ -1,0 +1,12 @@
+// Range analysis: the loop runs to 6 over an array of 5, so `a[i]` is not proved inside it; its check
+// stays and fails with the index equal to the length, after the same lines as without the analysis.
+
+fn main() {
+    let a: [Int; 5] = [1, 2, 3, 4, 5]
+    let mut s = 0
+    for i in 0..6 {
+        s += a[i]
+        println(f"{i} {s}")
+    }
+    println(s)
+}
