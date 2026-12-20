@@ -5436,6 +5436,42 @@ entry:
 ; record of its own until a receiver moves its value into the ring (1) or it should look again (3).
 define hidden i1 @nz.chq_send(ptr %c, ptr %src, ptr %at) noinline {
 entry:
+  %r = call i64 @nz.chq_send_try(ptr %c, ptr %src)
+  switch i64 %r, label %slow [ i64 0, label %done
+                               i64 2, label %stop ]
+done:
+  ret i1 true
+stop:
+  ret i1 false
+slow:
+  %rs = tail call i1 @nz.chq_send_wait(ptr %c, ptr %src, ptr %at)
+  ret i1 %rs
+}
+
+; `nz.chq_send` for a slot of a word and the site after it (`nz.chan_send_at`'s, SV8): the look without
+; the lock as before the site was passed, the site read from the slot only on the way to the lock, so
+; nothing of the wait's stays live across the ring's step on the path that finds room.
+define hidden i1 @nz.chq_send_slot(ptr %c, ptr %slot) noinline {
+entry:
+  %r = call i64 @nz.chq_send_try(ptr %c, ptr %slot)
+  switch i64 %r, label %slow [ i64 0, label %done
+                               i64 2, label %stop ]
+done:
+  ret i1 true
+stop:
+  ret i1 false
+slow:
+  %atp = getelementptr i8, ptr %slot, i64 8
+  %at = load ptr, ptr %atp
+  %rs = tail call i1 @nz.chq_send_wait(ptr %c, ptr %slot, ptr %at)
+  ret i1 %rs
+}
+
+; The look without the lock, shared by `nz.chq_send` and `nz.chq_send_slot` and inlined into each
+; (SV8): 0 the value went in, 2 the channel is closed, 1 the send must take the lock
+; (`nz.chq_send_wait`). It takes no site.
+define hidden i64 @nz.chq_send_try(ptr %c, ptr %src) {
+entry:
   %nwp = getelementptr i8, ptr %c, i64 512
   %nw = load atomic i64, ptr %nwp monotonic, align 8
   %quiet = icmp eq i64 %nw, 0
@@ -5453,12 +5489,11 @@ t0.fsent.trace:
   br label %t0.fsent.go
 t0.fsent.go:
   call void @nz.chq_after_put(ptr %c)
-  ret i1 true
+  ret i64 0
 fshut:
-  ret i1 false
+  ret i64 2
 slow:
-  %rs = tail call i1 @nz.chq_send_wait(ptr %c, ptr %src, ptr %at)
-  ret i1 %rs
+  ret i64 1
 }
 
 ; `nz.chq_send` past its look without the lock: its own function (SV8), so the send that finds room
@@ -5590,6 +5625,42 @@ refuse:
 ; own until a sender hands it a value (1) or it should look again (3).
 define hidden i1 @nz.chq_recv(ptr %c, ptr %dst, ptr %at) noinline {
 entry:
+  %r = call i64 @nz.chq_recv_try(ptr %c, ptr %dst)
+  switch i64 %r, label %slow [ i64 0, label %done
+                               i64 2, label %stop ]
+done:
+  ret i1 true
+stop:
+  ret i1 false
+slow:
+  %rs = tail call i1 @nz.chq_recv_wait(ptr %c, ptr %dst, ptr %at)
+  ret i1 %rs
+}
+
+; `nz.chq_recv` for a slot of a word and the site after it (`nz.chan_recv_at`'s, SV8): the look without
+; the lock as before the site was passed, the site read from the slot only on the way to the lock, so
+; nothing of the wait's stays live across the ring's step on the path that finds room.
+define hidden i1 @nz.chq_recv_slot(ptr %c, ptr %slot) noinline {
+entry:
+  %r = call i64 @nz.chq_recv_try(ptr %c, ptr %slot)
+  switch i64 %r, label %slow [ i64 0, label %done
+                               i64 2, label %stop ]
+done:
+  ret i1 true
+stop:
+  ret i1 false
+slow:
+  %atp = getelementptr i8, ptr %slot, i64 8
+  %at = load ptr, ptr %atp
+  %rs = tail call i1 @nz.chq_recv_wait(ptr %c, ptr %slot, ptr %at)
+  ret i1 %rs
+}
+
+; The look without the lock, shared by `nz.chq_recv` and `nz.chq_recv_slot` (SV8), as
+; `nz.chq_send_try`: 0 a value came out, 2 the channel is closed and drained, 1 the receive must take
+; the lock (`nz.chq_recv_wait`).
+define hidden i64 @nz.chq_recv_try(ptr %c, ptr %dst) {
+entry:
   %nwp = getelementptr i8, ptr %c, i64 512
   %nw = load atomic i64, ptr %nwp monotonic, align 8
   %quiet = icmp eq i64 %nw, 0
@@ -5607,12 +5678,11 @@ t2.ftaken.trace:
   br label %t2.ftaken.go
 t2.ftaken.go:
   call void @nz.chq_after_take(ptr %c)
-  ret i1 true
+  ret i64 0
 fdrained:
-  ret i1 false
+  ret i64 2
 slow:
-  %rs = tail call i1 @nz.chq_recv_wait(ptr %c, ptr %dst, ptr %at)
-  ret i1 %rs
+  ret i64 1
 }
 
 ; `nz.chq_recv` past its look without the lock: its own function (SV8), as `nz.chq_send_wait`.
@@ -6029,11 +6099,17 @@ entry:
 
 ; The entries generated code calls since SV8 (runtime ABI 65): each with its site, a constant saying
 ; what the call waits for and where, which a wait records for `N0417`'s report.
+; Its value and its site side by side in one slot (SV8), for `nz.chq_send_slot`: the site held in a
+; register across the look without the lock cost every send that finds room four instructions (a
+; callee-saved pair and two moves), enough for `pool fanin 1`'s receiver, `main`'s thread, to catch up
+; with its one producer and sleep on the empty ring about 170 times a run where it had slept 3.
 define hidden i1 @nz.chan_send_at(ptr %c, i64 %v, ptr %at) noinline {
 entry:
-  %slot = alloca i64, align 8
+  %slot = alloca [2 x i64], align 16
   store i64 %v, ptr %slot
-  %ok = call i1 @nz.chq_send(ptr %c, ptr %slot, ptr %at)
+  %atp = getelementptr i8, ptr %slot, i64 8
+  store ptr %at, ptr %atp
+  %ok = call i1 @nz.chq_send_slot(ptr %c, ptr %slot)
   ret i1 %ok
 }
 
@@ -6043,10 +6119,13 @@ entry:
   ret i1 %ok
 }
 
+; Its site after the slot the value comes into (SV8), for `nz.chq_recv_slot`.
 define hidden i1 @nz.chan_recv_at(ptr %c, ptr %seq, ptr %msg, i64 %mn, ptr %at) noinline {
 entry:
-  %slot = alloca i64, align 8
-  %got = call i1 @nz.chq_recv(ptr %c, ptr %slot, ptr %at)
+  %slot = alloca [2 x i64], align 16
+  %atp = getelementptr i8, ptr %slot, i64 8
+  store ptr %at, ptr %atp
+  %got = call i1 @nz.chq_recv_slot(ptr %c, ptr %slot)
   br i1 %got, label %grow, label %ended
 ended:
   ret i1 false
