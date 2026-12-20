@@ -4970,3 +4970,48 @@ building the pipeline itself (137.9G to 139.8G), 2.6% for n-body's units.
 
 Held: disabling the pass (no loop marked) fails `unroll.sh`'s `marks` for `pairs`, `index` and `overflow`;
 dropping the 16-turn limit marks `unmarked.nz`'s 100-turn loop and fails `marks unmarked`.
+
+## 2026-12-20: nzcg's own cost recovered below its cost before the float registers (instructions, not time)
+
+The float-register and forwarding passes (2026-12-19, above) raised nzcg's own instructions on
+`toolchain/pipeline/main.nz`'s LIR from 21.79G to 26.94G, and the decision of that day made recovering the cost a
+condition for nzcg becoming the 0.13 default: back within 5% of 21.79G, with the code it writes unchanged. The
+same input as then: `nazm lir --ops` of `toolchain/pipeline/main.nz` as of `9b9b6100^` (666,907 lines, 103 units,
+2,076 functions, 558,051 instructions, 17,542 data lines), nzcg built by this checkout's seed with
+`--heap-limit 2G`, run through `cargo xtask host-run`, the least of three runs:
+
+| nzcg built | before (`5cbe4600`) | after | change |
+| --- | ---: | ---: | ---: |
+| default level | 26.94G | 20.54G | −23.8% (−5.7% against 21.79G) |
+| `--opt-level 2` | 8.35G | 6.18G | −26.0% |
+
+Peak resident memory is unchanged (196 to 198 MB in both). Every object written is the same bytes as before: the
+103 objects of that input; the 13 programs of `bench/compare/nazm/` and the 22 of `toolchain/codegen/tests/programs/`
+for all five targets, with and without `--one-thread` (330 runs); so n-body (664.7M), fib (1,147.8M), words
+(3,892.7M) and binary-trees (4,581.4M) are the same executables. The differential suite: 132 agree, 0 differ.
+
+**Where the instructions went.** Measured by running one part twice and counting the difference (each part is a
+pure function of its input, so the objects stay the same): reading the LIR text 8.25G, the register allocator
+4.46G (of it `get` aliasing 0.70G), dropping dead variable writes 1.28G, copy forwarding 1.03G, moving cold
+constants 0.61G, class inference 0.39G, `imm12` constants 0.36G, use counts 0.22G. The constant factors behind
+them: a function's every local is a frame slot zeroed on entry and released on exit (the reader's `parse_inst`,
+one local per form, zeroed some 13 KB a line); reading an element of a `Vec` of records copies the whole
+120-byte record and retains what it holds, and so does `f.insts[i].op`; `text_find` cuts out and compares a
+slice at every byte, through data lines of hundreds of kilobytes; every number parsed made a vector of four limbs.
+
+**The changes**, all in `toolchain/codegen/`, step by step (default level):
+
+| step | instructions |
+| --- | ---: |
+| `5cbe4600` | 26.94G |
+| the remainder guard's eight instructions read only once its first and last match; the fusion candidate found once per block, not tested at every instruction | 26.59G |
+| numbers of up to 18 digits without limbs, `vN` read in place; a line searched for `call` and `= ` only when a token begins with `call`; the unit and function being read kept, not copied out of their vectors at every line; header tests only for lines that do not begin with a space | 22.56G |
+| `parse_inst` split into parts that each build one instruction in place | 21.56G |
+| the allocator's scan skips the expiry walk while no holder can have ended, and stops looking at the first free register | 21.28G |
+| `+` and `@` found by a byte loop | 21.18G |
+| the three forwarding passes read the instructions' fields out once, into one vector per field | 21.13G |
+| the reader's text searches compare only where the first byte matches | 20.54G |
+
+What is left, by the same measure: the reader is still the largest part (the lines are split, trimmed and cut
+into tokens as strings), then the allocator; both would gain most from the instructions held as one vector per
+field throughout, which would change every pass's signature.

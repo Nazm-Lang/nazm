@@ -452,13 +452,14 @@ pub fn gen_function_x64(c: Code, u: Unit, f: Func) {
     while bi < nb {
         ints_push(g.blk_at, here(g))
         ints_set(g.fuse, 1, -1)
+        let cand = fuse_candidate(f, bi)
         let mut i = f.block_first[bi]
         while i < f.block_end[bi] {
             if guarded_rem(f, g.uses, bi, i) {
                 rem_unguarded(g, f.insts[i + 7], f.insts[i + 6].b)
                 i += 8
             } else {
-                ints_set(g.fuse, 0, fusable(f, g.uses, bi, i))
+                ints_set(g.fuse, 0, if i == cand { fusable(f, g.uses, bi, i) } else { -1 })
                 inst(g, f.insts[i])
                 i += 1
             }

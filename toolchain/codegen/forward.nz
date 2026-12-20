@@ -15,27 +15,85 @@
 use "lir.nz"
 use "common.nz"
 
+/// An instruction's fields, one vector per field, read once out of `f.insts`: reading an element
+/// of a vector of records copies the whole record (and retains what it holds), and these passes
+/// read every instruction several times. `n` is the number of values, `copies` how many `copy`
+/// instructions there are.
+struct Cols {
+    op: Ints,
+    dst: Ints,
+    dst2: Ints,
+    a: Ints,
+    b: Ints,
+    c: Ints,
+    cls: Ints,
+    imm: Ints,
+    n: Int,
+    copies: Int,
+}
+
+fn cols_of(f: Func) -> Cols {
+    let op = ints_new()
+    let dst = ints_new()
+    let dst2 = ints_new()
+    let a = ints_new()
+    let b = ints_new()
+    let c = ints_new()
+    let cls = ints_new()
+    let imm = ints_new()
+    let mut n = 0
+    let mut copies = 0
+    for x in f.insts {
+        ints_push(op, x.op)
+        ints_push(dst, x.dst)
+        ints_push(dst2, x.dst2)
+        ints_push(a, x.a)
+        ints_push(b, x.b)
+        ints_push(c, x.c)
+        ints_push(cls, x.cls)
+        ints_push(imm, x.imm)
+        if x.dst + 1 > n { n = x.dst + 1 }
+        if x.dst2 + 1 > n { n = x.dst2 + 1 }
+        if x.op == OP_COPY { copies += 1 }
+    }
+    Cols(op: op, dst: dst, dst2: dst2, a: a, b: b, c: c, cls: cls, imm: imm, n: n, copies: copies)
+}
+
+/// Count, in `now`, what instruction `i` reads (a position's operands are not values): `a` in
+/// place of its own first operand.
+fn bump_reads(now: Ints, f: Func, op: Ints, a: Int, b: Int, c: Int, i: Int, n: Int) {
+    if op[i] == OP_LOC { return }
+    bump(now, a, n)
+    bump(now, b, n)
+    bump(now, c, n)
+    if op[i] == OP_CALL || op[i] == OP_CALLI {
+        for v in f.insts[i].args { bump(now, v, n) }
+    }
+}
+
 /// `f` with its copies forwarded; `f` itself when there are none to forward.
 pub fn forward_copies(f: Func) -> Func {
     let ni = f.insts.len()
     let nslots = ints_len(f.slot_size)
     if nslots == 0 { return f }
-    let mut n = 0
-    let mut copies = 0
-    for x in f.insts {
-        if x.dst + 1 > n { n = x.dst + 1 }
-        if x.dst2 + 1 > n { n = x.dst2 + 1 }
-        if x.op == OP_COPY { copies += 1 }
-    }
-    if n == 0 || copies == 0 { return f }
+    let k = cols_of(f)
+    let n = k.n
+    if n == 0 || k.copies == 0 { return f }
+    let op = k.op
+    let dst = k.dst
+    let dst2 = k.dst2
+    let ra = k.a
+    let rb = k.b
+    let rc = k.c
+    let cls = k.cls
+    let imm = k.imm
     // Each value's defining instruction, and each instruction's block.
     let def = filled(n, -1)
     let blk = filled(ni, -1)
     let mut i = 0
     while i < ni {
-        let x = f.insts[i]
-        if x.dst >= 0 { def[x.dst] = i }
-        if x.dst2 >= 0 { def[x.dst2] = i }
+        if dst[i] >= 0 { def[dst[i]] = i }
+        if dst2[i] >= 0 { def[dst2[i]] = i }
         i += 1
     }
     let mut b = 0
@@ -47,7 +105,13 @@ pub fn forward_copies(f: Func) -> Func {
         }
         b += 1
     }
-    let uses = use_counts(f, n)
+    let uses = filled(n, 0)
+    i = 0
+    while i < ni {
+        bump_reads(uses, f, op, ra[i], rb[i], rc[i], i, n)
+        i += 1
+    }
+    for t in f.terms { bump(uses, t.a, n) }
     // Per slot: its one copy (-1 none, -2 disqualified), the copy's source and size, and the last
     // load that reads it.
     let copy_at = filled(nslots, -1)
@@ -57,41 +121,43 @@ pub fn forward_copies(f: Func) -> Func {
     let voff = filled(n, 0)
     i = 0
     while i < ni {
-        let x = f.insts[i]
-        if x.op == OP_SLOT && x.dst >= 0 && x.imm >= 0 && x.imm < nslots {
-            vslot[x.dst] = x.imm
-        } else if x.op == OP_PTRADD && x.dst >= 0 && x.a >= 0 && x.a < n && vslot[x.a] >= 0 &&
-                x.b >= 0 && x.b < n && def[x.b] >= 0 && f.insts[def[x.b]].op == OP_CONST &&
-                f.insts[def[x.b]].cls == C_I64 && uses[x.a] == 1 {
-            vslot[x.dst] = vslot[x.a]
-            voff[x.dst] = voff[x.a] + f.insts[def[x.b]].imm
+        let xa = ra[i]
+        let xb = rb[i]
+        let xd = dst[i]
+        if op[i] == OP_SLOT && xd >= 0 && imm[i] >= 0 && imm[i] < nslots {
+            vslot[xd] = imm[i]
+        } else if op[i] == OP_PTRADD && xd >= 0 && xa >= 0 && xa < n && vslot[xa] >= 0 &&
+                xb >= 0 && xb < n && def[xb] >= 0 && op[def[xb]] == OP_CONST &&
+                cls[def[xb]] == C_I64 && uses[xa] == 1 {
+            vslot[xd] = vslot[xa]
+            voff[xd] = voff[xa] + imm[def[xb]]
         }
         i += 1
     }
     // Every read of a slot address must be one the forwarding understands.
     i = 0
     while i < ni {
-        let x = f.insts[i]
-        if x.op == OP_LOC {
+        let o = op[i]
+        let xa = ra[i]
+        if o == OP_LOC {
             // Positions only.
-        } else if x.op == OP_COPY && x.a >= 0 && x.a < n && vslot[x.a] >= 0 && voff[x.a] == 0 &&
-                f.insts[def[x.a]].op == OP_SLOT {
-            let k = vslot[x.a]
-            copy_at[k] = if copy_at[k] == -1 { i } else { -2 }
+        } else if o == OP_COPY && xa >= 0 && xa < n && vslot[xa] >= 0 && voff[xa] == 0 &&
+                op[def[xa]] == OP_SLOT {
+            let s = vslot[xa]
+            copy_at[s] = if copy_at[s] == -1 { i } else { -2 }
             // A slot copied from is read whole: it keeps its own bytes (and its copy).
-            disqualify(copy_at, vslot, x.b, n)
-        } else if x.op == OP_LOAD && x.a >= 0 && x.a < n && vslot[x.a] >= 0 {
-            let k = vslot[x.a]
-            if last_load[k] < i { last_load[k] = i }
-        } else if x.op == OP_PTRADD && x.dst >= 0 && vslot[x.dst] >= 0 {
+            disqualify(copy_at, vslot, rb[i], n)
+        } else if o == OP_LOAD && xa >= 0 && xa < n && vslot[xa] >= 0 {
+            let s = vslot[xa]
+            if last_load[s] < i { last_load[s] = i }
+        } else if o == OP_PTRADD && dst[i] >= 0 && vslot[dst[i]] >= 0 {
             // An address within the slot, judged where it is read.
-        } else if x.op != OP_GET && x.op != OP_PARAM && x.op != OP_CONST && x.op != OP_ADDR &&
-                x.op != OP_SLOT {
-            disqualify(copy_at, vslot, x.a, n)
-            disqualify(copy_at, vslot, x.b, n)
-            disqualify(copy_at, vslot, x.c, n)
-            if x.op == OP_CALL || x.op == OP_CALLI {
-                for v in x.args { disqualify(copy_at, vslot, v, n) }
+        } else if o != OP_GET && o != OP_PARAM && o != OP_CONST && o != OP_ADDR && o != OP_SLOT {
+            disqualify(copy_at, vslot, xa, n)
+            disqualify(copy_at, vslot, rb[i], n)
+            disqualify(copy_at, vslot, rc[i], n)
+            if o == OP_CALL || o == OP_CALLI {
+                for v in f.insts[i].args { disqualify(copy_at, vslot, v, n) }
             }
         }
         i += 1
@@ -102,12 +168,14 @@ pub fn forward_copies(f: Func) -> Func {
     // A slot address that is a ptradd read by something else than a load disqualifies it too:
     // count, per ptradd, the loads that read it against all its reads.
     let load_reads = filled(n, 0)
-    for x in f.insts {
-        if x.op == OP_LOAD && x.a >= 0 && x.a < n { load_reads[x.a] = load_reads[x.a] + 1 }
+    i = 0
+    while i < ni {
+        if op[i] == OP_LOAD && ra[i] >= 0 && ra[i] < n { load_reads[ra[i]] = load_reads[ra[i]] + 1 }
+        i += 1
     }
     let mut v = 0
     while v < n {
-        if vslot[v] >= 0 && def[v] >= 0 && f.insts[def[v]].op == OP_PTRADD && load_reads[v] != uses[v] {
+        if vslot[v] >= 0 && def[v] >= 0 && op[def[v]] == OP_PTRADD && load_reads[v] != uses[v] {
             copy_at[vslot[v]] = -2
         }
         v += 1
@@ -116,100 +184,92 @@ pub fn forward_copies(f: Func) -> Func {
     // copied (one pass over the loads).
     i = 0
     while i < ni {
-        let y = f.insts[i]
-        if y.op == OP_LOAD && y.a >= 0 && y.a < n && vslot[y.a] >= 0 {
-            let k = vslot[y.a]
-            let at = copy_at[k]
+        let ya = ra[i]
+        if op[i] == OP_LOAD && ya >= 0 && ya < n && vslot[ya] >= 0 {
+            let s = vslot[ya]
+            let at = copy_at[s]
             if at >= 0 {
-                let off = voff[y.a] + y.imm
-                let size = if y.cls == C_I128 { 16 } else { class_size(y.cls) }
-                if i <= at || off < 0 || off + size > f.insts[at].imm { copy_at[k] = -2 }
+                let off = voff[ya] + imm[i]
+                let size = if cls[i] == C_I128 { 16 } else { class_size(cls[i]) }
+                if i <= at || off < 0 || off + size > imm[at] { copy_at[s] = -2 }
             }
         }
         i += 1
     }
     // Every load in the copy's block, after it, within the copied bytes, and no write between.
     let src = filled(nslots, -1)
-    let mut k = 0
+    let mut s = 0
     let mut any = false
-    while k < nslots {
-        let at = copy_at[k]
+    while s < nslots {
+        let at = copy_at[s]
         if at >= 0 {
-            let cp = f.insts[at]
-            let ok_src = cp.b >= 0 && cp.b < n && def[cp.b] >= 0 && def[cp.b] < at
-            let last = last_load[k]
+            let cb = rb[at]
+            let ok_src = cb >= 0 && cb < n && def[cb] >= 0 && def[cb] < at
+            let last = last_load[s]
             let mut ok = ok_src && last > at && blk[last] == blk[at]
             let mut j = at + 1
             while ok && j < last {
-                let y = f.insts[j]
-                if y.op == OP_STORE || y.op == OP_COPY || y.op == OP_ZERO || y.op == OP_CALL ||
-                        y.op == OP_CALLI {
+                let o = op[j]
+                if o == OP_STORE || o == OP_COPY || o == OP_ZERO || o == OP_CALL || o == OP_CALLI {
                     ok = false
                 }
                 j += 1
             }
             if ok {
-                src[k] = cp.b
+                src[s] = cb
                 any = true
             }
         }
-        k += 1
+        s += 1
     }
     if !any { return f }
-    // Rewrite: loads read the source; the copy, and the slot addresses no longer read, go.
+    // Rewrite: loads read the source (`na`, `nimm`, marked in `moved`); the copy, and the slot
+    // addresses no longer read, go.
     let dead = filled(ni, 0)
-    let insts = vec_new[Ins]()
+    let moved = filled(ni, 0)
+    let na = ints_new()
+    let nimm = ints_new()
     i = 0
     while i < ni {
-        let x = f.insts[i]
-        if x.op == OP_LOAD && x.a >= 0 && x.a < n && vslot[x.a] >= 0 && src[vslot[x.a]] >= 0 {
-            let mut y = ins_new(OP_LOAD)
-            y.dst = x.dst
-            y.cls = x.cls
-            y.a = src[vslot[x.a]]
-            y.imm = voff[x.a] + x.imm
-            insts.push(y)
+        let xa = ra[i]
+        if op[i] == OP_LOAD && xa >= 0 && xa < n && vslot[xa] >= 0 && src[vslot[xa]] >= 0 {
+            moved[i] = 1
+            ints_push(na, src[vslot[xa]])
+            ints_push(nimm, voff[xa] + imm[i])
         } else {
-            insts.push(x)
+            ints_push(na, xa)
+            ints_push(nimm, imm[i])
         }
         i += 1
     }
     // Drop each forwarded copy, then every slot address and offset constant left unread.
-    k = 0
-    while k < nslots {
-        if src[k] >= 0 { dead[copy_at[k]] = 1 }
-        k += 1
+    s = 0
+    while s < nslots {
+        if src[s] >= 0 { dead[copy_at[s]] = 1 }
+        s += 1
     }
     let now = filled(n, 0)
     i = 0
     while i < ni {
-        if dead[i] == 0 {
-            let x = insts[i]
-            if x.op != OP_LOC {
-                bump(now, x.a, n)
-                bump(now, x.b, n)
-                bump(now, x.c, n)
-                if x.op == OP_CALL || x.op == OP_CALLI {
-                    for a in x.args { bump(now, a, n) }
-                }
-            }
-        }
+        if dead[i] == 0 { bump_reads(now, f, op, na[i], rb[i], rc[i], i, n) }
         i += 1
     }
     for t in f.terms { bump(now, t.a, n) }
     // Backwards, so a ptradd's operands are freed before they are judged.
     i = ni - 1
     while i >= 0 {
-        let x = insts[i]
-        if dead[i] == 0 && x.dst >= 0 && x.dst < n && now[x.dst] == 0 && vslot[x.dst] >= 0 &&
-                src[vslot[x.dst]] >= 0 && (x.op == OP_SLOT || x.op == OP_PTRADD) {
+        let xd = dst[i]
+        let o = op[i]
+        if dead[i] == 0 && xd >= 0 && xd < n && now[xd] == 0 && vslot[xd] >= 0 &&
+                src[vslot[xd]] >= 0 && (o == OP_SLOT || o == OP_PTRADD) {
             dead[i] = 1
-            if x.op == OP_PTRADD {
-                unbump(now, x.a, n)
-                unbump(now, x.b, n)
-                if x.b >= 0 && x.b < n && now[x.b] == 0 && def[x.b] >= 0 && def[x.b] < i &&
-                        insts[def[x.b]].op == OP_CONST {
-                    dead[def[x.b]] = 1
+            if o == OP_PTRADD {
+                let xb = rb[i]
+                unbump(now, na[i], n)
+                unbump(now, xb, n)
+                if xb >= 0 && xb < n && now[xb] == 0 && def[xb] >= 0 && def[xb] < i &&
+                        op[def[xb]] == OP_CONST {
+                    dead[def[xb]] = 1
                 }
             }
         }
@@ -223,7 +283,18 @@ pub fn forward_copies(f: Func) -> Func {
         ints_push(first, out.len())
         i = f.block_first[b]
         while i < f.block_end[b] && i < ni {
-            if dead[i] == 0 { out.push(insts[i]) }
+            if dead[i] == 0 {
+                if moved[i] == 1 {
+                    let mut y = ins_new(OP_LOAD)
+                    y.dst = dst[i]
+                    y.cls = cls[i]
+                    y.a = na[i]
+                    y.imm = nimm[i]
+                    out.push(y)
+                } else {
+                    out.push(f.insts[i])
+                }
+            }
             i += 1
         }
         ints_push(end, out.len())
@@ -266,6 +337,9 @@ pub fn drop_dead_sets(f: Func) -> Func {
     let nv = ints_len(f.vars)
     let nb = ints_len(f.block_first)
     if nv == 0 || nb == 0 || f.terms.len() != nb { return f }
+    let k = cols_of(f)
+    let op = k.op
+    let imm = k.imm
     // Per variable, the blocks that read it before writing it (upward-exposed) and that write it.
     let exp_b = ints_new()
     let exp_v = ints_new()
@@ -277,15 +351,16 @@ pub fn drop_dead_sets(f: Func) -> Func {
     while b < nb {
         let mut i = f.block_first[b]
         while i < f.block_end[b] {
-            let x = f.insts[i]
-            if x.op == OP_GET && x.imm >= 0 && x.imm < nv && wr[x.imm] != b && rd[x.imm] != b {
-                rd[x.imm] = b
+            let o = op[i]
+            let x = imm[i]
+            if o == OP_GET && x >= 0 && x < nv && wr[x] != b && rd[x] != b {
+                rd[x] = b
                 ints_push(exp_b, b)
-                ints_push(exp_v, x.imm)
-            } else if x.op == OP_SET && x.imm >= 0 && x.imm < nv && wr[x.imm] != b {
-                wr[x.imm] = b
+                ints_push(exp_v, x)
+            } else if o == OP_SET && x >= 0 && x < nv && wr[x] != b {
+                wr[x] = b
                 ints_push(wr_b, b)
-                ints_push(wr_v, x.imm)
+                ints_push(wr_v, x)
             }
             i += 1
         }
@@ -388,15 +463,16 @@ pub fn drop_dead_sets(f: Func) -> Func {
         if ends_at[b + 1] > ends_at[b] {
             let mut i = f.block_end[b] - 1
             while i >= f.block_first[b] {
-                let x = f.insts[i]
-                if x.op == OP_GET && x.imm >= 0 && x.imm < nv {
-                    live_now[x.imm] = 1
-                } else if x.op == OP_SET && x.imm >= 0 && x.imm < nv {
-                    if live_now[x.imm] == 0 {
+                let o = op[i]
+                let x = imm[i]
+                if o == OP_GET && x >= 0 && x < nv {
+                    live_now[x] = 1
+                } else if o == OP_SET && x >= 0 && x < nv {
+                    if live_now[x] == 0 {
                         dead[i] = 1
                         any = true
                     }
-                    live_now[x.imm] = 0
+                    live_now[x] = 0
                 }
                 i -= 1
             }
@@ -405,30 +481,21 @@ pub fn drop_dead_sets(f: Func) -> Func {
     }
     if !any { return f }
     // Constants no longer read.
-    let mut n = 0
-    for x in f.insts {
-        if x.dst + 1 > n { n = x.dst + 1 }
-        if x.dst2 + 1 > n { n = x.dst2 + 1 }
-    }
+    let n = k.n
+    let ra = k.a
+    let rb = k.b
+    let rc = k.c
+    let dst = k.dst
     let now = filled(n, 0)
     let mut i = 0
     while i < ni {
-        let x = f.insts[i]
-        if dead[i] == 0 && x.op != OP_LOC {
-            bump(now, x.a, n)
-            bump(now, x.b, n)
-            bump(now, x.c, n)
-            if x.op == OP_CALL || x.op == OP_CALLI {
-                for a in x.args { bump(now, a, n) }
-            }
-        }
+        if dead[i] == 0 { bump_reads(now, f, op, ra[i], rb[i], rc[i], i, n) }
         i += 1
     }
     for t in f.terms { bump(now, t.a, n) }
     i = 0
     while i < ni {
-        let x = f.insts[i]
-        if x.op == OP_CONST && x.dst >= 0 && x.dst < n && now[x.dst] == 0 { dead[i] = 1 }
+        if op[i] == OP_CONST && dst[i] >= 0 && dst[i] < n && now[dst[i]] == 0 { dead[i] = 1 }
         i += 1
     }
     let out = vec_new[Ins]()
@@ -457,25 +524,27 @@ pub fn sink_cold_consts(f: Func) -> Func {
     let ni = f.insts.len()
     let nb = ints_len(f.block_first)
     if nb == 0 || f.terms.len() != nb { return f }
-    let mut n = 0
-    for x in f.insts {
-        if x.dst + 1 > n { n = x.dst + 1 }
-        if x.dst2 + 1 > n { n = x.dst2 + 1 }
-    }
+    let k = cols_of(f)
+    let n = k.n
     if n == 0 { return f }
+    let op = k.op
+    let ra = k.a
+    let rb = k.b
+    let rc = k.c
+    let dst = k.dst
     // Each value's one reading block (-1 none yet, -2 several), and each instruction's block.
     let reader = filled(n, -1)
     let mut b = 0
     while b < nb {
         let mut i = f.block_first[b]
         while i < f.block_end[b] {
-            let x = f.insts[i]
-            if x.op != OP_LOC {
-                read_in(reader, x.a, b, n)
-                read_in(reader, x.b, b, n)
-                read_in(reader, x.c, b, n)
-                if x.op == OP_CALL || x.op == OP_CALLI {
-                    for a in x.args { read_in(reader, a, b, n) }
+            let o = op[i]
+            if o != OP_LOC {
+                read_in(reader, ra[i], b, n)
+                read_in(reader, rb[i], b, n)
+                read_in(reader, rc[i], b, n)
+                if o == OP_CALL || o == OP_CALLI {
+                    for a in f.insts[i].args { read_in(reader, a, b, n) }
                 }
             }
             i += 1
@@ -503,9 +572,10 @@ pub fn sink_cold_consts(f: Func) -> Func {
     while b < nb {
         let mut i = f.block_first[b]
         while i < f.block_end[b] {
-            let x = f.insts[i]
-            if (x.op == OP_CONST || x.op == OP_ADDR) && x.dst >= 0 && x.dst < n {
-                let r = reader[x.dst]
+            let o = op[i]
+            let xd = dst[i]
+            if (o == OP_CONST || o == OP_ADDR) && xd >= 0 && xd < n {
+                let r = reader[xd]
                 if r >= 0 && r != b && cold[r] == 1 {
                     moved[i] = 1
                     any = true
@@ -522,7 +592,7 @@ pub fn sink_cold_consts(f: Func) -> Func {
     let mut i = 0
     while i < ni {
         if moved[i] == 1 {
-            ints_push(to_b, reader[f.insts[i].dst])
+            ints_push(to_b, reader[dst[i]])
             ints_push(idx, i)
         }
         i += 1
