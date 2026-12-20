@@ -353,11 +353,28 @@ pub struct Num {
 /// A decimal, read exactly: the low 64 bits in `value`, and `hi` the high 64 bits of a 128-bit
 /// value (the sign extension of `value` for anything that fits 64 bits).
 pub fn parse_num(s: Str) -> Num {
+    parse_num_from(s, 0)
+}
+
+/// `parse_num` of `s` from byte `from` on, without cutting it out first.
+fn parse_num_from(s: Str, from: Int) -> Num {
     let n = str_len(s)
-    if n == 0 { return Num(ok: false, value: 0, hi: 0) }
-    let neg = str_byte(s, 0) == 45
-    let mut i = if neg { 1 } else { 0 }
+    if n <= from { return Num(ok: false, value: 0, hi: 0) }
+    let neg = str_byte(s, from) == 45
+    let mut i = if neg { from + 1 } else { from }
     if i >= n { return Num(ok: false, value: 0, hi: 0) }
+    // At most 18 digits fit an `Int` with room to spare: no limbs (almost every number).
+    if n - i <= 18 {
+        let mut mag = 0
+        while i < n {
+            let d = str_byte(s, i) - 48
+            if d < 0 || d > 9 { return Num(ok: false, value: 0, hi: 0) }
+            mag = mag * 10 + d
+            i += 1
+        }
+        if !neg { return Num(ok: true, value: mag, hi: 0) }
+        return Num(ok: true, value: 0 - mag, hi: if mag == 0 { 0 } else { -1 })
+    }
     // 128 bits as four 32-bit limbs, little end first, of the magnitude.
     let limbs = ints_new()
     ints_push(limbs, 0)
@@ -418,7 +435,7 @@ fn tokens(line: Str) -> Strs {
 fn num_after(tok: Str, prefix: Int) -> Int {
     let n = str_len(tok)
     if n < 2 || str_byte(tok, 0) != prefix { return -1 }
-    let x = parse_num(str_slice(tok, 1, n))
+    let x = parse_num_from(tok, 1)
     if x.ok { x.value } else { -1 }
 }
 
@@ -464,7 +481,7 @@ fn parse_sig(text: Str) -> SigText {
         s = str_slice(s, 2, str_len(s))
     }
     let params = ints_new()
-    let close = match text_find(s, ")") {
+    let close = match find_text(s, ")") {
         Some(i) => i,
         None => -1,
     }
@@ -515,107 +532,168 @@ fn call_args(text: Str, out: Ints) -> Bool {
 /// `vA+OFF`: the value and the offset.
 fn addr_off(tok: Str, i: Ins) -> Ins {
     let mut r = i
-    match text_find(tok, "+") {
-        Some(p) => {
-            r.a = val(str_slice(tok, 0, p))
-            r.imm = int_of(str_slice(tok, p + 1, str_len(tok)))
-        },
-        None => { r.a = -1 },
+    let p = byte_at(tok, 43)
+    if p >= 0 {
+        r.a = val(str_slice(tok, 0, p))
+        r.imm = int_of(str_slice(tok, p + 1, str_len(tok)))
+    } else {
+        r.a = -1
     }
     r
 }
 
+/// `text_find`: where `needle` first occurs in `s`. The same answer, but a position is compared
+/// only where its first byte matches, not cut out and compared at every byte (a data line's
+/// bytes run to hundreds of kilobytes).
+fn find_text(s: Str, needle: Str) -> Option[Int] {
+    let n = str_len(needle)
+    let m = str_len(s)
+    if n == 0 { return Some(0) }
+    let c = str_byte(needle, 0)
+    let mut i = 0
+    while i + n <= m {
+        if str_byte(s, i) == c && str_slice(s, i, i + n) == needle { return Some(i) }
+        i += 1
+    }
+    None
+}
+
+/// `text_contains`, by `find_text`.
+fn contains_text(s: Str, needle: Str) -> Bool {
+    match find_text(s, needle) {
+        Some(p) => true,
+        None => false,
+    }
+}
+
+/// Where byte `b` first is in `s`, or -1 (`text_find` of one byte, without its general search).
+fn byte_at(s: Str, b: Int) -> Int {
+    let n = str_len(s)
+    let mut i = 0
+    while i < n {
+        if str_byte(s, i) == b { return i }
+        i += 1
+    }
+    return -1
+}
+
 /// One instruction line (without its indentation); `op` 0 when it is not recognised.
+///
+/// Read for every instruction of the program, so it is split in parts and each builds one
+/// instruction in place: every local of a function is a frame slot zeroed on entry and released
+/// on exit, and one function with a local per form zeroed some 13 KB a line.
 fn parse_inst(u: Unit, line: Str) -> Ins {
     let t = tokens(line)
     let n = strs_len(t)
-    let bad = ins_new(0)
-    if n == 0 { return bad }
-    let first = t[0]
-    // Instructions without a result.
-    if first == "store" && n == 3 {
-        let mut i = addr_off(t[1], ins_new(OP_STORE))
-        i.b = val(t[2])
-        return i
+    if n == 0 { return ins_new(0) }
+    // Instructions without a result: `store`, `set`, `copy`, `zero`, `loc`.
+    let c0 = str_byte(t[0], 0)
+    if c0 == 115 || c0 == 99 || c0 == 122 || c0 == 108 {
+        let x = parse_plain(t, n)
+        if x.op != 0 { return x }
     }
-    if first == "set" && n == 3 {
-        let mut i = ins_new(OP_SET)
+    // Calls, with or without results: `[vD = |vD, failed vF = |failed vF = ]call…`. A call's
+    // `call` begins a token, so a line with no token that begins so is not searched.
+    let mut maybe_call = false
+    for tk in t {
+        if str_len(tk) >= 4 && str_byte(tk, 0) == 99 && text_starts_with(tk, "call") { maybe_call = true }
+    }
+    if maybe_call {
+        let x = parse_call(u, line)
+        if x.op >= 0 { return x }
+    }
+    parse_def(u, line, t, n)
+}
+
+/// `store`, `set`, `copy`, `zero` or `loc`; `op` 0 when it is none of them.
+fn parse_plain(t: Strs, n: Int) -> Ins {
+    let first = t[0]
+    let mut i = ins_new(0)
+    if first == "store" && n == 3 {
+        i = addr_off(t[1], i)
+        i.op = OP_STORE
+        i.b = val(t[2])
+    } else if first == "set" && n == 3 {
+        i.op = OP_SET
         i.imm = num_after(t[1], 120)
         i.a = val(t[2])
-        return i
-    }
-    if first == "copy" && n == 4 {
-        let mut i = ins_new(OP_COPY)
+    } else if first == "copy" && n == 4 {
+        i.op = OP_COPY
         i.a = val(t[1])
         i.b = val(t[2])
         i.imm = int_of(t[3])
-        return i
-    }
-    if first == "zero" && n == 3 {
-        let mut i = ins_new(OP_ZERO)
+    } else if first == "zero" && n == 3 {
+        i.op = OP_ZERO
         i.a = val(t[1])
         i.imm = int_of(t[2])
-        return i
-    }
-    if first == "loc" && n == 4 {
-        let mut i = ins_new(OP_LOC)
+    } else if first == "loc" && n == 4 {
+        i.op = OP_LOC
         i.a = int_of(t[1])
         i.b = int_of(t[2])
         i.c = int_of(t[3])
-        return i
     }
-    // Calls, with or without results: `[vD = |vD, failed vF = |failed vF = ]call…`.
-    let call_at = match text_find(line, "call") {
+    i
+}
+
+/// A call (`op` `OP_CALL` or `OP_CALLI`, or 0 when it is not understood), or `op` -1 when the
+/// line is not a call.
+fn parse_call(u: Unit, line: Str) -> Ins {
+    let call_at = match find_text(line, "call") {
         Some(p) => p,
         None => -1,
     }
-    let eq_at = match text_find(line, "= ") {
+    let eq_at = match find_text(line, "= ") {
         Some(p) => p,
         None => -1,
     }
     let head_end = if eq_at >= 0 { eq_at + 2 } else { 0 }
-    if call_at == head_end {
-        let indirect = text_starts_with(str_slice(line, call_at, str_len(line)), "call_indirect ")
-        let mut i = ins_new(if indirect { OP_CALLI } else { OP_CALL })
-        if eq_at >= 0 {
-            for d in text_split(str_slice(line, 0, eq_at), ",") {
-                let dt = text_trim(d)
-                if text_starts_with(dt, "failed ") {
-                    i.dst2 = val(str_slice(dt, 7, str_len(dt)))
-                } else {
-                    i.dst = val(dt)
-                }
+    let mut i = ins_new(-1)
+    if call_at != head_end { return i }
+    let indirect = text_starts_with(str_slice(line, call_at, str_len(line)), "call_indirect ")
+    i.op = if indirect { OP_CALLI } else { OP_CALL }
+    if eq_at >= 0 {
+        for d in text_split(str_slice(line, 0, eq_at), ",") {
+            let dt = text_trim(d)
+            if text_starts_with(dt, "failed ") {
+                i.dst2 = val(str_slice(dt, 7, str_len(dt)))
+            } else {
+                i.dst = val(dt)
             }
         }
-        let rest = str_slice(line, call_at, str_len(line))
-        if !call_args(rest, i.args) { return bad }
-        let mut open = str_len(rest) - 1
-        while open >= 0 && str_byte(rest, open) != 40 { open -= 1 }
-        if indirect {
-            // `call_indirect SIG vA(args)`
-            let head = str_slice(rest, 14, open)
-            let mut sp = str_len(head) - 1
-            while sp >= 0 && str_byte(head, sp) != 32 { sp -= 1 }
-            if sp < 0 { return bad }
-            i.a = val(str_slice(head, sp + 1, str_len(head)))
-            let sg = parse_sig(str_slice(head, 0, sp))
-            if !sg.ok { return bad }
-            i.sig_params = sg.params
-            i.sig_ret = sg.ret
-            i.sig_conv = sg.conv
-        } else {
-            i.sym = sym_of(u, str_slice(rest, 5, open))
-            if i.sym < 0 { return bad }
-        }
-        return i
     }
-    // Everything else defines one value, or two: `vD = …`, `vD, vO = …`.
-    if n < 3 { return bad }
+    let rest = str_slice(line, call_at, str_len(line))
+    if !call_args(rest, i.args) { return ins_new(0) }
+    let mut open = str_len(rest) - 1
+    while open >= 0 && str_byte(rest, open) != 40 { open -= 1 }
+    if indirect {
+        // `call_indirect SIG vA(args)`
+        let head = str_slice(rest, 14, open)
+        let mut sp = str_len(head) - 1
+        while sp >= 0 && str_byte(head, sp) != 32 { sp -= 1 }
+        if sp < 0 { return ins_new(0) }
+        i.a = val(str_slice(head, sp + 1, str_len(head)))
+        let sg = parse_sig(str_slice(head, 0, sp))
+        if !sg.ok { return ins_new(0) }
+        i.sig_params = sg.params
+        i.sig_ret = sg.ret
+        i.sig_conv = sg.conv
+    } else {
+        i.sym = sym_of(u, str_slice(rest, 5, open))
+        if i.sym < 0 { return ins_new(0) }
+    }
+    i
+}
+
+/// Everything else defines one value, or two: `vD = …`, `vD, vO = …`; `op` 0 when it is not
+/// understood.
+fn parse_def(u: Unit, line: Str, t: Strs, n: Int) -> Ins {
+    let mut i = ins_new(0)
+    if n < 3 { return i }
     if n >= 4 && t[2] == "=" {
         // `vD, vO = OVF vA, vB`
         let o = ovf_of(t[3])
-        if o < 0 || n != 6 { return bad }
-        let mut i = ins_new(OP_OVF)
+        if o < 0 || n != 6 { return i }
+        i.op = OP_OVF
         i.dst = val(t[0])
         i.dst2 = val(t[1])
         i.sub = o
@@ -623,83 +701,82 @@ fn parse_inst(u: Unit, line: Str) -> Ins {
         i.b = val(t[5])
         return i
     }
-    if t[1] != "=" { return bad }
+    if t[1] != "=" { return i }
     let dst = val(t[0])
     let w = t[2]
-    let mut i = bad
     if w == "param" && n == 4 {
-        i = ins_new(OP_PARAM)
+        i.op = OP_PARAM
         i.imm = int_of(t[3])
     } else if w == "const" && n == 5 {
-        i = ins_new(OP_CONST)
-        i.cls = class_of(t[3])
         let x = parse_num(t[4])
-        if !x.ok { return bad }
+        if !x.ok { return i }
+        i.op = OP_CONST
+        i.cls = class_of(t[3])
         i.imm = x.value
         i.imm_hi = x.hi
     } else if w == "addr" && n >= 4 {
         // A name may hold spaces: everything after the `@`.
-        i = ins_new(OP_ADDR)
-        let at = match text_find(line, "@") {
-            Some(p) => p,
-            None => 0,
-        }
-        i.sym = sym_of(u, str_slice(line, at, str_len(line)))
-        if i.sym < 0 { return bad }
+        let at0 = byte_at(line, 64)
+        let at = if at0 >= 0 { at0 } else { 0 }
+        let sym = sym_of(u, str_slice(line, at, str_len(line)))
+        if sym < 0 { return i }
+        i.op = OP_ADDR
+        i.sym = sym
     } else if w == "slot" && n == 4 {
-        i = ins_new(OP_SLOT)
+        i.op = OP_SLOT
         i.imm = num_after(t[3], 115)
     } else if w == "load" && n == 5 {
-        i = addr_off(t[4], ins_new(OP_LOAD))
+        i = addr_off(t[4], i)
+        i.op = OP_LOAD
         i.cls = class_of(t[3])
     } else if w == "cmp" && n == 6 {
-        i = ins_new(OP_CMP)
+        i.op = OP_CMP
         i.sub = cmp_of(t[3])
         i.a = val(t[4])
         i.b = val(t[5])
     } else if w == "select" && n == 6 {
-        i = ins_new(OP_SELECT)
+        i.op = OP_SELECT
         i.c = val(t[3])
         i.a = val(t[4])
         i.b = val(t[5])
     } else if (w == "sext" || w == "zext") && n == 5 {
-        i = ins_new(OP_EXT)
+        i.op = OP_EXT
         i.sub = if w == "sext" { 1 } else { 0 }
         i.cls = class_of(t[3])
         i.a = val(t[4])
     } else if w == "trunc" && n == 5 {
-        i = ins_new(OP_TRUNC)
+        i.op = OP_TRUNC
         i.cls = class_of(t[3])
         i.a = val(t[4])
     } else if w == "ptradd" && n == 5 {
-        i = ins_new(OP_PTRADD)
+        i.op = OP_PTRADD
         i.a = val(t[3])
         i.b = val(t[4])
     } else if w == "ptrtoint" && n == 4 {
-        i = ins_new(OP_PTRTOINT)
+        i.op = OP_PTRTOINT
         i.a = val(t[3])
     } else if w == "inttoptr" && n == 4 {
-        i = ins_new(OP_INTTOPTR)
+        i.op = OP_INTTOPTR
         i.a = val(t[3])
     } else if w == "get" && n == 4 {
-        i = ins_new(OP_GET)
+        i.op = OP_GET
         i.imm = num_after(t[3], 120)
     } else if bin_of(w) >= 0 && n == 5 {
-        i = ins_new(OP_BIN)
+        i.op = OP_BIN
         i.sub = bin_of(w)
         i.a = val(t[3])
         i.b = val(t[4])
     } else if conv_of(w) >= 0 && n == 5 {
-        i = ins_new(OP_CONV)
+        i.op = OP_CONV
         i.sub = conv_of(w)
         i.cls = class_of(t[3])
         i.a = val(t[4])
     } else if un_of(w) >= 0 && n == 4 {
-        i = ins_new(OP_UN)
+        i.op = OP_UN
         i.sub = un_of(w)
         i.a = val(t[3])
     } else {
-        return bad
+        return i
     }
     i.dst = dst
     i
@@ -734,11 +811,11 @@ fn parse_term(line: Str) -> Ins {
         // `switch vV [k: bK, …] else bD`
         let mut i = ins_new(T_SWITCH)
         i.a = val(t[1])
-        let open = match text_find(line, "[") {
+        let open = match find_text(line, "[") {
             Some(p) => p,
             None => -1,
         }
-        let close = match text_find(line, "]") {
+        let close = match find_text(line, "]") {
             Some(p) => p,
             None => -1,
         }
@@ -760,6 +837,9 @@ fn parse_term(line: Str) -> Ins {
 
 /// Whether a line inside a block is a terminator.
 fn is_term(line: Str) -> Bool {
+    // Asked of every instruction: its first byte settles most of them.
+    let c = if str_len(line) > 0 { str_byte(line, 0) } else { 0 }
+    if c != 106 && c != 98 && c != 115 && c != 114 && c != 102 && c != 117 { return false }
     text_starts_with(line, "jump ") || text_starts_with(line, "branch ") ||
             text_starts_with(line, "switch ") || line == "return" ||
             text_starts_with(line, "return ") || line == "fail" || line == "unreachable"
@@ -779,25 +859,32 @@ pub fn read_program(text: Str) -> Program {
     let mut ui = -1
     let mut fi = -1
     let mut lineno = 0
+    // The unit and the function being read, kept rather than copied out of their vectors at
+    // every line (their vectors and maps are shared with the copies there; `at` is written to
+    // both).
+    let mut u = unit_new("")
+    let mut f = func_new(-1, "", "")
     for raw in lines {
         lineno += 1
         let line = text_trim_end(raw)
         if str_len(line) == 0 { continue }
-        if text_starts_with(line, "; unit ") {
+        // An instruction line begins with a space: none of the headers below does.
+        let lead = str_byte(line, 0)
+        if lead == 59 && text_starts_with(line, "; unit ") {
             units.push(unit_new(str_slice(line, 7, str_len(line))))
             ui = units.len() - 1
             fi = -1
+            u = units[ui]
             continue
         }
         if ui < 0 {
             strs_push(errors, f"line {lineno}: outside a unit: {line}")
             continue
         }
-        let u = units[ui]
-        if text_starts_with(line, "; file ") {
+        if lead == 59 && text_starts_with(line, "; file ") {
             // `; file INDEX NAME`: a name may hold spaces.
             let rest = str_slice(line, 7, str_len(line))
-            let sp = match text_find(rest, " ") {
+            let sp = match find_text(rest, " ") {
                 Some(p) => p,
                 None => -1,
             }
@@ -809,19 +896,19 @@ pub fn read_program(text: Str) -> Program {
             strs_push(u.file_name, str_slice(rest, sp + 1, str_len(rest)))
             continue
         }
-        if str_byte(line, 0) != 32 && !text_starts_with(line, "function ") && fi >= 0 &&
+        if lead != 32 && !text_starts_with(line, "function ") && fi >= 0 &&
                 !text_ends_with(line, ":") {
             strs_push(errors, f"line {lineno}: not understood: {line}")
             continue
         }
-        if text_starts_with(line, "function ") {
+        if lead == 102 && text_starts_with(line, "function ") {
             // `function @NAME[ section S] ; comment`
-            let semi = match text_find(line, " ; ") {
+            let semi = match find_text(line, " ; ") {
                 Some(p) => p,
                 None => str_len(line),
             }
             let head = str_slice(line, 9, semi)
-            let sec_at = match text_find(head, " section ") {
+            let sec_at = match find_text(head, " section ") {
                 Some(p) => p,
                 None => -1,
             }
@@ -834,6 +921,7 @@ pub fn read_program(text: Str) -> Program {
             }
             u.funcs.push(func_new(s, name, section))
             fi = u.funcs.len() - 1
+            f = u.funcs[fi]
             continue
         }
         if fi < 0 {
@@ -848,7 +936,7 @@ pub fn read_program(text: Str) -> Program {
                     "export" => L_EXPORT,
                     _ => -1,
                 }
-                let at_name = match text_find(line, "@") {
+                let at_name = match find_text(line, "@") {
                     Some(p) => p + 1,
                     None => 0,
                 }
@@ -892,7 +980,7 @@ pub fn read_program(text: Str) -> Program {
                 }
                 continue
             }
-            let align_at = match text_find(line, " align ") {
+            let align_at = match find_text(line, " align ") {
                 Some(p) => p,
                 None => -1,
             }
@@ -903,13 +991,13 @@ pub fn read_program(text: Str) -> Program {
                 let raw_t = tokens(str_slice(line, align_at + 1, str_len(line)))
                 let t2 = strs_new()
                 for x in raw_t {
-                    let c = text_find(x, ":@")
+                    let c = find_text(x, ":@")
                     let starts = match c {
                         Some(p) => p > 0 && str_byte(x, 0) >= 48 && str_byte(x, 0) <= 57,
                         None => false,
                     }
                     let nt = strs_len(t2)
-                    if !starts && nt > 0 && text_contains(t2[nt - 1], ":@") {
+                    if !starts && nt > 0 && contains_text(t2[nt - 1], ":@") {
                         strs_set(t2, nt - 1, t2[nt - 1] + " " + x)
                     } else {
                         strs_push(t2, x)
@@ -930,7 +1018,7 @@ pub fn read_program(text: Str) -> Program {
                     } else if str_byte(x, 0) == 91 && str_byte(x, str_len(x) - 1) == 93 {
                         d.hex = str_slice(x, 1, str_len(x) - 1)
                     } else {
-                        let colon = match text_find(x, ":@") {
+                        let colon = match find_text(x, ":@") {
                             Some(p) => p,
                             None => -1,
                         }
@@ -955,8 +1043,7 @@ pub fn read_program(text: Str) -> Program {
             strs_push(errors, f"line {lineno}: not understood: {line}")
             continue
         }
-        let f = u.funcs[fi]
-        if str_byte(line, 0) == 98 && text_ends_with(line, ":") {
+        if lead == 98 && text_ends_with(line, ":") {
             // `bK:` — a block starts.
             ints_push(f.block_first, f.insts.len())
             ints_push(f.block_end, -1)
@@ -977,6 +1064,7 @@ pub fn read_program(text: Str) -> Program {
                 g.at_file = int_of(t[1])
                 g.at_line = int_of(t[2])
                 vec_set(u.funcs, fi, g)
+                f = g
             } else if t[0] == "debug" {
                 // Debug locals (N58) are for slice 5's DWARF.
             } else {

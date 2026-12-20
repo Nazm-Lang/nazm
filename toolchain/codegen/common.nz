@@ -213,6 +213,22 @@ pub fn fusable(f: Func, uses: Ints, bi: Int, i: Int) -> Int {
     if (x.op == OP_CMP && x.dst == t.a) || (x.op == OP_OVF && x.dst2 == t.a) { t.a } else { -1 }
 }
 
+/// The one instruction of block `bi` that `fusable` can accept, or -1: the last that is not a
+/// position or a constant other than an `i128` one (whatever follows a fusable instruction is
+/// one of those). Found once per block, so `fusable` is asked once per block, not at every
+/// instruction.
+pub fn fuse_candidate(f: Func, bi: Int) -> Int {
+    if bi >= f.terms.len() { return -1 }
+    let first = f.block_first[bi]
+    let mut j = f.block_end[bi] - 1
+    while j >= first {
+        let y = f.insts[j]
+        if y.op != OP_LOC && !(y.op == OP_CONST && y.cls != C_I128) { return j }
+        j -= 1
+    }
+    return -1
+}
+
 /// The guard the lowering puts before a signed remainder (7.6). The remainder of the class's
 /// minimum by -1 is 0, but x86-64's `idiv` traps on it, so LIR divides by 1 there instead:
 ///
@@ -224,22 +240,25 @@ pub fn fusable(f: Func, uses: Ints, bi: Int, i: Int) -> Int {
 /// compute `srem a, b` itself, with the remainder by -1 as 0, in a few instructions.
 pub fn guarded_rem(f: Func, uses: Ints, bi: Int, i: Int) -> Bool {
     if i + 8 > f.block_end[bi] { return false }
+    // Asked at every instruction: an element read copies the whole instruction, so the first
+    // and the last are read and judged before the other six are read at all.
     let m = f.insts[i]
+    let k = m.cls
+    if m.op != OP_CONST { return false }
+    if k != C_I8 && k != C_I16 && k != C_I32 && k != C_I64 { return false }
+    let bits = width_bits(k)
+    // The class's minimum and -1, compared as the class's bits (shifts never trap).
+    if masked(m.imm, k) != masked(1 << (bits - 1), k) { return false }
+    let r = f.insts[i + 7]
+    if r.op != OP_BIN || r.sub != B_SREM { return false }
     let e1 = f.insts[i + 1]
     let n = f.insts[i + 2]
     let e2 = f.insts[i + 3]
     let c = f.insts[i + 4]
     let o = f.insts[i + 5]
     let s = f.insts[i + 6]
-    let r = f.insts[i + 7]
-    let k = m.cls
-    if k != C_I8 && k != C_I16 && k != C_I32 && k != C_I64 { return false }
-    let bits = width_bits(k)
-    // The class's minimum and -1, compared as the class's bits (shifts never trap).
-    if m.op != OP_CONST || masked(m.imm, k) != masked(1 << (bits - 1), k) { return false }
     if n.op != OP_CONST || n.cls != k || masked(n.imm, k) != masked(-1, k) { return false }
     if o.op != OP_CONST || o.cls != k || masked(o.imm, k) != 1 { return false }
-    if r.op != OP_BIN || r.sub != B_SREM { return false }
     let a = r.a
     let b = s.b
     if e1.op != OP_CMP || e1.sub != K_EQ || e1.a != a || e1.b != m.dst { return false }
@@ -664,6 +683,9 @@ fn aliased(xs: Ints, alias: Ints) {
 /// Where a name's floating-point register is counted from in an allocation's `loc`.
 pub const FPB: Int = 64
 
+/// Beyond every position: the bound of an empty pool's holders' ends.
+const NO_END: Int = 0x3FFFFFFFFFFFFFFF
+
 /// The most calls a name's interval may hold before it is taken to cross one.
 const MAX_CALLS: Int = 64
 
@@ -998,6 +1020,11 @@ pub fn allocate(f: Func, n: Int, vcls: Ints, nregs: Int, ncaller: Int, nfp: Int,
         ints_push(holder, -1)
         i += 1
     }
+    // Per pool (general, floating-point), a bound below every holder's end: while a name starts
+    // no later, nothing expires and the holders are not scanned.
+    let low = ints_new()
+    ints_push(low, NO_END)
+    ints_push(low, NO_END)
     for v in sorted {
         let c = if v < n { vcls[v] } else { f.vars[v - n] }
         let fp = fpool && is_float(c)
@@ -1012,12 +1039,18 @@ pub fn allocate(f: Func, n: Int, vcls: Ints, nregs: Int, ncaller: Int, nfp: Int,
             let ncallee = if in_fp { nfp } else { nregs }
             let ncall = if in_fp { nfcall } else { ncaller }
             let first = if in_fp { FPB } else { 0 }
+            let pool = if in_fp { 1 } else { 0 }
             // Expire every active name that ended before this one starts.
             let mut r = base
-            while r < base + ncallee + ncall {
-                let h = holder[r]
-                if h >= 0 && end[h] < start[v] { holder[r] = -1 }
-                r += 1
+            if start[v] > low[pool] {
+                let mut least = NO_END
+                while r < base + ncallee + ncall {
+                    let h = holder[r]
+                    if h >= 0 && end[h] < start[v] { holder[r] = -1 }
+                    if holder[r] >= 0 && end[holder[r]] < least { least = end[holder[r]] }
+                    r += 1
+                }
+                low[pool] = least
             }
             let crosses = crossing[v] != 0
             // The register of the name this one is copied from, where that name's life ends at
@@ -1033,14 +1066,19 @@ pub fn allocate(f: Func, n: Int, vcls: Ints, nregs: Int, ncaller: Int, nfp: Int,
                 }
             }
             r = base + ncallee
-            while r < base + ncallee + ncall && !crosses {
-                if holder[r] < 0 && free < 0 { free = r }
+            while r < base + ncallee + ncall && !crosses && free < 0 {
+                if holder[r] < 0 { free = r }
                 r += 1
             }
+            r = base
+            while r < base + ncallee && free < 0 {
+                if holder[r] < 0 { free = r }
+                r += 1
+            }
+            // The holder that lives longest, asked only when no register is free.
             let mut furthest = -1
             r = base
-            while r < base + ncallee {
-                if holder[r] < 0 && free < 0 { free = r }
+            while r < base + ncallee && free < 0 {
                 if holder[r] >= 0 && (furthest < 0 || end[holder[r]] > end[holder[furthest]]) {
                     furthest = r
                 }
@@ -1049,11 +1087,13 @@ pub fn allocate(f: Func, n: Int, vcls: Ints, nregs: Int, ncaller: Int, nfp: Int,
             if free >= 0 {
                 holder[free] = v
                 loc[v] = first + free - base
+                if end[v] < low[pool] { low[pool] = end[v] }
             } else if furthest >= 0 && end[holder[furthest]] > end[v] && pass == 0 {
                 // The name that lives longest gives up its register, for its whole life.
                 loc[holder[furthest]] = -1
                 holder[furthest] = v
                 loc[v] = first + furthest - base
+                if end[v] < low[pool] { low[pool] = end[v] }
             }
             pass += 1
         }

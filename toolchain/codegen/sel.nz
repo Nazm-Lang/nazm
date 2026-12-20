@@ -548,6 +548,7 @@ pub fn gen_function(c: Code, u: Unit, f: Func) {
         let first = f.block_first[bi]
         let end = f.block_end[bi]
         ints_set(g.fuse, 1, -1)
+        let cand = fuse_candidate(f, bi)
         let mut i = first
         while i < end {
             if guarded_rem(f, g.uses, bi, i) {
@@ -562,7 +563,7 @@ pub fn gen_function(c: Code, u: Unit, f: Func) {
                 bin(g, y)
                 i += 8
             } else {
-                ints_set(g.fuse, 0, fusable(f, g.uses, bi, i))
+                ints_set(g.fuse, 0, if i == cand { fusable(f, g.uses, bi, i) } else { -1 })
                 inst(g, f.insts[i])
                 i += 1
             }

@@ -145,6 +145,11 @@ pub struct MirProgram {
     /// with the seed only (`tests/run.sh`); a build never sets it (small-object-allocator, task 5.2).
     /// It also compares strings as the seed does, through `memcmp` (`string_equal`, runtime ABI 64).
     seed_boxes: Bool,
+    /// Give each index failure a suffix datum of its own, `) at FILE:LINE:COLUMN`, as the frozen seed
+    /// does: under `--seed-boxes`, and in the modes that print LIR (`lir`, `ops`, `ops-debug`,
+    /// `tables`), which print what the Rust `nazm lir` prints. A build otherwise passes the helper no
+    /// suffix (B6: `ops.nz`, `fail_index`).
+    index_seed: Bool,
     /// A pointer's bytes on the target (`DataLayout::pointer`): 8 on every 64-bit target, 4 on
     /// wasm32 (`wasm-toolchain` W1). A handle's layout and `argv`'s stride are this wide.
     pointer: Int,
