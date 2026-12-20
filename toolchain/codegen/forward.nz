@@ -1,0 +1,634 @@
+// Copy forwarding, before selection (S3): a field read through a temporary copy reads the source.
+//
+// The lowering reads a field of an aggregate element, `b[i].x`, by copying the whole element into
+// a frame slot of its own and loading the field from that slot:
+//
+//     v1 = slot s2 ; copy v1, v0, 56 ; v2 = slot s2 ; v3 = const i64 32 ; v4 = ptradd v2, v3
+//     v5 = load f64 v4+0
+//
+// When a slot is only ever the destination of that one copy and read by loads (directly or at a
+// constant offset), all in the copy's block after it, with nothing between the copy and the last
+// load that may write memory (a store, copy, zero or call), every load reads what the source held
+// at the copy; so each load reads the source at the same offset (`load f64 v0+32`) and the copy,
+// and whatever only addressed the slot, are dropped. Every other slot is left as it was.
+
+use "lir.nz"
+use "common.nz"
+
+/// An instruction's fields, one vector per field, read once out of `f.insts`: reading an element
+/// of a vector of records copies the whole record (and retains what it holds), and these passes
+/// read every instruction several times. `n` is the number of values, `copies` how many `copy`
+/// instructions there are.
+struct Cols {
+    op: Ints,
+    dst: Ints,
+    dst2: Ints,
+    a: Ints,
+    b: Ints,
+    c: Ints,
+    cls: Ints,
+    imm: Ints,
+    n: Int,
+    copies: Int,
+}
+
+fn cols_of(f: Func) -> Cols {
+    let op = ints_new()
+    let dst = ints_new()
+    let dst2 = ints_new()
+    let a = ints_new()
+    let b = ints_new()
+    let c = ints_new()
+    let cls = ints_new()
+    let imm = ints_new()
+    let mut n = 0
+    let mut copies = 0
+    for x in f.insts {
+        ints_push(op, x.op)
+        ints_push(dst, x.dst)
+        ints_push(dst2, x.dst2)
+        ints_push(a, x.a)
+        ints_push(b, x.b)
+        ints_push(c, x.c)
+        ints_push(cls, x.cls)
+        ints_push(imm, x.imm)
+        if x.dst + 1 > n { n = x.dst + 1 }
+        if x.dst2 + 1 > n { n = x.dst2 + 1 }
+        if x.op == OP_COPY { copies += 1 }
+    }
+    Cols(op: op, dst: dst, dst2: dst2, a: a, b: b, c: c, cls: cls, imm: imm, n: n, copies: copies)
+}
+
+/// Count, in `now`, what instruction `i` reads (a position's operands are not values): `a` in
+/// place of its own first operand.
+fn bump_reads(now: Ints, f: Func, op: Ints, a: Int, b: Int, c: Int, i: Int, n: Int) {
+    if op[i] == OP_LOC { return }
+    bump(now, a, n)
+    bump(now, b, n)
+    bump(now, c, n)
+    if op[i] == OP_CALL || op[i] == OP_CALLI {
+        for v in f.insts[i].args { bump(now, v, n) }
+    }
+}
+
+/// `f` with its copies forwarded; `f` itself when there are none to forward.
+pub fn forward_copies(f: Func) -> Func {
+    let ni = f.insts.len()
+    let nslots = ints_len(f.slot_size)
+    if nslots == 0 { return f }
+    let k = cols_of(f)
+    let n = k.n
+    if n == 0 || k.copies == 0 { return f }
+    let op = k.op
+    let dst = k.dst
+    let dst2 = k.dst2
+    let ra = k.a
+    let rb = k.b
+    let rc = k.c
+    let cls = k.cls
+    let imm = k.imm
+    // Each value's defining instruction, and each instruction's block.
+    let def = filled(n, -1)
+    let blk = filled(ni, -1)
+    let mut i = 0
+    while i < ni {
+        if dst[i] >= 0 { def[dst[i]] = i }
+        if dst2[i] >= 0 { def[dst2[i]] = i }
+        i += 1
+    }
+    let mut b = 0
+    while b < ints_len(f.block_first) {
+        i = f.block_first[b]
+        while i < f.block_end[b] && i < ni {
+            blk[i] = b
+            i += 1
+        }
+        b += 1
+    }
+    let uses = filled(n, 0)
+    i = 0
+    while i < ni {
+        bump_reads(uses, f, op, ra[i], rb[i], rc[i], i, n)
+        i += 1
+    }
+    for t in f.terms { bump(uses, t.a, n) }
+    // Per slot: its one copy (-1 none, -2 disqualified), the copy's source and size, and the last
+    // load that reads it.
+    let copy_at = filled(nslots, -1)
+    let last_load = filled(nslots, -1)
+    // What a value is as an address in a slot: the slot (or -1), and its offset there.
+    let vslot = filled(n, -1)
+    let voff = filled(n, 0)
+    i = 0
+    while i < ni {
+        let xa = ra[i]
+        let xb = rb[i]
+        let xd = dst[i]
+        if op[i] == OP_SLOT && xd >= 0 && imm[i] >= 0 && imm[i] < nslots {
+            vslot[xd] = imm[i]
+        } else if op[i] == OP_PTRADD && xd >= 0 && xa >= 0 && xa < n && vslot[xa] >= 0 &&
+                xb >= 0 && xb < n && def[xb] >= 0 && op[def[xb]] == OP_CONST &&
+                cls[def[xb]] == C_I64 && uses[xa] == 1 {
+            vslot[xd] = vslot[xa]
+            voff[xd] = voff[xa] + imm[def[xb]]
+        }
+        i += 1
+    }
+    // Every read of a slot address must be one the forwarding understands.
+    i = 0
+    while i < ni {
+        let o = op[i]
+        let xa = ra[i]
+        if o == OP_LOC {
+            // Positions only.
+        } else if o == OP_COPY && xa >= 0 && xa < n && vslot[xa] >= 0 && voff[xa] == 0 &&
+                op[def[xa]] == OP_SLOT {
+            let s = vslot[xa]
+            copy_at[s] = if copy_at[s] == -1 { i } else { -2 }
+            // A slot copied from is read whole: it keeps its own bytes (and its copy).
+            disqualify(copy_at, vslot, rb[i], n)
+        } else if o == OP_LOAD && xa >= 0 && xa < n && vslot[xa] >= 0 {
+            let s = vslot[xa]
+            if last_load[s] < i { last_load[s] = i }
+        } else if o == OP_PTRADD && dst[i] >= 0 && vslot[dst[i]] >= 0 {
+            // An address within the slot, judged where it is read.
+        } else if o != OP_GET && o != OP_PARAM && o != OP_CONST && o != OP_ADDR && o != OP_SLOT {
+            disqualify(copy_at, vslot, xa, n)
+            disqualify(copy_at, vslot, rb[i], n)
+            disqualify(copy_at, vslot, rc[i], n)
+            if o == OP_CALL || o == OP_CALLI {
+                for v in f.insts[i].args { disqualify(copy_at, vslot, v, n) }
+            }
+        }
+        i += 1
+    }
+    for t in f.terms {
+        if t.a >= 0 && t.a < n && vslot[t.a] >= 0 { copy_at[vslot[t.a]] = -2 }
+    }
+    // A slot address that is a ptradd read by something else than a load disqualifies it too:
+    // count, per ptradd, the loads that read it against all its reads.
+    let load_reads = filled(n, 0)
+    i = 0
+    while i < ni {
+        if op[i] == OP_LOAD && ra[i] >= 0 && ra[i] < n { load_reads[ra[i]] = load_reads[ra[i]] + 1 }
+        i += 1
+    }
+    let mut v = 0
+    while v < n {
+        if vslot[v] >= 0 && def[v] >= 0 && op[def[v]] == OP_PTRADD && load_reads[v] != uses[v] {
+            copy_at[vslot[v]] = -2
+        }
+        v += 1
+    }
+    // Every load of a slot lies after its copy, no later than its last load, and within the bytes
+    // copied (one pass over the loads).
+    i = 0
+    while i < ni {
+        let ya = ra[i]
+        if op[i] == OP_LOAD && ya >= 0 && ya < n && vslot[ya] >= 0 {
+            let s = vslot[ya]
+            let at = copy_at[s]
+            if at >= 0 {
+                let off = voff[ya] + imm[i]
+                let size = if cls[i] == C_I128 { 16 } else { class_size(cls[i]) }
+                if i <= at || off < 0 || off + size > imm[at] { copy_at[s] = -2 }
+            }
+        }
+        i += 1
+    }
+    // Every load in the copy's block, after it, within the copied bytes, and no write between.
+    let src = filled(nslots, -1)
+    let mut s = 0
+    let mut any = false
+    while s < nslots {
+        let at = copy_at[s]
+        if at >= 0 {
+            let cb = rb[at]
+            let ok_src = cb >= 0 && cb < n && def[cb] >= 0 && def[cb] < at
+            let last = last_load[s]
+            let mut ok = ok_src && last > at && blk[last] == blk[at]
+            let mut j = at + 1
+            while ok && j < last {
+                let o = op[j]
+                if o == OP_STORE || o == OP_COPY || o == OP_ZERO || o == OP_CALL || o == OP_CALLI {
+                    ok = false
+                }
+                j += 1
+            }
+            if ok {
+                src[s] = cb
+                any = true
+            }
+        }
+        s += 1
+    }
+    if !any { return f }
+    // Rewrite: loads read the source (`na`, `nimm`, marked in `moved`); the copy, and the slot
+    // addresses no longer read, go.
+    let dead = filled(ni, 0)
+    let moved = filled(ni, 0)
+    let na = ints_new()
+    let nimm = ints_new()
+    i = 0
+    while i < ni {
+        let xa = ra[i]
+        if op[i] == OP_LOAD && xa >= 0 && xa < n && vslot[xa] >= 0 && src[vslot[xa]] >= 0 {
+            moved[i] = 1
+            ints_push(na, src[vslot[xa]])
+            ints_push(nimm, voff[xa] + imm[i])
+        } else {
+            ints_push(na, xa)
+            ints_push(nimm, imm[i])
+        }
+        i += 1
+    }
+    // Drop each forwarded copy, then every slot address and offset constant left unread.
+    s = 0
+    while s < nslots {
+        if src[s] >= 0 { dead[copy_at[s]] = 1 }
+        s += 1
+    }
+    let now = filled(n, 0)
+    i = 0
+    while i < ni {
+        if dead[i] == 0 { bump_reads(now, f, op, na[i], rb[i], rc[i], i, n) }
+        i += 1
+    }
+    for t in f.terms { bump(now, t.a, n) }
+    // Backwards, so a ptradd's operands are freed before they are judged.
+    i = ni - 1
+    while i >= 0 {
+        let xd = dst[i]
+        let o = op[i]
+        if dead[i] == 0 && xd >= 0 && xd < n && now[xd] == 0 && vslot[xd] >= 0 &&
+                src[vslot[xd]] >= 0 && (o == OP_SLOT || o == OP_PTRADD) {
+            dead[i] = 1
+            if o == OP_PTRADD {
+                let xb = rb[i]
+                unbump(now, na[i], n)
+                unbump(now, xb, n)
+                if xb >= 0 && xb < n && now[xb] == 0 && def[xb] >= 0 && def[xb] < i &&
+                        op[def[xb]] == OP_CONST {
+                    dead[def[xb]] = 1
+                }
+            }
+        }
+        i -= 1
+    }
+    let out = vec_new[Ins]()
+    let first = ints_new()
+    let end = ints_new()
+    b = 0
+    while b < ints_len(f.block_first) {
+        ints_push(first, out.len())
+        i = f.block_first[b]
+        while i < f.block_end[b] && i < ni {
+            if dead[i] == 0 {
+                if moved[i] == 1 {
+                    let mut y = ins_new(OP_LOAD)
+                    y.dst = dst[i]
+                    y.cls = cls[i]
+                    y.a = na[i]
+                    y.imm = nimm[i]
+                    out.push(y)
+                } else {
+                    out.push(f.insts[i])
+                }
+            }
+            i += 1
+        }
+        ints_push(end, out.len())
+        b += 1
+    }
+    Func(sym: f.sym, name: f.name, section: f.section, vars: f.vars, slot_size: f.slot_size,
+            slot_align: f.slot_align, insts: out, block_first: first, block_end: end,
+            terms: f.terms, at_file: f.at_file, at_line: f.at_line)
+}
+
+/// A slot whose address value `v` is read in a way forwarding does not understand.
+fn disqualify(copy_at: Ints, vslot: Ints, v: Int, n: Int) {
+    if v >= 0 && v < n && vslot[v] >= 0 { copy_at[vslot[v]] = -2 }
+}
+
+fn filled(n: Int, v: Int) -> Ints {
+    let xs = ints_new()
+    let mut i = 0
+    while i < n {
+        ints_push(xs, v)
+        i += 1
+    }
+    xs
+}
+
+fn bump(xs: Ints, v: Int, n: Int) {
+    if v >= 0 && v < n { xs[v] = xs[v] + 1 }
+}
+
+fn unbump(xs: Ints, v: Int, n: Int) {
+    if v >= 0 && v < n { xs[v] = xs[v] - 1 }
+}
+
+/// `f` without the variable writes nothing reads (S3): a `set` whose variable is written again or
+/// left unread on every path from it. The lowering gives every variable a zero at the function's
+/// entry; where the variable is always written before it is read, that zero would otherwise keep
+/// it live (and in a register, or a slot) from the entry on. A constant left unread goes too.
+pub fn drop_dead_sets(f: Func) -> Func {
+    let ni = f.insts.len()
+    let nv = ints_len(f.vars)
+    let nb = ints_len(f.block_first)
+    if nv == 0 || nb == 0 || f.terms.len() != nb { return f }
+    let k = cols_of(f)
+    let op = k.op
+    let imm = k.imm
+    // Per variable, the blocks that read it before writing it (upward-exposed) and that write it.
+    let exp_b = ints_new()
+    let exp_v = ints_new()
+    let wr = filled(nv, -1)
+    let rd = filled(nv, -1)
+    let wr_b = ints_new()
+    let wr_v = ints_new()
+    let mut b = 0
+    while b < nb {
+        let mut i = f.block_first[b]
+        while i < f.block_end[b] {
+            let o = op[i]
+            let x = imm[i]
+            if o == OP_GET && x >= 0 && x < nv && wr[x] != b && rd[x] != b {
+                rd[x] = b
+                ints_push(exp_b, b)
+                ints_push(exp_v, x)
+            } else if o == OP_SET && x >= 0 && x < nv && wr[x] != b {
+                wr[x] = b
+                ints_push(wr_b, b)
+                ints_push(wr_v, x)
+            }
+            i += 1
+        }
+        b += 1
+    }
+    // Predecessors.
+    let edge_from = ints_new()
+    let edge_to = ints_new()
+    let tmp = ints_new()
+    b = 0
+    while b < nb {
+        while ints_len(tmp) > 0 {
+            let z = ints_pop(tmp)
+        }
+        succs(f.terms[b], tmp)
+        for s in tmp {
+            if s >= 0 && s < nb {
+                ints_push(edge_to, s)
+                ints_push(edge_from, b)
+            }
+        }
+        b += 1
+    }
+    let pred_at = by_key(edge_to, nb)
+    let preds = placed(edge_to, edge_from, pred_at)
+    let exp_at = by_key(exp_v, nv)
+    let exp_of = placed(exp_v, exp_b, exp_at)
+    let wr_at = by_key(wr_v, nv)
+    let wr_of = placed(wr_v, wr_b, wr_at)
+    // Per variable: live in where it is read first, then backwards through blocks that do not
+    // write it; then each write in a block is dead unless read after it there, or (the block's
+    // last write) the variable is live out — live in at a successor.
+    let live_in = filled(nb, -1)
+    let writes = filled(nb, -1)
+    let dead = filled(ni, 0)
+    let mut any = false
+    let work = ints_new()
+    let end_b = ints_new()
+    let end_v = ints_new()
+    let end_live = ints_new()
+    let mut v = 0
+    while v < nv {
+        let mut j = wr_at[v]
+        while j < wr_at[v + 1] {
+            writes[wr_of[j]] = v
+            j += 1
+        }
+        j = exp_at[v]
+        while j < exp_at[v + 1] {
+            let u = exp_of[j]
+            if live_in[u] != v {
+                live_in[u] = v
+                ints_push(work, u)
+            }
+            j += 1
+        }
+        while ints_len(work) > 0 {
+            let q = ints_pop(work)
+            let mut e = pred_at[q]
+            while e < pred_at[q + 1] {
+                let p = preds[e]
+                if writes[p] != v && live_in[p] != v {
+                    live_in[p] = v
+                    ints_push(work, p)
+                }
+                e += 1
+            }
+        }
+        // Whether it is live at the end of each block that writes it.
+        j = wr_at[v]
+        while j < wr_at[v + 1] {
+            let wb = wr_of[j]
+            while ints_len(tmp) > 0 {
+                let z = ints_pop(tmp)
+            }
+            succs(f.terms[wb], tmp)
+            let mut live = 0
+            for s in tmp {
+                if s >= 0 && s < nb && live_in[s] == v { live = 1 }
+            }
+            ints_push(end_b, wb)
+            ints_push(end_v, v)
+            ints_push(end_live, live)
+            j += 1
+        }
+        v += 1
+    }
+    // Then each block that writes, from its end backwards, every variable it writes at once.
+    let ends_at = by_key(end_b, nb)
+    let ends_v = placed(end_b, end_v, ends_at)
+    let ends_live = placed(end_b, end_live, ends_at)
+    let live_now = filled(nv, 0)
+    b = 0
+    while b < nb {
+        let mut j = ends_at[b]
+        while j < ends_at[b + 1] {
+            live_now[ends_v[j]] = ends_live[j]
+            j += 1
+        }
+        if ends_at[b + 1] > ends_at[b] {
+            let mut i = f.block_end[b] - 1
+            while i >= f.block_first[b] {
+                let o = op[i]
+                let x = imm[i]
+                if o == OP_GET && x >= 0 && x < nv {
+                    live_now[x] = 1
+                } else if o == OP_SET && x >= 0 && x < nv {
+                    if live_now[x] == 0 {
+                        dead[i] = 1
+                        any = true
+                    }
+                    live_now[x] = 0
+                }
+                i -= 1
+            }
+        }
+        b += 1
+    }
+    if !any { return f }
+    // Constants no longer read.
+    let n = k.n
+    let ra = k.a
+    let rb = k.b
+    let rc = k.c
+    let dst = k.dst
+    let now = filled(n, 0)
+    let mut i = 0
+    while i < ni {
+        if dead[i] == 0 { bump_reads(now, f, op, ra[i], rb[i], rc[i], i, n) }
+        i += 1
+    }
+    for t in f.terms { bump(now, t.a, n) }
+    i = 0
+    while i < ni {
+        if op[i] == OP_CONST && dst[i] >= 0 && dst[i] < n && now[dst[i]] == 0 { dead[i] = 1 }
+        i += 1
+    }
+    let out = vec_new[Ins]()
+    let first = ints_new()
+    let end = ints_new()
+    b = 0
+    while b < nb {
+        ints_push(first, out.len())
+        i = f.block_first[b]
+        while i < f.block_end[b] && i < ni {
+            if dead[i] == 0 { out.push(f.insts[i]) }
+            i += 1
+        }
+        ints_push(end, out.len())
+        b += 1
+    }
+    Func(sym: f.sym, name: f.name, section: f.section, vars: f.vars, slot_size: f.slot_size,
+            slot_align: f.slot_align, insts: out, block_first: first, block_end: end,
+            terms: f.terms, at_file: f.at_file, at_line: f.at_line)
+}
+
+/// `f` with each constant or address read only on one cold path defined there instead (S3): a
+/// block that fails, directly or through a jump to an empty failure block — the bound a failed
+/// index check reports, say. It then costs nothing on the path that does not fail.
+pub fn sink_cold_consts(f: Func) -> Func {
+    let ni = f.insts.len()
+    let nb = ints_len(f.block_first)
+    if nb == 0 || f.terms.len() != nb { return f }
+    let k = cols_of(f)
+    let n = k.n
+    if n == 0 { return f }
+    let op = k.op
+    let ra = k.a
+    let rb = k.b
+    let rc = k.c
+    let dst = k.dst
+    // Each value's one reading block (-1 none yet, -2 several), and each instruction's block.
+    let reader = filled(n, -1)
+    let mut b = 0
+    while b < nb {
+        let mut i = f.block_first[b]
+        while i < f.block_end[b] {
+            let o = op[i]
+            if o != OP_LOC {
+                read_in(reader, ra[i], b, n)
+                read_in(reader, rb[i], b, n)
+                read_in(reader, rc[i], b, n)
+                if o == OP_CALL || o == OP_CALLI {
+                    for a in f.insts[i].args { read_in(reader, a, b, n) }
+                }
+            }
+            i += 1
+        }
+        read_in(reader, f.terms[b].a, b, n)
+        b += 1
+    }
+    let cold = filled(nb, 0)
+    b = 0
+    while b < nb {
+        let t = f.terms[b]
+        if t.op == T_FAIL || t.op == T_UNREACHABLE {
+            cold[b] = 1
+        } else if t.op == T_JUMP && t.imm >= 0 && t.imm < nb &&
+                f.block_first[t.imm] == f.block_end[t.imm] &&
+                (f.terms[t.imm].op == T_FAIL || f.terms[t.imm].op == T_UNREACHABLE) {
+            cold[b] = 1
+        }
+        b += 1
+    }
+    // What moves: a constant or address in a block other than its one reader, a cold one.
+    let moved = filled(ni, 0)
+    let mut any = false
+    b = 0
+    while b < nb {
+        let mut i = f.block_first[b]
+        while i < f.block_end[b] {
+            let o = op[i]
+            let xd = dst[i]
+            if (o == OP_CONST || o == OP_ADDR) && xd >= 0 && xd < n {
+                let r = reader[xd]
+                if r >= 0 && r != b && cold[r] == 1 {
+                    moved[i] = 1
+                    any = true
+                }
+            }
+            i += 1
+        }
+        b += 1
+    }
+    if !any { return f }
+    // Moved definitions go first in their reader, in their original order.
+    let to_b = ints_new()
+    let idx = ints_new()
+    let mut i = 0
+    while i < ni {
+        if moved[i] == 1 {
+            ints_push(to_b, reader[dst[i]])
+            ints_push(idx, i)
+        }
+        i += 1
+    }
+    let at = by_key(to_b, nb)
+    let by_b = placed(to_b, idx, at)
+    let out = vec_new[Ins]()
+    let first = ints_new()
+    let end = ints_new()
+    b = 0
+    while b < nb {
+        ints_push(first, out.len())
+        let mut j = at[b]
+        while j < at[b + 1] {
+            out.push(f.insts[by_b[j]])
+            j += 1
+        }
+        i = f.block_first[b]
+        while i < f.block_end[b] {
+            if moved[i] == 0 { out.push(f.insts[i]) }
+            i += 1
+        }
+        ints_push(end, out.len())
+        b += 1
+    }
+    Func(sym: f.sym, name: f.name, section: f.section, vars: f.vars, slot_size: f.slot_size,
+            slot_align: f.slot_align, insts: out, block_first: first, block_end: end,
+            terms: f.terms, at_file: f.at_file, at_line: f.at_line)
+}
+
+fn read_in(reader: Ints, v: Int, b: Int, n: Int) {
+    if v >= 0 && v < n {
+        if reader[v] == -1 {
+            reader[v] = b
+        } else if reader[v] != b {
+            reader[v] = -2
+        }
+    }
+}

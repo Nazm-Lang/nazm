@@ -1677,7 +1677,7 @@ fn the_repository_crosses_the_protocol_unchanged_by_id_and_never_by_path() {
             serde_json::from_str::<Value>(&nazm_repo::map(&repo).to_json()).unwrap()
         );
         let state = map["state"].as_str().unwrap().to_owned();
-        let seed = "def:compiler:module.nz::fn core_module";
+        let seed = "def:compiler:parse.nz::fn parse_expr";
         let (task, error) = call_with(
             &client,
             TASK_CONTEXT,
@@ -1766,13 +1766,13 @@ fn a_repository_answer_is_of_the_disk_at_that_call_and_an_old_state_is_stale() {
     let dir = project(&[("main.nz", MAIN), ("lib.nz", LIB)]);
     let root = dir.path().join("main.nz");
     let repo = tiny_repository();
-    let emit = repo.path().join("compiler/emit.nz");
+    let parser = repo.path().join("compiler/parser.nz");
     runtime().block_on(async {
         let (client, _) = connect_docs(&root, repo.path()).await;
         let (map, error) = call_with(&client, REPOSITORY_MAP, json!({})).await;
         assert!(!error, "{map}");
         let old = map["state"].as_str().unwrap().to_owned();
-        let seed = "def:compiler:emit.nz::fn helper";
+        let seed = "def:compiler:parser.nz::fn helper";
         let (t, _) = call_with(
             &client,
             TASK_CONTEXT,
@@ -1784,7 +1784,7 @@ fn a_repository_answer_is_of_the_disk_at_that_call_and_an_old_state_is_stale() {
             "fn helper() -> Int { 1 }"
         );
         std::fs::write(
-            &emit,
+            &parser,
             "fn helper() -> Int { 2 }\n\nfn main() -> Int { helper() }\n",
         )
         .unwrap();
@@ -1826,7 +1826,7 @@ fn a_repository_answer_travels_once() {
             (REPOSITORY_MAP, json!({})),
             (
                 TASK_CONTEXT,
-                json!({"seeds": ["def:compiler:emit.nz::fn helper"], "state": state}),
+                json!({"seeds": ["def:compiler:parser.nz::fn helper"], "state": state}),
             ),
             (
                 TASK_CONTEXT,
@@ -1857,7 +1857,7 @@ fn a_thousand_repository_calls_are_each_of_the_disk_and_keep_nothing() {
         let (map, _) = call_with(&client, REPOSITORY_MAP, json!({})).await;
         let state = map["state"].as_str().unwrap().to_owned();
         let asks = [
-            json!({"seeds": ["def:compiler:emit.nz::fn helper"], "state": state}),
+            json!({"seeds": ["def:compiler:parser.nz::fn helper"], "state": state}),
             json!({"seeds": ["doc:spec:one"], "state": state, "intent": "understand"}),
             json!({"seeds": ["root:examples:sum.nz"], "state": state, "intent": "understand"}),
             json!({"seeds": ["def:examples-bad:bare_return.nz::fn main"], "state": state, "intent": "test", "max_entities": 1}),
@@ -1929,7 +1929,7 @@ fn three_thousand_task_contexts_plateau_after_at_most_one_step() {
         let (map, _) = call_with(&client, REPOSITORY_MAP, json!({})).await;
         let state = map["state"].as_str().unwrap().to_owned();
         let asks = [
-            json!({"seeds": ["def:compiler:module.nz::fn attach_core"], "state": state, "intent": "edit"}),
+            json!({"seeds": ["def:compiler:lex.nz::fn lex"], "state": state, "intent": "edit"}),
             json!({"seeds": ["doc:spec:returns"], "state": state, "intent": "understand"}),
             json!({"seeds": ["package:nazm-docs"], "state": state, "intent": "test"}),
             json!({"seeds": ["def:compiler:lex.nz::fn is_alnum"], "state": state, "intent": "understand"}),
@@ -1969,7 +1969,7 @@ fn a_thousand_task_contexts_over_this_repository() {
         let map_ms = start.elapsed().as_millis();
         let state = map["state"].as_str().unwrap().to_owned();
         let asks = [
-            json!({"seeds": ["def:compiler:module.nz::fn attach_core"], "state": state, "intent": "edit"}),
+            json!({"seeds": ["def:compiler:lex.nz::fn lex"], "state": state, "intent": "edit"}),
             json!({"seeds": ["doc:spec:returns"], "state": state, "intent": "understand"}),
             json!({"seeds": ["package:nazm-docs"], "state": state, "intent": "test"}),
             json!({"seeds": ["diagnostic:examples-bad:return_type_mismatch.nz:N0300@return_type_mismatch.nz:59-69#0"], "state": state, "intent": "diagnose"}),

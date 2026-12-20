@@ -41,7 +41,7 @@ measure_nazm() {
 }
 
 printf 'file | stage | Nazm | reference\n'
-for f in compiler/analyse.nz compiler/emit.nz compiler/syntax.nz; do
+for f in compiler/sema.nz compiler/diagnose.nz compiler/syntax.nz; do
   for stage in tokens tree; do
     nazm=$(measure_nazm "$out/bin/$stage" "$root/$f")
     reference=$(measure "$ref" "$stage" "$root/$f")

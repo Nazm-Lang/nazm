@@ -39,9 +39,9 @@ fn text(o: &Output) -> String {
 
 #[test]
 #[cfg_attr(not(target_os = "macos"), ignore = "a host with no cgroup: macOS")]
-fn the_bootstrap_refuses_a_declaration_without_a_ceiling() {
-    let mut c = Command::new("sh");
-    c.arg("compiler/bootstrap.sh");
+fn the_self_build_refuses_a_declaration_without_a_ceiling() {
+    let mut c = Command::new("bash");
+    c.arg("toolchain/selfbuild/selfbuild.sh");
     let o = declared(c);
     assert!(!o.status.success(), "{}", text(&o));
     assert!(

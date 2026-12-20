@@ -395,8 +395,10 @@ pub(crate) fn run(mode: Mode, runs: usize) -> ExitCode {
         }
     }
 
-    // The compiler compiling itself: the largest Nazm program that exists, and the one
-    // whose compile time anybody actually waits for.
+    // The compiler's front end compiled: `compiler/diagnose.nz`, the toolchain's `fe`, the
+    // largest single Nazm program of the compiler. `compiler-diagnose` is its own series,
+    // begun 2026-12-19 when the first-generation compiler (`compiler/emit.nz`, measured as
+    // `compiler` until then) was retired: about three times the source, so not comparable.
     match compiler_source(&root, &scratch) {
         Ok(whole) => {
             let source = whole.display().to_string();
@@ -416,14 +418,14 @@ pub(crate) fn run(mode: Mode, runs: usize) -> ExitCode {
                 ),
             ] {
                 let n = nazm.clone();
-                match measure("compiler", stage, runs, || {
+                match measure(COMPILER_CELL, stage, runs, || {
                     let mut c = Command::new(&n);
                     c.args(&args);
                     c
                 }) {
                     Ok(m) => measurements.push(m),
                     Err(e) => {
-                        eprintln!("bench: compiler/{stage} failed: {e}");
+                        eprintln!("bench: {COMPILER_CELL}/{stage} failed: {e}");
                         return ExitCode::FAILURE;
                     }
                 }
@@ -697,8 +699,8 @@ fn missing_expected(path: &std::path::Path) -> String {
 
 /// Every program must produce its recorded answer, interpreted and compiled.
 ///
-/// The `.expected` file beside each program is the same convention `nazm test` and
-/// `compiler/bootstrap.sh` use. A program with none is refused rather than skipped: an
+/// The `.expected` file beside each program is the same convention `nazm test`, the
+/// conformance corpus and the parity probes use. A program with none is refused rather than skipped: an
 /// unverified benchmark is a number nobody can defend, and skipping it silently is how
 /// it becomes one.
 fn verify(nazm: &Path, scratch: &Path, programs: &[PathBuf]) -> Result<(), String> {
@@ -754,17 +756,18 @@ fn output(cmd: &mut Command) -> String {
     )
 }
 
-/// The compiler's own source, as the bootstrap chain compiles it: the root, with its
-/// imports resolved on the way in.
+/// The name of the compiler cell. A new name is a new series: `--check` reports a cell the
+/// baseline does not have and does not fail on it, and the next `--save` records it.
+const COMPILER_CELL: &str = "compiler-diagnose";
+
+/// The front end's source, the root, with its imports resolved on the way in.
 ///
-/// This used to paste the sources together and strip their `use` lines, which is what
-/// `compiler/bootstrap.sh` did at the time. Both now resolve instead, and this keeps no
-/// list of its own — a second copy of which files the compiler is made of is a second
-/// thing to forget to update, and forgetting it is exactly what happened: `module.nz` was
-/// added, the list was not, and the benchmark measured a program missing the function
-/// that resolves imports.
+/// This keeps no list of the files it is made of — a second copy of which files the
+/// compiler is made of is a second thing to forget to update, and forgetting it is exactly
+/// what happened once: a module was added, the list was not, and the benchmark measured a
+/// program missing the function that resolves imports.
 fn compiler_source(root: &Path, _scratch: &Path) -> Result<PathBuf, String> {
-    let path = root.join("compiler").join("emit.nz");
+    let path = root.join("compiler").join("diagnose.nz");
     if !path.exists() {
         return Err(format!("{} is missing", path.display()));
     }

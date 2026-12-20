@@ -42,7 +42,7 @@ pub fn rl_sources() -> Int { 3 }
 pub fn rl_source_id(i: Int) -> Str { if i == 0 { "compiler" } else if i == 1 { "examples" } else { "examples-bad" } }
 pub fn rl_source_dir(i: Int) -> Str { if i == 0 { "compiler" } else if i == 1 { "examples" } else { "examples/bad" } }
 pub fn rl_source_roots(i: Int) -> Strs {
-    if i == 0 { return words("emit.nz check.nz parser.nz lexer.nz") }
+    if i == 0 { return words("parser.nz lexer.nz") }
     if i == 1 { return words("max.nz pipeline.nz primes.nz search.nz sum.nz worker-pool.nz") }
     words("assign_to_immutable.nz bare_return.nz break_as_value.nz break_outside_loop.nz condition_not_bool.nz deep_recursion.nz division_by_zero.nz "
             + "invalid_operands.nz long_chain.nz mutable_parameter.nz mutual_recursion.nz nesting_too_deep.nz paren_nesting.nz return_type_mismatch.nz "

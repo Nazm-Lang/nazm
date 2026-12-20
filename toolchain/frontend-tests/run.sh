@@ -61,7 +61,7 @@ ref="$ref_target/release/nazm-r2-refdump"
 list="$out/inputs.txt"
 (
   cd "$root"
-  find tests/compat/v1 corpus examples compiler/conformance compiler/parity toolchain \
+  find tests/compat/v1 corpus examples compiler/conformance toolchain \
     crates/nazm-cli/tests crates/nazm-cli/templates \
     -name '*.nz' -type f 2>/dev/null
   ls compiler/*.nz

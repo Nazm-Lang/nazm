@@ -197,13 +197,36 @@ fn count_use(uses: Ints, v: Int) {
 
 /// The condition the `i`-th instruction may hand to its block's branch in the flags rather than
 /// a register (7.3): a comparison's result, or a checked operation's overflow bit, when it is the
-/// block's last instruction, the branch's condition, and read nowhere else. -1 otherwise.
+/// block's last instruction — or followed only by constants and positions, whose moves leave the
+/// flags alone on both targets — the branch's condition, and read nowhere else. -1 otherwise.
 pub fn fusable(f: Func, uses: Ints, bi: Int, i: Int) -> Int {
-    if i != f.block_end[bi] - 1 || bi >= f.terms.len() { return -1 }
+    if i >= f.block_end[bi] || bi >= f.terms.len() { return -1 }
+    let mut j = i + 1
+    while j < f.block_end[bi] {
+        let y = f.insts[j]
+        if y.op != OP_LOC && !(y.op == OP_CONST && y.cls != C_I128) { return -1 }
+        j += 1
+    }
     let t = f.terms[bi]
     if t.op != T_BRANCH || t.a < 0 || t.a >= ints_len(uses) || uses[t.a] != 1 { return -1 }
     let x = f.insts[i]
     if (x.op == OP_CMP && x.dst == t.a) || (x.op == OP_OVF && x.dst2 == t.a) { t.a } else { -1 }
+}
+
+/// The one instruction of block `bi` that `fusable` can accept, or -1: the last that is not a
+/// position or a constant other than an `i128` one (whatever follows a fusable instruction is
+/// one of those). Found once per block, so `fusable` is asked once per block, not at every
+/// instruction.
+pub fn fuse_candidate(f: Func, bi: Int) -> Int {
+    if bi >= f.terms.len() { return -1 }
+    let first = f.block_first[bi]
+    let mut j = f.block_end[bi] - 1
+    while j >= first {
+        let y = f.insts[j]
+        if y.op != OP_LOC && !(y.op == OP_CONST && y.cls != C_I128) { return j }
+        j -= 1
+    }
+    return -1
 }
 
 /// The guard the lowering puts before a signed remainder (7.6). The remainder of the class's
@@ -217,22 +240,25 @@ pub fn fusable(f: Func, uses: Ints, bi: Int, i: Int) -> Int {
 /// compute `srem a, b` itself, with the remainder by -1 as 0, in a few instructions.
 pub fn guarded_rem(f: Func, uses: Ints, bi: Int, i: Int) -> Bool {
     if i + 8 > f.block_end[bi] { return false }
+    // Asked at every instruction: an element read copies the whole instruction, so the first
+    // and the last are read and judged before the other six are read at all.
     let m = f.insts[i]
+    let k = m.cls
+    if m.op != OP_CONST { return false }
+    if k != C_I8 && k != C_I16 && k != C_I32 && k != C_I64 { return false }
+    let bits = width_bits(k)
+    // The class's minimum and -1, compared as the class's bits (shifts never trap).
+    if masked(m.imm, k) != masked(1 << (bits - 1), k) { return false }
+    let r = f.insts[i + 7]
+    if r.op != OP_BIN || r.sub != B_SREM { return false }
     let e1 = f.insts[i + 1]
     let n = f.insts[i + 2]
     let e2 = f.insts[i + 3]
     let c = f.insts[i + 4]
     let o = f.insts[i + 5]
     let s = f.insts[i + 6]
-    let r = f.insts[i + 7]
-    let k = m.cls
-    if k != C_I8 && k != C_I16 && k != C_I32 && k != C_I64 { return false }
-    let bits = width_bits(k)
-    // The class's minimum and -1, compared as the class's bits (shifts never trap).
-    if m.op != OP_CONST || masked(m.imm, k) != masked(1 << (bits - 1), k) { return false }
     if n.op != OP_CONST || n.cls != k || masked(n.imm, k) != masked(-1, k) { return false }
     if o.op != OP_CONST || o.cls != k || masked(o.imm, k) != 1 { return false }
-    if r.op != OP_BIN || r.sub != B_SREM { return false }
     let a = r.a
     let b = s.b
     if e1.op != OP_CMP || e1.sub != K_EQ || e1.a != a || e1.b != m.dst { return false }
@@ -437,7 +463,7 @@ fn term_uses(t: Ins, out: Ints) {
     if (t.op == T_BRANCH || t.op == T_SWITCH || t.op == T_RETURN) && t.a >= 0 { ints_push(out, t.a) }
 }
 
-fn succs(t: Ins, out: Ints) {
+pub fn succs(t: Ins, out: Ints) {
     if t.op == T_JUMP {
         ints_push(out, t.imm)
     } else if t.op == T_BRANCH {
@@ -455,7 +481,7 @@ fn succs(t: Ins, out: Ints) {
 
 /// Where each key's entries begin once `keys` (each below `n`) is sorted by key, and at `n` how
 /// many there are: the offsets of a counting sort.
-fn by_key(keys: Ints, n: Int) -> Ints {
+pub fn by_key(keys: Ints, n: Int) -> Ints {
     let at = ints_new()
     let mut i = 0
     while i <= n {
@@ -472,7 +498,7 @@ fn by_key(keys: Ints, n: Int) -> Ints {
 }
 
 /// `values` grouped by their `keys`, in their order within each key, at the offsets `by_key` gave.
-fn placed(keys: Ints, values: Ints, at: Ints) -> Ints {
+pub fn placed(keys: Ints, values: Ints, at: Ints) -> Ints {
     let next = ints_new()
     let out = ints_new()
     for a in at { ints_push(next, a) }
@@ -491,6 +517,178 @@ fn placed(keys: Ints, values: Ints, at: Ints) -> Ints {
     out
 }
 
+/// For each value, its constant when every read of it can take the constant as an `imm12`
+/// operand instead of a register (aarch64: the second operand of a 64-bit `add`, `sub`,
+/// `ptradd`, checked add or subtract, or an integer comparison read without extension), else
+/// -1. Such a constant is never materialised.
+pub fn imm12_consts(f: Func, n: Int, vcls: Ints) -> Ints {
+    let k = ints_new()
+    let mut i = 0
+    while i < n {
+        ints_push(k, -1)
+        i += 1
+    }
+    for x in f.insts {
+        if x.op == OP_CONST && x.dst >= 0 && x.dst < n && x.cls != C_I128 && !is_float(x.cls) {
+            let v = masked(x.imm, x.cls)
+            if v >= 0 && v < 4096 { k[x.dst] = v }
+        }
+    }
+    for x in f.insts {
+        if x.op != OP_LOC {
+            let c = if x.a >= 0 && x.a < ints_len(vcls) { vcls[x.a] } else { -1 }
+            let ok_b = if x.op == OP_PTRADD {
+                true
+            } else if x.op == OP_BIN {
+                (c == C_I64 || c == C_PTR) && (x.sub == B_ADD || x.sub == B_SUB)
+            } else if x.op == OP_OVF {
+                c != C_I128 && c >= 0 && width_bits(c) == 64 && x.sub != O_MUL && x.sub != O_UMUL
+            } else if x.op == OP_CMP {
+                x.sub < K_FEQ && c != C_I128 && c >= 0 &&
+                    (width_bits(c) == 64 || x.sub < K_LT || x.sub > K_GE)
+            } else {
+                false
+            }
+            imm_drop(k, x.a, n)
+            if !ok_b { imm_drop(k, x.b, n) }
+            imm_drop(k, x.c, n)
+            if x.op == OP_CALL || x.op == OP_CALLI {
+                for a in x.args { imm_drop(k, a, n) }
+            }
+            if x.op == OP_SET { imm_drop(k, x.a, n) }
+        }
+    }
+    for t in f.terms { imm_drop(k, t.a, n) }
+    k
+}
+
+fn imm_drop(k: Ints, v: Int, n: Int) {
+    if v >= 0 && v < n { k[v] = -1 }
+}
+
+/// The most instructions after a `get` its value's reads are looked for.
+const ALIAS_SPAN: Int = 64
+
+/// For each value, the variable name (`n + k`) it may share its location with, or -1: a value
+/// a `get` of variable `k` defines, read only in the get's block, within `ALIAS_SPAN`
+/// instructions of it, with no `set` of `k` before its last read. While it lives it holds what
+/// the variable holds, so it is the variable's register and reading it moves nothing.
+fn get_aliases(f: Func, n: Int, vcls: Ints) -> Ints {
+    let alias = ints_new()
+    let blk = ints_new()
+    let last = ints_new()
+    let mut i = 0
+    while i < n {
+        ints_push(alias, -1)
+        ints_push(blk, -1)
+        ints_push(last, -1)
+        i += 1
+    }
+    let nv = ints_len(f.vars)
+    let nb = ints_len(f.block_first)
+    // Each value's one reading block (-2 several) and its last reading instruction (a block's
+    // terminator counts as its end).
+    let mut b = 0
+    while b < nb {
+        let end = f.block_end[b]
+        i = f.block_first[b]
+        while i < end {
+            let x = f.insts[i]
+            if x.op != OP_LOC {
+                alias_read(blk, last, x.a, b, i, n)
+                alias_read(blk, last, x.b, b, i, n)
+                alias_read(blk, last, x.c, b, i, n)
+                if x.op == OP_CALL || x.op == OP_CALLI {
+                    for a in x.args { alias_read(blk, last, a, b, i, n) }
+                }
+            }
+            i += 1
+        }
+        if b < f.terms.len() { alias_read(blk, last, f.terms[b].a, b, end, n) }
+        b += 1
+    }
+    // Then, block by block: a `get`'s value whose reads are all in its block, within the span,
+    // with no `set` of the variable after the get and before the last read.
+    let set_at = ints_new()
+    let get_at = ints_new()
+    i = 0
+    while i < nv {
+        ints_push(set_at, -1)
+        i += 1
+    }
+    i = 0
+    while i < n {
+        ints_push(get_at, -1)
+        i += 1
+    }
+    b = 0
+    while b < nb {
+        let end = f.block_end[b]
+        i = f.block_first[b]
+        while i <= end {
+            if i < end {
+                let x = f.insts[i]
+                // The reads at this instruction come before its write.
+                if x.op != OP_LOC {
+                    alias_check(f, alias, blk, last, get_at, set_at, x.a, i, n)
+                    alias_check(f, alias, blk, last, get_at, set_at, x.b, i, n)
+                    alias_check(f, alias, blk, last, get_at, set_at, x.c, i, n)
+                    if x.op == OP_CALL || x.op == OP_CALLI {
+                        for a in x.args { alias_check(f, alias, blk, last, get_at, set_at, a, i, n) }
+                    }
+                }
+                if x.op == OP_SET && x.imm >= 0 && x.imm < nv { set_at[x.imm] = i }
+                let v = x.dst
+                if x.op == OP_GET && v >= 0 && v < n && x.imm >= 0 && x.imm < nv &&
+                        f.vars[x.imm] != C_I128 && v < ints_len(vcls) && vcls[v] == f.vars[x.imm] &&
+                        blk[v] == b && last[v] > i && last[v] <= i + ALIAS_SPAN {
+                    get_at[v] = i
+                }
+            } else if b < f.terms.len() {
+                alias_check(f, alias, blk, last, get_at, set_at, f.terms[b].a, i, n)
+            }
+            i += 1
+        }
+        b += 1
+    }
+    alias
+}
+
+fn alias_read(blk: Ints, last: Ints, v: Int, b: Int, i: Int, n: Int) {
+    if v < 0 || v >= n { return }
+    if blk[v] == -1 { blk[v] = b } else if blk[v] != b { blk[v] = -2 }
+    last[v] = i
+}
+
+/// At value `v`'s last read (instruction `i`): alias it to its get's variable if no `set` of
+/// that variable came after the get.
+fn alias_check(f: Func, alias: Ints, blk: Ints, last: Ints, get_at: Ints, set_at: Ints, v: Int,
+        i: Int, n: Int) {
+    if v < 0 || v >= n || get_at[v] < 0 || last[v] != i { return }
+    let g = f.insts[get_at[v]]
+    if set_at[g.imm] < get_at[v] { alias[v] = n + g.imm }
+    get_at[v] = -1
+}
+
+/// Each name in `xs` that is an aliased value, as its variable.
+fn aliased(xs: Ints, alias: Ints) {
+    let mut i = 0
+    while i < ints_len(xs) {
+        let v = xs[i]
+        if v >= 0 && v < ints_len(alias) && alias[v] >= 0 { xs[i] = alias[v] }
+        i += 1
+    }
+}
+
+/// Where a name's floating-point register is counted from in an allocation's `loc`.
+pub const FPB: Int = 64
+
+/// Beyond every position: the bound of an empty pool's holders' ends.
+const NO_END: Int = 0x3FFFFFFFFFFFFFFF
+
+/// The most calls a name's interval may hold before it is taken to cross one.
+const MAX_CALLS: Int = 64
+
 /// Each name's register, or -1 for its frame slot: an index below `nregs` is one of the target's
 /// callee-saved registers, one from `nregs` up to `nregs + ncaller` a caller-saved register no
 /// template uses as scratch (4.5), given only to a name no call falls inside the life of — not
@@ -498,11 +696,19 @@ fn placed(keys: Ints, values: Ints, at: Ints) -> Ints {
 /// name might hold. A `bit` to `i64`, `ptr` or float value or variable may be allocated (all
 /// are held in a general register as bits); an `i128` never is.
 ///
+/// With `nfp` callee-saved and `nfcall` caller-saved floating-point registers (either nonzero),
+/// a float name is allocated from those instead, its register `FPB + k`: `k` below `nfp` a
+/// callee-saved one, from `nfp` up a caller-saved one, under the same rule as the general ones.
+/// A name falls inside a call's life only where it is live across it: live out of the call's
+/// block, or read or written in it at or after the call (the call's own operands and results
+/// included), so a call on a cold path elsewhere in the name's interval does not count.
+///
 /// `colors` receives each name's shared frame slot (7.5): a name left without a register shares
 /// an 8-byte slot with the others whose lives do not overlap its own — the same intervals the
 /// registers are shared by — and -1 is a name that needs its own (an `i128`, a name of no class
 /// or one never used) or none (a register). Left empty when nothing is allocated.
-pub fn allocate(f: Func, n: Int, vcls: Ints, nregs: Int, ncaller: Int, colors: Ints) -> Ints {
+pub fn allocate(f: Func, n: Int, vcls: Ints, nregs: Int, ncaller: Int, nfp: Int, nfcall: Int,
+        colors: Ints) -> Ints {
     let nv = ints_len(f.vars)
     let names = n + nv
     let loc = ints_new()
@@ -513,6 +719,7 @@ pub fn allocate(f: Func, n: Int, vcls: Ints, nregs: Int, ncaller: Int, colors: I
     }
     let nb = ints_len(f.block_first)
     if nregs == 0 || names == 0 || nb == 0 || f.terms.len() != nb { return loc }
+    let alias = get_aliases(f, n, vcls)
     // Per block: the names it reads before writing them, and the names it writes, each once (a
     // name's stamp is the block that last recorded it).
     let use_b = ints_new()
@@ -539,6 +746,7 @@ pub fn allocate(f: Func, n: Int, vcls: Ints, nregs: Int, ncaller: Int, colors: I
             let x = f.insts[k]
             clear(tmp)
             uses_of(x, n, tmp)
+            aliased(tmp, alias)
             for v in tmp {
                 if v < names && defd[v] != b && used[v] != b {
                     used[v] = b
@@ -547,7 +755,8 @@ pub fn allocate(f: Func, n: Int, vcls: Ints, nregs: Int, ncaller: Int, colors: I
                 }
             }
             clear(tmp)
-            defs_of(x, n, tmp)
+            // An aliased `get` reads its variable and defines nothing of its own.
+            if !(x.op == OP_GET && x.dst >= 0 && x.dst < n && alias[x.dst] >= 0) { defs_of(x, n, tmp) }
             for v in tmp {
                 if v < names && defd[v] != b {
                     defd[v] = b
@@ -559,6 +768,7 @@ pub fn allocate(f: Func, n: Int, vcls: Ints, nregs: Int, ncaller: Int, colors: I
         }
         clear(tmp)
         term_uses(f.terms[b], tmp)
+        aliased(tmp, alias)
         for v in tmp {
             if v < names && defd[v] != b && used[v] != b {
                 used[v] = b
@@ -604,20 +814,47 @@ pub fn allocate(f: Func, n: Int, vcls: Ints, nregs: Int, ncaller: Int, colors: I
     // Intervals: a name's spans every point it is defined, read, or live at a block's edge.
     pos = 0
     let calls = ints_new()
+    let call_blk = ints_new()
+    let ref_v = ints_new()
+    let ref_p = ints_new()
+    // A copy between a variable and a value (`get`, `set`): the name it defines may share the
+    // other's register where the other's life ends at the copy, so no move is needed.
+    let hint = ints_new()
+    let hint_at = ints_new()
+    i = 0
+    while i < names {
+        ints_push(hint, -1)
+        ints_push(hint_at, -1)
+        i += 1
+    }
     b = 0
     while b < nb {
         let mut k = f.block_first[b]
         let mut p = pos + 1
         while k < f.block_end[b] {
             let x = f.insts[k]
-            if x.op == OP_CALL || x.op == OP_CALLI { ints_push(calls, p) }
+            if x.op == OP_CALL || x.op == OP_CALLI {
+                ints_push(calls, p)
+                ints_push(call_blk, b)
+            }
+            if x.op == OP_GET && x.dst >= 0 && x.dst < n && x.imm >= 0 && n + x.imm < names {
+                hint[x.dst] = n + x.imm
+                hint_at[x.dst] = p
+            } else if x.op == OP_SET && x.a >= 0 && x.a < n && x.imm >= 0 && n + x.imm < names &&
+                    hint_at[n + x.imm] < 0 {
+                hint[n + x.imm] = x.a
+                hint_at[n + x.imm] = p
+            }
             clear(tmp)
             uses_of(x, n, tmp)
             defs_of(x, n, tmp)
+            aliased(tmp, alias)
             for v in tmp {
                 if v < names {
                     if start[v] < 0 || p < start[v] { start[v] = p }
                     if p > end[v] { end[v] = p }
+                    ints_push(ref_v, v)
+                    ints_push(ref_p, p)
                 }
             }
             p += 1
@@ -626,14 +863,39 @@ pub fn allocate(f: Func, n: Int, vcls: Ints, nregs: Int, ncaller: Int, colors: I
         let last = p
         clear(tmp)
         term_uses(f.terms[b], tmp)
+        aliased(tmp, alias)
         for v in tmp {
             if v < names {
                 if start[v] < 0 || last < start[v] { start[v] = last }
                 if last > end[v] { end[v] = last }
+                ints_push(ref_v, v)
+                ints_push(ref_p, last)
             }
         }
         pos = last + 1
         b += 1
+    }
+    let ref_at = by_key(ref_v, names)
+    let ref_of = placed(ref_v, ref_p, ref_at)
+    // How many calls fall at or before each position.
+    let before = ints_new()
+    i = 0
+    while i <= pos {
+        ints_push(before, 0)
+        i += 1
+    }
+    for p in calls { before[p] = before[p] + 1 }
+    i = 1
+    while i <= pos {
+        before[i] = before[i] + before[i - 1]
+        i += 1
+    }
+    // Whether each name is live across a call (computed with its liveness, below).
+    let crossing = ints_new()
+    i = 0
+    while i < names {
+        ints_push(crossing, 0)
+        i += 1
     }
     // Liveness, name by name: live-in where a block reads it first, then backwards — live-out
     // at each predecessor, and live-in there too unless that block writes it. The least fixed
@@ -687,6 +949,27 @@ pub fn allocate(f: Func, n: Int, vcls: Ints, nregs: Int, ncaller: Int, colors: I
                 e += 1
             }
         }
+        // Live across a call: live out of its block, or named in it at or after the call. Past
+        // `MAX_CALLS` calls in its interval a name is taken to cross one, to bound the cost.
+        if start[v] >= 0 {
+            let lo = if start[v] > 0 { before[start[v] - 1] } else { 0 }
+            let hi = before[end[v]]
+            if hi - lo > MAX_CALLS {
+                crossing[v] = 1
+            } else {
+                // The calls and the name's references both ascend: one merge.
+                let mut j = lo
+                let mut r = ref_at[v]
+                while j < hi && crossing[v] == 0 {
+                    let cb = call_blk[j]
+                    while r < ref_at[v + 1] && ref_of[r] < calls[j] { r += 1 }
+                    if live_out[cb] == v || (r < ref_at[v + 1] && ref_of[r] <= last_at[cb]) {
+                        crossing[v] = 1
+                    }
+                    j += 1
+                }
+            }
+        }
         v += 1
     }
     // Names in order of their start (a counting sort over positions).
@@ -727,58 +1010,99 @@ pub fn allocate(f: Func, n: Int, vcls: Ints, nregs: Int, ncaller: Int, colors: I
         }
         i += 1
     }
-    // How many calls fall at or before each position.
-    let before = ints_new()
-    i = 0
-    while i <= pos {
-        ints_push(before, 0)
-        i += 1
-    }
-    for p in calls { before[p] = before[p] + 1 }
-    i = 1
-    while i <= pos {
-        before[i] = before[i] + before[i - 1]
-        i += 1
-    }
-    // The scan: free registers, and the active names holding them.
+    // The scan: free registers, and the active names holding them — the general registers'
+    // `nregs + ncaller`, then the floating-point ones' `nfp + nfcall`, a pool each.
     let total = nregs + ncaller
+    let fpool = nfp + nfcall > 0
     let holder = ints_new()
     i = 0
-    while i < total {
+    while i < total + nfp + nfcall {
         ints_push(holder, -1)
         i += 1
     }
+    // Per pool (general, floating-point), a bound below every holder's end: while a name starts
+    // no later, nothing expires and the holders are not scanned.
+    let low = ints_new()
+    ints_push(low, NO_END)
+    ints_push(low, NO_END)
     for v in sorted {
-        // Expire every active name that ended before this one starts.
-        let mut r = 0
-        while r < total {
-            let h = holder[r]
-            if h >= 0 && end[h] < start[v] { holder[r] = -1 }
-            r += 1
+        let c = if v < n { vcls[v] } else { f.vars[v - n] }
+        let fp = fpool && is_float(c)
+        // A float tries its own pool, then a free general register (all of its templates read a
+        // float from either).
+        let mut pass = 0
+        while pass < (if fp { 2 } else { 1 }) && loc[v] < 0 {
+            let in_fp = fp && pass == 0
+            // The pool: its first holder, its callee-saved count, its caller-saved count, and the
+            // number its registers are counted from in `loc`.
+            let base = if in_fp { total } else { 0 }
+            let ncallee = if in_fp { nfp } else { nregs }
+            let ncall = if in_fp { nfcall } else { ncaller }
+            let first = if in_fp { FPB } else { 0 }
+            let pool = if in_fp { 1 } else { 0 }
+            // Expire every active name that ended before this one starts.
+            let mut r = base
+            if start[v] > low[pool] {
+                let mut least = NO_END
+                while r < base + ncallee + ncall {
+                    let h = holder[r]
+                    if h >= 0 && end[h] < start[v] { holder[r] = -1 }
+                    if holder[r] >= 0 && end[holder[r]] < least { least = end[holder[r]] }
+                    r += 1
+                }
+                low[pool] = least
+            }
+            let crosses = crossing[v] != 0
+            // The register of the name this one is copied from, where that name's life ends at
+            // the copy that begins this one's (and the register may be held across its calls).
+            let h = hint[v]
+            let mut free = -1
+            if h >= 0 && hint_at[v] == start[v] && end[h] == start[v] && loc[h] >= first {
+                let r = loc[h] - first + base
+                if r >= base && r < base + ncallee + ncall && holder[r] == h &&
+                        (r < base + ncallee || !crosses) {
+                    holder[r] = -1
+                    free = r
+                }
+            }
+            r = base + ncallee
+            while r < base + ncallee + ncall && !crosses && free < 0 {
+                if holder[r] < 0 { free = r }
+                r += 1
+            }
+            r = base
+            while r < base + ncallee && free < 0 {
+                if holder[r] < 0 { free = r }
+                r += 1
+            }
+            // The holder that lives longest, asked only when no register is free.
+            let mut furthest = -1
+            r = base
+            while r < base + ncallee && free < 0 {
+                if holder[r] >= 0 && (furthest < 0 || end[holder[r]] > end[holder[furthest]]) {
+                    furthest = r
+                }
+                r += 1
+            }
+            if free >= 0 {
+                holder[free] = v
+                loc[v] = first + free - base
+                if end[v] < low[pool] { low[pool] = end[v] }
+            } else if furthest >= 0 && end[holder[furthest]] > end[v] && pass == 0 {
+                // The name that lives longest gives up its register, for its whole life.
+                loc[holder[furthest]] = -1
+                holder[furthest] = v
+                loc[v] = first + furthest - base
+                if end[v] < low[pool] { low[pool] = end[v] }
+            }
+            pass += 1
         }
-        let crosses = before[end[v]] -before[start[v]] > 0
-        let mut free = -1
-        r = nregs
-        while r < total && !crosses {
-            if holder[r] < 0 && free < 0 { free = r }
-            r += 1
-        }
-        let mut furthest = -1
-        r = 0
-        while r < nregs {
-            if holder[r] < 0 && free < 0 { free = r }
-            if holder[r] >= 0 && (furthest < 0 || end[holder[r]] > end[holder[furthest]]) { furthest = r }
-            r += 1
-        }
-        if free >= 0 {
-            holder[free] = v
-            loc[v] = free
-        } else if furthest >= 0 && end[holder[furthest]] > end[v] {
-            // The name that lives longest gives up its register, for its whole life.
-            loc[holder[furthest]] = -1
-            holder[furthest] = v
-            loc[v] = furthest
-        }
+    }
+    // An aliased value is its variable's register, or else a slot of its own.
+    i = 0
+    while i < n {
+        if alias[i] >= 0 { loc[i] = loc[alias[i]] }
+        i += 1
     }
     // The frame slots of the names left in memory, in order of their start: the first slot whose
     // holder's life has ended, or a new one.

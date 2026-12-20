@@ -20,20 +20,20 @@ The toolchain is pinned in `rust-toolchain.toml`; `clang` is required.
 
 ## Containment is not optional
 
-The generated compiler stages, the selfhost suite, `compiler/bootstrap.sh`, fuzzing, the mutation
+The generated compiler stages, the selfhost suite, the self-build, fuzzing, the mutation
 catalogue and heavy benchmarks run **only** through the bounded runner:
 
 ```sh
 cargo xtask contained tests       # the whole suite, selfhost included
 cargo xtask contained selfhost
-cargo xtask contained bootstrap
+cargo xtask contained selfbuild
 cargo xtask contained mutate --only NAME
 ```
 
 It needs Docker. One contained workload at a time. Never set `NAZM_CONTAINED=1` on a host and never
 use `NAZM_ALLOW_UNCONTAINED=1`: an unbounded compiler stage once took the development machine down,
 and the guards that refuse to run uncontained are not to be weakened. CI runs the host-safe subset
-only; a change touching the compiler, runtime or self-hosted compiler needs the contained suite
+only; a change touching the compiler, runtime or Nazm-written toolchain needs the contained suite
 too.
 
 ## The constitution comes before the code

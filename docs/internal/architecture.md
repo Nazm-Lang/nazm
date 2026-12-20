@@ -29,8 +29,11 @@ today, the matrix decides.*
 | Measurement | `nazm-bench`, `nazm-agent-bench`, `nazm-tokens`, `xtask` | benchmarks, the agent benchmark, token-cost counting, the repository's gates, contained runner and release tooling |
 
 `nazm run` interprets the checked program's Core IR; `nazm build` lowers it through MIR and LIR to
-native code, and the two are held to the same results by differential tests. `compiler/*.nz` is a
-second compiler, written in Nazm for a declared subset of the language (`bootstrap.md`).
+native code, and the two are held to the same results by differential tests. `compiler/*.nz` is the
+front end written in Nazm (the lexer, the parser, the checker's facts and diagnostics, the repository-map
+loader's inputs), built into the toolchain under `toolchain/`. The first-generation compiler written in Nazm
+(`analyse.nz`, `emit.nz`, `module.nz`, `check.nz`) was removed in December 2026 (`bootstrap.md`, section 5); the
+dated sections below that describe it are history, kept as written.
 
 **What is stable.** The language surface `spec.md` classifies STABLE 1.0, the schemas, commands
 and package formats `stability.md` classifies STABLE 1.x, and nothing else. The crates' Rust APIs
@@ -59,7 +62,7 @@ and the code generator `toolchain/codegen/`) for `aarch64-apple-darwin`, `x86_64
 `x86_64-pc-windows-gnu`. The Rust workspace under `crates/` is **frozen as the seed**: the stage-0 compiler that
 builds the first Nazm-built stage, never shipped, changed only by a recorded exemption (`cargo xtask check`,
 *seed freeze*). The Cranelift backend (`nazm-codegen-clif`) lives only in the seed. The chain, the fixpoint
-and the release path are in [`bootstrap.md`](bootstrap.md), section 0. The Linux triples are accepted by the
+and the release path are in [`bootstrap.md`](bootstrap.md), section 1. The Linux triples are accepted by the
 Nazm-written pipeline for the contained self-build only, with no user-facing claim, until 1.0. What the
 released binaries have been shown to do is `capability-matrix.md`'s to say; this note records the shape, not
 evidence. Until the 0.11.0 release gate has made and signed the archives, the released binary remains the 0.10.0
@@ -524,7 +527,7 @@ cache key or survives a process; `research-register.md` R2 and R3 are unchanged 
 
 ### The same architecture, in the compiler written in Nazm — N2.1, 2026-09-22
 
-Worth recording because it is a second implementation of these semantics, in a language
+*History: the files named here were removed on 2026-12-19 (`bootstrap.md`, section 5).* Worth recording because it is a second implementation of these semantics, in a language
 with no structs, no nested arrays and no map type, and it came out with the same shape:
 
 ```text
@@ -4089,8 +4092,8 @@ test kills which mutant. The layering is the diagram: nothing below `nazm-repo` 
 
 **Repository entity law.** An entity is something with a durable identity in one of those
 authorities, named `kind:authority-id`: `package:nazm-docs`, `target:nazm-docs:test:corpus`,
-`sources:compiler`, `root:compiler:emit.nz`, `module:compiler:analyse.nz`,
-`def:compiler:analyse.nz::fn check_program` (N3's durable key under a source root),
+`sources:compiler`, `root:compiler:parser.nz`, `module:compiler:parse.nz`,
+`def:compiler:parse.nz::fn parse_expr` (N3's durable key under a source root),
 `doc:spec:generics` (N32's id), `schema:nazm.context/1` (the constant the file declares),
 `profile:checker`, and — in a task context — `mutation:NAME`, `test:PKG:KIND:TARGET::PATH` (a
 catalogue killer) and `diagnostic:SOURCES:ROOT:ID` (N30's id within its compilation). Never an
@@ -6974,10 +6977,9 @@ The answers are the checker's (`Resolution`), addressed by session ids no other 
 
 **One resolver, restated.** `nazm_core::check` decides what every name means. `load.rs` decides which
 module every `use` names: a relative path, `@std/NAME`, `NAME:path` into a declared package, or the
-core prelude. Nothing else decides either. `compiler/module.nz` is the bootstrap subset's own loader,
-and it is not a second answer: it resolves relative paths only. From now on it **refuses `@std/` and
-`NAME:` imports by name**, where until now it looked for a file of that name and reported it missing.
-It still keys modules by a textually normalised path, not a canonical one (`bootstrap.md`). No
+core prelude. Nothing else decides either. (At the time of N77, `compiler/module.nz`, the first-generation
+compiler's own loader, was not a second answer: it resolved relative paths only, refused `@std/` and
+`NAME:` imports by name, and keyed modules by a textually normalised path. It was removed on 2026-12-19.) No
 semantic rule is copied into the resolved unit: it is written from the checker's answers and read
 back as data.
 
@@ -8713,7 +8715,9 @@ differently — which, as N61's first run did, may be an error in either.
 
 ## 7.99 The compiler written in Nazm: parity measured, not reached — N98, 2026-10-04
 
-Written before the code. The bootstrap is VERIFIED (C2 = C3, area 31), but the compiler written in
+*History: the first-generation compiler this section measures, and `compiler/parity.json`, were removed on
+2026-12-19. The probes live on in `toolchain/conformance/parity/`, each with an expected output that
+`toolchain/commands/tests/conformance.sh` holds `nazm run` to (`bootstrap.md`, section 2).* Written before the code. The bootstrap is VERIFIED (C2 = C3, area 31), but the compiler written in
 Nazm (`compiler/*.nz`) compiles a subset of the language, and "the bootstrap subset" has been a
 standing limitation stated in prose, with no measure of which features it builds.
 

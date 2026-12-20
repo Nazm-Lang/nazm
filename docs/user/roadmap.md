@@ -24,7 +24,7 @@ The invariants that constrain any ordering are [`master-architecture.md`](../int
 | --- | --- |
 | `nazm run` | The interpreter. The widest subset |
 | `nazm build` | Native, through Core IR, MIR and LIR, by LLVM or Cranelift |
-| `compiler/*.nz` | A compiler for Nazm written in Nazm, reaching a C2 ≡ C3 fixpoint; all 21 parity probes as the reference builds them (N102), and narrower than the language — `limitations.md` |
+| `toolchain/`, `compiler/*.nz` | The toolchain written in Nazm, built by the frozen Rust seed and rebuilding itself to a fixpoint (`bootstrap.md`); held to the conformance corpus and the 21 parity probes. The first-generation compiler (C1, C2, C3) was removed in December 2026 |
 
 Ask `nazm capabilities --json` for construct-level truth; it is read from the compiler's own
 tables. Ask `capability-matrix.md` for architectural truth, area by area.
@@ -83,8 +83,8 @@ earlier release-readiness milestone, not this programme's first stage.
 | Milestone | Outcome | Evidence |
 | --- | --- | --- |
 | **M1** — native vertical slice | `Int`/`Bool`/`Str`/`Ints`/`Strs`, all control flow, calls, one IR level, LLVM text → `clang` | `capability-matrix.md` areas 10–11; 127 two-oracle tests |
-| **M2** — facilities for a compiler | Text, sequences, I/O, modules | `bootstrap.md` §1 |
-| **M3** — bootstrap | C1 → C2 → C3, byte-identical in IR and executable | `bootstrap.md` §3 |
+| **M2** — facilities for a compiler | Text, sequences, I/O, modules | `bootstrap.md` §5 (history) |
+| **M3** — bootstrap | C1 → C2 → C3, byte-identical in IR and executable | `bootstrap.md` §5 (history) |
 | **Concurrency C-1…C-3** | Specified first, then interpreted, then compiled, then compiled *by* the Nazm compiler | `capability-matrix.md` area 14 |
 | **AI-native (a)** | Versioned schemas, a checked grammar, a generated guide, a canonical formatter, machine-applicable fixes | `capability-matrix.md` areas 22–24 |
 | **Release** | One experimental candidate, contained, manifest-verified twice | `releases/4fb1554.md` |
@@ -97,7 +97,7 @@ tagged unions with exhaustive matching, and generics** — were never built. The
 written around them, with parallel `Ints`/`Strs` arrays addressed by index. That was the
 shortest sound path to a bootstrap and it worked; it also means the type system has never
 been asked the questions that make type systems hard, and that the memory model is still
-the one `bootstrap.md` §1 states: allocate, never free.
+the one `bootstrap.md` §5 states: allocate, never free.
 
 ---
 

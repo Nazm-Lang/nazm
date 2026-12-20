@@ -311,7 +311,7 @@ say "refusals: $refusals of 3 (tasks, channels, networking) refused by name at b
 
 # --- (4): the corpus, each program's WASI answer against its native one --------------------------------
 corpus_files() {
-    for f in "$root"/bench/compare/nazm/*.nz "$root"/examples/*.nz "$root"/compiler/conformance/*.nz \
+    for f in "$root"/bench/compare/nazm/*.nz "$root"/examples/*.nz "$root"/compiler/conformance/*.nz "$root"/compiler/conformance/modules/*/main.nz "$root"/toolchain/conformance/parity/[!h]*.nz \
         "$root"/tests/compat/v1/run/*.nz "$root"/tests/compat/v1/run/*/main.nz "$root"/tests/compat/v1/trap/*.nz \
         "$root"/toolchain/codegen/tests/programs/*.nz; do
         [ -f "$f" ] && echo "${f#"$root"/}"

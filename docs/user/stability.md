@@ -320,9 +320,9 @@ reference host for a subset. A target is promoted by evidence, in a minor releas
   backend's identity and the code-generation options. One written by another toolchain is
   recomputed, never reused.
 - **Performance.** Measured and recorded (`docs/internal/performance-log.md`), never promised.
-- **The compiler written in Nazm.** Parity with the reference compiler holds on its declared
-  conformance surface; it is a second implementation of a subset, not a stable product
-  (`docs/internal/bootstrap.md`).
+- **The toolchain written in Nazm.** It is built by the frozen Rust seed and rebuilds itself to a
+  fixpoint; the conformance corpus and the parity probes hold it to what the language says. Its
+  internal structure is not a stable interface (`docs/internal/bootstrap.md`).
 - **Everything classified experimental or internal above**, and every facility
   `docs/user/support.md` marks experimental.
 

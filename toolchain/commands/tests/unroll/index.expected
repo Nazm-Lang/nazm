@@ -1,0 +1,6 @@
+0 1 2
+0 2 5
+0 3 9
+0 4 14
+status 2
+nazm: error[N0405]: this index is outside the array (index 5, length 5) at index.nz:10:19

@@ -2,8 +2,8 @@
 #
 # Windows' git defaults to `core.autocrlf=true` (GitHub's windows-latest runner included), which
 # checks text out with CRLF. The repository reads its own sources as data — the mutation
-# catalogue's multi-line `find` patterns, the runtime-parity check's `fn runtime() -> Str` lines in
-# compiler/emit.nz, golden outputs, the compiler's own sources — and all of it is LF in the index,
+# catalogue's multi-line `find` patterns, golden outputs and `.expected` files, the compiler's own
+# sources — and all of it is LF in the index,
 # so a CRLF checkout fails `cargo xtask check` and the tests on Windows alone (CI 2026-10-16).
 * text=auto eol=lf
 

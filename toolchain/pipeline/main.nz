@@ -66,7 +66,8 @@
 //                                  store's reader says of each
 //
 // `--target TRIPLE` before any of these names the target (aarch64-apple-darwin, the default, or
-// x86_64-apple-darwin), as `nazm lir --target` and `nazm build --target` do.
+// x86_64-apple-darwin), as `nazm lir --target` and `nazm build --target` do. `--no-unroll-hints` before
+// `build` leaves out the LLVM text's unroll hints on small counted loops (`unroll.nz`), as the seed has none.
 //
 // CORE.json is `nazm core-ir --json FILE`. `openspec/changes/r3-pipeline/` is the design.
 
@@ -89,6 +90,7 @@ use "expand.nz"
 use "foreign.nz"
 use "bounds.nz"
 use "vectorize.nz"
+use "unroll.nz"
 use "llvm.nz"
 use "llpost.nz"
 use "lldebug.nz"
@@ -128,7 +130,7 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
     // LLVM backend's flags (`--llvm`, `--debug`, `--release`, `--no-small`), which `build` reads.
     let mut target = "aarch64-apple-darwin"
     let mut from = 0
-    let mut fl = Flags(llvm: false, debug: false, release: false, small_ok: true, soa: false, prebuilt: false, lib: false, seed_boxes: false, seed_runtime: false, moves: false, no_moves: false)
+    let mut fl = Flags(llvm: false, debug: false, release: false, small_ok: true, soa: false, prebuilt: false, lib: false, seed_boxes: false, seed_runtime: false, moves: false, no_moves: false, unroll: true)
     let mut more = true
     while more && from < strs_len(given) {
         let a = strs_get(given, from)
@@ -162,6 +164,9 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
             from += 1
         } else if a == "--no-moves" {
             fl.no_moves = true
+            from += 1
+        } else if a == "--no-unroll-hints" {
+            fl.unroll = false
             from += 1
         } else if a == "--seed-boxes" {
             fl.seed_boxes = true
@@ -263,7 +268,7 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
     // A native build's rewrite of Core IR (N66), as `nazm build` makes it before MIR.
     if mode == "build" { vectorize(c) }
     let lowered = match lower_program(c) {
-        Ok(p) => MirProgram(fns: p.fns, entry: p.entry, seed_boxes: fl.seed_boxes, pointer: target_pointer(target)),
+        Ok(p) => MirProgram(fns: p.fns, entry: p.entry, seed_boxes: fl.seed_boxes, index_seed: fl.seed_boxes || (mode != "build" && mode != "runtime"), pointer: target_pointer(target)),
         Err(e) => {
             eprint("pipeline: " + e + "\n")
             return 1
@@ -409,6 +414,9 @@ struct Flags {
     /// and `--no-moves` off everywhere.
     moves: Bool,
     no_moves: Bool,
+    /// Unroll hints on small counted loops in the LLVM text (`unroll.nz`): on unless `--no-unroll-hints`,
+    /// which the comparisons with the seed pass (the seed has none).
+    unroll: Bool,
 }
 
 fn bytes_arg(a: Str) -> Int {
@@ -479,7 +487,7 @@ fn llvm_unit(t: Str, target: Str, single: Bool, renaming: Str, fl: Flags, defs: 
     // WebAssembly has no unwinder: a failure crosses a call as the failure bit, as on Windows, with
     // the probes inline and the plain section (`Target::failures`, `probes`, `code`; W1, D2).
     let wasm = text_starts_with(target, "wasm32-")
-    match ll_module(t, !windows && !wasm, windows, code, target_pointer(target)) {
+    match ll_module(t, !windows && !wasm, windows, code, target_pointer(target), fl.unroll) {
         Ok(ir) => {
             let mut x = ir
             if fl.debug { x = ld_attach(x, llvm_files(t)) }
@@ -492,6 +500,8 @@ fn llvm_unit(t: Str, target: Str, single: Bool, renaming: Str, fl: Flags, defs: 
             // Windows (runtime ABI 63): `exit_with` ends the process through the runtime's `nz_os_exit`
             // (`windows_exit`), in the comparisons with the seed too since 2026-12-12.
             if windows { x = windows_exits(x) }
+            // Last: the hints' metadata is numbered after every node the passes above wrote.
+            if fl.unroll { x = lp_unroll_hints(x) }
             Ok(x)
         },
         Err(e) => Err(e),

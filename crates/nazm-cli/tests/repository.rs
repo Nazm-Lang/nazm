@@ -48,7 +48,7 @@ fn the_map_and_every_answer_are_one_object_on_stdout_with_their_exit_status() {
     assert_eq!(json(&["repo", "--map", "--json"]).2, text);
     let state = map["state"].as_str().unwrap().to_owned();
 
-    let seed = "def:compiler:module.nz::fn core_module";
+    let seed = "def:compiler:lex.nz::fn lex";
     let (v, code, _) = json(&[
         "repo", "--task", "--seed", seed, "--state", &state, "--json",
     ]);
@@ -84,7 +84,7 @@ fn the_map_and_every_answer_are_one_object_on_stdout_with_their_exit_status() {
             "stale_state",
         ),
         (
-            vec!["--seed", "def:compiler:module.nz::fn no_such"],
+            vec!["--seed", "def:compiler:lex.nz::fn no_such"],
             "not_found",
         ),
         (vec!["--seed", "/etc/passwd"], "invalid_request"),

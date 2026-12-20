@@ -4928,3 +4928,168 @@ every map's order; `m[k] += n` probes once in `hashmap_at_or` and checks the key
 instructions a word), which a single update call needs both front ends to lower; a vector's key read for a
 comparison is retained and released (about 18 instructions a word); and the byte scans of `split` and `file_lines`
 (5–6 instructions a byte, a mispredicted exit a word) want a `memchr`-like built-in.
+
+## 2026-12-19: nzcg keeps floats in floating-point registers (instructions, not time)
+
+Released 0.12.0's `--backend nazm` ran n-body 24x behind the LLVM `-O2` build. The generated `advance` showed
+why: every float lived in a general register or a frame slot and went `fmov d16, x19; fmov d17, x20; fsub;
+fmov x21, d16` through scratch registers, all floats competed with integers for x19–x28, and each `b[i].x` copied
+the whole 56-byte element into a slot of its own before loading one field. The changes, in `toolchain/codegen/`
+only (the seed is frozen):
+
+- `allocate` (`common.nz`) has a second pool: d8–d15 (saved in pairs, compact unwind bits 8–11, `.eh_frame`
+  DWARF 72–79) and d18–d31 on aarch64, xmm8–xmm12 on x86-64 System V (none on Windows); a float that finds no
+  floating-point register takes a free general one. A name crosses a call only where it is live across it (live
+  out of the call's block, or named in it at or after the call), not wherever its interval spans a cold failure
+  call. A `get`/`set` whose other side dies at the copy shares its register; a `get`'s value read only in its
+  block, before any `set` of the variable, is the variable's register.
+- The selectors compute floats in place (`use_fp`/`def_fp`; `use_x` on x86-64), load and store them directly,
+  move a float parameter from its argument register, and write `fmov d, #imm` for the constants it encodes.
+- `forward.nz`, before selection: a field read through a one-use element copy reads the source (unless
+  anything may write memory between the copy and the read); a variable
+  write nothing reads is dropped (the entry zeroes that kept every variable live from the entry on); a constant
+  or address read only on a failure path is defined there.
+- A single-use integer constant read as `imm12` by `add`/`sub`/`ptradd`/checked add or subtract/`cmp` is never
+  materialised (aarch64), and a comparison fuses with its branch past trailing constants.
+
+Counted with `cargo xtask host-run` (`--heap-limit 2G`, `nazm build --backend nazm` with `NAZM_NZCG` set; LLVM
+builds from the same checkout); every output byte-identical to the LLVM build's:
+
+| program (aarch64) | nzcg before | nzcg after | LLVM `-O0` | LLVM `-O2` |
+| --- | ---: | ---: | ---: | ---: |
+| n-body, 200,000 steps | 2,001.6M | 664.7M (−66.8%) | 2,533.5M | 102.3M |
+| fib(35) | 1,460.4M | 1,147.8M (−21.4%) | 1,385.3M | 504.7M |
+| words (`window-2` input) | 4,869.7M | 3,892.7M (−20.1%) | 4,234.3M | 933.4M |
+| binary-trees, depth 14 | 4,667.2M | 4,581.4M (−1.8%) | 4,206.3M | 2,568.8M |
+
+n-body step by step: floating-point pool and the exact call test 1,748M; copy forwarding 1,078M; dead variable
+writes 1,049M; `get`/`set` coalescing 848M; fusion past constants 801M; `get` aliasing 783M; `imm12` constants
+716M; cold constants 665M. What is left in its inner loop is integer: each `b[i].f` re-reads `i`, checks it
+against 5, and recomputes `sp + 56·i` (about nine instructions a field where LLVM keeps two), and `advance`
+copies the 280-byte array in and out by value.
+
+The cost: nzcg on `toolchain/pipeline/main.nz`'s LIR (666,907 lines) retires 21.79G instructions before and
+26.94G after (+23.6%, nzcg built at the default level; +19.7% built `--opt-level 2`, 7.14G to 8.55G), peak
+resident 195 MB to 201 MB; the objects written are 2.4% smaller (7,600,512 bytes to 7,421,040). Every new pass is linear (counting sorts, one
+merge for the call test, an `ALIAS_SPAN` of 64 instructions).
+
+## 2026-12-19: n-body at -O2, diagnosed and counted: unroll hints on small counted loops (instructions, not time)
+
+`bench/compare/nazm/nbody.nz` at 5,000,000 steps, built `--opt-level 2 --heap-limit 2G` by this tree's toolchain
+(the seed-built `nazm` of `ca3628b7` with its pipeline, then with this change's), run three times each through
+`cargo xtask host-run`. Instructions retired, not wall time: a gate run had the host (load 13–50). Every run
+printed the same bytes (`-0.169075164`, `-0.169083134`).
+
+**The diagnosis.** The language study (`language-study.md` 5.1, row 3) put n-body's gap (Nazm 228 ms, Rust 154,
+Zig 160) on overflow and bounds checks in the inner loop. They are in the text the pipeline writes: per turn of
+`for j in i + 1..5`, the counter's `llvm.sadd.with.overflow`, an `icmp uge` index check on each of the 24
+`b[i]`/`b[j]` reads and writes, and a copy of the 56-byte record before each field read; no stack check (the
+loop calls nothing). After `-O2` and the ThinLTO link none of them is left: LLVM's induction-variable analysis
+proves both counters inside `0..5` (`add nuw nsw`), folds every index check, and SROA removes the copies. So
+range analysis to hoist them, or a versioned unchecked copy, has nothing to remove. (`bounds.nz` is a
+different thing — the loop-bound report of `nazm explain-cost`, not check elimination — and `vectorize.nz`
+knows one idiom, the `Ints` sum, which n-body does not have.)
+
+What the optimised code does have is shape. The outer loop (five turns) is unrolled; each inner loop (four,
+three, two, one turns) stays rolled, because LLVM's `-O2` full-unroll threshold is below its size. Rolled, the
+array of bodies is indexed by a variable and stays in memory, so every pair loads and stores it. Counted the same
+way: clang -O2 C 2,111M, clang -O3 C 1,571M, `rustc -C opt-level=3` 1,195M, Nazm 2,291M. The same Nazm text
+with `-unroll-threshold=600` at the link retires 1,431M, and with `llvm.loop.unroll.full` placed by hand on
+`advance`'s and `energy`'s loops 1,256M.
+
+**The change.** `toolchain/pipeline/unroll.nz` marks a loop `llvm.loop.unroll.full` when the compiler knows it
+is counted and small, read off the function's LIR: a back edge of a depth-first walk, a header ending in a
+`cmp lt|le` of a counter variable with a constant limit (or a variable written only constants), the counter's
+least value from its writes (constants, copies, additions of a non-negative constant — an overflow fails, so a
+stored sum is never smaller), at most 16 turns, and at most 16,384 hot LIR instructions once unrolled (inner
+hinted loops counted as unrolled). A hint changes no meaning: every check stays in the text, and LLVM unrolls the
+loop with them. The comparisons with the frozen seed are taken without the hints (`pipeline --no-unroll-hints`,
+`nazm build --no-unroll-hints`, hidden); `toolchain/commands/tests/unroll.sh` holds the marks, that nothing but
+the marks changes, and that the programs, two of which fail inside an unrolled loop, print, fail and exit the
+same with and without them.
+
+| program (argument) | before | after | change |
+| --- | ---: | ---: | ---: |
+| `nbody` (5,000,000) | 2,291.8M | 1,256.2M | −45.2% |
+| `fib` | 503.5M | 503.5M | 0 (no loop marked; the same text) |
+| `words` (`gen_words.py`) | 871.9M | 871.9M | 0 (one loop marked, `hash_u64`, which `words` does not run) |
+| `bintrees` (18) | 34,043M | 34,041M | 0 (no loop marked; the same text) |
+
+Medians of three runs, interleaved; `fib` and `bintrees` built to the same LLVM text on both sides, so their spread
+(±0.1%, one `bintrees` run +1.1%) is the counter's. n-body's step is now about 250 instructions, fully unrolled and vectorised in pairs
+(`fsqrt.2d`), with no check and no copy of the state left in the loop; Rust's is about 239 — the 5% left is
+register spills. n-body's executable grows 48 bytes. The pipeline pays for the analysis: 1.4% more instructions
+building the pipeline itself (137.9G to 139.8G), 2.6% for n-body's units.
+
+Held: disabling the pass (no loop marked) fails `unroll.sh`'s `marks` for `pairs`, `index` and `overflow`;
+dropping the 16-turn limit marks `unmarked.nz`'s 100-turn loop and fails `marks unmarked`.
+
+## 2026-12-20: nzcg's own cost recovered below its cost before the float registers (instructions, not time)
+
+The float-register and forwarding passes (2026-12-19, above) raised nzcg's own instructions on
+`toolchain/pipeline/main.nz`'s LIR from 21.79G to 26.94G, and the decision of that day made recovering the cost a
+condition for nzcg becoming the 0.13 default: back within 5% of 21.79G, with the code it writes unchanged. The
+same input as then: `nazm lir --ops` of `toolchain/pipeline/main.nz` as of `9b9b6100^` (666,907 lines, 103 units,
+2,076 functions, 558,051 instructions, 17,542 data lines), nzcg built by this checkout's seed with
+`--heap-limit 2G`, run through `cargo xtask host-run`, the least of three runs:
+
+| nzcg built | before (`5cbe4600`) | after | change |
+| --- | ---: | ---: | ---: |
+| default level | 26.94G | 20.54G | −23.8% (−5.7% against 21.79G) |
+| `--opt-level 2` | 8.35G | 6.18G | −26.0% |
+
+Peak resident memory is unchanged (196 to 198 MB in both). Every object written is the same bytes as before: the
+103 objects of that input; the 13 programs of `bench/compare/nazm/` and the 22 of `toolchain/codegen/tests/programs/`
+for all five targets, with and without `--one-thread` (330 runs); so n-body (664.7M), fib (1,147.8M), words
+(3,892.7M) and binary-trees (4,581.4M) are the same executables. The differential suite: 132 agree, 0 differ.
+
+**Where the instructions went.** Measured by running one part twice and counting the difference (each part is a
+pure function of its input, so the objects stay the same): reading the LIR text 8.25G, the register allocator
+4.46G (of it `get` aliasing 0.70G), dropping dead variable writes 1.28G, copy forwarding 1.03G, moving cold
+constants 0.61G, class inference 0.39G, `imm12` constants 0.36G, use counts 0.22G. The constant factors behind
+them: a function's every local is a frame slot zeroed on entry and released on exit (the reader's `parse_inst`,
+one local per form, zeroed some 13 KB a line); reading an element of a `Vec` of records copies the whole
+120-byte record and retains what it holds, and so does `f.insts[i].op`; `text_find` cuts out and compares a
+slice at every byte, through data lines of hundreds of kilobytes; every number parsed made a vector of four limbs.
+
+**The changes**, all in `toolchain/codegen/`, step by step (default level):
+
+| step | instructions |
+| --- | ---: |
+| `5cbe4600` | 26.94G |
+| the remainder guard's eight instructions read only once its first and last match; the fusion candidate found once per block, not tested at every instruction | 26.59G |
+| numbers of up to 18 digits without limbs, `vN` read in place; a line searched for `call` and `= ` only when a token begins with `call`; the unit and function being read kept, not copied out of their vectors at every line; header tests only for lines that do not begin with a space | 22.56G |
+| `parse_inst` split into parts that each build one instruction in place | 21.56G |
+| the allocator's scan skips the expiry walk while no holder can have ended, and stops looking at the first free register | 21.28G |
+| `+` and `@` found by a byte loop | 21.18G |
+| the three forwarding passes read the instructions' fields out once, into one vector per field | 21.13G |
+| the reader's text searches compare only where the first byte matches | 20.54G |
+
+What is left, by the same measure: the reader is still the largest part (the lines are split, trimmed and cut
+into tokens as strings), then the allocator; both would gain most from the instructions held as one vector per
+field throughout, which would change every pass's signature.
+
+## 2026-12-20: an index failure's site adds one datum, not two (IR bytes and globals, not time)
+
+Every index failure's site gave its unit two data: the text before the index, and its own suffix
+`) at FILE:LINE:COLUMN` and a newline. The suffix duplicates the end of the site's out-of-memory message
+(`nazm: error[N0406]: out of memory at FILE:LINE:COLUMN` and a newline), which the site passes anyway, so the
+unit's `nz.h.fail.index` now writes `)` and copies that message from its 33rd byte on: one datum per site fewer,
+and two arguments fewer per call. The text printed is the same bytes (checked, both backends against the seed, for
+a sequence, an array and a `Str` index, at two positions). The helper is generated in each unit, not imported from
+the runtime: the runtime's ABI is unchanged. Under `--seed-boxes`, and in the modes that print LIR (`nazm lir`,
+`--ops`), the seed's layout stays, so every comparison with the frozen seed still agrees (`tests/expected.txt`,
+`inspect.sh`'s `lir`).
+
+`compiler/diagnose.nz` built natively with `--emit-ir --no-cache` (23 units, 4,483 index-failure sites):
+
+| | before | after | change |
+| --- | ---: | ---: | ---: |
+| `.ll` bytes | 44,103,704 | 43,570,837 | −1.2% |
+| `@nz.l.s` (string) globals | 16,684 | 12,212 | −4,472 (−26.8%) |
+| all `@nz.l` globals | 60,775 | 56,303 | −7.4% |
+| object bytes | 14,813,584 | 14,437,408 | −2.5% |
+| `clang -O0 -c` instructions over the 21 program units (least of 6) | 1.475G | 1.474G | −0.1% |
+
+LLVM's `-O0` cost hardly moves (the six runs of each spread over 6%, so −0.1% is noise): a constant string is
+cheap to compile. The IR and the objects shrink.

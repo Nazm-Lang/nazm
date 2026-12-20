@@ -1,0 +1,19 @@
+// Unroll hints: no loop here is marked. The first's limit is a parameter, the second runs 100 turns
+// (more than the 16 a hinted loop may), and the third's counter is not stepped by a constant.
+
+fn sum(n: Int) -> Int {
+    let mut s = 0
+    for i in 0..n { s += i }
+    s
+}
+
+fn main() {
+    let mut s = sum(7)
+    for i in 0..100 { s += i % 7 }
+    let mut k = 0
+    while k < 5 {
+        k = k * 2 + 1
+        s += k
+    }
+    println(s)
+}

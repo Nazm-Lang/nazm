@@ -960,3 +960,100 @@ fn the_windows_engine_runs_on_this_windows_host() {
     assert_eq!(r.code, Some(0), "{}", r.stderr);
     assert_eq!(r.stdout.replace('\r', "").trim_end(), WINDOWS_DRIVER_SAYS);
 }
+
+const ENGINE: &str = r#"
+// An ALPN list of one name, on the wire: its length, then its bytes.
+fn wire(name: Str) -> Bytes ! {} {
+    let b = bytes_new(str_len(name) + 1);
+    bytes_set(b, 0, UInt8(str_len(name)));
+    let mut i = 0;
+    while i < str_len(name) { bytes_set(b, i + 1, UInt8(str_byte(name, i))); i = i + 1; }
+    b
+}
+// Everything session `from` wants sent, pushed into session `to`: how many bytes, or a status.
+fn pump(from: Int, to: Int, net: Bytes) -> Int ! { io } {
+    let mut moved = 0;
+    let mut n = os_tls_pull(from, net);
+    while n > 0 {
+        let p = os_tls_push(to, bytes_slice(net, 0, n));
+        if p < 0 { return p; }
+        moved = moved + n;
+        n = os_tls_pull(from, net);
+    }
+    if n < 0 { n } else { moved }
+}
+fn fact(s: Int, what: Int) -> Str ! { io } {
+    let buf = bytes_new(256);
+    let n = os_tls_info(s, what, buf);
+    if n <= 0 { "" } else { bytes_to_str(bytes_slice(buf, 0, n)) }
+}
+fn main(io: IoCap, out: OutCap) -> Int ! { io } {
+    let want = 0 - 65600;
+    let cc = os_tls_client_config(bytes_of(io, "ca.pem"), wire("h2"));
+    let sc = os_tls_server_config(bytes_of(io, "srv.pem"), bytes_of(io, "srv.key"), wire("h2"));
+    line(out, if cc >= 0 && sc >= 0 { "configured" } else { "not configured" });
+    let c = os_tls_connect(cc, "localhost");
+    let s = os_tls_accept(sc);
+    let net = bytes_new(17408);
+    let mut client_done = false;
+    let mut server_done = false;
+    let mut failed = 0;
+    let mut rounds = 0;
+    while (client_done == false || server_done == false) && failed == 0 && rounds < 20 {
+        if client_done == false {
+            let r = os_tls_handshake(c);
+            if r == 1 { client_done = true; } else { if r != want { failed = r; } }
+        }
+        let p = pump(c, s, net);
+        if p < 0 { failed = p; }
+        if server_done == false {
+            let r = os_tls_handshake(s);
+            if r == 1 { server_done = true; } else { if r != want { failed = r; } }
+        }
+        let q = pump(s, c, net);
+        if q < 0 { failed = q; }
+        rounds = rounds + 1;
+    }
+    line(out, if failed == 0 && client_done && server_done { "handshake done" } else { str_concat("handshake failed ", int_to_str(failed)) });
+    line(out, str_concat(str_concat(str_concat(fact(c, 1), " ["), fact(c, 0)), "]"));
+    line(out, fact(c, 2));
+    line(out, str_concat("the server chose ", fact(s, 0)));
+    let buf = bytes_new(64);
+    line(out, if os_tls_read(s, buf) == want { "nothing pushed: the server waits" } else { "the server read without data" });
+    line(out, str_concat("the client wrote ", int_to_str(os_tls_write(c, bytes_from_str("hello")))));
+    pump(c, s, net);
+    let n = os_tls_read(s, buf);
+    line(out, if n > 0 { str_concat("the server read ", bytes_to_str(bytes_slice(buf, 0, n))) } else { str_concat("the server's read: ", int_to_str(n)) });
+    line(out, str_concat("the server wrote ", int_to_str(os_tls_write(s, bytes_from_str("world!")))));
+    pump(s, c, net);
+    let m = os_tls_read(c, buf);
+    line(out, if m > 0 { str_concat("the client read ", bytes_to_str(bytes_slice(buf, 0, m))) } else { str_concat("the client's read: ", int_to_str(m)) });
+    os_tls_close(c, bytes_new(0));
+    os_tls_close(s, bytes_new(0));
+    os_tls_close(cc, bytes_new(0));
+    os_tls_close(sc, bytes_new(0));
+    0
+}
+"#;
+
+/// The engine's built-ins called by name, with no socket at all: `os_tls_client_config` and
+/// `os_tls_server_config` make the two configurations, `os_tls_accept` a server session; the two
+/// sessions' `os_tls_handshake` runs to its end with every byte moved between them by
+/// `os_tls_pull` and `os_tls_push`; `os_tls_info` reports the version, the ALPN name both chose
+/// and the server's certificate; a read with nothing pushed is the wait for more; and
+/// `os_tls_write` and `os_tls_read` carry plaintext each way.
+#[test]
+fn the_engine_built_ins_handshake_and_carry_data_in_memory_on_every_backend() {
+    let Some(d) = with_certificates() else {
+        return;
+    };
+    compiled_agree(
+        d.path(),
+        &prog(ENGINE),
+        &format!(
+            "configured\nhandshake done\n{V} [h2]\n/CN=localhost\nthe server chose h2\n\
+             nothing pushed: the server waits\nthe client wrote 5\nthe server read hello\n\
+             the server wrote 6\nthe client read world!\n0"
+        ),
+    );
+}

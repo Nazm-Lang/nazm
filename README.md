@@ -18,7 +18,7 @@ change — and [`tests/compat/v1/`](tests/compat/v1) is the corpus the toolchain
 a preview may still change what they say. The toolchain is being rewritten in Nazm
 ([`openspec/changes/rewrite-in-nazm`](openspec/changes/rewrite-in-nazm)); 1.0 comes after it.
 
-The preview is backed by contained bootstrap, mutation, fuzzing and artifact-verification evidence,
+The preview is backed by contained self-build, mutation, fuzzing and artifact-verification evidence,
 and by the gates and release notes in [`docs/user/releases/`](docs/user/releases) — what was not run for it
 is named there ([`docs/user/releases/0.12.0.md`](docs/user/releases/0.12.0.md)). Optional subsystems — GPU
 kernels, smart contracts, the freestanding and WebAssembly targets, the agent and editor tooling —
@@ -110,7 +110,7 @@ else is required for the language itself. Optional tools unlock optional feature
 
 | Optional tool | For |
 | --- | --- |
-| Docker | `cargo xtask contained …`, the bounded runner the heavy gates (selfhost, bootstrap, fuzzing, mutation) must use, and the Linux, QEMU, WebAssembly and EVM test images |
+| Docker | `cargo xtask contained …`, the bounded runner the heavy gates (selfhost, self-build, fuzzing, mutation) must use, and the Linux, QEMU, WebAssembly and EVM test images |
 | OpenSSL 3 — `brew install openssl@3` on macOS (or `NAZM_OPENSSL_DIR`), the distribution's `libssl3` on Linux | a program that speaks TLS (`@std/tls`, an `https` URL in `@std/http`): linked dynamically from the system, never bundled, so its security updates reach the program; a program that does not speak TLS never needs it |
 | `lldb` / `gdb` | debugging a `nazm build --debug` executable |
 | Node.js, `wasm-ld` | running a `wasm32-unknown-unknown` build (the reference host) |
@@ -206,13 +206,13 @@ does **not** establish as carefully as by what it does:
 
 - **Differential testing:** the interpreter, both native backends and LIR's own interpreter are
   held to the same results on a shared corpus; passing says nothing about bugs all of them share.
-- **Self-hosting:** `compiler/*.nz` is a compiler for a declared subset of Nazm, written in Nazm.
-  The bootstrap (Rust → C1 → C2 → C3) reaches a fixpoint — C2 and C3 byte-identical — which shows
-  it reproduces itself, and it agrees with the reference compiler on its conformance corpus (34
-  cases and 30 refusals) and 21 parity probes. It does not cover the whole language — string
-  escapes, `::` and `as`, packages, `Chan[T]`, `select`, the clock, device registers and most of
-  the C boundary are outside its subset — and the Rust compiler remains the reference. A fixpoint
-  is not an independent proof of semantics ([`docs/internal/bootstrap.md`](docs/internal/bootstrap.md)).
+- **Self-hosting:** the toolchain in `toolchain/` is written in Nazm and built by the frozen Rust
+  seed (`crates/`); the toolchain then rebuilds itself, and stages 1, 2 and 3 are byte-identical
+  (the self-build fixpoint). The conformance corpus (`compiler/conformance/`: 34 cases and 31
+  refusals) and 21 parity probes (`toolchain/conformance/parity/`) hold it to what the language
+  says. A fixpoint shows the toolchain reproduces itself, not that it is correct, and it starts from
+  the seed, which a shared defect would survive; it is not an independent proof of semantics
+  ([`docs/internal/bootstrap.md`](docs/internal/bootstrap.md)).
 - **Mutation testing:** a catalogue of deliberately injected defects, 1,285 entries, each required
   to be caught by a named test; all 1,268 it held at the core release gate were caught there, and
   the seventeen added since in their own responsibility-mapped campaigns
@@ -239,7 +239,7 @@ does **not** establish as carefully as by what it does:
 | Restriction profiles | Certification, sandboxing or a security property beyond each rule |
 | Bounded model checking | A proof: nothing beyond the stated bounds is covered |
 | Reproducible builds | Identity across hosts, operating systems or toolchain versions |
-| The bootstrap fixpoint | Compiler trustworthiness |
+| The self-build fixpoint | Compiler trustworthiness |
 | Passing the test suite | Correctness |
 
 "Verified-correct" does not appear anywhere in this project.
@@ -258,7 +258,7 @@ does **not** establish as carefully as by what it does:
 | [`docs/user/diagnostics.md`](docs/user/diagnostics.md) | The machine interface: schemas, fixes, exit statuses |
 | [`docs/internal/architecture.md`](docs/internal/architecture.md) | The compiler design record |
 | [`docs/internal/master-architecture.md`](docs/internal/master-architecture.md) | The durable laws and the evidence vocabulary |
-| [`docs/internal/bootstrap.md`](docs/internal/bootstrap.md) | Self-hosting: what it does and does not establish |
+| [`docs/internal/bootstrap.md`](docs/internal/bootstrap.md) | Self-build: how the toolchain is built, and what that does and does not establish |
 | [`docs/internal/performance-log.md`](docs/internal/performance-log.md) | What has been measured, and the noise floor under it |
 | [`docs/user/roadmap.md`](docs/user/roadmap.md) | What came in which order, and what is next |
 | [`docs/internal/runbook.md`](docs/internal/runbook.md) | **Containment and resource safety — read before running anything heavy** |
@@ -275,10 +275,10 @@ cargo lint                      # clippy, as CI runs it
 cargo xtask check               # architectural and documentation gates
 cargo xtask workspace-tests --host-safe --jobs 4 --workers 1 --test-threads 4 --shape ci
 cargo xtask contained tests     # the whole suite, selfhost included, in the bounded runner
-cargo xtask contained bootstrap # C1 → C2 → C3
+cargo xtask contained selfbuild # the self-build fixpoint (Linux, internal)
 ```
 
-The generated compiler stages, the selfhost suite, the bootstrap, fuzzing and the mutation
+The generated compiler stages, the selfhost suite, the self-build, fuzzing and the mutation
 catalogue run **only** through `cargo xtask contained`; they refuse to run on a bare host.
 CI runs the host-safe subset ([`docs/internal/runbook.md`](docs/internal/runbook.md)).
 [`CONTRIBUTING.md`](CONTRIBUTING.md) has the rest.

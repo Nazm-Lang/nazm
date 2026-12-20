@@ -6,7 +6,7 @@ use std::process::{Command, ExitCode};
 use crate::{campaign, contained};
 
 /// `cargo xtask contained <workload>` — the only sanctioned way to run a generated
-/// compiler stage, the selfhost suite, the bootstrap, fuzzing, the mutation catalogue or
+/// compiler stage, the selfhost suite, the self-build, fuzzing, the mutation catalogue or
 /// a heavy benchmark. See `contained.rs` for why an environment variable is not enough.
 pub(crate) fn run_contained(args: &[String]) -> ExitCode {
     use contained::{Bounds, Outcome};
@@ -98,29 +98,13 @@ pub(crate) fn run_contained(args: &[String]) -> ExitCode {
             "selfhost",
             shell(&cargo_test("-p nazm-cli --test selfhost", profile)),
         ),
-        // The reference front end is **built here**, not taken from the image.
-        //
-        // `compiler/bootstrap.sh` requires `$nazm` to exist and does not build it, and
-        // inside the container `CARGO_TARGET_DIR` is `/work/target` — which the image
-        // warms with a binary from the day it was built. Until 2026-09-22 that binary was
-        // what stage 1 used and what the reference check ran, so a bootstrap could report
-        // on a front end months older than the source mounted at `/src` and say nothing
-        // about it. The build is incremental against the image's warm cache and costs
-        // seconds; the alternative is evidence that silently names the wrong compiler.
-        Some("bootstrap") => {
-            bounds.deadline = Duration::from_secs(1800);
-            (
-                "bootstrap",
-                shell(&format!(
-                    "cargo build --locked -p nazm-cli --jobs {j} \
-                     && sh compiler/bootstrap.sh /work/bootstrap"
-                )),
-            )
-        }
         // R6 (`rewrite-in-nazm` 7.1): the Nazm toolchain builds itself — the seed builds the
         // builder (front end, pipeline, code generator, each written in Nazm), and each stage's
         // builder builds the next, under the bounded heap, to a fixpoint. The seed is built
-        // here for the reason the bootstrap's is.
+        // here, not taken from the image: inside the container `CARGO_TARGET_DIR` is
+        // `/work/target`, which the image warms with a binary from the day it was built, and a
+        // stage 0 months older than the mounted source would be evidence that names the wrong
+        // compiler. The build is incremental against the warm cache and costs seconds.
         // `selfbuild stages=N` narrows a run for a slice's diagnosis, and `backend=llvm` builds every
         // stage on the LLVM backend (R8 slice 5); nothing else is passed.
         Some("selfbuild") => {
@@ -413,8 +397,8 @@ pub(crate) fn run_contained(args: &[String]) -> ExitCode {
         // R9 6.3: the generator's ELF objects linked with the container's `cc` and run in the
         // container, each program compared with the same program built by the seed's LLVM
         // backend. The container's own architecture is the target (aarch64 natively; with
-        // `--platform amd64`, x86_64 under emulation). The seed is built here for the reason the
-        // bootstrap's is. Inputs after `elfrun` (repository-relative `.nz` paths) narrow a run.
+        // `--platform amd64`, x86_64 under emulation). The seed is built here, as for the self-build's.
+        // Inputs after `elfrun` (repository-relative `.nz` paths) narrow a run.
         Some("elfrun") => {
             bounds.deadline = Duration::from_secs(3600);
             let mut inputs = String::new();
@@ -469,7 +453,7 @@ pub(crate) fn run_contained(args: &[String]) -> ExitCode {
         // it is the commit's (SOURCE_DATE_EPOCH, below) — so two runs of the same revision
         // are meant to produce the same bytes, which the release record checks.
         Some("release") => {
-            bounds.deadline = Duration::from_secs(2400);
+            bounds.deadline = Duration::from_secs(5400);
             let dest = repo.join("target").join("release-candidate");
             bounds.export = Some(contained::ExportPolicy {
                 manifest: "/work/rc/EXPORTS".to_owned(),
@@ -805,7 +789,7 @@ pub(crate) fn run_contained(args: &[String]) -> ExitCode {
         }
         other => {
             eprintln!(
-                "contained: unknown workload {:?}\n  probe | tests | selfhost | bootstrap | selfbuild | sched | linux-selfbuild | linux-x86-build [smoke] | linux-x86-run | wasi-run | elfrun | bench | mutate | fuzz [SECONDS] [front|lower|run|lir|manifest...] | archive | run <command>",
+                "contained: unknown workload {:?}\n  probe | tests | selfhost | selfbuild | sched | linux-selfbuild | linux-x86-build [smoke] | linux-x86-run | wasi-run | elfrun | bench | mutate | fuzz [SECONDS] [front|lower|run|lir|manifest...] | archive | run <command>",
                 other.unwrap_or("<none>")
             );
             return ExitCode::FAILURE;
@@ -1329,7 +1313,6 @@ mod tests {
         assert_eq!(default_profile("selfhost"), ExecutionProfile::P4T4);
         for w in [
             "mutate",
-            "bootstrap",
             "selfbuild",
             "sched",
             "linux-selfbuild",
@@ -1388,15 +1371,7 @@ mod tests {
         let p = ExecutionProfile::P8T8;
         assert_eq!(ExecutionProfile::by_name("p8t8"), Some(p));
         assert_eq!((p.milli_cpus, p.cargo_jobs, p.test_threads), (8000, 8, 8));
-        for w in [
-            "tests",
-            "selfhost",
-            "selfbuild",
-            "bootstrap",
-            "mutate",
-            "bench",
-            "run",
-        ] {
+        for w in ["tests", "selfhost", "selfbuild", "mutate", "bench", "run"] {
             assert_ne!(default_profile(w), p, "{w}");
         }
     }

@@ -37,7 +37,6 @@ use crate::checks::mutations::check_mutations_apply;
 use crate::checks::reach::{
     check_codegen_reach, check_emission_reach, check_layering, check_unsafe_policy,
 };
-use crate::checks::runtime_parity::check_runtime_parity;
 use crate::checks::{report, run_checks};
 use crate::commands::contained::run_contained;
 use crate::commands::mutate::{mutate_cli, mutate_exec, mutate_hold, mutate_recover, mutate_run};
@@ -64,7 +63,6 @@ fn main() -> ExitCode {
         Some("check-cache") => report(&[("cache soundness", check_cache_soundness())]),
         Some("check-symbols") => report(&[("native identity", check_native_identity())]),
         Some("check-objects") => report(&[("object cache", check_object_cache())]),
-        Some("check-runtime") => report(&[("runtime parity", check_runtime_parity())]),
         Some("check-mutations") => report(&[("mutations apply", check_mutations_apply())]),
         Some("check-guide") => report(&[("guide from grammar", guide::check())]),
         Some("check-corpus") => report(&[("docs corpus", check_docs_corpus())]),

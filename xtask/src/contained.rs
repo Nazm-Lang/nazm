@@ -1,5 +1,5 @@
 //! The contained runner: the only path by which a generated compiler stage, the selfhost
-//! suite, the bootstrap, fuzzing, the mutation catalogue or a heavy benchmark may run.
+//! suite, the self-build, fuzzing, the mutation catalogue or a heavy benchmark may run.
 //!
 //! # Why this exists rather than an environment variable
 //!
@@ -266,8 +266,8 @@ pub(crate) fn cache_key(f: &CacheFields) -> String {
 pub(crate) fn cache_namespace(workload: &str) -> Option<&'static str> {
     match workload {
         "mutate" => Some("mutate"),
-        "tests" | "selfhost" | "bootstrap" | "selfbuild" | "sched" | "linux-selfbuild"
-        | "linux-x86-build" | "wasi-run" | "elfrun" => Some("src"),
+        "tests" | "selfhost" | "selfbuild" | "sched" | "linux-selfbuild" | "linux-x86-build"
+        | "wasi-run" | "elfrun" => Some("src"),
         _ => None,
     }
 }
@@ -1343,7 +1343,6 @@ mod tests {
         for w in [
             "tests",
             "selfhost",
-            "bootstrap",
             "selfbuild",
             "sched",
             "linux-selfbuild",

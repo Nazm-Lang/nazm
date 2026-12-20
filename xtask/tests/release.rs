@@ -46,7 +46,7 @@ const INPUTS: &[&str] = &[
     "docker/contained.Dockerfile",
     "xtask/mutations/mutations.toml",
     "compiler/conformance/case.expected",
-    "compiler/emit.nz",
+    "compiler/diagnose.nz",
     "crates/nazm-runtime/src/core.rs",
     "crates/nazm-cli/templates/embedded/link.ld",
     "library/std/text.nz",
@@ -86,8 +86,8 @@ fn every_build_input_moves_the_digest_and_nothing_git_ignores_does() {
     }
 
     // A rename is a change, though every byte is the same.
-    let from = root.join("compiler/emit.nz");
-    let to = root.join("compiler/emit2.nz");
+    let from = root.join("compiler/diagnose.nz");
+    let to = root.join("compiler/diagnose2.nz");
     std::fs::rename(&from, &to).unwrap();
     assert_ne!(
         digest(root, false),

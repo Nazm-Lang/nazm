@@ -30,6 +30,11 @@ toolchain that is absent is recorded as absent, never skipped silently.
 
     python3 bench/compare/compare.py NAZM OUT_DIR [--runs N] [--only NAME,...]
 
+`--check-only` (with `--tiny` sizes implied) builds every program once and runs it once, comparing
+its output with the expected one and timing nothing: no repeated builds, no hyperfine, no peak
+memory, no parallel workload; Nazm's interpreter row is checked on `hello` only. Rows say
+`check: output correct` (or why not). Use it to check that every language's program still works.
+
 `--only` measures the named programs alone (say `--only primes`); the default is every one.
 
 `--host-run XTASK` (or NAZM_HOST_RUN=XTASK; the holder's decision of 2026-11-29, openspec
@@ -122,6 +127,50 @@ SAFETY = {
     "gfortran -O2 -fcheck=all -ftrapv": "overflow, bounds (run time)",
     "cobc -x -O2": "none (size errors only where ON SIZE ERROR is written)",
     "clang (hand-written aarch64 assembly)": "none",
+    "lua": "bounds, memory; numbers are doubles or 64-bit integers (wrap)",
+    "luajit": "bounds, memory; numbers are doubles",
+    "perl": "bounds, memory; integers promote to doubles",
+    "clang -O2 -fobjc-arc": "none (ARC reclaims memory; no overflow or bounds checks)",
+    "ocamlopt": "bounds, memory; integers 63-bit and wrap",
+    "nim c -d:release": "overflow, bounds, memory (ORC); checks stay on in release",
+    "raco exe": "bounds, memory; integers do not overflow (bignums); flonum ops unchecked-free",
+    "crystal --release": "bounds, integer overflow raises, nil-checked types; GC memory",
+    "odin -o:speed": "bounds checks on; integer overflow wraps; manual memory (no GC)",
+    "v -prod": "bounds checks on; integer overflow wraps; Boehm GC by default",
+    "ldc2 -O3": "bounds checks on (no -release); integer overflow wraps; GC memory",
+    "erlc + erl": "bounds, memory; integers do not overflow (bignums); no shared mutable state",
+    "elixirc + elixir": "bounds, memory; integers do not overflow (bignums); no shared mutable state",
+    "gleam export erlang-shipment": ("types checked at compile time, memory; integers do not "
+                                     "overflow on the BEAM; no shared mutable state"),
+    "kotlinc + java": "bounds, memory, null checks; overflow wraps",
+    "scala-cli + java": "bounds, memory; overflow wraps",
+    "clojure": "bounds, memory; arithmetic on longs throws on overflow",
+    "sbcl (save-lisp-and-die)": "overflow (integers are bignums), bounds, memory; type checks at default safety",
+    "csc -O3": "bounds, type, memory; integers overflow into flonums",
+    "guile": "bounds, memory; integers do not overflow",
+    "php": "bounds (warning, null), memory; integers promote to floats on overflow",
+    "deno": "bounds, memory; numbers are doubles",
+    "ponyc (release)": ("bounds (partial array access), memory (GC), data races refused at compile "
+                        "time by reference capabilities; integer overflow wraps"),
+    "haxe --cpp (hxcpp)": ("bounds (checked), memory (GC), null-checked at run time; Int wraps; "
+                           "native C++ via hxcpp"),
+    "c3c -O3 --safe=yes": "bounds, null, contracts (run time); integer overflow wraps; manual memory",
+    "valac -X -O2": "none beyond GLib asserts (no bounds checks); reference-counted memory; C integers wrap",
+    "swipl -O (saved state)": "bounds, memory; integers do not overflow (bignums); dynamic types",
+    "tclsh": "bounds (errors), memory; integers do not overflow (bignums); everything is a string",
+    "gforth-fast": "none (no bounds or type checks; raw memory access)",
+    "mlton": "overflow (raises Overflow), bounds, memory; static types",
+    "groovyc + java (@CompileStatic)": "bounds, memory, null checks; overflow wraps",
+    "dart compile exe": "bounds, memory, null safety; overflow wraps (64-bit ints)",
+    "dotnet build -c Release (F#)": "bounds, memory; overflow wraps",
+    "koka -O2": "bounds, memory (Perceus reference counting); integers do not overflow (bigint)",
+    "ghc -O2": "bounds (except unsafeRead/unsafeWrite in nbody), memory; Int wraps at 64 bits",
+    "julia": "bounds, memory; integers wrap at 64 bits",
+    "Rscript": "bounds, memory; numbers are doubles (no integer wrap)",
+    "chpl --fast": "none (--fast turns off bounds, nil and overflow checks)",
+    "pypy3": "bounds, memory; integers do not overflow (bignums)",
+    "goose build": "bounds (BCE removes provable ones), memory (scoped data stacks, no free); signed overflow wraps (checked only with --debug)",
+    "idris2 (Chez)": "bounds, memory; Int wraps at 64 bits; Integer does not overflow",
 }
 
 
@@ -270,8 +319,16 @@ def run_times(cmd, env, runs, warmup, work):
 def loc_lines(path):
     """Non-blank lines that are not wholly a comment, each without its indentation."""
     ext = path.suffix
+    # The Forth sources are .fs like F#'s: Forth's line comment is a backslash, F#'s is //.
+    if path.parent.name == "forth":
+        ext = ".forth"
     markers = {".py": ("#",), ".rb": ("#",), ".adb": ("--",), ".pas": ("//", "(*"),
-               ".f90": ("!",), ".cob": ("*>",)}.get(ext, ("//",))
+               ".f90": ("!",), ".cob": ("*>",), ".lua": ("--",), ".pl": ("#",),
+               ".ml": ("(*",), ".nim": ("#",), ".rkt": (";",), ".cr": ("#",), ".erl": ("%",),
+               ".ex": ("#",), ".exs": ("#",), ".clj": (";",), ".lisp": (";",), ".scm": (";",),
+               ".php": ("//", "#"),
+               ".pro": ("%",), ".tcl": ("#",), ".forth": ("\\",), ".sml": ("(*",),
+               ".idr": ("--",), ".hs": ("--",), ".jl": ("#",), ".R": ("#",)}.get(ext, ("//",))
     out = []
     for line in path.read_text().splitlines():
         s = line.strip()
@@ -302,7 +359,11 @@ def find_tools():
     """Each language's tools, or None where they are absent."""
     tools = {name: shutil.which(name) for name in
              ["clang", "clang++", "go", "rustc", "zig", "swiftc", "fpc", "dotnet", "python3",
-              "ruby", "node", "bun", "gfortran", "cobc"]}
+              "ruby", "node", "bun", "gfortran", "cobc", "lua", "luajit", "perl", "ocamlopt", "nim",
+              "racket", "raco", "crystal", "odin", "v", "ldc2", "erl", "erlc", "elixir",
+              "elixirc", "gleam", "kotlinc", "scala-cli", "clojure", "sbcl", "csc", "guile",
+              "php", "deno", "ponyc", "haxe", "c3c", "valac", "swipl", "tclsh",
+              "gforth-fast", "mlton", "groovyc", "dart", "koka", "idris2", "ghc", "julia", "Rscript", "chpl", "pypy3", "goose"]}
     # The plain `java` on a Mac's PATH may be a stub that only says Java is not installed.
     java = None
     for d in ["/opt/homebrew/opt/openjdk/bin", os.path.dirname(shutil.which("javac") or "")]:
@@ -318,10 +379,28 @@ def find_tools():
         # An app built there looks for its runtime here, and the SDK sends nothing home.
         os.environ["DOTNET_ROOT"] = os.path.expanduser("~/.dotnet")
         os.environ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1"
+    # Homebrew's dotnet: its apphosts (the C# and F# builds) need DOTNET_ROOT to find the runtime.
+    brew_dotnet = "/opt/homebrew/opt/dotnet/libexec"
+    if tools["dotnet"] and "DOTNET_ROOT" not in os.environ and os.path.isdir(brew_dotnet) \
+            and tools["dotnet"].startswith("/opt/homebrew/"):
+        os.environ["DOTNET_ROOT"] = brew_dotnet
     gnat = shutil.which("gnatmake") or first_glob(
         "~/.local/share/alire/toolchains/gnat_native_*/bin/gnatmake")
     tools["gnatmake"] = gnat
+    # The Groovy runtime jar that `java -cp` needs next to the compiled classes.
+    jars = sorted(glob.glob("/opt/homebrew/opt/groovy/libexec/lib/groovy-[0-9]*.jar"))
+    tools["groovy_jar"] = jars[0] if jars else None
     return tools
+
+
+def java_environment(tools, env):
+    """`env` with the real JDK first on PATH (and JAVA_HOME), for kotlinc, scala-cli and clojure."""
+    out = dict(env)
+    if tools["java"]:
+        jdir = os.path.dirname(tools["java"])
+        out["PATH"] = jdir + os.pathsep + env.get("PATH", "")
+        out["JAVA_HOME"] = os.path.dirname(jdir)
+    return out
 
 
 def languages(nazm, tools, work, env, goenv, zigenv, gnatenv, host_run=None, no_moves=False):
@@ -364,6 +443,78 @@ def languages(nazm, tools, work, env, goenv, zigenv, gnatenv, host_run=None, no_
             "</ImplicitUsings><AssemblyName>p</AssemblyName></PropertyGroup></Project>\n")
         return [tools["dotnet"], "build", str(proj / "p.csproj"), "-c", "Release", "-o",
                 out + ".dir", "-nologo", "-v", "q"]
+
+    def scratch(out, tag):
+        """A fresh directory beside the output, for tools that write next to their source."""
+        d = Path(f"{out}.{tag}")
+        shutil.rmtree(d, ignore_errors=True)
+        d.mkdir(parents=True)
+        return d
+
+    def copy_src(src, out, tag):
+        """The source copied into a scratch directory: its build then leaves the tree clean."""
+        d = scratch(out, tag)
+        shutil.copy(src, d / Path(src).name)
+        return str(d / Path(src).name)
+
+    def in_dir(d, cmd):
+        """The command run with `d` as its working directory (builds are run in `work`)."""
+        return ["sh", "-c", 'cd "$0" && exec "$@"', str(d), *cmd]
+
+    # The Java-based tools (kotlinc, scala-cli, clojure) find `java` through PATH: put the real
+    # JDK first, once; the plain `java` on a Mac's PATH may be a stub.
+    java_env = java_environment(tools, env)
+    crenv = dict(env, CRYSTAL_CACHE_DIR=str(work / "crystal-cache"))
+    cljenv = dict(java_env, CLJ_CACHE=str(work / "clj-cache"))
+    haxeenv = dict(env, HAXELIB_PATH=str(Path.home() / ".haxelib"))
+    guileenv = dict(env, XDG_CACHE_HOME=str(work / "guile-cache"))
+
+    def fsharp_build(src, out):
+        # One tiny project per program, like C#'s, in the work directory.
+        proj = Path(out + ".proj")
+        shutil.rmtree(proj, ignore_errors=True)
+        proj.mkdir(parents=True)
+        shutil.copy(src, proj / Path(src).name)
+        major = (version([tools["dotnet"], "--version"]) or "8").split(".")[0]
+        (proj / "p.fsproj").write_text(
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>Exe</OutputType>"
+            f"<TargetFramework>net{major}.0</TargetFramework><AssemblyName>p</AssemblyName>"
+            "<SatelliteResourceLanguages>en</SatelliteResourceLanguages></PropertyGroup>"
+            f"<ItemGroup><Compile Include=\"{Path(src).name}\" /></ItemGroup></Project>\n")
+        return [tools["dotnet"], "build", str(proj / "p.fsproj"), "-c", "Release", "-o",
+                out + ".dir", "-nologo", "-v", "q"]
+
+    def koka_build(src, n):
+        # koka resolves the module from its cwd and writes .koka/ there: build from a copy.
+        copy = copy_src(src, exe(n, "kk"), "src")
+        return in_dir(Path(copy).parent, ["koka", "-O2", "-o", exe(n, "kk"), Path(copy).name])
+
+    def idris_build(src, n):
+        # The launcher needs its NAME_app/ beside it: each program builds in its own directory.
+        copy = copy_src(src, exe(n, "idr"), "src")
+        extra = ["-p", "contrib"] if n == "words" else []
+        return in_dir(Path(copy).parent, ["idris2", *extra, "-o", n, Path(copy).name])
+
+    def scala_build(src, n):
+        copy = copy_src(src, exe(n, "scala"), "src")
+        return in_dir(Path(copy).parent,
+                      ["scala-cli", "--power", "package", "--assembly", "--server=false", "-f",
+                       copy, "-o", exe(n, "scala.jar")])
+
+    def gleam_build(src, n):
+        # One project for five programs: a copy in the work directory (its `build/` lands there).
+        proj = work / f"gleam-{n}"
+        shutil.rmtree(proj, ignore_errors=True)
+        shutil.copytree(HERE / "gleam", proj, ignore=shutil.ignore_patterns("build"))
+        return in_dir(proj, ["gleam", "export", "erlang-shipment"])
+
+    def gleam_run(n):
+        ebins = sorted(glob.glob(str(work / f"gleam-{n}" / "build" / "erlang-shipment" / "*" /
+                                     "ebin")))
+        cmd = ["erl", "-noshell"]
+        for e in ebins:
+            cmd += ["-pa", e]
+        return cmd + ["-eval", f"{n}:main(),halt().", "-extra"]
 
     # `--host-run`: the compiled rows are built with a 2 GiB heap limit and run through host-run.
     heap = ["--heap-limit", "2G"] if host_run else []
@@ -448,15 +599,19 @@ def languages(nazm, tools, work, env, goenv, zigenv, gnatenv, host_run=None, no_
         ]),
         ("Python", "python", "{n}.py", [
             ("python3", "python3", None, lambda s, n: ["python3", s], env, "CPython, no flags"),
+            ("pypy3", "pypy3", None, lambda s, n: ["pypy3", s], env, "PyPy JIT, no flags"),
         ]),
         ("Ruby", "ruby", "{n}.rb", [
             ("ruby", "ruby", None, lambda s, n: ["ruby", s], env, "no flags"),
         ]),
         ("JavaScript", "javascript", "{n}.js", [
             ("node", "node", None, lambda s, n: ["node", s], env, "no flags"),
+            ("bun", "bun", None, lambda s, n: ["bun", "run", s], env, "no flags"),
         ]),
         ("TypeScript", "typescript", "{n}.ts", [
             ("bun", "bun", None, lambda s, n: ["bun", s], env, "no flags"),
+            ("deno", "deno", None, lambda s, n: ["deno", "run", "--allow-read", s], env,
+             "--allow-read, no type check"),
         ]),
         ("Swift", "swift", "{n}.swift", [
             ("swiftc -O", "swiftc", lambda s, n: ["swiftc", "-O", "-o", exe(n, "swift"), s],
@@ -493,6 +648,208 @@ def languages(nazm, tools, work, env, goenv, zigenv, gnatenv, host_run=None, no_
                            f"-D{work / ('gnat-' + n)}", s, "-o", exe(n, "ada")],
              lambda s, n: [exe(n, "ada")], gnatenv, "-O2 (GNAT), -f: every unit compiled"),
         ]),
+        ("Lua", "lua", "{n}.lua", [
+            ("lua", "lua", None, lambda s, n: ["lua", s], env, "PUC-Rio Lua, no flags"),
+        ]),
+        ("LuaJIT", "lua", "{n}.lua", [
+            ("luajit", "luajit", None, lambda s, n: ["luajit", s], env, "JIT on, no flags"),
+        ]),
+        ("Perl", "perl", "{n}.pl", [
+            ("perl", "perl", None, lambda s, n: ["perl", s], env, "no flags"),
+        ]),
+        ("PHP", "php", "{n}.php", [
+            ("php", "php", None, lambda s, n: ["php", s], env,
+             "no flags (opcache.enable_cli=0, JIT disabled by default)"),
+        ]),
+        ("Objective-C", "objc", "{n}.m", [
+            ("clang -O2 -fobjc-arc", "clang",
+             lambda s, n: ["clang", "-O2", "-fobjc-arc", "-framework", "Foundation", "-o",
+                           exe(n, "objc"), s],
+             lambda s, n: [exe(n, "objc")], env, "-O2, ARC, Foundation"),
+        ]),
+        ("OCaml", "ocaml", "{n}.ml", [
+            ("ocamlopt", "ocamlopt",
+             lambda s, n: ["ocamlopt", "-O3", "-o", exe(n, "mlb"),
+                           copy_src(s, exe(n, "mlb"), "src")],
+             lambda s, n: [exe(n, "mlb")], env, "native code, -O3 ignored (no flambda)"),
+        ]),
+        ("Nim", "nim", "{n}.nim", [
+            ("nim c -d:release", "nim",
+             lambda s, n: ["nim", "c", "-d:release", "--hints:off",
+                           f"--nimcache:{work / ('nimcache-' + n)}", f"-o:{exe(n, 'nimb')}", s],
+             lambda s, n: [exe(n, "nimb")], env, "-d:release (checks on), ORC"),
+        ]),
+        ("Racket", "racket", "{n}.rkt", [
+            ("raco exe", "raco",
+             lambda s, n: ["raco", "exe", "-o", exe(n, "rktb"),
+                           copy_src(s, exe(n, "rktb"), "src")],
+             lambda s, n: [exe(n, "rktb")], env, "raco exe, racket/base, CS"),
+        ]),
+        ("Crystal", "crystal", "{n}.cr", [
+            ("crystal --release", "crystal",
+             lambda s, n: ["crystal", "build", "--release", "-o", exe(n, "crb"), s],
+             lambda s, n: [exe(n, "crb")], crenv, "--release, GC, bounds checks on"),
+        ]),
+        ("Odin", "odin", "{n}.odin", [
+            ("odin -o:speed", "odin",
+             lambda s, n: ["odin", "build", s, "-file", "-o:speed", f"-out:{exe(n, 'odinb')}"],
+             lambda s, n: [exe(n, "odinb")], env, "-o:speed, bounds checks on, manual memory"),
+        ]),
+        ("V", "v", "{n}.v", [
+            ("v -prod", "v",
+             lambda s, n: ["v", "-prod", "-o", exe(n, "vb"), s],
+             lambda s, n: [exe(n, "vb")], env, "-prod, default Boehm GC"),
+        ]),
+        ("D", "d", "{n}.d", [
+            ("ldc2 -O3", "ldc2",
+             lambda s, n: ["ldc2", "-O3", f"-of={exe(n, 'db')}", f"-od={unit_dir('ldc-' + n)}", s],
+             lambda s, n: [exe(n, "db")], env, "LDC -O3, no -release (bounds checks on), GC"),
+        ]),
+        ("Erlang", "erlang", "{n}.erl", [
+            ("erlc + erl", "erlc",
+             lambda s, n: ["erlc", "-o", str(unit_dir("erl-" + n)), s],
+             lambda s, n: ["erl", "-noshell", "-pa", str(work / f"erl-{n}"), "-run", n, "main"],
+             env, "erlc defaults; BEAM start-up included"),
+        ]),
+        ("Elixir", "elixir", "{n}.ex", [
+            ("elixirc + elixir", "elixirc",
+             lambda s, n: ["elixirc", "-o", str(unit_dir("ex-" + n)), s],
+             lambda s, n: ["elixir", "-pa", str(work / f"ex-{n}"), "-e",
+                           "Bench.main(System.argv())", "--"],
+             env, "elixirc ahead of time; BEAM + Elixir start-up included"),
+        ]),
+        ("Gleam", "gleam", "src/{n}.gleam", [
+            ("gleam export erlang-shipment", "gleam", gleam_build,
+             lambda s, n: gleam_run(n), env,
+             "Erlang target, stdlib only; BEAM start-up included"),
+        ]),
+        ("Kotlin", "kotlin", "{N}.kt", [
+            ("kotlinc + java", "kotlinc",
+             lambda s, n: ["kotlinc", s, "-include-runtime", "-d", exe(n, "kt.jar")],
+             lambda s, n: [tools["java"], "-jar", exe(n, "kt.jar")], java_env,
+             "kotlinc default; JVM default flags"),
+        ]),
+        ("Scala", "scala", "{N}.scala", [
+            ("scala-cli + java", "scala-cli",
+             scala_build,
+             lambda s, n: [tools["java"], "-jar", exe(n, "scala.jar")], java_env,
+             "Scala 3 assembly jar; JVM default flags"),
+        ]),
+        ("Clojure", "clojure", "{n}.clj", [
+            ("clojure", "clojure", None, lambda s, n: ["clojure", "-M", s], cljenv,
+             "Clojure CLI, source run; includes JVM + Clojure start-up"),
+        ]),
+        ("Common Lisp", "lisp", "{n}.lisp", [
+            ("sbcl (save-lisp-and-die)", "sbcl",
+             lambda s, n: ["sbcl", "--noinform", "--non-interactive", "--no-sysinit",
+                           "--no-userinit", "--load", s, "--eval",
+                           f'(sb-ext:save-lisp-and-die "{exe(n, "lispb")}" :executable t '
+                           ':toplevel (function main) :save-runtime-options t)'],
+             lambda s, n: [exe(n, "lispb")], env, "default safety, standalone image"),
+        ]),
+        ("Scheme (CHICKEN)", "chicken", "{n}.scm", [
+            ("csc -O3", "csc",
+             lambda s, n: ["csc", "-O3", "-o", exe(n, "chickenb"), s],
+             lambda s, n: [exe(n, "chickenb")], env, "-O3, core units only"),
+        ]),
+        ("Guile", "guile", "{n}.scm", [
+            ("guile", "guile", None, lambda s, n: ["guile", s], guileenv,
+             "auto-compile; .go cache under the work directory"),
+        ]),
+        ("Dart", "dart", "{n}.dart", [
+            ("dart compile exe", "dart",
+             lambda s, n: ["dart", "compile", "exe", s, "-o", exe(n, "dartb")],
+             lambda s, n: [exe(n, "dartb")], env, "AOT native executable"),
+        ]),
+        ("F#", "fsharp", "{n}.fs", [
+            ("dotnet build -c Release (F#)", "dotnet", lambda s, n: fsharp_build(s, exe(n, "fs")),
+             lambda s, n: [tools["dotnet"], exe(n, "fs") + ".dir/p.dll"], env,
+             "-c Release, JIT"),
+        ]),
+        ("Koka", "koka", "{n}.kk", [
+            ("koka -O2", "koka", koka_build, lambda s, n: [exe(n, "kk")], env,
+             "-O2, C backend, Perceus"),
+        ]),
+        ("Idris 2", "idris", "{n}.idr", [
+            ("idris2 (Chez)", "idris2", idris_build,
+             lambda s, n: [str(work / f"{n}.idr.src" / "build" / "exec" / n)], env,
+             "default Chez Scheme backend"),
+        ]),
+        ("Haskell", "haskell", "{n}.hs", [
+            ("ghc -O2", "ghc",
+             lambda s, n: ["ghc", "-O2", "-outputdir", str(unit_dir("ghc-" + n)), "-o",
+                           exe(n, "hsb"), s],
+             lambda s, n: [exe(n, "hsb")], env, "native code generator, containers Data.Map"),
+        ]),
+        ("Julia", "julia", "{n}.jl", [
+            ("julia", "julia", None, lambda s, n: ["julia", "--startup-file=no", s], env,
+             "JIT, warmup included, no flags"),
+        ]),
+        ("R", "r", "{n}.R", [
+            ("Rscript", "Rscript", None, lambda s, n: ["Rscript", s], env,
+             "bytecode JIT, no flags"),
+        ]),
+        ("Chapel", "chapel", "{n}.chpl", [
+            ("chpl --fast", "chpl",
+             lambda s, n: ["chpl", "--fast", "-o", exe(n, "chplb"), s],
+             lambda s, n: [exe(n, "chplb")], env, "--fast, single locale, no GC"),
+        ]),
+        ("Goose", "goose", "{n}.goose", [
+            ("goose build", "goose",
+             lambda s, n: ["goose", "build", s, "-o", exe(n, "goose")],
+             lambda s, n: [exe(n, "goose")], env,
+             "clang backend -O2; bintrees = scoped pool (arena), words = stdlib dictionary keyed by slices"),
+        ]),
+        ("Pony", "pony", "{n}/main.pony", [
+            ("ponyc (release)", "ponyc",
+             lambda s, n: ["ponyc", "-o", str(unit_dir("pony-" + n)), "--bin-name", n,
+                           os.path.dirname(s)],
+             lambda s, n: [str(work / f"pony-{n}" / n)], env, "release (default), ORCA GC"),
+        ]),
+        ("Haxe", "haxe", "{N}.hx", [
+            ("haxe --cpp (hxcpp)", "haxe",
+             lambda s, n: ["haxe", "-cp", os.path.dirname(s), "--main", n.capitalize(), "--cpp",
+                           str(unit_dir("haxe-" + n))],
+             lambda s, n: [str(work / f"haxe-{n}" / n.capitalize())], haxeenv,
+             "C++ target (hxcpp), release; native"),
+        ]),
+        ("C3", "c3", "{n}.c3", [
+            ("c3c -O3 --safe=yes", "c3c",
+             lambda s, n: ["c3c", "compile", "-O3", "--safe=yes", "-o", exe(n, "c3b"), s],
+             lambda s, n: [exe(n, "c3b")], env, "-O3 (single module), safety checks kept on"),
+        ]),
+        ("Vala", "vala", "{n}.vala", [
+            ("valac -X -O2", "valac",
+             lambda s, n: ["valac", "-X", "-O2", "--pkg", "glib-2.0", "-o", exe(n, "valab"), s],
+             lambda s, n: [exe(n, "valab")], env, "-O2 via cc, GLib types, ref-counted classes"),
+        ]),
+        ("Prolog", "prolog", "{n}.pro", [
+            ("swipl -O (saved state)", "swipl",
+             lambda s, n: ["swipl", "-O", "-o", exe(n, "plb"), "-c", s],
+             lambda s, n: [exe(n, "plb")], env, "-O; saved state"),
+        ]),
+        ("Tcl", "tcl", "{n}.tcl", [
+            ("tclsh", "tclsh", None, lambda s, n: ["tclsh", s], env, "no flags"),
+        ]),
+        ("Forth", "forth", "{n}.fs", [
+            ("gforth-fast", "gforth-fast", None, lambda s, n: ["gforth-fast", s], env,
+             "gforth-fast engine, source loaded each run"),
+        ]),
+        ("Standard ML", "sml", "{n}.sml", [
+            ("mlton", "mlton",
+             # words needs smlnj-lib: build its .mlb (same directory, same stem) instead
+             lambda s, n: ["mlton", "-output", exe(n, "smlb"),
+                           s[:-4] + ".mlb" if n == "words" else s],
+             lambda s, n: [exe(n, "smlb")], env, "defaults (whole-program optimisation)"),
+        ]),
+        ("Groovy", "groovy", "{N}.groovy", [
+            ("groovyc + java (@CompileStatic)", "groovyc",
+             lambda s, n: ["groovyc", "-d", exe(n, "groovy.classes"), s],
+             lambda s, n: [tools["java"], "-cp",
+                           exe(n, "groovy.classes") + ":" + (tools["groovy_jar"] or ""),
+                           n.capitalize()],
+             java_env, "groovyc default; @CompileStatic; JVM default flags"),
+        ]),
     ]
 
 
@@ -527,6 +884,10 @@ def main():
     tiny = "--tiny" in args
     if tiny:
         args.remove("--tiny")
+    check_only = "--check-only" in args
+    if check_only:
+        args.remove("--check-only")
+        tiny = True
     if len(args) != 2:
         print(__doc__)
         return 2
@@ -568,6 +929,7 @@ def main():
     def tool_version(name, cmd, venv=env):
         return version(cmd, venv) if tools.get(name) or name == "nazm" else None
 
+    java_env = java_environment(tools, env)
     record = {
         "host": {
             "machine": platform.machine(),
@@ -596,6 +958,48 @@ def main():
             "cobc": tool_version("cobc", ["cobc", "--version"]),
             "gnat": tool_version("gnatmake", [tools["gnatmake"] or "gnatmake", "--version"],
                                  gnatenv),
+            "lua": tool_version("lua", ["lua", "-v"]),
+            "luajit": tool_version("luajit", ["luajit", "-v"]),
+            "perl": tool_version("perl", ["perl", "-e", "print $^V"]),
+            "php": tool_version("php", ["php", "-r", "echo PHP_VERSION;"]),
+            "ocamlopt": tool_version("ocamlopt", ["ocamlopt", "-version"]),
+            "nim": tool_version("nim", ["nim", "--version"]),
+            "racket": tool_version("racket", ["racket", "--version"]),
+            "crystal": tool_version("crystal", ["crystal", "--version"]),
+            "odin": tool_version("odin", ["odin", "version"]),
+            "v": tool_version("v", ["v", "version"]),
+            "ldc2": tool_version("ldc2", ["ldc2", "--version"]),
+            "erlang": tool_version("erl", ["erl", "-noshell", "-eval",
+                                           'io:format("OTP ~s~n",[erlang:system_info('
+                                           'otp_release)]),halt().']),
+            "elixir": tool_version("elixir", ["elixir", "--short-version"]),
+            "gleam": tool_version("gleam", ["gleam", "--version"]),
+            "kotlinc": tool_version("kotlinc", ["kotlinc", "-version"], java_env),
+            "scala-cli": tool_version("scala-cli", ["scala-cli", "version"], java_env),
+            "clojure": tool_version("clojure", ["clojure", "--version"], java_env),
+            "sbcl": tool_version("sbcl", ["sbcl", "--version"]),
+            "csc": tool_version("csc", ["csc", "-release"]),
+            "guile": tool_version("guile", ["guile", "--version"]),
+            "deno": tool_version("deno", ["deno", "--version"]),
+            "ponyc": tool_version("ponyc", ["ponyc", "--version"]),
+            "haxe": tool_version("haxe", ["haxe", "--version"]),
+            "hxcpp": version(["sh", "-c", "ls \"$HOME/.haxelib/hxcpp\" | grep -v '^\\.'"]),
+            "c3c": tool_version("c3c", ["c3c", "--version"]),
+            "valac": tool_version("valac", ["valac", "--version"]),
+            "swipl": tool_version("swipl", ["swipl", "--version"]),
+            "tclsh": tool_version("tclsh", ["sh", "-c", "echo 'puts [info patchlevel]' | tclsh"]),
+            "gforth": tool_version("gforth-fast", ["gforth-fast", "--version"]),
+            "mlton": tool_version("mlton", ["mlton"]),
+            "dart": tool_version("dart", ["dart", "--version"]),
+            "koka": tool_version("koka", ["koka", "--version"]),
+            "ghc": tool_version("ghc", ["ghc", "--version"]),
+            "julia": tool_version("julia", ["julia", "--version"]),
+            "Rscript": tool_version("Rscript", ["Rscript", "--version"]),
+            "chpl": tool_version("chpl", ["chpl", "--version"]),
+            "pypy3": tool_version("pypy3", ["pypy3", "--version"]),
+            "goose": tool_version("goose", ["goose", "version"]),
+            "idris2": tool_version("idris2", ["idris2", "--version"]),
+            "groovy": tool_version("groovyc", ["groovy", "--version"], java_env),
             "hyperfine": version(["hyperfine", "--version"]),
         },
         "method": {
@@ -622,6 +1026,8 @@ def main():
     plan = [(name, name, [str(words_txt)] if name == "words" else sized.get(name, []))
             for name in WORKLOADS]
     plan += [(f"primes W={w}", "primes", [str(w)]) for w in worker_counts()]
+    if check_only:
+        plan = [p for p in plan if p[1] not in PARALLEL]
     if only is not None:
         plan = [p for p in plan if p[1] in only]
     record["method"]["primes"] = (
@@ -662,7 +1068,12 @@ def main():
                                          "minutes a run)")
                         rows.append(row)
                     continue
-                if name in INTERPRETER_UNTIMED and label == "nazm run (interpreter)":
+                if check_only and label == "nazm run (interpreter)" and name != "hello":
+                    row["status"] = "check skipped: the interpreter is checked on hello only"
+                    rows.append(row)
+                    continue
+                if name in INTERPRETER_UNTIMED and label == "nazm run (interpreter)" \
+                        and not check_only:
                     row["status"] = ("unmeasured: Nazm's tree-walking interpreter takes minutes "
                                      "a run here, and the interpreter row is not ranked")
                     rows.append(row)
@@ -677,7 +1088,7 @@ def main():
                     cmd = build(srcs, name)
                     failed = None
                     times = []
-                    for i in range(BUILD_RUNS + 1):
+                    for i in range(1 if check_only else BUILD_RUNS + 1):
                         if prepare is not None:
                             prepare()
                         t, out = timed(cmd, env=venv, cwd=work)
@@ -696,7 +1107,7 @@ def main():
                         builds[(lang, label, name)] = {"status": row["status"]}
                         rows.append(row)
                         continue
-                    row["build"] = spread(times)
+                    row["build"] = spread(times) if times else None
                     row["build_cold_ms"] = round(cold * 1000, 1)
                     row["build_command"] = " ".join(
                         Path(a).name if "/" in a else a for a in cmd)
@@ -721,6 +1132,10 @@ def main():
                         out.stderr.strip().splitlines()[-2:])[:200]
                     row["status"] = (f"unmeasured: exit {out.returncode}, it printed "
                                      f"{first!r}, not the expected output")
+                    rows.append(row)
+                    continue
+                if check_only:
+                    row["status"] = "check: output correct"
                     rows.append(row)
                     continue
                 n = min(SLOW_RUNS, runs) if t > SLOW_SECONDS else runs

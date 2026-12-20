@@ -85,7 +85,8 @@
 # The toolchain's own (counted apart, never as agreeing, each line saying why): the seed is frozen, and the
 # toolchain has moved past it by decision (small-object-allocator 5.1, 2026-11-28; supervision, 2026-11-29): a
 # move pass, a box lowering, a runtime past the seed's ABI (51) and a semantic epoch past its (91). The Nazm side
-# builds with `--no-moves` in every mode. A native mode's difference is its own only as `native_own` checks it
+# builds with `--no-moves` and `--no-unroll-hints` (the LLVM text's unroll hints, `toolchain/pipeline/unroll.nz`,
+# held by unroll.sh) in every mode. A native mode's difference is its own only as `native_own` checks it
 # (a box unit, or every object and unit text but the runtime's the same bytes, output and status the same); a
 # command line's only as `build_own.py` checks it (each side's identity, and nothing else, different; the
 # seed's runtime artifact refused by name; WASI linked where the seed has no linker; or a box).
@@ -193,6 +194,20 @@ wasi_own() {
     wo=$1
     if ls "$wo"/gen/*.box.ll > /dev/null 2>&1; then echo "a box"; return 0; fi
     [ "$2" = " files" ] || return 1
+    # An index failure's text (B6): the program's units define `nz.h.fail.index` without a suffix of each
+    # site's own; built again with the seed's layout (`--seed-boxes`), nothing differs but the runtime's text
+    # and object.
+    if find "$wo/gen" -name '*.[mg][0-9]*.ll' -exec grep -l '@nz\.h\.fail\.index' {} + 2> /dev/null | grep -q .; then
+        mkdir -p "$wo/seed"
+        run_gen "$wo/seed" "$wo/seed.out" "$wo/seed.err" "$wo/seed.status" \
+            build --no-cache --no-moves --no-unroll-hints --seed-boxes "${cur_args[@]}" "$cur_src"
+        [ "$(cat "$wo/seed.status")" = 0 ] || return 1
+        rm -f "$wo/seed.out" "$wo/seed.err" "$wo/seed.status"
+        others=$(diff -rq "$wo/ref" "$wo/seed" 2>&1 | grep -v -E '/[^/ ]*runtime\.(o|ll) (and|differ)' | grep -v -E 'runtime\.(o|ll) differ$')
+        [ -z "$others" ] || return 1
+        echo "an index failure's text (nz.h.fail.index, one datum a site): with the seed's layout, the program's units are the seed's"
+        return 0
+    fi
     grep -q '^@nz.stack_limit = hidden global' "$wo"/gen/*.runtime.ll 2> /dev/null || return 1
     others=$(diff -rq "$wo/ref" "$wo/gen" 2>&1 | grep -v -E '/[^/ ]*runtime\.(o|ll) (and|differ)' | grep -v -E 'runtime\.(o|ll) differ$')
     [ -z "$others" ] || return 1
@@ -221,10 +236,29 @@ native_own() {
     bx=$(own_box "$no/probe/gen"); if [ -n "$bx" ]; then echo "a box ($bx)"; return 0; fi
     # Every line of the difference must name a unit made with the runtime: not the program's own, not a file
     # one side alone wrote.
+    progs=$(diff -rq "$no/probe/ref" "$no/probe/gen" 2>&1 | grep -E '/([0-9]+-[mg][0-9]+\.o|[^/ ]+\.[mg][0-9]+\.ll) and ' | head -1)
+    if [ -n "$progs" ]; then
+        # The program's own units (`m0`, ..., and generic instances `g0`, ...) differ: its own only when they call the runtime's string equality
+        # (`nz.str_eq`, runtime ABI 64) or define the index failure's helper without a suffix of each site's own
+        # (`nz.h.fail.index`, B6), and, built again with the seed's (`nazm build --seed-boxes`: `memcmp`, a suffix
+        # per site), are the seed's bytes, with only the units made with the runtime different.
+        why_own=""
+        find "$no/probe/gen" -name '*.[mg][0-9]*.ll' -exec grep -l '@nz\.str_eq' {} + 2> /dev/null | grep -q . &&
+            why_own="string equality (nz.str_eq, runtime ABI $(own_abi))"
+        if find "$no/probe/gen" -name '*.[mg][0-9]*.ll' -exec grep -l '@nz\.h\.fail\.index' {} + 2> /dev/null | grep -q .; then
+            why_own="${why_own:+$why_own; }an index failure's text (nz.h.fail.index, one datum a site)"
+        fi
+        [ -n "$why_own" ] || return 1
+        own_probe_seed "$no" || return 1
+        others=$(diff -rq "$no/probe/ref" "$no/probe/seed" 2>&1 | grep -v -E '^Files [^ ]*/([0-9]+-[a-z]+\.o|[^/ ]+\.[a-z]+\.ll) and ' | head -1)
+        [ -z "$others" ] || return 1
+        progs=$(diff -rq "$no/probe/ref" "$no/probe/seed" 2>&1 | grep -E '/([0-9]+-[mg][0-9]+\.o|[^/ ]+\.[mg][0-9]+\.ll) and ' | head -1)
+        [ -z "$progs" ] || return 1
+        echo "$why_own: with the seed's, the program's units are the seed's"
+        return 0
+    fi
     others=$(diff -rq "$no/probe/ref" "$no/probe/gen" 2>&1 | grep -v -E '^Files [^ ]*/([0-9]+-[a-z]+\.o|[^/ ]+\.[a-z]+\.ll) and ' | head -1)
     [ -z "$others" ] || return 1
-    progs=$(diff -rq "$no/probe/ref" "$no/probe/gen" 2>&1 | grep -E '/([0-9]+-m[0-9]+\.o|[^/ ]+\.m[0-9]+\.ll) and ' | head -1)
-    [ -z "$progs" ] || return 1
     diff -rq "$no/probe/ref" "$no/probe/gen" > /dev/null 2>&1 && return 1
     echo "the toolchain's runtime (ABI $(own_abi))"
     return 0
@@ -238,13 +272,35 @@ own_probe() {
     skip=0
     for a in "${cur_args[@]}"; do
         if [ "$skip" = 1 ]; then skip=0; continue; fi
-        if [ "$a" = -o ]; then skip=1; continue; fi
+        # The probe writes `--emit-ir --objects objs` itself: a mode's own `-o`, `--objects` and `--emit-ir` go.
+        if [ "$a" = -o ] || [ "$a" = --objects ]; then skip=1; continue; fi
+        [ "$a" = --emit-ir ] && continue
         pa+=("$a")
     done
     run_ref "$1/probe/ref" "$1/probe/ref.out" "$1/probe/ref.err" "$1/probe/ref.status" build ${cur_backend[@]+"${cur_backend[@]}"} --no-cache ${pa[@]+"${pa[@]}"} --emit-ir --objects objs "$cur_src"
-    run_gen "$1/probe/gen" "$1/probe/gen.out" "$1/probe/gen.err" "$1/probe/gen.status" build ${cur_backend[@]+"${cur_backend[@]}"} --no-cache --no-moves ${pa[@]+"${pa[@]}"} --emit-ir --objects objs "$cur_src"
+    run_gen "$1/probe/gen" "$1/probe/gen.out" "$1/probe/gen.err" "$1/probe/gen.status" build ${cur_backend[@]+"${cur_backend[@]}"} --no-cache --no-moves --no-unroll-hints ${pa[@]+"${pa[@]}"} --emit-ir --objects objs "$cur_src"
     [ "$(cat "$1/probe/ref.status")" = 0 ] && [ "$(cat "$1/probe/gen.status")" = 0 ] || return 1
     rm -f "$1/probe/ref.out" "$1/probe/gen.out" "$1/probe/ref.err" "$1/probe/gen.err" "$1/probe/ref.status" "$1/probe/gen.status"
+}
+
+# `own_probe_seed W`: `own_probe`'s Nazm side again with the seed's string equality (`nazm build --seed-boxes`,
+# hidden), into W/probe/seed.
+own_probe_seed() {
+    [ -d "$1/probe/seed" ] && return 0
+    mkdir -p "$1/probe/seed"
+    sa=()
+    skip=0
+    for a in "${cur_args[@]}"; do
+        if [ "$skip" = 1 ]; then skip=0; continue; fi
+        # The probe writes `--emit-ir --objects objs` itself: a mode's own `-o`, `--objects` and `--emit-ir` go.
+        if [ "$a" = -o ] || [ "$a" = --objects ]; then skip=1; continue; fi
+        [ "$a" = --emit-ir ] && continue
+        sa+=("$a")
+    done
+    run_gen "$1/probe/seed" "$1/probe/seed.out" "$1/probe/seed.err" "$1/probe/seed.status" \
+        build ${cur_backend[@]+"${cur_backend[@]}"} --no-cache --no-moves --seed-boxes ${sa[@]+"${sa[@]}"} --emit-ir --objects objs "$cur_src"
+    [ "$(cat "$1/probe/seed.status")" = 0 ] || return 1
+    rm -f "$1/probe/seed.out" "$1/probe/seed.err" "$1/probe/seed.status"
 }
 
 # `own_probe_box W`: whether the probe build of W gives the Nazm side a box unit (a box program's report and
@@ -373,9 +429,9 @@ for src in "${inputs[@]}"; do
         rounds=1
         nocache=(--no-cache)
         pre=()
-        # The Nazm side's flags the seed has not got: the move pass off (small-object-allocator, design *M*), so
-        # the WASI modes compare what the seed lowers.
-        genonly=(--no-moves)
+        # The Nazm side's flags the seed has not got: the move pass off (small-object-allocator, design *M*) and
+        # the unroll hints off (`unroll.nz`), so the WASI and LLVM modes compare what the seed lowers.
+        genonly=(--no-moves --no-unroll-hints)
         case $mode in
             exe) args=(-o prog) ;;
             cached) args=(-o prog); nocache=(); rounds=2 ;;
@@ -421,9 +477,9 @@ for src in "${inputs[@]}"; do
             prov-lib) args=(--lib --provenance p.json --sbom s.json -o libx.a); backend=() ;;
             prov-objects) args=(--objects objs --provenance p.json --sbom s.json); backend=() ;;
             link) args=(--link "$OUT/foreign/foreign.o" -o prog); backend=() ;;
-            wasi) args=(--emit-ir --objects objs --target wasm32-wasip1); backend=(); genonly=(--no-moves) ;;
-            wasi-O2) args=(--opt-level 2 --emit-ir --objects objs --target wasm32-wasip1); backend=(); genonly=(--no-moves) ;;
-            wasi-debug) args=(--debug --emit-ir --objects objs --target wasm32-wasip1); backend=(); genonly=(--no-moves) ;;
+            wasi) args=(--emit-ir --objects objs --target wasm32-wasip1); backend=(); genonly=(--no-moves --no-unroll-hints) ;;
+            wasi-O2) args=(--opt-level 2 --emit-ir --objects objs --target wasm32-wasip1); backend=(); genonly=(--no-moves --no-unroll-hints) ;;
+            wasi-debug) args=(--debug --emit-ir --objects objs --target wasm32-wasip1); backend=(); genonly=(--no-moves --no-unroll-hints) ;;
             *) echo "build-compare: no mode $mode"; exit 2 ;;
         esac
         case $mode in
@@ -514,8 +570,17 @@ args_own() {
     run_gen "$1/probe/gen" "$1/probe/gen.out" "$1/probe/gen.err" "$1/probe/gen.status" "${pl[@]}" --emit-ir --objects probe-objs
     [ "$(cat "$1/probe/ref.status")" = 0 ] && [ "$(cat "$1/probe/gen.status")" = 0 ] || return 1
     bx=$(own_box "$1/probe/gen")
-    [ -n "$bx" ] || return 1
-    echo "a box ($bx)"
+    if [ -n "$bx" ]; then echo "a box ($bx)"; return 0; fi
+    # An index failure's text (B6): the program's units define `nz.h.fail.index` without a suffix of each
+    # site's own; built again with the seed's layout (`--seed-boxes`), only the units made with the runtime differ.
+    find "$1/probe/gen" -name '*.[mg][0-9]*.ll' -exec grep -l '@nz\.h\.fail\.index' {} + 2> /dev/null | grep -q . || return 1
+    fixture "$1/probe/seed"
+    run_gen "$1/probe/seed" "$1/probe/seed.out" "$1/probe/seed.err" "$1/probe/seed.status" "${pl[@]}" --seed-boxes --emit-ir --objects probe-objs
+    [ "$(cat "$1/probe/seed.status")" = 0 ] || return 1
+    rm -f "$1/probe/seed.out" "$1/probe/seed.err" "$1/probe/seed.status"
+    others=$(diff -rq "$1/probe/ref" "$1/probe/seed" 2>&1 | grep -v -E '^Files [^ ]*/([0-9]+-[a-z]+\.o|[^/ ]+\.[a-z]+\.ll) and ' | grep -v -E '/(ref|seed)\.(out|err|status)' | head -1)
+    [ -z "$others" ] || return 1
+    echo "an index failure's text (nz.h.fail.index, one datum a site): with the seed's layout, the program's units are the seed's"
 }
 
 # The command lines of tests/args/build.txt, in a fixture both sides share.

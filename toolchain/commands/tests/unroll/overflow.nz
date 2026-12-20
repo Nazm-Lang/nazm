@@ -1,0 +1,12 @@
+// Unroll hints: the loop is counted and small, so it is marked and unrolled; its addition still
+// overflows on the eighth turn, after seven lines, with the message and position of a build without
+// the hints.
+
+fn main() {
+    let mut x = 9223372036854775800
+    for i in 0..10 {
+        x += 1
+        println(f"{i} {x}")
+    }
+    println(x)
+}

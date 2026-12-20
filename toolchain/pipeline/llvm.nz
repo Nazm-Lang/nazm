@@ -11,6 +11,7 @@
 // The names are `ll_` throughout: every file of the pipeline shares one namespace.
 
 use "rtext.nz"
+use "unroll.nz"
 use "@std/text"
 use "@std/hashmap"
 
@@ -169,6 +170,10 @@ struct LlMod {
     code: Str,
     /// A pointer's bytes (`Module::pointer`): what a relocation in data takes, 4 on wasm32.
     pointer: Int,
+    /// Unroll hints on small counted loops (`unroll.nz`); off for the comparisons with the seed.
+    hints: Bool,
+    /// Element 0: 1 once `ll_function` has marked a loop.
+    marked: Ints,
     s_name: Strs,
     s_link: Strs,
     s_kind: Strs,
@@ -1028,6 +1033,7 @@ fn ll_function(m: LlMod, out: Strs, lines: Strs, from: Int, to: Int) {
     ints_push(st, if checks { 1 } else { 0 })
     let f = LlFn(m: m, out: out, vals: strs_new(), cls: strs_new(), st: st, var_cls: var_cls, own: own)
     let cold = ll_cold(ins, first, bend, terms)
+    let latches = if m.hints { ur_latches(ins, first, bend, terms, cold) } else { ints_new() }
     for bi in 0..nb {
         ll_w(out, ll_label(bi) + ":")
         if bi == 0 {
@@ -1060,6 +1066,10 @@ fn ll_function(m: LlMod, out: Strs, lines: Strs, from: Int, to: Int) {
             ll_inst(f, strs_get(ins, k))
         }
         ints_set(st, 1, 0)
+        if bi < ints_len(latches) && ints_get(latches, bi) >= 0 {
+            ll_w(out, "  ; nz.unroll " + int_to_str(ints_get(latches, bi)))
+            ints_set(m.marked, 0, 1)
+        }
         ll_term(f, strs_get(terms, bi), cold, ret, conv, unwind)
     }
     ll_w(out, "}")
@@ -1306,10 +1316,13 @@ fn ll_data(m: LlMod, out: Strs, line: Str) {
 
 // One unit's LIR text as LLVM IR text. `unwind`: failures unwind (the hosted targets) rather than
 // return a bit; `platform`: the platform's stack probe; `code`: where generated functions go
-// (`plain`, `macho` or `coff`); `pointer`: a pointer's bytes on the target. Err when the text is not LIR.
-pub fn ll_module(text: Str, unwind: Bool, platform: Bool, code: Str, pointer: Int) -> Result[Str, Str] ! {} {
+// (`plain`, `macho` or `coff`); `pointer`: a pointer's bytes on the target; `hints`: mark the loops
+// `unroll.nz` finds small, for `lp_unroll_hints`. Err when the text is not LIR.
+pub fn ll_module(text: Str, unwind: Bool, platform: Bool, code: Str, pointer: Int, hints: Bool) -> Result[Str, Str] ! {} {
     let lines = text_split(text, ll_nl())
-    let m = LlMod(unwind: unwind, platform: platform, code: code, pointer: pointer, s_name: strs_new(), s_link: strs_new(), s_kind: strs_new(),
+    let marked = ints_new()
+    ints_push(marked, 0)
+    let m = LlMod(unwind: unwind, platform: platform, code: code, pointer: pointer, hints: hints, marked: marked, s_name: strs_new(), s_link: strs_new(), s_kind: strs_new(),
             s_ret: strs_new(), s_conv: strs_new(), s_params: vec_new(), by_name: hashmap_new())
     let mut source = ""
     let datas = strs_new()
@@ -1419,5 +1432,6 @@ pub fn ll_module(text: Str, unwind: Bool, platform: Bool, code: Str, pointer: In
         ll_function(m, out, lines, i, j)
         i = j
     }
-    Ok(str_join(out, ""))
+    // A unit with marks says so first, so that `lp_unroll_hints` reads no other unit.
+    if ints_get(m.marked, 0) == 1 { Ok(ur_sentinel() + str_join(out, "")) } else { Ok(str_join(out, "")) }
 }

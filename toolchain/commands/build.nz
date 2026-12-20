@@ -1764,6 +1764,9 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
     if llvm { strs_push(pargs, "--llvm") }
     if o.layout == "soa" { strs_push(pargs, "--soa") }
     if o.no_moves { strs_push(pargs, "--no-moves") }
+    // The hints only matter when clang optimises: at -O0 (the default) the text stays the seed's.
+    if o.no_unroll_hints || o.opt == 0 { strs_push(pargs, "--no-unroll-hints") }
+    if o.seed_boxes { strs_push(pargs, "--seed-boxes") }
     if llvm && o.debug { strs_push(pargs, "--debug") }
     if llvm && o.release { strs_push(pargs, "--release") }
     if o.lib { strs_push(pargs, "--lib") }

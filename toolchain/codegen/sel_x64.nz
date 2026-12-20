@@ -82,6 +82,23 @@ fn areg(i: Int) -> Int {
     }
 }
 
+/// The xmm registers it hands a float name that no call falls inside the life of: xmm8–xmm12
+/// (System V keeps no xmm register across a call; xmm13 is `round_sse2`'s and xmm14–15 the
+/// scratch pair). None on Windows, which keeps xmm6–xmm15 and would have them saved.
+const NXCALL: Int = 5
+
+fn xreg(l: Int) -> Int {
+    8 + l - FPB
+}
+
+fn in_gpr(g: G, v: Int) -> Bool {
+    v >= 0 && g.loc[v] >= 0 && g.loc[v] < FPB
+}
+
+fn in_xmm(g: G, v: Int) -> Bool {
+    v >= 0 && g.loc[v] >= FPB
+}
+
 fn buf(g: G) -> ByteBuf {
     g.c.buf
 }
@@ -107,7 +124,9 @@ fn ld(g: G, reg: Int, v: Int) {
         refuse(g, "an operand that is missing")
         return
     }
-    if g.loc[v] >= 0 {
+    if g.loc[v] >= FPB {
+        movq_from_x(buf(g), cls(g, v) != C_F32, reg, xreg(g.loc[v]))
+    } else if g.loc[v] >= 0 {
         if reg != areg(g.loc[v]) { mov(buf(g), reg, areg(g.loc[v])) }
     } else {
         load(buf(g), 8, reg, RSP, voff(g, v))
@@ -116,7 +135,9 @@ fn ld(g: G, reg: Int, v: Int) {
 
 fn st(g: G, reg: Int, v: Int) {
     if v < 0 { return }
-    if g.loc[v] >= 0 {
+    if g.loc[v] >= FPB {
+        movq_to_x(buf(g), cls(g, v) != C_F32, xreg(g.loc[v]), reg)
+    } else if g.loc[v] >= 0 {
         if reg != areg(g.loc[v]) { mov(buf(g), areg(g.loc[v]), reg) }
     } else {
         store(buf(g), 8, reg, RSP, voff(g, v))
@@ -126,7 +147,9 @@ fn st(g: G, reg: Int, v: Int) {
 /// Variable `k`, from its register or slot, and back.
 fn var_ld(g: G, reg: Int, k: Int) {
     let l = g.loc[g.nvals + k]
-    if l >= 0 {
+    if l >= FPB {
+        movq_from_x(buf(g), g.f.vars[k] != C_F32, reg, xreg(l))
+    } else if l >= 0 {
         if reg != areg(l) { mov(buf(g), reg, areg(l)) }
     } else {
         load(buf(g), 8, reg, RSP, g.varoffs[k])
@@ -135,7 +158,9 @@ fn var_ld(g: G, reg: Int, k: Int) {
 
 fn var_st(g: G, reg: Int, k: Int) {
     let l = g.loc[g.nvals + k]
-    if l >= 0 {
+    if l >= FPB {
+        movq_to_x(buf(g), g.f.vars[k] != C_F32, xreg(l), reg)
+    } else if l >= 0 {
         if reg != areg(l) { mov(buf(g), areg(l), reg) }
     } else {
         store(buf(g), 8, reg, RSP, g.varoffs[k])
@@ -145,7 +170,7 @@ fn var_st(g: G, reg: Int, k: Int) {
 /// The register holding value `v` for reading: its own when it has one, else `scratch`, loaded
 /// (4.5: an allocated operand is read in place).
 fn use_reg(g: G, v: Int, scratch: Int) -> Int {
-    if v >= 0 && g.loc[v] >= 0 { return areg(g.loc[v]) }
+    if in_gpr(g, v) { return areg(g.loc[v]) }
     ld(g, scratch, v)
     scratch
 }
@@ -153,11 +178,11 @@ fn use_reg(g: G, v: Int, scratch: Int) -> Int {
 /// Where to compute value `v`: its own register when it has one, else `scratch`; `def_done`
 /// then stores a scratch result to the slot.
 fn def_reg(g: G, v: Int, scratch: Int) -> Int {
-    if v >= 0 && g.loc[v] >= 0 { areg(g.loc[v]) } else { scratch }
+    if in_gpr(g, v) { areg(g.loc[v]) } else { scratch }
 }
 
 fn def_done(g: G, r: Int, v: Int) {
-    if v >= 0 && g.loc[v] < 0 { st(g, r, v) }
+    if v >= 0 && !in_gpr(g, v) { st(g, r, v) }
 }
 
 fn ld128(g: G, lo: Int, hi: Int, v: Int) {
@@ -182,13 +207,28 @@ fn copy_val(g: G, from: Int, to: Int, c: Int) {
 
 /// A float value into an xmm register, and an xmm register's float into a value.
 fn ld_x(g: G, x: Int, v: Int) {
+    if in_xmm(g, v) {
+        if x != xreg(g.loc[v]) { movap(buf(g), x, xreg(g.loc[v])) }
+        return
+    }
     ld(g, A, v)
     movq_to_x(buf(g), true, x, A)
 }
 
 fn st_x(g: G, x: Int, c: Int, v: Int) {
+    if in_xmm(g, v) {
+        if x != xreg(g.loc[v]) { movap(buf(g), xreg(g.loc[v]), x) }
+        return
+    }
     movq_from_x(buf(g), c == C_F64, A, x)
     st(g, A, v)
+}
+
+/// The xmm register holding float value `v` for reading: its own, or `scratch` loaded.
+fn use_x(g: G, v: Int, scratch: Int) -> Int {
+    if in_xmm(g, v) { return xreg(g.loc[v]) }
+    ld_x(g, scratch, v)
+    scratch
 }
 
 /// Keep a narrow class zero-extended (D5).
@@ -363,7 +403,7 @@ pub fn gen_function_x64(c: Code, u: Unit, f: Func) {
     let vcls = infer(u, f, n)
     let param_offs = lay_out(own.params, align_up(out, 16))
     let colors = ints_new()
-    let loc = allocate(f, n, vcls, NREGS, NCALLER, colors)
+    let loc = allocate(f, n, vcls, NREGS, NCALLER, 0, if c.win { 0 } else { NXCALL }, colors)
     let fo = frame_offsets(vcls, f.vars, loc, colors, param_offs[ints_len(param_offs) - 1])
     let voffs = ints_part(fo, 0, n + 1)
     let varoffs = ints_part(fo, n + 1, ints_len(fo))
@@ -412,13 +452,14 @@ pub fn gen_function_x64(c: Code, u: Unit, f: Func) {
     while bi < nb {
         ints_push(g.blk_at, here(g))
         ints_set(g.fuse, 1, -1)
+        let cand = fuse_candidate(f, bi)
         let mut i = f.block_first[bi]
         while i < f.block_end[bi] {
             if guarded_rem(f, g.uses, bi, i) {
                 rem_unguarded(g, f.insts[i + 7], f.insts[i + 6].b)
                 i += 8
             } else {
-                ints_set(g.fuse, 0, fusable(f, g.uses, bi, i))
+                ints_set(g.fuse, 0, if i == cand { fusable(f, g.uses, bi, i) } else { -1 })
                 inst(g, f.insts[i])
                 i += 1
             }
@@ -801,6 +842,18 @@ fn inst(g: G, x: Ins) {
         }
         if g.f.vars[x.imm] == C_I128 {
             copy_val(g, g.varoffs[x.imm], voff(g, x.dst), C_I128)
+        } else if in_xmm(g, x.dst) || g.loc[g.nvals + x.imm] >= FPB {
+            // A float between xmm registers, or between one and memory.
+            if g.loc[x.dst] != g.loc[g.nvals + x.imm] {
+                let l = g.loc[g.nvals + x.imm]
+                if l >= FPB {
+                    st_x(g, xreg(l), g.f.vars[x.imm], x.dst)
+                } else {
+                    let rd = def_reg(g, x.dst, A)
+                    var_ld(g, rd, x.imm)
+                    def_done(g, rd, x.dst)
+                }
+            }
         } else {
             let rd = def_reg(g, x.dst, A)
             var_ld(g, rd, x.imm)
@@ -813,6 +866,9 @@ fn inst(g: G, x: Ins) {
         }
         if g.f.vars[x.imm] == C_I128 {
             copy_val(g, voff(g, x.a), g.varoffs[x.imm], C_I128)
+        } else if in_xmm(g, x.a) && g.loc[g.nvals + x.imm] >= FPB {
+            let l = g.loc[g.nvals + x.imm]
+            if l != g.loc[x.a] { movap(buf(g), xreg(l), xreg(g.loc[x.a])) }
         } else {
             var_st(g, use_reg(g, x.a, A), x.imm)
         }
@@ -904,13 +960,14 @@ fn bin(g: G, x: Ins) {
     }
     if s >= B_FADD {
         let dbl = c == C_F64
-        ld(g, A, x.a)
-        movq_to_x(b, true, g.x0, A)
-        ld(g, A, x.b)
-        movq_to_x(b, true, g.x1, A)
+        let xa = use_x(g, x.a, g.x0)
+        let xb = use_x(g, x.b, g.x1)
+        // Two operands: compute in the result's own register unless it holds the second.
+        let d = if in_xmm(g, x.dst) && xreg(g.loc[x.dst]) != xb { xreg(g.loc[x.dst]) } else { g.x0 }
+        if d != xa { movap(b, d, xa) }
         let opc = if s == B_FADD { 0x58 } else if s == B_FSUB { 0x5C } else if s == B_FMUL { 0x59 } else { 0x5E }
-        farith(b, dbl, opc, g.x0, g.x1)
-        st_x(g, g.x0, c, x.dst)
+        farith(b, dbl, opc, d, xb)
+        st_x(g, d, c, x.dst)
         return
     }
     if (c == C_I64 || c == C_PTR) && (s == B_ADD || s == B_SUB || s == B_MUL || s == B_AND ||
@@ -1111,12 +1168,10 @@ fn compare(g: G, x: Ins) {
     }
     if k >= K_FEQ {
         let dbl = c == C_F64
-        ld(g, A, x.a)
-        movq_to_x(b, true, g.x0, A)
-        ld(g, A, x.b)
-        movq_to_x(b, true, g.x1, A)
+        let xa = use_x(g, x.a, g.x0)
+        let xb = use_x(g, x.b, g.x1)
         if k == K_FEQ || k == K_FNE {
-            ucomis(b, dbl, g.x0, g.x1)
+            ucomis(b, dbl, xa, xb)
             if k == K_FEQ {
                 setcc(b, CC_E, A)
                 setcc(b, CC_NP, B)
@@ -1128,10 +1183,10 @@ fn compare(g: G, x: Ins) {
             }
         } else if k == K_FLT || k == K_FLE {
             // a < b is b > a: unordered sets CF, so `above` is false with a NaN.
-            ucomis(b, dbl, g.x1, g.x0)
+            ucomis(b, dbl, xb, xa)
             setcc(b, if k == K_FLT { CC_A } else { CC_AE }, A)
         } else {
-            ucomis(b, dbl, g.x0, g.x1)
+            ucomis(b, dbl, xa, xb)
             setcc(b, if k == K_FGT { CC_A } else { CC_AE }, A)
         }
         st(g, A, x.dst)
@@ -1176,6 +1231,13 @@ fn unary(g: G, x: Ins) {
         return
     }
     let dbl = c == C_F64
+    if s == U_FSQRT {
+        let xa = use_x(g, x.a, g.x0)
+        let d = if in_xmm(g, x.dst) { xreg(g.loc[x.dst]) } else { g.x0 }
+        farith(b, dbl, 0x51, d, xa)
+        st_x(g, d, c, x.dst)
+        return
+    }
     ld(g, A, x.a)
     let bits = width_bits(c)
     if s == U_FNEG || s == U_FABS {
