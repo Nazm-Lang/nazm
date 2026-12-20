@@ -50,3 +50,17 @@ elided) and `build-trace: runtime-abi made|remembered`, `generator digest made|r
 them: the first build of `hello.nz` with empty caches starts the generator once, compiles the runtime's units
 (8 for `nzcg`, 4 for LLVM), files them, and makes the contract once; the second starts no generator, compiles nothing,
 files nothing, makes nothing, and starts 5 processes against 17 (`nzcg`) or 11 (LLVM).
+
+## D5. The default's runtime is what the program reaches
+
+The Nazm backend's runtime was every part of it (`NazmCodegen::baseline`, which the seed's build and so `build.sh`'s
+comparison use): 8 units, compiled by clang on a cold cache, against the LLVM backend's 4, and larger text to write,
+hash and look up on every build. The pipeline takes `--reached` (the LLVM backend's rule: the needs the lowering
+recorded, and the program's own `single`); the driver passes it when it chose the backend itself, so an explicit
+`--backend nazm` keeps the baseline and `build.sh` still compares byte for byte with the seed. Measured on `fib.nz`
+(CPU, one loaded machine): the first build with empty caches compiles 3 units, not 8; `default-backend.sh` holds 62
+programs equal in output, error and status to LLVM's. What is left over LLVM on a tiny program is fixed cost the
+backends share or nzcg adds once: the stage admissions (the 1.4 MiB `nzcg` image is scanned, about 0.04 s CPU, a
+host-run rule that is not memoised), the generator's image digest (first build only) and the generator process.
+Per program the generator is the cheaper: over `toolchain/pipeline/main.nz` (24 MB of LLVM text, 17.5 MB of LIR)
+`nzcg` took 1.93 s CPU where `clang -O0` took 4.70 s; over `words.nz`, 0.12 s against 0.45 s.

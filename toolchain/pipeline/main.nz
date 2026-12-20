@@ -130,7 +130,7 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
     // LLVM backend's flags (`--llvm`, `--debug`, `--release`, `--no-small`), which `build` reads.
     let mut target = "aarch64-apple-darwin"
     let mut from = 0
-    let mut fl = Flags(llvm: false, debug: false, release: false, small_ok: true, soa: false, prebuilt: false, lib: false, seed_boxes: false, seed_runtime: false, moves: false, no_moves: false, unroll: true, abi: "", gen_id: "")
+    let mut fl = Flags(llvm: false, debug: false, release: false, small_ok: true, soa: false, prebuilt: false, lib: false, seed_boxes: false, seed_runtime: false, moves: false, no_moves: false, unroll: true, abi: "", gen_id: "", reached: false)
     let mut more = true
     while more && from < strs_len(given) {
         let a = strs_get(given, from)
@@ -147,6 +147,9 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
         } else if a == "--generator-id" && from + 1 < strs_len(given) {
             fl.gen_id = strs_get(given, from + 1)
             from += 2
+        } else if a == "--reached" {
+            fl.reached = true
+            from += 1
         } else if a == "--llvm" {
             fl.llvm = true
             from += 1
@@ -424,6 +427,8 @@ struct Flags {
     /// the BLAKE3 hex of the code generator's image, when the driver already has them; "" for none, made here.
     abi: Str,
     gen_id: Str,
+    /// `--reached`: the Nazm backend's runtime is what the program reaches, as the LLVM backend's is, not every part.
+    reached: Bool,
     /// Unroll hints on small counted loops in the LLVM text (`unroll.nz`): on unless `--no-unroll-hints`,
     /// which the comparisons with the seed pass (the seed has none).
     unroll: Bool,
@@ -645,10 +650,11 @@ fn build(io: IoCap, v: VouchCap, c: Cir, tt: TypeTable, p: MirProgram, target: S
     let small = fl.small_ok && !fl.lib && !fl.prebuilt && heap < 0 && switch_target(target) != "" && !calls_c
     let renaming = if heap >= 0 { "heap" } else if small { "small" } else { "" }
     // The LLVM backend's runtime is what its units reach, and the program's own `single`.
-    if fl.llvm && single { hashmap_set(names, "single", true) }
+    if (fl.llvm || fl.reached) && single { hashmap_set(names, "single", true) }
     // What the program reaches of the runtime, by name, as a runtime artifact's manifest lists them.
-    let reached = settled(needs_of(if fl.llvm { names } else { all }))
-    let units = runtime_units(needs_of(if fl.llvm { names } else { all }), target, entry_name, roots, calls_c, stack, heap, fl.small_ok && !fl.prebuilt && !fl.lib)
+    let wanted = if fl.llvm || fl.reached { names } else { all }
+    let reached = settled(needs_of(wanted))
+    let units = runtime_units(needs_of(wanted), target, entry_name, roots, calls_c, stack, heap, fl.small_ok && !fl.prebuilt && !fl.lib)
     let mut rt_names = vec_get(units, 0)
     let mut rt_texts = vec_get(units, 1)
     // A library has no process entry: C's `main` is the caller's.

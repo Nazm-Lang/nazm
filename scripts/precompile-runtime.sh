@@ -38,10 +38,10 @@ for opt in 0 1 2 3; do
     for mode in plain release; do
         flags=()
         [ $mode = release ] && flags=(--release)
-        # A plain `-O0` build is `nzcg`'s by default (0.13 M2): its runtime units are not the LLVM backend's, so both are
-        # built (`--backend llvm` is still what a user asks for to get LLVM at `-O0`). Every other build is LLVM's.
+        # A plain `-O0` build is `nzcg`'s by default (0.13 M2), with the runtime its program reaches; `--backend nazm` has the whole
+        # runtime, and `--backend llvm` is LLVM's: all three are built. Every other build is LLVM's.
         backends=("")
-        [ "$opt" = 0 ] && [ $mode = plain ] && backends=("--backend nazm" "--backend llvm")
+        [ "$opt" = 0 ] && [ $mode = plain ] && backends=("" "--backend nazm" "--backend llvm")
         for src in "${programs[@]}"; do
             for backend in "${backends[@]}"; do
                 # shellcheck disable=SC2086

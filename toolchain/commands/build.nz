@@ -1910,6 +1910,9 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
     strs_push(pargs, target)
     bd_push_memo(pargs, abi, gen_id)
     if llvm { strs_push(pargs, "--llvm") }
+    // The default's runtime is what the program reaches, as the LLVM backend's is (every part of it is the baseline an explicit
+    // `--backend nazm` keeps, which the seed's build is compared with): about half the runtime to write, key and look up.
+    if !llvm && o.implicit { strs_push(pargs, "--reached") }
     if o.layout == "soa" { strs_push(pargs, "--soa") }
     if o.no_moves { strs_push(pargs, "--no-moves") }
     // The hints only matter when clang optimises: at -O0 (the default) the text stays the seed's.
