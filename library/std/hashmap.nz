@@ -20,10 +20,11 @@ pub enum Slot[K, V] {
 
 /// A map from `K` to `V`. The table, `slots`, holds for each slot `-1` (never used), `-2`
 /// (used and emptied) or the position of its entry in `hashes`, `keys` and `values`, which are
-/// dense: a probe compares hashes, and touches a key only when they are equal, and replacing a
-/// value allocates nothing. `meta` holds how many entries there are, how many slots are not
-/// `-1`, and the entry the last look-up of `m[k]` found, or `-1` (R1, 5b.9: `m[k] += n` then
-/// writes without a second probe). The table's length is a power of two.
+/// dense, with the top 15 bits of the entry's hash above it (`slot_tag`): a probe compares those
+/// bits, and touches a key only when they are equal, and replacing a value allocates nothing.
+/// `meta` holds how many entries there are, how many slots are not `-1`, and the entry the last
+/// look-up of `m[k]` found, or `-1` (R1, 5b.9: `m[k] += n` then writes without a second probe).
+/// The table's length is a power of two.
 pub struct HashMap[K, V] {
     slots: Vec[Int],
     hashes: Vec[UInt64],
@@ -78,30 +79,49 @@ fn key_hash[K: Hash](seed: UInt64, key: K) -> UInt64 ! {} {
     hash_combine(seed, key.hash())
 }
 
+// An entry's position is below 2^48 — its hash alone takes eight bytes of `hashes` — so a slot
+// holds the position in its low 48 bits and the top 15 bits of the hash in the 15 above them, and
+// a used slot is still at least 0. A probe then compares those bits without reading `hashes`.
+const ENTRY_BITS: Int = 281474976710655;
+const ENTRY_LIMIT: Int = 281474976710656;
+
+// The bits of a used slot that hash `h` sets above its entry's position.
+fn slot_tag(h: UInt64) -> Int ! {} {
+    Int((h >> 49) << 48)
+}
+
 // Where `key` is: its slot when present, and `-(the slot it would take) - 1` when not.
 fn hashmap_find[K: Hash, V](m: HashMap[K, V], key: K, h: UInt64) -> Int ! {} {
     // The vectors are read through `m` at each step: a field read borrows, where a local copy
     // of each would retain it and release it again on every look-up.
     let mask = vec_len(m.slots) - 1;
+    let tag = slot_tag(h);
     let mut i = Int(h & UInt64(mask));
     let mut free = 0 - 1;
     let mut found = 0 - 1;
     let mut looking = true;
     while looking {
-        let e = vec_get(m.slots, i);
-        // A used slot first: the test a look-up that finds its key makes most.
-        if e >= 0 {
-            if vec_get(m.hashes, e) == h && key.same(vec_get(m.keys, e)) {
+        let s = vec_get(m.slots, i);
+        // A used slot first: the test a look-up that finds its key makes most. Its hash's bits
+        // differ from `h`'s unless `s ^ tag` is the entry's position alone.
+        if s >= 0 {
+            let e = s ^ tag;
+            if e < ENTRY_LIMIT && key.same(vec_get(m.keys, e)) {
                 found = i;
                 looking = false;
             }
         } else {
             if free < 0 { free = i; }
-            if e == 0 - 1 { looking = false; }
+            if s == 0 - 1 { looking = false; }
         }
         i = (i + 1) & mask;
     }
     if found >= 0 { found } else { 0 - free - 1 }
+}
+
+// The entry slot `at` holds, which must be used.
+fn slot_entry[K, V](m: HashMap[K, V], at: Int) -> Int ! {} {
+    vec_get(m.slots, at) & ENTRY_BITS
 }
 
 // The first never-used slot on `h`'s probe: where an entry goes when the table is rebuilt.
@@ -120,8 +140,8 @@ fn hashmap_grow[K: Hash, V](m: HashMap[K, V]) -> Int ! {} {
     let order = vec_new[Int]();
     let mut i = 0;
     while i < cap {
-        let e = vec_get(m.slots, i);
-        if e >= 0 { vec_push(order, e); }
+        let s = vec_get(m.slots, i);
+        if s >= 0 { vec_push(order, s & ENTRY_BITS); }
         vec_set(m.slots, i, 0 - 1);
         i = i + 1;
     }
@@ -131,7 +151,8 @@ fn hashmap_grow[K: Hash, V](m: HashMap[K, V]) -> Int ! {} {
     let mut j = 0;
     while j < vec_len(order) {
         let e = vec_get(order, j);
-        vec_set(m.slots, hashmap_free_slot(m, vec_get(m.hashes, e)), e);
+        let h = vec_get(m.hashes, e);
+        vec_set(m.slots, hashmap_free_slot(m, h), slot_tag(h) | e);
         j = j + 1;
     }
     vec_set(m.meta, 1, vec_get(m.meta, 0));
@@ -152,7 +173,7 @@ pub fn hashmap_set[K: Hash, V](m: HashMap[K, V], key: K, value: V) -> Bool ! {} 
     let h = key_hash(m.seed, key);
     let at = hashmap_find(m, key, h);
     if at >= 0 {
-        let e = vec_get(m.slots, at);
+        let e = slot_entry(m, at);
         vec_set(m.keys, e, key);
         vec_set(m.values, e, value);
         true
@@ -161,7 +182,7 @@ pub fn hashmap_set[K: Hash, V](m: HashMap[K, V], key: K, value: V) -> Bool ! {} 
         if vec_get(m.slots, slot) == 0 - 1 {
             vec_set(m.meta, 1, vec_get(m.meta, 1) + 1);
         }
-        vec_set(m.slots, slot, vec_len(m.keys));
+        vec_set(m.slots, slot, slot_tag(h) | vec_len(m.keys));
         vec_push(m.hashes, h);
         vec_push(m.keys, key);
         vec_push(m.values, value);
@@ -176,7 +197,7 @@ pub fn hashmap_get[K: Hash, V](m: HashMap[K, V], key: K) -> Option[V] ! {} {
     if at < 0 {
         Option[V].None()
     } else {
-        Option[V].Some(value: vec_get(m.values, vec_get(m.slots, at)))
+        Option[V].Some(value: vec_get(m.values, slot_entry(m, at)))
     }
 }
 
@@ -184,7 +205,7 @@ pub fn hashmap_get[K: Hash, V](m: HashMap[K, V], key: K) -> Option[V] ! {} {
 /// this traps, as an index out of range does.
 pub fn hashmap_at[K: Hash, V](m: HashMap[K, V], key: K) -> V ! {} {
     let at = hashmap_find(m, key, key_hash(m.seed, key));
-    vec_get(m.values, vec_get(m.slots, at))
+    vec_get(m.values, slot_entry(m, at))
 }
 
 /// The value `m` holds for `key`, or `fallback`: what `m[key] += n` reads (R1, 5b.7). The entry
@@ -192,9 +213,10 @@ pub fn hashmap_at[K: Hash, V](m: HashMap[K, V], key: K) -> V ! {} {
 pub fn hashmap_at_or[K: Hash, V](m: HashMap[K, V], key: K, fallback: V) -> V ! {} {
     let at = hashmap_find(m, key, key_hash(m.seed, key));
     if at < 0 {
+        vec_set(m.meta, 2, 0 - 1);
         fallback
     } else {
-        let e = vec_get(m.slots, at);
+        let e = slot_entry(m, at);
         vec_set(m.meta, 2, e);
         vec_get(m.values, e)
     }
@@ -211,7 +233,7 @@ pub fn hashmap_remove[K: Hash, V](m: HashMap[K, V], key: K) -> Option[V] ! {} {
     if at < 0 {
         Option[V].None()
     } else {
-        let e = vec_get(m.slots, at);
+        let e = slot_entry(m, at);
         let gone = vec_get(m.values, e);
         // Entries move below: no remembered entry survives a removal.
         vec_set(m.meta, 2, 0 - 1);
@@ -222,11 +244,13 @@ pub fn hashmap_remove[K: Hash, V](m: HashMap[K, V], key: K) -> Option[V] ! {} {
         let last = vec_len(m.keys) - 1;
         if e != last {
             let mask = vec_len(m.slots) - 1;
-            let mut i = Int(vec_get(m.hashes, last) & UInt64(mask));
-            while vec_get(m.slots, i) != last {
+            let h = vec_get(m.hashes, last);
+            let tag = slot_tag(h);
+            let mut i = Int(h & UInt64(mask));
+            while vec_get(m.slots, i) != (tag | last) {
                 i = (i + 1) & mask;
             }
-            vec_set(m.slots, i, e);
+            vec_set(m.slots, i, tag | e);
             vec_set(m.hashes, e, vec_get(m.hashes, last));
             vec_set(m.keys, e, vec_get(m.keys, last));
             vec_set(m.values, e, vec_get(m.values, last));
@@ -243,8 +267,8 @@ pub fn hashmap_keys[K: Hash, V](m: HashMap[K, V]) -> Vec[K] ! {} {
     let out = vec_new[K]();
     let mut i = 0;
     while i < vec_len(m.slots) {
-        let e = vec_get(m.slots, i);
-        if e >= 0 { vec_push(out, vec_get(m.keys, e)); }
+        let s = vec_get(m.slots, i);
+        if s >= 0 { vec_push(out, vec_get(m.keys, s & ENTRY_BITS)); }
         i = i + 1;
     }
     out
@@ -255,8 +279,8 @@ pub fn hashmap_values[K: Hash, V](m: HashMap[K, V]) -> Vec[V] ! {} {
     let out = vec_new[V]();
     let mut i = 0;
     while i < vec_len(m.slots) {
-        let e = vec_get(m.slots, i);
-        if e >= 0 { vec_push(out, vec_get(m.values, e)); }
+        let s = vec_get(m.slots, i);
+        if s >= 0 { vec_push(out, vec_get(m.values, s & ENTRY_BITS)); }
         i = i + 1;
     }
     out
@@ -270,8 +294,9 @@ pub fn hashmap_top[K: Ord, V: Ord](m: HashMap[K, V], n: Int) -> Vec[(K, V)] ! {}
     let best = vec_new[Int]();
     let mut i = 0;
     while i < vec_len(m.slots) {
-        let e = vec_get(m.slots, i);
-        if e >= 0 && n > 0 {
+        let s = vec_get(m.slots, i);
+        if s >= 0 && n > 0 {
+            let e = s & ENTRY_BITS;
             // `at` is where `e` belongs among the best so far: after every one before it.
             let mut at = vec_len(best);
             while at > 0 && top_before(m, e, vec_get(best, at - 1)) { at = at - 1; }
