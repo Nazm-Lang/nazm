@@ -59,6 +59,10 @@ pub struct Opts {
     // `nazm run`'s: the build is for running (`Choice.run`), and the program's arguments.
     run: Bool,
     run_args: Strs,
+    // The backend was chosen by the driver (no `--backend`, no `NAZM_BACKEND`): a program `nzcg` refuses is built by LLVM instead.
+    implicit: Bool,
+    // ... and by the program's size: `nzcg` only from `bd_sized_threshold` bytes of Core IR (`bd_build` settles it after the front end).
+    sized: Bool,
 }
 
 // The arguments' places, in the order `cli.rs` declares them.
@@ -97,6 +101,9 @@ fn bi_no_moves() -> Int { 31 }
 fn bi_no_unroll_hints() -> Int { 32 }
 fn bi_seed_boxes() -> Int { 33 }
 
+// Whether `--backend` was given on the command line (else the driver chooses: `bd_default_backend`).
+pub fn bo_backend_given(c: Cli) -> Bool { cli_present(c, bi_backend()) }
+
 pub fn build_cli() -> Cli {
     let c = cli_command("build", "Compile to a native executable", "Compile to a native executable." + nl() + nl()
             + "A narrower subset than `nazm run` — ask `nazm capabilities` for this build's own answer rather than a document. "
@@ -117,10 +124,12 @@ pub fn build_cli() -> Cli {
     let summary_json = cli_flag(c, "", "summary-json", "One `nazm.command-summary/1` object on stdout, and nothing else on either stream: the outcome, and a "
             + "reference to each diagnostic — no prose. The exit status is unchanged. `--json` still gives every "
             + "diagnostic in full", "")
-    let backend = cli_option(c, "", "backend", "BACKEND", false, "llvm", true, "The code generator: `llvm` (the default: LLVM IR text compiled by clang), `cranelift` (in process), "
+    let backend = cli_option(c, "", "backend", "BACKEND", false, "", false, "The code generator: `llvm` (LLVM IR text compiled by clang), `cranelift` (in process), "
             + "or `nazm` (Nazm's own, `nzcg`, run per unit: installed as `libexec/nazm/nzcg` beside `nazm`, or "
-            + "named by `NAZM_NZCG`; macOS only before 1.0). None falls back to another; a program one cannot "
-            + "compile is refused by name", "")
+            + "named by `NAZM_NZCG`). Without it, a large program (256 KiB of Core IR or more) built as an executable or library at `--opt-level 0` for a target `nazm` carries "
+            + "(and without `--debug`, `--release`, `--emit-ir`, `--link`, `--runtime` or `--board`) uses `nazm`, and every other build "
+            + "uses `llvm`; `NAZM_BACKEND=llvm` (or `nazm`) answers the same question when this option is not given. "
+            + "A program one backend cannot compile is refused by name", "")
     let target = cli_option(c, "", "target", "TRIPLE", false, "", false, "The target triple: one of the nine `nazm capabilities` lists (N57). A target this host links is "
             + "built to an executable; any other needs `--objects`. An unknown triple is refused rather than "
             + "silently built for this machine", "")
@@ -232,7 +241,7 @@ pub fn bo_read(io: IoCap, c: Cli) -> Opts {
             locked: cli_present(c, bi_locked()), profile: cli_value(c, bi_profile()), has_profile: cli_present(c, bi_profile()),
             provenance: cli_value(c, bi_provenance()), has_provenance: cli_present(c, bi_provenance()),
             attest: cli_value(c, bi_attest_with()), has_attest: cli_present(c, bi_attest_with()),
-            sbom: cli_value(c, bi_sbom()), has_sbom: cli_present(c, bi_sbom()), run: false, run_args: strs_new())
+            sbom: cli_value(c, bi_sbom()), has_sbom: cli_present(c, bi_sbom()), run: false, run_args: strs_new(), implicit: false, sized: false)
 }
 
 // A size the parser accepted (`--stack-size`, `--heap-limit`): bytes, or a number with `K`, `M` or `G`; the digits of
@@ -261,7 +270,7 @@ pub fn bo_default() -> Opts {
             heap: 0 - 1, stack: 0 - 1, deny: false, backend: "llvm", opt: 0, emit_ir: false, debug: false, release: false, layout: "aos", no_moves: false, no_unroll_hints: false, seed_boxes: false,
             report: false, summary: false, timings: false, lib: false, shared: false, runtime: "", has_runtime: false, board: "", has_board: false,
             watermark: false, harness: "", has_harness: false, features: strs_new(), locked: false, profile: "", has_profile: false,
-            provenance: "", has_provenance: false, attest: "", has_attest: false, sbom: "", has_sbom: false, run: false, run_args: strs_new())
+            provenance: "", has_provenance: false, attest: "", has_attest: false, sbom: "", has_sbom: false, run: false, run_args: strs_new(), implicit: false, sized: false)
 }
 
 // The group, as `crates/nazm-cli/src/cli.rs` declares `nazm runtime`.
