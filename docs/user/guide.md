@@ -26,8 +26,11 @@ running anything, and `nazm test` runs a directory of programs against recorded 
 
 `nazm build` has two code generators. `--backend llvm` writes LLVM IR as text and has clang compile it;
 `--backend nazm` uses Nazm's own, `nzcg`, which compiles each unit itself and is the faster to compile with.
-Without `--backend`, a build at `--opt-level 0` (the default level) uses `nzcg`, and a build at `--opt-level 1`
-and above uses LLVM, whose optimiser is the point there. The `nzcg` choice is made only for a plain executable or
+Without `--backend`, a build at `--opt-level 0` (the default level) of a large program uses `nzcg` (the program,
+with the library modules it reaches, is at least 256 KiB of Core IR, as a program of a few thousand lines is), a small one uses LLVM
+(`nzcg` starts a process and checks its own image on every build, which costs more than `clang -O0` does for a small
+program), and a build at `--opt-level 1` and above uses LLVM, whose optimiser is the point there. `NAZM_BUILD_TRACE=1`
+prints which was chosen and the size it was chosen by. The `nzcg` choice is made only for a plain executable or
 library for a target `nzcg` carries: `--debug`, `--release`, `--emit-ir`, `--link`, `--runtime`, `--board` and WASI
 builds stay on LLVM, as does an installation without `nzcg`. To get LLVM at `-O0`, pass `--backend llvm`, or set
 `NAZM_BACKEND=llvm` for builds whose command line you cannot change (`NAZM_BACKEND=nazm` asks for the other; the

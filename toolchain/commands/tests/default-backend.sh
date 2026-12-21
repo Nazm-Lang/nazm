@@ -1,26 +1,28 @@
 #!/bin/bash
-# 0.13 M2 (decision H2): `nazm build` at `-O0` generates with Nazm's own code generator (`nzcg`) unless asked otherwise,
-# and a second build of a program with the caches filled does less work than the first.
+# 0.13 M2 (decision H2): `nazm build` at `-O0` generates with Nazm's own code generator (`nzcg`) when the program is large
+# (its Core IR is at least `bd_sized_threshold` bytes) and nobody asked otherwise, and a second build of a program with the
+# caches filled does less work than the first.
 #
 #     toolchain/commands/tests/default-backend.sh [FILE.nz ...]
 #
 # Built and run as `build.sh` does (the checkout's `nazm` builds the Nazm `nazm`, `nazm-pipeline` and `nzcg` with a heap
 # limit of at most 2 GiB; every Nazm-built program, the builds included, runs through `host-run`, one at a time). Four parts:
 #
-#   choice     which backend a build gets (the provenance document names it): `nazm` by default at `-O0`, `llvm` for
-#              `--backend llvm`, `NAZM_BACKEND=llvm`, `--opt-level 1` and up, `--debug`, `--release`, `--emit-ir`; an
+#   choice     which backend a build gets (the provenance document names it): by default at `-O0` `llvm` for a small
+#              program (hello) and `nazm` for a large one (the words benchmark), and the trace says which and why;
+#              `llvm` for `--backend llvm`, `NAZM_BACKEND=llvm`, `--opt-level 1` and up, `--debug`, `--release`, `--emit-ir`; an
 #              explicit `--backend nazm` beats `NAZM_BACKEND=llvm`; a `NAZM_BACKEND` that names no backend is refused (5)
 #   same       for every input (by default `tests/compat/v1/run/*.nz`, its directories' `main.nz`, `tests/compat/v1/trap/*.nz`
-#              and the code generator's own programs), the default build and `--backend llvm` build, each with
+#              and the code generator's own programs), the `--backend nazm` build and `--backend llvm` build, each with
 #              `--heap-limit 64M`, run with empty standard input: standard output, standard error and the exit status
 #              are the same. An input either build refuses is counted apart, never as agreeing
-#   work       the work counts, not times: `NAZM_BUILD_TRACE=1` writes a line for each process a build starts, and for the
+#   work       the work counts, not times, of the large program with the default backend: `NAZM_BUILD_TRACE=1` writes a line for each process a build starts, and for the
 #              stage memo's answers. A build with empty caches starts the code generator, compiles the runtime's units and
 #              makes the runtime's contract (one `runtime-abi made`); the same build again starts no generator and no
 #              compile, makes nothing (`runtime-abi remembered`) and starts fewer processes. The same holds for
 #              `--backend llvm`
-#   fallback   a generator that refuses every program: a build nobody chose the backend of goes to LLVM and succeeds, one that
-#              named `--backend nazm` is refused
+#   fallback   a generator that refuses every program: a build of a large program nobody chose the backend of goes to LLVM and
+#              succeeds, one that named `--backend nazm` is refused
 #
 # Prints a line for each failure, then `default-backend: N agree, M differ, K refused`. Exit status 0 only when nothing differs.
 set -u
@@ -67,6 +69,7 @@ gen() {
 
 hello=$OUT/hello.nz
 printf 'fn main() -> Int {\n    print("hello")\n    0\n}\n' > "$hello"
+big=$ROOT/bench/compare/nazm/words.nz
 
 # --- choice -----------------------------------------------------------------------------------------------------------
 C=$OUT/choice
@@ -82,7 +85,7 @@ chose() {
     rm -f "$C/p.json" "$C/prog" "$C/prog.o"*
     (
         for kv in ${c_env[@]+"${c_env[@]}"}; do export "${kv?}"; done
-        gen "$C" "$C/store" "$C/out" "$C/err" build --provenance "$C/p.json" "$@" "$hello" -o "$C/prog"
+        gen "$C" "$C/store" "$C/out" "$C/err" build --provenance "$C/p.json" "$@" "${c_src:-$hello}" -o "$C/prog"
         echo "$gen_status" > "$C/status"
     )
     c_status=$(cat "$C/status")
@@ -94,20 +97,35 @@ chose() {
     c_got=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['backend']['name'])" "$C/p.json" 2> /dev/null || echo none)
     [ "$c_got" = "$c_expect" ] || fail "choice [$c_name]: expected $c_expect, the build used $c_got"
 }
-chose default nazm --
+chose default llvm --
+c_src=$big
+chose default-large nazm --
+# The trace records the choice and its reason.
+(export NAZM_BUILD_TRACE=1; gen "$C" "$C/store-t" "$C/out" "$C/err" build "$big" -o "$C/prog")
+grep -q 'build-trace: backend nazm: the program.s Core IR is [0-9]* bytes, at least' "$C/err" || fail "choice [trace-large]: the trace does not say why nzcg was chosen: $(head -c 300 "$C/err")"
+c_src=
+(export NAZM_BUILD_TRACE=1; gen "$C" "$C/store-t2" "$C/out" "$C/err" build "$hello" -o "$C/prog")
+grep -q 'build-trace: backend llvm: the program.s Core IR is [0-9]* bytes, under' "$C/err" || fail "choice [trace-small]: the trace does not say why llvm was chosen: $(head -c 300 "$C/err")"
 chose backend-llvm llvm -- --backend llvm
 chose backend-nazm nazm -- --backend nazm
 chose env-llvm llvm NAZM_BACKEND=llvm --
 chose env-nazm nazm NAZM_BACKEND=nazm --
 chose flag-over-env nazm NAZM_BACKEND=llvm -- --backend nazm
 chose env-bogus refused NAZM_BACKEND=cranelift --
-chose opt0 nazm -- --opt-level 0
+chose opt0 llvm -- --opt-level 0
+c_src=$big
+chose opt0-large nazm -- --opt-level 0
+chose large-debug llvm -- --debug
+c_src=
 chose opt1 llvm -- --opt-level 1
 chose opt2 llvm -- --opt-level 2
 chose debug llvm -- --debug
 chose release llvm -- --release
 chose emit-ir llvm -- --emit-ir
-chose lib nazm -- --lib
+chose lib llvm -- --lib
+c_src=$big
+chose lib-large nazm -- --lib
+c_src=
 
 # --- fallback ---------------------------------------------------------------------------------------------------------
 # A generator that refuses every program (a stage of this file's own: it says what `nzcg` says and ends with 3): a build nobody
@@ -122,7 +140,7 @@ else
         flags=()
         [ "$ask" = explicit ] && flags=(--backend nazm)
         rm -rf "$F/proj/.nazm" "$F/store" "$F/proj/p.json"
-        (GEN_NZCG="$F/refuser" gen "$F/proj" "$F/store" "$F/$ask.out" "$F/$ask.err" build --provenance p.json ${flags[@]+"${flags[@]}"} "$hello" -o "$F/proj/prog"
+        (GEN_NZCG="$F/refuser" gen "$F/proj" "$F/store" "$F/$ask.out" "$F/$ask.err" build --provenance p.json ${flags[@]+"${flags[@]}"} "$big" -o "$F/proj/prog"
             echo "$gen_status" > "$F/$ask.status")
         st=$(cat "$F/$ask.status")
         if [ "$ask" = default ]; then
@@ -159,7 +177,7 @@ for src in "${inputs[@]}"; do
     mkdir -p "$W/d" "$W/l"
     # A program with C beside it needs `--link`, which stays on LLVM: not this comparison's.
     if [ -f "${src%.nz}.c" ]; then refused=$((refused + 1)); continue; fi
-    gen "$W/d" "$W/store-d" "$W/d.out" "$W/d.err" build --heap-limit 64M "$src" -o "$W/d/prog"
+    gen "$W/d" "$W/store-d" "$W/d.out" "$W/d.err" build --backend nazm --heap-limit 64M "$src" -o "$W/d/prog"
     d_status=$gen_status
     gen "$W/l" "$W/store-l" "$W/l.out" "$W/l.err" build --backend llvm --heap-limit 64M "$src" -o "$W/l/prog"
     l_status=$gen_status
@@ -202,7 +220,7 @@ for mode in default llvm; do
     mkdir -p "$K/proj"
     # Fresh caches, then the filled ones, with the trace on.
     for round in cold warm; do
-        (export NAZM_BUILD_TRACE=1; gen "$K/proj" "$K/store" "$K/$round.out" "$K/$round.err" build ${flags[@]+"${flags[@]}"} "$hello" -o "$K/proj/prog"
+        (export NAZM_BUILD_TRACE=1; gen "$K/proj" "$K/store" "$K/$round.out" "$K/$round.err" build ${flags[@]+"${flags[@]}"} "$big" -o "$K/proj/prog"
             echo "$gen_status" > "$K/$round.status")
         [ "$(cat "$K/$round.status")" = 0 ] || fail "work [$mode $round]: the build failed: $(head -c 300 "$K/$round.err")"
         t=$K/$round.err

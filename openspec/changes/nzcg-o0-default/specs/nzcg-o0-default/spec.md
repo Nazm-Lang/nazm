@@ -1,12 +1,17 @@
 ## ADDED Requirements
 
-### Requirement: `nzcg` is the default generator at `-O0`
+### Requirement: `nzcg` is the default generator at `-O0` for a large program
 `nazm build` without `--backend` SHALL generate with `nzcg` for an executable or library at `--opt-level 0` for a
-target `nzcg` carries when `nzcg` is installed, and with LLVM in every other case; it SHALL never refuse a build for
+target `nzcg` carries when `nzcg` is installed and the program's Core IR document is at least 262144 bytes, and with
+LLVM in every other case, and `NAZM_BUILD_TRACE=1` SHALL record the choice with the size and the threshold; it SHALL never refuse a build for
 that choice that `--backend llvm` would build.
 
-#### Scenario: A plain build
+#### Scenario: A small program
 - **WHEN** `nazm build hello.nz` runs on a host with `nzcg` installed
+- **THEN** the provenance document names the backend `llvm`
+
+#### Scenario: A large program
+- **WHEN** `nazm build words.nz` (773,367 bytes of Core IR) runs on a host with `nzcg` installed
 - **THEN** the provenance document names the backend `nazm`
 
 #### Scenario: A level where LLVM's optimiser is the point

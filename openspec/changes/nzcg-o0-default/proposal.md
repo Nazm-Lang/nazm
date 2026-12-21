@@ -13,8 +13,9 @@ cold one three times, which is more than compiling the four small runtime units 
 
 ## What Changes
 
-- **The default.** `nazm build` without `--backend` generates with `nzcg` for a plain executable or library at
-  `--opt-level 0` for a target `nzcg` carries, and with LLVM otherwise: `--opt-level 1` and up, `--debug`,
+- **The default.** `nazm build` without `--backend` generates with `nzcg` for a large program (at least 256 KiB of
+  Core IR) that is a plain executable or library at `--opt-level 0` for a target `nzcg` carries, and with LLVM
+  otherwise (a small program, where `nzcg`'s fixed cost exceeds what it saves): `--opt-level 1` and up, `--debug`,
   `--release`, `--emit-ir`, `--link`, `--runtime`, `--board`, a target `nzcg` does not carry (WASI, boards), or an
   installation with no `nzcg`. A refusal is never the price of the default: a build the explicit `--backend nazm`
   would refuse stays on LLVM.

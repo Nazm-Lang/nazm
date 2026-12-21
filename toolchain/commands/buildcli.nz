@@ -61,6 +61,8 @@ pub struct Opts {
     run_args: Strs,
     // The backend was chosen by the driver (no `--backend`, no `NAZM_BACKEND`): a program `nzcg` refuses is built by LLVM instead.
     implicit: Bool,
+    // ... and by the program's size: `nzcg` only from `bd_sized_threshold` bytes of Core IR (`bd_build` settles it after the front end).
+    sized: Bool,
 }
 
 // The arguments' places, in the order `cli.rs` declares them.
@@ -124,7 +126,7 @@ pub fn build_cli() -> Cli {
             + "diagnostic in full", "")
     let backend = cli_option(c, "", "backend", "BACKEND", false, "", false, "The code generator: `llvm` (LLVM IR text compiled by clang), `cranelift` (in process), "
             + "or `nazm` (Nazm's own, `nzcg`, run per unit: installed as `libexec/nazm/nzcg` beside `nazm`, or "
-            + "named by `NAZM_NZCG`). Without it, an executable or library built at `--opt-level 0` for a target `nazm` carries "
+            + "named by `NAZM_NZCG`). Without it, a large program (256 KiB of Core IR or more) built as an executable or library at `--opt-level 0` for a target `nazm` carries "
             + "(and without `--debug`, `--release`, `--emit-ir`, `--link`, `--runtime` or `--board`) uses `nazm`, and every other build "
             + "uses `llvm`; `NAZM_BACKEND=llvm` (or `nazm`) answers the same question when this option is not given. "
             + "A program one backend cannot compile is refused by name", "")
@@ -239,7 +241,7 @@ pub fn bo_read(io: IoCap, c: Cli) -> Opts {
             locked: cli_present(c, bi_locked()), profile: cli_value(c, bi_profile()), has_profile: cli_present(c, bi_profile()),
             provenance: cli_value(c, bi_provenance()), has_provenance: cli_present(c, bi_provenance()),
             attest: cli_value(c, bi_attest_with()), has_attest: cli_present(c, bi_attest_with()),
-            sbom: cli_value(c, bi_sbom()), has_sbom: cli_present(c, bi_sbom()), run: false, run_args: strs_new(), implicit: false)
+            sbom: cli_value(c, bi_sbom()), has_sbom: cli_present(c, bi_sbom()), run: false, run_args: strs_new(), implicit: false, sized: false)
 }
 
 // A size the parser accepted (`--stack-size`, `--heap-limit`): bytes, or a number with `K`, `M` or `G`; the digits of
@@ -268,7 +270,7 @@ pub fn bo_default() -> Opts {
             heap: 0 - 1, stack: 0 - 1, deny: false, backend: "llvm", opt: 0, emit_ir: false, debug: false, release: false, layout: "aos", no_moves: false, no_unroll_hints: false, seed_boxes: false,
             report: false, summary: false, timings: false, lib: false, shared: false, runtime: "", has_runtime: false, board: "", has_board: false,
             watermark: false, harness: "", has_harness: false, features: strs_new(), locked: false, profile: "", has_profile: false,
-            provenance: "", has_provenance: false, attest: "", has_attest: false, sbom: "", has_sbom: false, run: false, run_args: strs_new(), implicit: false)
+            provenance: "", has_provenance: false, attest: "", has_attest: false, sbom: "", has_sbom: false, run: false, run_args: strs_new(), implicit: false, sized: false)
 }
 
 // The group, as `crates/nazm-cli/src/cli.rs` declares `nazm runtime`.

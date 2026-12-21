@@ -19,6 +19,8 @@
 - [x] 4.1 `toolchain/commands/tests/default-backend.sh`: the choice table, default against `--backend llvm` on the run, trap and code generator programs (standard output, standard error, exit status), and the cold and warm work counts for both backends
 - [x] 4.2 `toolchain/pipeline/tests/run.sh`: `--abi` with the true contract changes no identity, another contract does
 
+- [x] 4.3 The implicit choice is by size (`bd_sized_threshold`, D6); the trace says which and why; `default-backend.sh` checks a small and a large program
+
 ## 5. Not done, and whose
 
 - [ ] 5.1 The timing target, cold `-O0` at least 2x faster than LLVM `-O0`: the main session, in a quiet window

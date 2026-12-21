@@ -917,6 +917,7 @@ fn bd_started(io: IoCap, proc: ProcessCap, sp: SpawnCap, o: Opts, packages: Pack
     strs_push(out, fr.store)
     strs_push(out, int_to_str(fr.modules))
     strs_push(out, fr.how)
+    strs_push(out, int_to_str(str_len(fr.doc)))
     out
 }
 
@@ -1839,11 +1840,22 @@ fn bd_default_backend(io: IoCap, o: Opts) -> Str {
     "nazm"
 }
 
+// The size from which the default backend is `nzcg` (0.13 M2): the bytes of the program's Core IR document with its sources,
+// which the front end has before any stage runs and which holds the program's own modules and every library module it reaches.
+// `nzcg` costs about 0.14 s CPU more than LLVM for any build (its process, its generator digest, its image's admission, its
+// store lookups) and saves about 0.9 s of CPU per MB of LIR that `clang -O0` would compile, about 0.64 MB of LIR per MB of Core
+// IR (words.nz: 773,367 bytes of Core IR, 494 KB of LIR, `clang -O0` 0.45 s against `nzcg` 0.12 s; main.nz of the pipeline:
+// 15.6 MB, 17.5 MB of LIR, 4.70 s against 1.93 s). The two cross at about 240 KB of Core IR; the threshold, 256 KiB, is a little
+// past it, so a program near it stays on LLVM, and well clear of the programs measured below it (hello 4,190 and fib 6,358 bytes,
+// which `nzcg` built 0.14 s slower in `VERDICT2.md`).
+fn bd_sized_threshold() -> Int { 262144 }
+
 pub fn build_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: VouchCap, c: Cli) -> Int {
     let mut o = bo_read(io, c)
     if !bo_backend_given(c) {
         o.backend = bd_default_backend(io, o)
         o.implicit = o.backend == "nazm" && os_env_get("NAZM_BACKEND") == ""
+        o.sized = o.implicit
     }
     bd_build(io, proc, sp, tm, v, o)
 }
@@ -1878,18 +1890,20 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
     let target = bd_preflight(io, proc, sp, o)
     let host = bd_host()
     let cross = bd_cross(target, host)
-    let llvm = o.backend == "llvm"
+    // A backend the driver is to choose by the program's size (`bd_default_backend`) is settled after the front end, below;
+    // until then the generator is not looked for, and its image not scanned.
+    let sized = o.sized
+    let mut llvm = o.backend == "llvm"
     if !llvm && o.debug { bd_refuse(io, o, "`nazm build --debug` with `--backend nazm` (debug information is the LLVM backend's here)") }
     let pipeline = bd_stage(io, o, "NAZM_PIPELINE", "nazm-pipeline")
-    let nzcg = if llvm { "" } else { bd_stage(io, o, "NAZM_NZCG", "nzcg") }
+    let mut nzcg = if llvm || sized { "" } else { bd_stage(io, o, "NAZM_NZCG", "nzcg") }
     let pipeline_limit = bd_check_stage(io, o, pipeline, "nazm-pipeline")
-    let nzcg_limit = if llvm { 0 } else { bd_check_stage(io, o, nzcg, "nzcg") }
+    let mut nzcg_limit = if llvm || sized { 0 } else { bd_check_stage(io, o, nzcg, "nzcg") }
     let named = if o.out != "" { o.out } else { ut_stem(o.file) }
     let output = bd_published(named, target, o.lib, o.has_objects)
     // What the object keys carry of the stages' own images, made once per image (`bd_abi_memo`), not by every stage run.
     let memoise = !o.no_cache && target != "wasm32-wasip1"
     let abi = if memoise { bd_abi_memo(io, o, proc, sp, pipeline, pipeline_limit) } else { "" }
-    let gen_id = if memoise && !llvm { bd_generator_memo(io, nzcg) } else { "" }
     bd_mark(tm, clock, "load")
 
     // The front end, in process; its facts gone before any stage starts.
@@ -1899,6 +1913,20 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
     let store = strs_get(started, 2)
     let modules = text_parse_count(strs_get(started, 3))
     let how = strs_get(started, 4)
+    if sized {
+        let size = text_parse_count(strs_get(started, 5))
+        if size >= bd_sized_threshold() {
+            nzcg = bd_stage(io, o, "NAZM_NZCG", "nzcg")
+            nzcg_limit = bd_check_stage(io, o, nzcg, "nzcg")
+            bd_memo_trace(io, "backend nazm: the program's Core IR is " + int_to_str(size) + " bytes, at least " + int_to_str(bd_sized_threshold()))
+        } else {
+            llvm = true
+            o.backend = "llvm"
+            o.implicit = false
+            bd_memo_trace(io, "backend llvm: the program's Core IR is " + int_to_str(size) + " bytes, under " + int_to_str(bd_sized_threshold()))
+        }
+    }
+    let gen_id = if memoise && !llvm { bd_generator_memo(io, nzcg) } else { "" }
     bd_mark(tm, clock, "front_end")
     os_mkdir(work + "/rt")
     os_mkdir(work + "/obj")
@@ -2054,6 +2082,7 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
             bd_remove(io, work)
             o.backend = "llvm"
             o.implicit = false
+            o.sized = false
             bd_memo_trace(io, "nzcg refused: building with llvm")
             return bd_build(io, proc, sp, tm, v, o)
         }

@@ -64,3 +64,14 @@ backends share or nzcg adds once: the stage admissions (the 1.4 MiB `nzcg` image
 host-run rule that is not memoised), the generator's image digest (first build only) and the generator process.
 Per program the generator is the cheaper: over `toolchain/pipeline/main.nz` (24 MB of LLVM text, 17.5 MB of LIR)
 `nzcg` took 1.93 s CPU where `clang -O0` took 4.70 s; over `words.nz`, 0.12 s against 0.45 s.
+
+## D6. The default is chosen by the program's size
+
+Quiet timing (`VERDICT2.md`, with a precompiled store) showed `nzcg` 0.14 s slower than LLVM on hello and fib (cold 0.591
+against 0.451 s, 0.597 against 0.459) and faster on larger programs (words 1.666 against 1.908 s, the pipeline's `main.nz` 27.7
+against 34.1 s). The fixed cost is a process, the generator's digest and the admission scan of its image; the saving is about 0.9 s of CPU per MB of
+LIR over `clang -O0`. So the implicit choice (no `--backend`, no `NAZM_BACKEND`) is made after the front end by the size of the
+program's Core IR document with sources (`bd_sized_threshold`, 262144 bytes): it is available before any stage runs, deterministic,
+counts the library modules the program reaches, and is about 1.5 times the LIR. Crossover: the saving 0.9 s/MB x 0.64 MB LIR per MB of Core IR
+equals 0.14 s at about 240 KB; hello (4,190 bytes) and fib (6,358) sit far below, words (773,367) well above. A build the driver
+sends to `nzcg` and `nzcg` refuses still falls back to LLVM. The generator is not looked for, nor its image scanned, until the size says `nzcg`.
