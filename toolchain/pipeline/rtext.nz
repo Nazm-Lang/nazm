@@ -2111,6 +2111,95 @@ bytes:
 yes:
   ret i1 true
 }
+
+; The first position in `[from, to)` at which the byte at `p` is `c`, or `to` where there is none or
+; `c` is not a byte (runtime ABI 66): `while i < m && str_byte(s, i) != c { i = i + 1 }` once the
+; operation (`ops.nz`, `str_scan`) has made its checks, with `to` at most the string's length. Eight
+; bytes at a time while eight are left: each byte equal to `c` becomes a zero, and the lowest zero
+; byte of a word is found at once (a borrow only ever marks a byte above a zero byte, so the lowest
+; mark is a true one): the lowest mark alone, moved to bit 0 of its byte, times a constant whose top
+; byte is then that byte's position. Fewer than eight left are the last eight bytes before `to`, the ones before
+; `from` made unequal first, or bytes one at a time when the string is shorter than eight. Every
+; load lies inside `[0, to)` and is a byte-aligned one.
+define hidden i64 @nz.str_scan(ptr %p, i64 %from, i64 %to, i64 %c) {
+entry:
+  %byte = icmp ult i64 %c, 256
+  br i1 %byte, label %setup, label %none
+setup:
+  %pat = mul i64 %c, 72340172838076673
+  br label %words
+words:
+  %i = phi i64 [ %from, %setup ], [ %next, %miss ]
+  %left = sub i64 %to, %i
+  %eight = icmp sge i64 %left, 8
+  br i1 %eight, label %word, label %tail
+word:
+  %a = getelementptr i8, ptr %p, i64 %i
+  %v = load i64, ptr %a, align 1
+  %x = xor i64 %v, %pat
+  %t1 = sub i64 %x, 72340172838076673
+  %nx = xor i64 %x, -1
+  %t2 = and i64 %t1, %nx
+  %t3 = and i64 %t2, -9187201950435737472
+  %hit = icmp ne i64 %t3, 0
+  br i1 %hit, label %found, label %miss
+found:
+  %tn = sub i64 0, %t3
+  %tl = and i64 %t3, %tn
+  %t1b = lshr i64 %tl, 7
+  %ts = mul i64 %t1b, 283686952306183
+  %off = lshr i64 %ts, 56
+  %j = add i64 %i, %off
+  ret i64 %j
+miss:
+  %next = add i64 %i, 8
+  br label %words
+tail:
+  %some = icmp sgt i64 %left, 0
+  br i1 %some, label %short, label %none
+short:
+  %wide = icmp sge i64 %to, 8
+  br i1 %wide, label %last, label %bytes
+last:
+  %lb = sub i64 %to, 8
+  %la = getelementptr i8, ptr %p, i64 %lb
+  %lv = load i64, ptr %la, align 1
+  %keep = sub i64 8, %left
+  %kb = shl i64 %keep, 3
+  %mask = shl i64 -1, %kb
+  %fill = xor i64 %mask, -1
+  %lx0 = xor i64 %lv, %pat
+  %lx = or i64 %lx0, %fill
+  %l1 = sub i64 %lx, 72340172838076673
+  %lnx = xor i64 %lx, -1
+  %l2 = and i64 %l1, %lnx
+  %l3 = and i64 %l2, -9187201950435737472
+  %lhit = icmp ne i64 %l3, 0
+  br i1 %lhit, label %lfound, label %none
+lfound:
+  %ln = sub i64 0, %l3
+  %ll = and i64 %l3, %ln
+  %l1b = lshr i64 %ll, 7
+  %ls = mul i64 %l1b, 283686952306183
+  %loff = lshr i64 %ls, 56
+  %lj = add i64 %lb, %loff
+  ret i64 %lj
+bytes:
+  %k = phi i64 [ %i, %short ], [ %k1, %bnext ]
+  %ka = getelementptr i8, ptr %p, i64 %k
+  %kv = load i8, ptr %ka, align 1
+  %kz = zext i8 %kv to i64
+  %keq = icmp eq i64 %kz, %c
+  br i1 %keq, label %bfound, label %bnext
+bfound:
+  ret i64 %k
+bnext:
+  %k1 = add i64 %k, 1
+  %kend = icmp slt i64 %k1, %to
+  br i1 %kend, label %bytes, label %none
+none:
+  ret i64 %to
+}
 "#
 }
 
@@ -18882,6 +18971,7 @@ RuntimeSymbol { symbol: "nz.utf8_encode", ret: "i64", params: ["ptr", "i64"], at
 RuntimeSymbol { symbol: "nz.mem_zero", ret: "void", params: ["ptr", "i64"], attrs: "", declared: false, part: Strings, responsibility: "zero a buffer's bytes (Gate 2)", ownership: "writes into the caller's buffer", effect: "", failure: Never, safety: Any }
 RuntimeSymbol { symbol: "nz.mem_move", ret: "void", params: ["ptr", "ptr", "i64"], attrs: "", declared: false, part: Strings, responsibility: "copy bytes that may overlap (Gate 2)", ownership: "writes into the destination, borrows the source", effect: "", failure: Never, safety: Any }
 RuntimeSymbol { symbol: "nz.str_eq", ret: "i1", params: ["ptr", "ptr", "i64"], attrs: "", declared: false, part: Strings, responsibility: "whether the bytes of two strings of one length are the same: two overlapping loads up to 16 bytes, memcmp past that (runtime ABI 64)", ownership: "borrows both", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.str_scan", ret: "i64", params: ["ptr", "i64", "i64", "i64"], attrs: "", declared: false, part: Strings, responsibility: "the first position in [from, to) of a byte in a string, or to: eight bytes at a time where eight lie inside (runtime ABI 66)", ownership: "borrows the bytes", effect: "", failure: Never, safety: Any }
 "#
 }
 

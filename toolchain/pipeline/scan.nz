@@ -1,0 +1,172 @@
+// The byte scan (runtime ABI 66), as a native build makes it: one loop idiom recognised in Core IR
+// and replaced by `str_scan`, every other loop left as it is — `vectorize.nz`'s way, applied by
+// `pipeline build` only, so `nazm lir --ops` and every comparison with the seed see the loop.
+//
+// The idiom: a loop whose condition is `i < m && str_byte(s, i) != b` and whose body is exactly
+// `i = i + 1;`, `m` and `b` each a constant or a local other than `i`, `s` a local. It becomes
+// `i = str_scan(s, b, i, m)`: the runtime's `nz.str_scan` reads the bytes a word at a time where the
+// loop read one, and the operation keeps every check the loop made — an index outside `s` stops the
+// program at the same index, with the same message and position (`ops.nz`, `str_scan`).
+// `@std/file`'s newline search and `@std/text`'s one-byte split are such loops.
+
+use "cir.nz"
+use "@std/json"
+
+fn sc_local(c: Cir, e: Int) -> Int {
+    if e < 0 || op(c, e) != "local" { return 0 - 1 }
+    ival(c, e, "local")
+}
+
+// Whether `e` is a constant or a local other than `i`: a value the loop's body cannot change.
+fn sc_steady(c: Cir, e: Int, i: Int) -> Bool {
+    if e < 0 { return false }
+    if op(c, e) == "const" { return sval(c, e, "type") == "Int" }
+    op(c, e) == "local" && sval(c, e, "type") == "Int" && ival(c, e, "local") != i
+}
+
+// Whether the constant `e` reads is `Bool`'s `false`.
+fn sc_false(c: Cir, consts: Int, e: Int) -> Bool {
+    if e < 0 || op(c, e) != "const" { return false }
+    let k = at(c, consts, ival(c, e, "const"))
+    if k < 0 || sval(c, k, "type") != "Bool" { return false }
+    let v = kid(c, k, "value")
+    v >= 0 && json_kind(c.doc, v) == "bool" && match json_bool(c.doc, v) { Some(b) => !b, None => false }
+}
+
+// Whether the constant `e` reads is the `Int` `want`.
+fn sc_int_is(c: Cir, consts: Int, e: Int, want: Int) -> Bool {
+    if e < 0 || op(c, e) != "const" { return false }
+    let k = at(c, consts, ival(c, e, "const"))
+    if k < 0 || sval(c, k, "type") != "Int" { return false }
+    let v = kid(c, k, "value")
+    v >= 0 && json_kind(c.doc, v) == "number" && int_of(c, v) == want
+}
+
+// A copy of the read `e` (a constant or a local), at the same position.
+fn sc_copy(c: Cir, e: Int) -> Int {
+    let keys = strs_new()
+    let vals = ints_new()
+    strs_push(keys, "op")
+    ints_push(vals, json_add_str(c.doc, op(c, e)))
+    if op(c, e) == "const" {
+        strs_push(keys, "const")
+        ints_push(vals, json_add_int(c.doc, ival(c, e, "const")))
+    } else {
+        strs_push(keys, "local")
+        ints_push(vals, json_add_int(c.doc, ival(c, e, "local")))
+    }
+    strs_push(keys, "type")
+    ints_push(vals, json_add_str(c.doc, sval(c, e, "type")))
+    strs_push(keys, "at")
+    ints_push(vals, json_add_str(c.doc, sval(c, e, "at")))
+    json_add_object(c.doc, keys, vals)
+}
+
+// The replacement of the loop statement `lp`, or -1 where it is not the idiom.
+fn sc_idiom(c: Cir, consts: Int, lp: Int) -> Int {
+    let cond = kid(c, lp, "cond")
+    if cond < 0 || op(c, cond) != "if" { return 0 - 1 }
+    let test = kid(c, cond, "cond")
+    if test < 0 || op(c, test) != "<" || sval(c, test, "operand") != "Int" { return 0 - 1 }
+    let i = sc_local(c, kid(c, test, "lhs"))
+    let limit = kid(c, test, "rhs")
+    if i < 0 || !sc_steady(c, limit, i) { return 0 - 1 }
+    // `&&`: the second test where the first holds, `false` where it does not.
+    let then = kid(c, cond, "then")
+    let other = kid(c, cond, "else")
+    if then < 0 || other < 0 || count(c, kid(c, then, "stmts")) != 0 || count(c, kid(c, other, "stmts")) != 0 { return 0 - 1 }
+    if !sc_false(c, consts, kid(c, other, "tail")) { return 0 - 1 }
+    let ne = kid(c, then, "tail")
+    if ne < 0 || op(c, ne) != "!=" || sval(c, ne, "operand") != "Int" { return 0 - 1 }
+    let get = kid(c, ne, "lhs")
+    let byte = kid(c, ne, "rhs")
+    if get < 0 || op(c, get) != "builtin" || sval(c, get, "builtin") != "str_byte" || !sc_steady(c, byte, i) { return 0 - 1 }
+    let gargs = kid(c, get, "args")
+    if count(c, gargs) != 2 { return 0 - 1 }
+    let sread = at(c, gargs, 0)
+    if sc_local(c, sread) < 0 || sval(c, sread, "type") != "Str" || sc_local(c, at(c, gargs, 1)) != i { return 0 - 1 }
+    // The body: exactly `i = i + 1;`.
+    let body = kid(c, lp, "body")
+    let bs = kid(c, body, "stmts")
+    if count(c, bs) != 1 || kid(c, body, "tail") >= 0 { return 0 - 1 }
+    let step = at(c, bs, 0)
+    if op(c, step) != "assign" || ival(c, step, "local") != i || count(c, kid(c, step, "path")) != 0 { return 0 - 1 }
+    let add = kid(c, step, "value")
+    if add < 0 || op(c, add) != "+" || sc_local(c, kid(c, add, "lhs")) != i || !sc_int_is(c, consts, kid(c, add, "rhs"), 1) { return 0 - 1 }
+    // `i = str_scan(s, b, i, m)`, at the byte read's position: where the loop's index check was.
+    let args = ints_new()
+    ints_push(args, sc_copy(c, sread))
+    ints_push(args, sc_copy(c, byte))
+    ints_push(args, sc_copy(c, at(c, gargs, 1)))
+    ints_push(args, sc_copy(c, limit))
+    let ckeys = strs_new()
+    let cvals = ints_new()
+    strs_push(ckeys, "op")
+    ints_push(cvals, json_add_str(c.doc, "builtin"))
+    strs_push(ckeys, "builtin")
+    ints_push(cvals, json_add_str(c.doc, "str_scan"))
+    strs_push(ckeys, "type_args")
+    ints_push(cvals, json_add_array(c.doc, ints_new()))
+    strs_push(ckeys, "args")
+    ints_push(cvals, json_add_array(c.doc, args))
+    strs_push(ckeys, "type")
+    ints_push(cvals, json_add_str(c.doc, "Int"))
+    strs_push(ckeys, "at")
+    ints_push(cvals, json_add_str(c.doc, sval(c, get, "at")))
+    if sval(c, get, "callee_at") != "" {
+        strs_push(ckeys, "callee_at")
+        ints_push(cvals, json_add_str(c.doc, sval(c, get, "callee_at")))
+    }
+    let call = json_add_object(c.doc, ckeys, cvals)
+    let akeys = strs_new()
+    let avals = ints_new()
+    strs_push(akeys, "op")
+    ints_push(avals, json_add_str(c.doc, "assign"))
+    strs_push(akeys, "local")
+    ints_push(avals, json_add_int(c.doc, i))
+    strs_push(akeys, "path")
+    ints_push(avals, json_add_array(c.doc, ints_new()))
+    strs_push(akeys, "value")
+    ints_push(avals, call)
+    strs_push(akeys, "ends")
+    ints_push(avals, json_add_str(c.doc, "falls-through"))
+    strs_push(akeys, "at")
+    ints_push(avals, json_add_str(c.doc, sval(c, lp, "at")))
+    json_add_object(c.doc, akeys, avals)
+}
+
+// Every block under node `n`, a statement's or an expression's: each loop statement that is the
+// idiom replaced in place, and every other node walked.
+fn sc_walk(c: Cir, consts: Int, n: Int) -> Int {
+    let kind = json_kind(c.doc, n)
+    if kind == "array" {
+        for k in 0..json_len(c.doc, n) { sc_walk(c, consts, at(c, n, k)) }
+    } else if kind == "object" {
+        let stmts = kid(c, n, "stmts")
+        if stmts >= 0 && json_kind(c.doc, stmts) == "array" {
+            for k in 0..count(c, stmts) {
+                let s = at(c, stmts, k)
+                let r = if op(c, s) == "loop" { sc_idiom(c, consts, s) } else { 0 - 1 }
+                // The statement replaced in place: the array's element `k` names the new node.
+                if r >= 0 { ints_set(c.doc.kids, vec_get(c.doc.nodes, stmts).first + k, r) }
+            }
+        }
+        for k in 0..json_len(c.doc, n) {
+            match json_value_at(c.doc, n, k) {
+                Some(v) => { sc_walk(c, consts, v) },
+                None => {},
+            }
+        }
+    }
+    0
+}
+
+/// Every byte-scan idiom of every function's body rewritten in place.
+pub fn scan_bytes(c: Cir) -> Int ! {} {
+    let fs = kid(c, json_root(c.doc), "functions")
+    for i in 0..count(c, fs) {
+        let f = at(c, fs, i)
+        if kid(c, f, "body") >= 0 { sc_walk(c, kid(c, f, "consts"), kid(c, f, "body")) }
+    }
+    0
+}
