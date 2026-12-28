@@ -452,6 +452,7 @@ fn ll_is_bin(o: Str) -> Bool {
     o == "add" || o == "sub" || o == "mul" || o == "sdiv" || o == "srem" || o == "and" || o == "or" || o == "xor"
             || o == "udiv" || o == "urem" || o == "shl" || o == "lshr" || o == "ashr" || o == "rotl" || o == "rotr"
             || o == "fadd" || o == "fsub" || o == "fmul" || o == "fdiv"
+            || o == "add.nsw" || o == "sub.nsw" || o == "mul.nsw"
 }
 
 fn ll_is_un(o: Str) -> Bool {
@@ -659,6 +660,9 @@ fn ll_inst(f: LlFn, line: Str) {
         if w == "rotl" || w == "rotr" {
             let g = if w == "rotl" { "fshl" } else { "fshr" }
             ll_w(out, "  " + d + " = call " + ty + " @llvm." + g + "." + ty + "(" + ty + " " + x + ", " + ty + " " + x + ", " + ty + " " + y + ")")
+        } else if text_ends_with(w, ".nsw") {
+            // An overflow-checked operation whose check the range analysis removed (`range.nz`): it cannot wrap.
+            ll_w(out, "  " + d + " = " + str_slice(w, 0, str_len(w) - 4) + " nsw " + ty + " " + x + ", " + y)
         } else {
             ll_w(out, "  " + d + " = " + w + " " + ty + " " + x + ", " + y)
         }

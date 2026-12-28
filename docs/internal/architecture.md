@@ -10133,3 +10133,32 @@ producer's worker or a waker took that line away, and `main`'s next receive miss
 first of a 128-byte, 128-aligned global of its own (`<{ i64, [15 x i64] }>`), and the registry
 (`@nz.dl_reg`) is 128-aligned, so neither shares a line with anything another thread reads; no code
 changed.
+
+## 7.123 Range analysis: checks proved never to fail are removed — range-hoist (M6), 2026-12-21
+
+Written with the code (`openspec/changes/range-hoist/`, its `design.md` the full argument;
+`toolchain/pipeline/range.nz`). It changes no meaning: every overflow and bounds check of `docs/user/spec.md`
+keeps its meaning, and a check is removed only where it cannot fail.
+
+**What is settled.**
+
+- **Where.** `pipeline build` rewrites each unit's LIR before the LLVM text and before nzcg's input are made,
+  so both backends get the same proofs. `nazm build` turns it off at `-O0` (the default) and with
+  `--no-range-hoist` (hidden), and on the LLVM backend unless `--range-hoist` (hidden): LLVM removes the same
+  checks itself, so there the pass only cost build time (2026-12-28). The switch is how the comparisons with the frozen seed are taken: at `-O0` the text
+  is the seed's, byte for byte.
+- **What a check is.** A `branch` in a block that does not fail with exactly one failing successor (every
+  path from it ends in `fail` or in the runtime's `nz.report`).
+- **What is proved.** Intervals of each function's `i64` variables and values (exact `i64` arithmetic, branch
+  refinement, widening at loop headers for the loop's own variables, narrowing), and one relational fact:
+  a variable below a length loaded from memory, while no instruction that may write memory intervenes.
+- **What changes.** A proved check becomes a `jump` to the successor that does not fail. Nothing is moved,
+  so what can fail fails at the same index, place and diagnostic. An overflow-checked operation whose check
+  went becomes `add.nsw`/`sub.nsw`/`mul.nsw` (the LLVM backend; `llvm.nz` writes `add nsw`) or the plain
+  operation (nzcg); a block no longer reached becomes `unreachable`; a removed check's condition goes.
+- **Not done.** Hoisting or versioning a check, and any vectorising transform. The analysis counts each
+  unit's loops and those left with no check (`pipeline range`), the list a vectoriser starts from.
+- **Held by** `toolchain/commands/tests/range.sh` (in the contained self-build, beside `unroll.sh`): the
+  checks removed per program, exactly; failing programs (an index below, at and past the bounds, overflow
+  at the largest and least `Int`, a multiplication past it, a length changed by a call) printing, failing
+  and exiting the same at `-O2`, on nzcg and at `-O0`, with and without the analysis; and `-O0` unchanged.

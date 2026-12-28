@@ -307,6 +307,13 @@ else
     bad=$((bad + 1)); say "scan: FAILED (toolchain/commands/tests/scan.sh):"; sed 's/^/  /' "$out/scan.txt"
 fi
 
+# --- the range analysis and `nazm build --no-range-hoist`, which the seed has not got ---------------
+if bash "$root/toolchain/commands/tests/range.sh" "$last" "$out/range" --backend "$backend" --target "$target" > "$out/range.txt" 2>&1; then
+    say "range: $(tail -1 "$out/range.txt") (toolchain/commands/tests/range.sh)"
+else
+    bad=$((bad + 1)); say "range: FAILED (toolchain/commands/tests/range.sh):"; sed 's/^/  /' "$out/range.txt"
+fi
+
 # --- the conformance corpus held to its own words, by the last stage's toolchain alone (bootstrap removal R3) ---
 # The module cases print their `expected` under `nazm run` and `run --interpret`; every refused case is refused
 # with the code its first line names; the parity probes (`toolchain/conformance/parity/`) print their `.expected` built natively

@@ -1,0 +1,5 @@
+1000
+4611686018427387904
+2000
+status 2
+nazm: error[N0400]: this multiplication overflows `Int` at product.nz:8:19

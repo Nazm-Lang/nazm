@@ -1,0 +1,4 @@
+0 -9223372036854775807
+1 -9223372036854775808
+status 2
+nazm: error[N0400]: this subtraction overflows `Int` at minimum.nz:7:11

@@ -1,0 +1,17 @@
+// Range analysis: `a[4 - i]` is proved inside the array and its check goes; `a[2 - i]` is not (its
+// index is -1 on the fourth turn), so its check stays and fails there, after the same lines, with the
+// message and position of a build without the analysis.
+
+fn main() {
+    let a: [Int; 5] = [10, 20, 30, 40, 50]
+    let mut s = 0
+    for i in 0..5 {
+        s += a[4 - i]
+        println(f"{i} {s}")
+    }
+    for i in 0..5 {
+        s += a[2 - i]
+        println(f"{i} {s}")
+    }
+    println(s)
+}

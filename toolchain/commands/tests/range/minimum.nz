@@ -1,0 +1,11 @@
+// Range analysis: subtracting from a value two above the least `Int` overflows on the third turn;
+// the check stays and fails there, as without the analysis.
+
+fn main() {
+    let mut y = -9223372036854775806
+    for i in 0..5 {
+        y -= 1
+        println(f"{i} {y}")
+    }
+    println(y)
+}

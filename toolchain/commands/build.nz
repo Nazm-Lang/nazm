@@ -1945,6 +1945,9 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
     if o.no_moves { strs_push(pargs, "--no-moves") }
     // The hints only matter when clang optimises: at -O0 (the default) the text stays the seed's.
     if o.no_unroll_hints || o.opt == 0 { strs_push(pargs, "--no-unroll-hints") }
+    // The range analysis (`toolchain/pipeline/range.nz`) only when optimising, as the hints: at -O0 the text stays the seed's.
+    // Only for nzcg: LLVM removes the same checks itself, so there it cost build time and gained nothing (0.13 M6).
+    if o.no_range_hoist || o.opt == 0 || (llvm && !o.range_hoist) { strs_push(pargs, "--no-range-hoist") }
     if o.seed_boxes { strs_push(pargs, "--seed-boxes") }
     if llvm && o.debug { strs_push(pargs, "--debug") }
     if llvm && o.release { strs_push(pargs, "--release") }

@@ -1,0 +1,10 @@
+0 50
+1 90
+2 120
+3 140
+4 150
+0 180
+1 200
+2 210
+status 2
+nazm: error[N0405]: this index is outside the array (index -1, length 5) at negative.nz:13:15

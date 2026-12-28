@@ -5152,3 +5152,44 @@ system's indexer and an editor). Seconds:
 The change's target, a cold build at least twice as fast as LLVM's, is **not met**. `nzcg` is faster from the size
 of `words` up and slower on small programs by a fixed cost, so it is the default only for programs whose Core IR
 is at least 256 KiB (`94713594`), which was not timed again.
+
+## 2026-12-21: range analysis removes checks proved never to fail (instructions, not time)
+
+`toolchain/pipeline/range.nz` (M6, `openspec/changes/range-hoist/`, architecture §7.123) removes each overflow or
+bounds check it proves cannot fail, on LIR, for both backends, when optimising. The programs of
+`bench/compare/nazm/` built `--heap-limit 2G` by this tree's seed-built `nazm` and pipeline, with the pipeline
+of `origin/main` (before) and this change's (after), run three times each through `cargo xtask host-run`;
+medians of instructions retired, the two sides counted in the same session. Every run of a program printed the
+same bytes on both sides and both backends. fannkuch and spectral-norm are not in the corpus, so not measured.
+
+What the pass removes, per unit (`pipeline range`): n-body 75 of 173 checks (33 overflow-checked operations made
+plain; 6 of its 22 loops left with no check, among them every loop of `energy` and `advance`); words 103 of 520.
+
+| program (argument) | backend | before | after | change |
+| --- | --- | ---: | ---: | ---: |
+| `nbody` (5,000,000) | LLVM `-O2` | 1,259.9M | 1,261.1M | 0 (the same executable, byte for byte) |
+| `words` (`gen_words.py`) | LLVM `-O2` | 869.7M | 868.9M | −0.1% |
+| `bintrees` (18) | LLVM `-O2` | 34,097M | 34,098M | 0 |
+| `fib` | LLVM `-O2` | 504.5M | 504.7M | 0 (the same executable, byte for byte) |
+| `nbody` (5,000,000) | nzcg `--opt-level 2` | 15,617.9M | 14,131.0M | −9.5% |
+| `words` (`gen_words.py`) | nzcg `--opt-level 2` | 3,625.2M | 3,333.8M | −8.0% |
+| `bintrees` (18) | nzcg `--opt-level 2` | 57,975M | 57,981M | 0 |
+| `fib` | nzcg `--opt-level 2` | 1,149.1M | 1,133.5M | −1.4% |
+
+At `-O2` LLVM had already removed every check of n-body's loops (2026-12-19, above), so the ratio to Rust
+(`rustc -C opt-level=3`, 1,195M) stays 1.05. nzcg has no range analysis of its own and gains where the checks were
+in hot loops: n-body's ratio to Rust goes from 13.1 to 11.8. binary-trees' cost is allocation, not checks.
+`-O0` is unchanged (the analysis is off there, so the text is the seed's).
+
+What the pass costs a build, 2026-12-28 (merged with `main` after M2 and M5; three interleaved runs each, medians,
+spreads under 1%, host lightly loaded):
+
+| build at `-O2` | without | with |
+| --- | ---: | ---: |
+| `fib`, LLVM | 1.375 s | 1.381 s |
+| `words`, LLVM | 3.157 s | 3.227 s (+2.2%) |
+| `fib`, nzcg | 1.997 s | 1.986 s |
+| `words`, nzcg | 2.921 s | 3.011 s (+3.1%) |
+| the pipeline stage alone on its own source, LLVM text | 15.2 s, 151.6G instructions | 20.7 s, 216.9G (+43%) |
+
+With no gain on the LLVM backend, it is off there unless `--range-hoist` asks for it, and on for nzcg.
