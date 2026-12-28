@@ -574,6 +574,20 @@ fn bd_run(io: IoCap, proc: ProcessCap, sp: SpawnCap, program: Str, args: Strs, i
     } else {
         for i in 0..strs_len(env) { strs_push(all, strs_get(env, i)) }
     }
+    // `NAZM_BUILD_TRACE=1`: one line per process the build starts (the stage's or tool's file name and its
+    // first arguments) on standard error, so what a build ran, and what it skipped, can be counted.
+    if os_env_get("NAZM_BUILD_TRACE") == "1" {
+        let mut shown = ut_file_name(program)
+        let mut kept = 0
+        let mut i = 0
+        while i < strs_len(args) && kept < 4 {
+            let a = strs_get(args, i)
+            // `--abi` and `--generator-id` are shown without their (long) values.
+            if a == "--abi" || a == "--generator-id" { i += 1 } else { shown = shown + " " + a; kept += 1 }
+            i += 1
+        }
+        eprint("build-trace: spawn " + shown + nl())
+    }
     let h = os_spawn_with(program, args, "", all, 2)
     if os_status(h) < 0 { return Ran(started: false, status: 0, out: "", err: ut_os_error(os_status(h)), peak: 0) }
     let errors = chan_new_of[Str](1)
@@ -903,6 +917,7 @@ fn bd_started(io: IoCap, proc: ProcessCap, sp: SpawnCap, o: Opts, packages: Pack
     strs_push(out, fr.store)
     strs_push(out, int_to_str(fr.modules))
     strs_push(out, fr.how)
+    strs_push(out, int_to_str(str_len(fr.doc)))
     out
 }
 
@@ -1316,6 +1331,88 @@ fn bd_user_root(io: IoCap) -> Str {
     home + "/.cache/nazm"
 }
 
+// --- what a stage's image says of itself, remembered ---------------------------------------------------------------
+
+// The runtime's contract (its ABI revision and the digest of its text for every target) and the code generator's image
+// digest go into every object's key. The pipeline makes the first by writing the whole runtime for six targets and hashing
+// it (about a quarter of a second), and hashes the generator's image for the second; each stage run that keys an object
+// did both again. The driver makes them once per stage file and remembers them in the user cache, under the file's
+// canonical path, size and modification time: a rebuilt stage is another file state, so another entry. The entry
+// repeats its key, which is checked on reading, and is written whole (a temporary file renamed into place).
+
+// The stage file's state as a memo key: canonical path, size and modification time. "" when it cannot be read.
+fn bd_memo_key(io: IoCap, kind: Str, path: Str) -> Str {
+    let st = bytes_new(32)
+    if os_stat(path, st) != 0 { return "" }
+    kind + " " + fe_canonical(io, path) + " " + int_to_str(bytes_read_le[Int](st, 0)) + " " + int_to_str(bytes_read_le[Int](st, 16))
+}
+
+fn bd_memo_file(io: IoCap, key: Str) -> Str {
+    let user = bd_user_root(io)
+    if user == "" || key == "" { return "" }
+    user + "/stage-memo/" + str_slice(blake3_hex(bytes_from_str(key)), 0, 32)
+}
+
+// The value remembered under `key`, or "".
+fn bd_memo_get(io: IoCap, key: Str) -> Str {
+    let file = bd_memo_file(io, key)
+    if file == "" || ut_kind(io, file) != 0 { return "" }
+    let lines = text_split(read_file(file), nl())
+    if strs_len(lines) >= 2 && strs_get(lines, 0) == key { return strs_get(lines, 1) }
+    ""
+}
+
+fn bd_memo_put(io: IoCap, key: Str, value: Str) -> Int {
+    let file = bd_memo_file(io, key)
+    if file == "" { return 0 }
+    let made = strs_new()
+    if !ut_make_dirs(io, ut_parent(file), made) { return 0 }
+    let tmp = file + ".tmp" + int_to_str(os_pid())
+    if write_file(tmp, key + nl() + value + nl()) < 0 { return 0 }
+    if os_rename(tmp, file) != 0 { os_unlink(tmp) }
+    0
+}
+
+// `NAZM_BUILD_TRACE=1`'s one line for a memo's answer.
+fn bd_memo_trace(io: IoCap, what: Str) -> Int {
+    if os_env_get("NAZM_BUILD_TRACE") == "1" { eprint("build-trace: " + what + nl()) }
+    0
+}
+
+// `nazm-runtime-abi=REVISION+DIGEST`, as `pipeline --abi` takes it: remembered, else asked of the pipeline (`runtime-abi`)
+// and remembered. "" where there is no user cache: each stage makes its own, as before.
+fn bd_abi_memo(io: IoCap, o: Opts, proc: ProcessCap, sp: SpawnCap, pipeline: Str, limit: Int) -> Str {
+    let key = bd_memo_key(io, "runtime-abi", pipeline)
+    if bd_memo_file(io, key) == "" { return "" }
+    let known = bd_memo_get(io, key)
+    if known != "" {
+        bd_memo_trace(io, "runtime-abi remembered")
+        return known
+    }
+    let r = bd_stage_run(io, o, proc, sp, pipeline, limit, text_split_spaces("runtime-abi"))
+    let words = text_split_spaces(ut_trim(r.out))
+    if !r.started || r.status != 0 || strs_len(words) != 2 { return "" }
+    let value = "nazm-runtime-abi=" + strs_get(words, 0) + "+" + strs_get(words, 1)
+    bd_memo_put(io, key, value)
+    bd_memo_trace(io, "runtime-abi made")
+    value
+}
+
+// The BLAKE3 hex of the code generator's image, remembered; "" where there is no user cache.
+fn bd_generator_memo(io: IoCap, nzcg: Str) -> Str {
+    let key = bd_memo_key(io, "generator", nzcg)
+    if bd_memo_file(io, key) == "" { return "" }
+    let known = bd_memo_get(io, key)
+    if known != "" {
+        bd_memo_trace(io, "generator digest remembered")
+        return known
+    }
+    let value = blake3_hex(bytes_from_str(read_file(nzcg)))
+    bd_memo_put(io, key, value)
+    bd_memo_trace(io, "generator digest made")
+    value
+}
+
 // Where the shipped runtime units are (`precompiled-runtime` D1): `NAZM_PRECOMPILED` when set (empty turns them off),
 // else `objects` in the `libexec/nazm` the stages are in. "" for none.
 fn bd_precompiled_root(io: IoCap) -> Str {
@@ -1342,6 +1439,19 @@ fn bd_compile_args(opt: Int, target: Str, cross: Str, whole: Bool) -> Strs {
     a
 }
 
+// `--abi` and `--generator-id` for a pipeline stage, when the driver has them.
+fn bd_push_memo(args: Strs, abi: Str, gen_id: Str) -> Int {
+    if abi != "" {
+        strs_push(args, "--abi")
+        strs_push(args, abi)
+    }
+    if gen_id != "" {
+        strs_push(args, "--generator-id")
+        strs_push(args, gen_id)
+    }
+    0
+}
+
 // What the build is told of the stores' entries: `hit NAME`, `miss NAME`, `rejected NAME`, `stored NAME`, `failed NAME`
 // lines of a pipeline stage, as the names of those lines with `word`.
 fn bd_said(text: Str, word: Str) -> Strs {
@@ -1364,7 +1474,7 @@ fn bd_in(xs: Strs, s: Str) -> Bool {
 // project shares, which go to the user cache. `tally` counts: compiled, reused, rejected, stored, and of those the generic
 // instances' compiled and reused.
 fn bd_llvm_objects(io: IoCap, o: Opts, proc: ProcessCap, sp: SpawnCap, pipeline: Str, pipeline_limit: Int, work: Str, names: Strs, shared: Strs,
-        store: Str, opt: Int, target: Str, cross: Str, whole: Bool, env: Strs, tally: Ints, frames: SbFrames) -> Int {
+        store: Str, opt: Int, target: Str, cross: Str, whole: Bool, env: Strs, tally: Ints, frames: SbFrames, abi: Str) -> Int {
     let mut tool = ""
     let mut config = ""
     let mut usable = false
@@ -1393,6 +1503,7 @@ fn bd_llvm_objects(io: IoCap, o: Opts, proc: ProcessCap, sp: SpawnCap, pipeline:
             let b = strs_new()
             strs_push(b, "--target")
             strs_push(b, target)
+            bd_push_memo(b, abi, "")
             strs_push(b, "backend")
             strs_push(b, work + "/probe.report")
             strs_push(b, probe)
@@ -1445,6 +1556,7 @@ fn bd_llvm_objects(io: IoCap, o: Opts, proc: ProcessCap, sp: SpawnCap, pipeline:
         let a = strs_new()
         strs_push(a, "--target")
         strs_push(a, target)
+        bd_push_memo(a, abi, "")
         strs_push(a, "shipped")
         let flags = bd_compile_args(opt, target, cross, whole)
         for i in 0..strs_len(flags) { strs_push(a, strs_get(flags, i)) }
@@ -1700,8 +1812,51 @@ fn bd_report(how: Str, modules: Int, units: Int, compiled: Int, reused: Int, rej
             + ",\"reused\":" + int_to_str(instances_reused) + "}},\"link\":{\"performed\":" + (if linked { "true" } else { "false" }) + "}}"
 }
 
+// Whether Nazm's own code generator can be found (`bd_stage`'s search, without its refusal).
+fn bd_nzcg_found(io: IoCap) -> Bool {
+    let named = os_env_get("NAZM_NZCG")
+    if named != "" { return ut_kind(io, named) == 0 }
+    let dir = ut_libexec(io)
+    if dir == "" { return false }
+    ut_kind(io, ut_join(dir, ut_exe_name("nzcg"))) == 0
+}
+
+// The code generator a build gets when `--backend` is not given (`0.13` M2, decision H2): Nazm's own (`nzcg`) for a plain
+// build at `--opt-level 0`, LLVM for every other. `NAZM_BACKEND` (`llvm` or `nazm`) answers the same question, so
+// `NAZM_BACKEND=llvm` is the escape hatch to LLVM at `-O0` for a build whose command line cannot be edited. A build
+// `nazm` would refuse, or build differently from the LLVM one (a debug or hardened build, the LLVM text, foreign objects,
+// a runtime artifact, a board, a target it does not carry), stays on LLVM, as does one where `nzcg` is not installed.
+fn bd_default_backend(io: IoCap, o: Opts) -> Str {
+    let asked = os_env_get("NAZM_BACKEND")
+    if asked == "llvm" || asked == "nazm" { return asked }
+    if asked != "" {
+        eprint("nazm: `NAZM_BACKEND=" + asked + "`: the backends are `llvm` and `nazm`" + nl())
+        exit_with(5)
+    }
+    if o.opt != 0 || o.debug || o.release || o.emit_ir || o.has_runtime || o.has_board || o.watermark || strs_len(o.links) > 0 { return "llvm" }
+    let t = if o.has_target { o.target } else { bd_host() }
+    if !bd_carried(io, t) || bd_is_board(t) { return "llvm" }
+    if !bd_nzcg_found(io) { return "llvm" }
+    "nazm"
+}
+
+// The size from which the default backend is `nzcg` (0.13 M2): the bytes of the program's Core IR document with its sources,
+// which the front end has before any stage runs and which holds the program's own modules and every library module it reaches.
+// `nzcg` costs about 0.14 s CPU more than LLVM for any build (its process, its generator digest, its image's admission, its
+// store lookups) and saves about 0.9 s of CPU per MB of LIR that `clang -O0` would compile, about 0.64 MB of LIR per MB of Core
+// IR (words.nz: 773,367 bytes of Core IR, 494 KB of LIR, `clang -O0` 0.45 s against `nzcg` 0.12 s; main.nz of the pipeline:
+// 15.6 MB, 17.5 MB of LIR, 4.70 s against 1.93 s). The two cross at about 240 KB of Core IR; the threshold, 256 KiB, is a little
+// past it, so a program near it stays on LLVM, and well clear of the programs measured below it (hello 4,190 and fib 6,358 bytes,
+// which `nzcg` built 0.14 s slower in `VERDICT2.md`).
+fn bd_sized_threshold() -> Int { 262144 }
+
 pub fn build_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: VouchCap, c: Cli) -> Int {
-    let o = bo_read(io, c)
+    let mut o = bo_read(io, c)
+    if !bo_backend_given(c) {
+        o.backend = bd_default_backend(io, o)
+        o.implicit = o.backend == "nazm" && os_env_get("NAZM_BACKEND") == ""
+        o.sized = o.implicit
+    }
     bd_build(io, proc, sp, tm, v, o)
 }
 
@@ -1735,14 +1890,20 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
     let target = bd_preflight(io, proc, sp, o)
     let host = bd_host()
     let cross = bd_cross(target, host)
-    let llvm = o.backend == "llvm"
+    // A backend the driver is to choose by the program's size (`bd_default_backend`) is settled after the front end, below;
+    // until then the generator is not looked for, and its image not scanned.
+    let sized = o.sized
+    let mut llvm = o.backend == "llvm"
     if !llvm && o.debug { bd_refuse(io, o, "`nazm build --debug` with `--backend nazm` (debug information is the LLVM backend's here)") }
     let pipeline = bd_stage(io, o, "NAZM_PIPELINE", "nazm-pipeline")
-    let nzcg = if llvm { "" } else { bd_stage(io, o, "NAZM_NZCG", "nzcg") }
+    let mut nzcg = if llvm || sized { "" } else { bd_stage(io, o, "NAZM_NZCG", "nzcg") }
     let pipeline_limit = bd_check_stage(io, o, pipeline, "nazm-pipeline")
-    let nzcg_limit = if llvm { 0 } else { bd_check_stage(io, o, nzcg, "nzcg") }
+    let mut nzcg_limit = if llvm || sized { 0 } else { bd_check_stage(io, o, nzcg, "nzcg") }
     let named = if o.out != "" { o.out } else { ut_stem(o.file) }
     let output = bd_published(named, target, o.lib, o.has_objects)
+    // What the object keys carry of the stages' own images, made once per image (`bd_abi_memo`), not by every stage run.
+    let memoise = !o.no_cache && target != "wasm32-wasip1"
+    let abi = if memoise { bd_abi_memo(io, o, proc, sp, pipeline, pipeline_limit) } else { "" }
     bd_mark(tm, clock, "load")
 
     // The front end, in process; its facts gone before any stage starts.
@@ -1752,6 +1913,20 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
     let store = strs_get(started, 2)
     let modules = text_parse_count(strs_get(started, 3))
     let how = strs_get(started, 4)
+    if sized {
+        let size = text_parse_count(strs_get(started, 5))
+        if size >= bd_sized_threshold() {
+            nzcg = bd_stage(io, o, "NAZM_NZCG", "nzcg")
+            nzcg_limit = bd_check_stage(io, o, nzcg, "nzcg")
+            bd_memo_trace(io, "backend nazm: the program's Core IR is " + int_to_str(size) + " bytes, at least " + int_to_str(bd_sized_threshold()))
+        } else {
+            llvm = true
+            o.backend = "llvm"
+            o.implicit = false
+            bd_memo_trace(io, "backend llvm: the program's Core IR is " + int_to_str(size) + " bytes, under " + int_to_str(bd_sized_threshold()))
+        }
+    }
+    let gen_id = if memoise && !llvm { bd_generator_memo(io, nzcg) } else { "" }
     bd_mark(tm, clock, "front_end")
     os_mkdir(work + "/rt")
     os_mkdir(work + "/obj")
@@ -1761,7 +1936,11 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
     let pargs = strs_new()
     strs_push(pargs, "--target")
     strs_push(pargs, target)
+    bd_push_memo(pargs, abi, gen_id)
     if llvm { strs_push(pargs, "--llvm") }
+    // The default's runtime is what the program reaches, as the LLVM backend's is (every part of it is the baseline an explicit
+    // `--backend nazm` keeps, which the seed's build is compared with): about half the runtime to write, key and look up.
+    if !llvm && o.implicit { strs_push(pargs, "--reached") }
     if o.layout == "soa" { strs_push(pargs, "--soa") }
     if o.no_moves { strs_push(pargs, "--no-moves") }
     // The hints only matter when clang optimises: at -O0 (the default) the text stays the seed's.
@@ -1897,6 +2076,16 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
             bd_remove(io, work)
             bd_fail(io, o, "nazm: Nazm's code generator `" + nzcg + "` did not run: " + cr.err, 4)
         }
+        // A backend nobody asked for never turns a program LLVM builds into a refusal: the generator's refusal of a construct
+        // (status 3) sends the build to LLVM, from the start. Its crash, or a refusal without a name, is still a failure.
+        if cr.status == 3 && o.implicit && ut_contains(cr.err, "nzcg: refused: ") {
+            bd_remove(io, work)
+            o.backend = "llvm"
+            o.implicit = false
+            o.sized = false
+            bd_memo_trace(io, "nzcg refused: building with llvm")
+            return bd_build(io, proc, sp, tm, v, o)
+        }
         if cr.status != 0 { bd_generator_failed(io, o, cr, work) }
     }
     for k in 0..(if llvm { 0 } else { strs_len(missed) }) {
@@ -1912,6 +2101,7 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
         let put = strs_new()
         strs_push(put, "--target")
         strs_push(put, target)
+        bd_push_memo(put, abi, gen_id)
         strs_push(put, "put")
         strs_push(put, store)
         strs_push(put, nzcg)
@@ -1948,7 +2138,7 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
         if strs_get(runtime, i) != "entry" { strs_push(shared, strs_get(runtime, i)) }
     }
     let frames = sb_frames_new()
-    bd_llvm_objects(io, o, proc, sp, pipeline, pipeline_limit, work, llvm_names, shared, store, o.opt, target, cross, whole, env, tally, frames)
+    bd_llvm_objects(io, o, proc, sp, pipeline, pipeline_limit, work, llvm_names, shared, store, o.opt, target, cross, whole, env, tally, frames, abi)
     let mut compiled = ints_get(tally, 0)
     let mut compiled_instances = ints_get(tally, 4)
     let mut reused = ints_get(tally, 1)

@@ -154,7 +154,7 @@ run_gen() {
     rg_tries=0
     while :; do
         (cd "$rg_dir" && NAZM_LIBRARY="$ROOT/library" NAZM_PIPELINE="$OUT/bin/nazm-pipeline" NAZM_NZCG="$OUT/bin/nzcg" \
-            NAZM_CACHE_DIR="$rg_dir/../gen-store" "$STAGE_RUN" 900 "$OUT/bin/nazm" "$@" > "$rg_out" 2> "$rg_err"
+            NAZM_BACKEND=llvm NAZM_CACHE_DIR="$rg_dir/../gen-store" "$STAGE_RUN" 900 "$OUT/bin/nazm" "$@" > "$rg_out" 2> "$rg_err"
             echo $? > "$rg_status")
         if [ "$(cat "$rg_status")" -ne 0 ] && [ "$rg_tries" -lt 900 ] && grep -q 'another-stage-running' "$rg_err"; then
             rg_tries=$((rg_tries + 1))
@@ -163,6 +163,13 @@ run_gen() {
         fi
         break
     done
+}
+
+# `NAZM_BACKEND=llvm` above: the seed has one backend by default (LLVM), and the toolchain's, at `-O0`, is `nzcg` (0.13 M2,
+# decision H2). A command line that names no backend is compared on LLVM; `default-backend.sh` holds the default itself.
+# `norm_backend_help FILE`: FILE without the `--backend` option's help, which says so (the one place a `--help` differs).
+norm_backend_help() {
+    perl -0pi -e 's/^ +--backend <BACKEND>\n.*?\n\n//ms; s/^ +--backend <BACKEND> .*\n//m' "$1"
 }
 
 # `run_ref DIR OUTFILE ERRFILE STATUSFILE ARGS...`: the Rust `nazm` in DIR.
@@ -644,6 +651,7 @@ if [ "$PART" = all ] || [ "$PART" = args ]; then
             # shellcheck disable=SC2086
             run_gen "$W/gen" "$W/gen.out.1" "$W/gen.err.1" "$W/gen.status.1" $line
             for side in ref gen; do norm_timings "$W/$side.err.1"; done
+            case $line in *help* | *-h*) for side in ref gen; do norm_backend_help "$W/$side.out.1"; done ;; esac
             settle "nazm $line" "$W" 1
         done < "$ARGS"
     fi

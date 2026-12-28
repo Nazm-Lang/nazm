@@ -5135,3 +5135,20 @@ What is left, by estimate: the two key comparisons a word, each a retain and rel
 buffer around it (about 20 instructions a word, a borrowed element read in the pipeline would remove them);
 `m[k] += n` probing in `hashmap_at_or` and checking the key again in `hashmap_set` (a single update needs both
 front ends, and the seed is frozen); FNV-1a and its two finalisers, which `spec.md` fixes.
+
+## 2026-12-21: `nzcg` against LLVM at `-O0` (time)
+
+`82f8ec1b`, `nazm build --opt-level 0 --heap-limit 2G` with the shipped runtime units, so only the program's own
+unit compiles; interleaved rounds, spreads under 1%. The host was not fully quiet (load 5.5 to 7, from the
+system's indexer and an editor). Seconds:
+
+| program | cold `nzcg` | cold LLVM | LLVM / `nzcg` | warm `nzcg` | warm LLVM | LLVM / `nzcg` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| hello | 0.591 | 0.451 | 0.76 | 0.354 | 0.307 | 0.87 |
+| fib | 0.597 | 0.459 | 0.77 | 0.358 | 0.314 | 0.88 |
+| words | 1.666 | 1.908 | 1.15 | 1.315 | 1.431 | 1.09 |
+| `toolchain/pipeline/main.nz` | 27.685 | 34.149 | 1.23 | 23.994 | 27.344 | 1.14 |
+
+The change's target, a cold build at least twice as fast as LLVM's, is **not met**. `nzcg` is faster from the size
+of `words` up and slower on small programs by a fixed cost, so it is the default only for programs whose Core IR
+is at least 256 KiB (`94713594`), which was not timed again.
