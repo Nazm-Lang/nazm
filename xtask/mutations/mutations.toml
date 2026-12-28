@@ -20599,6 +20599,15 @@ replace = '''        if widen {'''
 no_killer = "killed by `toolchain/commands/tests/range.sh` (`removed fixed`: fewer checks removed in `pairs`' inner loop); verified by applying the mutant by hand (openspec/changes/range-hoist/tasks.md 3.3)"
 
 [[mutation]]
+name = "handoff-the-monitor-wakes-no-helper"
+why = "on Linux, which has no preemption, tasks waiting behind one that loops until they have run are never taken: the program hangs"
+file = "toolchain/pipeline/rtext.nz"
+find = '''  call void @nz.pool_help(ptr %w)
+  br label %keep'''
+replace = '''  br label %keep'''
+no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched scheduler_pool.a_long_loop_yields_its_worker_to_tasks_waiting_behind_it` on Linux; verified by applying the mutant by hand (openspec/changes/handoff-placement/tasks.md 3.5)"
+
+[[mutation]]
 name = "handoff-main-spawns-one-at-a-time"
 why = "main's spawns go to the workers one at a time again, so a producer and its consumer start on two workers and every hand-off crosses cores"
 file = "toolchain/pipeline/rtext.nz"

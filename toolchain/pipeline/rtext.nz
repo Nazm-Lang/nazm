@@ -2669,6 +2669,10 @@ ask:
   store atomic i64 1, ptr %askp monotonic, align 8
   %thp = getelementptr i8, ptr %w, i64 296
   call void @nz.os_preempt(ptr %thp)
+  ; And a helper for its unstarted tasks (handoff-placement): on Linux and Android nothing interrupts the
+  ; task, and the helper woken when it began has long gone back to sleep, so without this they would
+  ; wait for as long as it runs — for ever, when it waits for one of them.
+  call void @nz.pool_help(ptr %w)
   br label %keep
 keep:
   %inext = add i64 %i, 1
@@ -3131,7 +3135,14 @@ watch:
   %vslp = getelementptr i8, ptr %v, i64 376
   %vsl = load atomic i64, ptr %vslp monotonic, align 8
   %awake = icmp eq i64 %vsl, 0
-  br i1 %awake, label %mark, label %next
+  br i1 %awake, label %asked, label %next
+asked:
+  ; Asked by the monitor to yield (416): one task has held it for 10 ms while these wait, so they are
+  ; taken now, whatever its activity count does.
+  %vaskp = getelementptr i8, ptr %v, i64 416
+  %vask = load atomic i64, ptr %vaskp monotonic, align 8
+  %held = icmp ne i64 %vask, 0
+  br i1 %held, label %steal, label %mark
 mark:
   ; Quiet: its activity count unchanged for 20 microseconds or more, watched from a moment it ran a
   ; task (a worker still waking runs none, and its own tasks are its own).

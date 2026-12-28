@@ -20,6 +20,8 @@ timed A/B is the main session's (`design.md` §6).
 - [x] 3.3 Mutants in `xtask/mutations/mutations.toml`, each applied by hand and seen killed by `sched-placement.sh`
 - [x] 3.4 `cargo fmt --check`, `cargo lint`, `cargo xtask check`, `cargo nextest run --workspace`, the host mini-runner of `sched.sh`
 
+- [x] 3.5 Liveness without preemption: the monitor wakes a helper for a worker held 10 ms, and a spinner takes from it at once. The case built with and without it (the mutant), aarch64 Linux, 40 runs each, 2 s allowed: without, 2 hung at 4 workers and 19 at the default; with, none
+
 ## 4 — For the main session
 
 - [x] 4.1 Timed A/B of `channels`, `pingpong`, `fanin` and `spawn` against `main` in a quiet window (target: median within 1.3x of the best run): met by all six; `fanin 1` is 11% slower than `main`, accepted 2026-12-28 (performance log, decisions log)

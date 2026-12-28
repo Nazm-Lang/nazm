@@ -93,8 +93,17 @@ the woken worker spins, and steals by D2 or sleeps again. It is called:
   worker in 2 runs of 20 that way).
 
 `@nz.pool_idle` keeps two counts on a 128-byte line of their own: spinning (offset 0, each spin's entry and
-exit) and sleeping (8, from a worker's mark to its running again). Both are hints: a helper is never needed
-for a program to go on (the monitor's preemption is), only to spread work sooner.
+exit) and sleeping (8, from a worker's mark to its running again). Both are hints.
+
+- by the monitor (`nz.pool_watch`), for a worker one task has held for 10 ms while others wait; the
+  worker's asked-to-yield flag (416) also lets a spinner take its unstarted tasks at once, whatever its
+  activity count does.
+
+The first version left the last one out, holding that a helper is never needed for a program to go on because
+preemption is. That is false on Linux and Android, which have no preemption: a helper that spun its 50 µs
+without taking anything slept for good, and a task looping until one behind it had run looped for ever. The
+contained scheduler suite caught it on 2026-12-29 (`scheduler_pool.a_long_loop_yields_its_worker_to_tasks_waiting_behind_it`,
+4 of about 3,500 runs).
 
 **D4 — the trace** counts 18 `wake_near` (a parked task woken by a task of its own worker), 19
 `wake_across` (by another worker's task or by a thread) and 20 `help` (helpers woken); the block had room
