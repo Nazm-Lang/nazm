@@ -23,5 +23,6 @@
 
 ## 5. Not done, and whose
 
-- [ ] 5.1 The timing target, cold `-O0` at least 2x faster than LLVM `-O0`: the main session, in a quiet window
+- [x] 5.1 Timed 2026-12-21 (performance log): the target, cold `-O0` at least 2x faster than LLVM `-O0`, is not met
+      (1.15x on words, 1.23x on the pipeline, 0.76x on hello), so `nzcg` is the default by size only
 - [ ] 5.2 The contained gates (`build.sh`, pipeline `run.sh`, selfhost, bootstrap): the main session
