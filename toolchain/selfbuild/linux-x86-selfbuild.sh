@@ -287,16 +287,18 @@ if [ "$phase" = build ]; then
     say "linux-x86-selfbuild build: target $target, builder $builder_record_sha, commit $src_commit (clean: $src_clean), digest $src_digest"
 
     # The nine for x86_64, twice, by the builder.
-    xbuild() { # DEST NAME SOURCE HEAP
+    # The shipped programs at `-O2` (openspec `optimised-toolchain`), the probes at the default level.
+    level=${SELFBUILD_LEVEL:-2}
+    xbuild() { # DEST NAME SOURCE HEAP [LEVEL]
         NAZM_LIBRARY="$root/library" NAZM_PIPELINE="$builder/pl" NAZM_NZCG="$builder/cg" \
             step "$(basename "$1") $2 build" 1800 "$builder/nazm" build --release --backend "$backend" --no-cache \
-            --target "$target" --heap-limit "$4" "$root/$3" -o "$1/$2" > "$1/$2.build.out" \
+            --target "$target" --opt-level "${5:-0}" --heap-limit "$4" "$root/$3" -o "$1/$2" > "$1/$2.build.out" \
             || { cp "$errf" "$1/$2.build.err"; fail "the x86_64 build of $3 did not finish: $(tail -c 1200 "$errf")"; }
         cp "$errf" "$1/$2.build.err"
     }
     mkdir -p "$out/x86" "$out/x86b" "$out/probe"
     for d in x86 x86b; do
-        for p in $programs; do xbuild "$out/$d" "${p%%:*}" "${p#*:}" "$heap"; done
+        for p in $programs; do xbuild "$out/$d" "${p%%:*}" "${p#*:}" "$heap" "$level"; done
     done
     same=0; differ=0; hardened=0
     for name in $names; do

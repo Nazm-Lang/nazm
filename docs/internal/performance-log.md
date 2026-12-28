@@ -5193,3 +5193,21 @@ spreads under 1%, host lightly loaded):
 | the pipeline stage alone on its own source, LLVM text | 15.2 s, 151.6G instructions | 20.7 s, 216.9G (+43%) |
 
 With no gain on the LLVM backend, it is off there unless `--range-hoist` asks for it, and on for nzcg.
+
+## 2026-12-29: the shipped toolchain at -O2
+
+`openspec/changes/optimised-toolchain/`. The release scripts passed `--release` and no level, so `nazm`, `pipeline` and
+`nzcg` shipped at `-O0`. The three built from one tree (`1061e559`) by the seed at `-O0` and at `-O2`; `nazm build --no-cache
+--heap-limit 2G` through `cargo xtask host-run`, five interleaved runs, medians, spreads under 6%, macOS arm64, load 2.7 to 3.7:
+
+| build | `-O0` toolchain | `-O2` toolchain |
+| --- | ---: | ---: |
+| `hello`, `-O0` | 0.374 s | 0.352 s (-6%) |
+| `hello`, `-O2` | 0.391 s | 0.368 s (-6%) |
+| `words`, `-O0` | 1.444 s | 0.811 s (-44%) |
+| `words`, `-O2` | 2.210 s | 1.556 s (-30%) |
+| `nazm check` of `words`, instructions | 848.7M | 360.6M |
+| `pipeline ops` of `words`, instructions | 3,885M | 786M |
+
+The four programs are byte-identical whichever toolchain built them. The cost is the release build's: `nazm` itself took 272 s to
+build at `-O2` with the seed.

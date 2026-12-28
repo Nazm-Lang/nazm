@@ -143,6 +143,10 @@ case $(uname -m) in arm64) core_arch=aarch64 ;; *) core_arch=x86_64 ;; esac
 # --- the steps ----------------------------------------------------------------------------------
 # release configuration: what slice 18's released binaries are built with.
 cfg=(--release --backend "$backend" --no-cache --target "$target")
+# The shipped programs are built at `-O2` (openspec `optimised-toolchain`), in every stage a Nazm-built builder builds;
+# the corpus, the probes and stage 0 stay at the default level. `SELFBUILD_LEVEL=0` builds them as 0.12.0 did.
+level=${SELFBUILD_LEVEL:-2}
+case $level in 0 | 1 | 2 | 3) ;; *) stage_fail "refused [level]: SELFBUILD_LEVEL is 0 to 3, not '$level'" ;; esac
 [ "$backend" = nazm ] && say "host-selfbuild: backend nazm (the Linux self-build's configuration), not the released one"
 
 programs=$(grep -v '^[[:space:]]*#' "$root/toolchain/selfbuild/programs.txt" | grep -v '^[[:space:]]*$')
@@ -170,11 +174,11 @@ step() {
 }
 refused_name() { sed -n 's/^host-run: refused \[\([a-z0-9-]*\)\].*/\1/p' "$1" | head -1; }
 
-# `build_with BIN DEST NAME SOURCE [HEAP]`: BIN's builder builds SOURCE into DEST/NAME.
+# `build_with BIN DEST NAME SOURCE [HEAP [LEVEL]]`: BIN's builder builds SOURCE into DEST/NAME.
 build_with() {
-    B=$1; dest=$2; name=$3; src=$4; h=${5:-$heap}
+    B=$1; dest=$2; name=$3; src=$4; h=${5:-$heap}; lv=${6:-0}
     NAZM_LIBRARY="$root/library" NAZM_PIPELINE="$B/pl" NAZM_NZCG="$B/cg" \
-        step "$(basename "$dest") $name build" 1800 "$B/nazm" build "${cfg[@]}" --heap-limit "$h" "$root/$src" -o "$dest/$name" \
+        step "$(basename "$dest") $name build" 1800 "$B/nazm" build "${cfg[@]}" --opt-level "$lv" --heap-limit "$h" "$root/$src" -o "$dest/$name" \
         > "$dest/$name.build.out" || {
             st=$?
             cp "$errf" "$dest/$name.build.err" 2> /dev/null
@@ -185,7 +189,7 @@ build_with() {
 }
 # (`step` keeps the program's standard error in `$errf`; callers copy it where they need it.)
 
-say "host-selfbuild: target $target, backend $backend, heap limit $heap, release configuration, SDK $SDKROOT, deployment target $MACOSX_DEPLOYMENT_TARGET"
+say "host-selfbuild: target $target, backend $backend, heap limit $heap, release configuration at -O$level, SDK $SDKROOT, deployment target $MACOSX_DEPLOYMENT_TARGET"
 
 # The seed is the checkout's own `target/debug/nazm`: bring it up to date first (the script built only xtask, so a
 # stale seed built stage 0). Not for a seed named by NAZM, and not in a dry run.
@@ -216,7 +220,7 @@ for s in $(seq 1 "$stages"); do
     mkdir -p "$dest"
     for p in $builder $others; do
         name=${p%%:*}; src=${p#*:}
-        build_with "$prev" "$dest" "$name" "$src" || fail "stage $s: $name did not build; the loop stops here"
+        build_with "$prev" "$dest" "$name" "$src" "$heap" "$level" || fail "stage $s: $name did not build; the loop stops here"
     done
     say "stage $s: stage $((s - 1))'s builder built $(echo "$names" | wc -l | tr -d ' ') programs"
     prev="$dest"
