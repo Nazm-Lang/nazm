@@ -4,6 +4,8 @@
 // Each test binary includes this whole module and uses only part of it.
 #![allow(dead_code)]
 
+pub(crate) mod corpus;
+
 use std::path::{Path, PathBuf};
 
 use nazm_core::__syntax::PARSE_STACK_BYTES;

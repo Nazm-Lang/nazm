@@ -12,9 +12,9 @@
     clippy::indexing_slicing
 )]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use nazm_service::{ContextResult, LanguageService};
+use nazm_service::LanguageService;
 use serde_json::{json, Value};
 
 mod common;
@@ -634,156 +634,35 @@ fn each_packet_is_of_the_disk_as_it_is_then() {
 }
 
 #[test]
-fn every_definition_of_the_repository_has_a_packet_every_layer_agrees_with() {
-    // Over real source: for every function, record and enum of every clean document, the
-    // packet's ranges and signature are its outline symbol's (N22); its identifier is
-    // classified as that kind's declaration (N23); each dependency occurrence is a use the
-    // reference index gives the linked entity (N17); its callers and callees are call
-    // hierarchy's (N25); and it serialises to the same bytes twice.
-    use nazm_core::sema::ReferenceTarget;
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(Path::parent)
-        .unwrap()
-        .to_path_buf();
-    let mut files: Vec<PathBuf> = Vec::new();
-    for dir in ["compiler", "examples"] {
-        let mut stack = vec![root.join(dir)];
-        while let Some(d) = stack.pop() {
-            for e in std::fs::read_dir(&d).unwrap() {
-                let p = e.unwrap().path();
-                if p.is_dir() {
-                    stack.push(p);
-                } else if p.extension().is_some_and(|x| x == "nz") {
-                    files.push(p);
-                }
+fn the_corpus_parts_cover_every_file_once_and_every_definition_once() {
+    use common::corpus::{assignment, corpus_files, Unit, PARTS, SLICED};
+    let files = corpus_files();
+    assert!(files.len() > 100);
+    let parts = assignment(&files, PARTS);
+    assert_eq!(parts.len(), PARTS);
+    for f in &files {
+        let sliced = SLICED.iter().any(|s| f.ends_with(s));
+        let units: Vec<(usize, &Unit)> = parts
+            .iter()
+            .enumerate()
+            .flat_map(|(i, p)| p.iter().filter(|u| &u.file == f).map(move |u| (i, u)))
+            .collect();
+        if sliced {
+            // Every part, each its own residue: definition `i` is checked by part `i % PARTS` only.
+            assert_eq!(units.len(), PARTS, "{}", f.display());
+            for (i, u) in &units {
+                assert_eq!(u.slice, Some((*i, PARTS)));
             }
+        } else {
+            assert_eq!(units.len(), 1, "{}", f.display());
+            assert_eq!(units[0].1.slice, None);
         }
     }
-    files.sort();
-    on_the_service_stack(move || {
-        let (mut documents, mut packets, mut deps, mut calls) = (0, 0, 0, 0);
-        let (mut largest, mut largest_source, mut largest_name) = (0usize, 0usize, String::new());
-        for path in &files {
-            let mut s = LanguageService::new();
-            let published = s.open_from_disk(path).unwrap();
-            if !published[0].diagnostics.is_empty() {
-                continue;
-            }
-            let decided = nazm_service::root::decide(path, None).unwrap();
-            let loaded = nazm_service::load::load(path, decided.path()).unwrap();
-            let a = nazm_core::analyse(&loaded.map, &loaded.graph, nazm_core::Entry::Absent);
-            if !a.diagnostics.is_empty() {
-                continue;
-            }
-            let index = nazm_core::sema::ReferenceIndex::of(&a.resolution);
-            documents += 1;
-            let symbols = s.document_symbols(path, 0).unwrap().symbols;
-            let identifiers = s.semantic_identifiers(path, 0).unwrap();
-            for sym in &symbols {
-                let result = s.context(path, 0, path, sym.name_start);
-                let json = result.to_json();
-                assert_eq!(json, result.to_json());
-                let ContextResult::Available(p) = result else {
-                    panic!("{}: {} has no packet", path.display(), sym.name);
-                };
-                packets += 1;
-                // N22.
-                assert_eq!(
-                    (
-                        p.target.source.start,
-                        p.target.source.end,
-                        p.target.source.name_start,
-                        p.target.source.name_end
-                    ),
-                    (sym.start, sym.end, sym.name_start, sym.name_end)
-                );
-                assert_eq!(
-                    p.target.signature,
-                    if sym.kind == nazm_service::SymbolKind::Function {
-                        sym.detail.clone()
-                    } else {
-                        None
-                    }
-                );
-                // N23.
-                let class = identifiers
-                    .identifiers
-                    .iter()
-                    .find(|i| i.start == sym.name_start && i.end == sym.name_end)
-                    .map(|i| (i.class, i.role));
-                let want = match sym.kind {
-                    nazm_service::SymbolKind::Function => nazm_service::SemanticClass::Function,
-                    nazm_service::SymbolKind::Record => nazm_service::SemanticClass::Record,
-                    _ => nazm_service::SemanticClass::Enum,
-                };
-                assert_eq!(class, Some((want, nazm_service::Role::Declaration)));
-                // N17: every dependency occurrence is a use of the linked entity, found
-                // there by the reference index — the entity declared where the link says.
-                for d in &p.dependencies {
-                    deps += 1;
-                    for o in &d.occurrences {
-                        let t = index
-                            .target(nazm_span::Span::new(
-                                nazm_span::FileId::ROOT,
-                                o.start,
-                                o.end,
-                            ))
-                            .unwrap();
-                        assert!(!matches!(t, ReferenceTarget::Local(_)));
-                        // Every link is declared in a file of the compilation, at the
-                        // place the reference index declares the entity.
-                        let span = index.declaration(t).unwrap();
-                        assert!(loaded.graph.module_of(span.file) != loaded.graph.prelude());
-                        assert_eq!(
-                            (d.declaration.start, d.declaration.end),
-                            (span.start, span.end),
-                            "{}",
-                            d.name
-                        );
-                        assert!(!d.declaration.file.is_empty());
-                    }
-                }
-                // N25.
-                if let (Some(callers), Some(callees)) = (&p.callers.items, &p.callees.items) {
-                    let item = s
-                        .prepare_call_hierarchy(path, 0, sym.name_start)
-                        .unwrap()
-                        .unwrap();
-                    let inc = s.incoming_calls(&item.locator).unwrap();
-                    let out = s.outgoing_calls(&item.locator).unwrap();
-                    assert_eq!(
-                        callers
-                            .iter()
-                            .map(|c| (c.name.clone(), c.calls.len()))
-                            .collect::<Vec<_>>(),
-                        inc.iter()
-                            .map(|c| (c.from.name.clone(), c.calls.len()))
-                            .collect::<Vec<_>>()
-                    );
-                    assert_eq!(
-                        callees
-                            .iter()
-                            .map(|c| (c.name.clone(), c.calls.len()))
-                            .collect::<Vec<_>>(),
-                        out.iter()
-                            .map(|c| (c.to.name.clone(), c.calls.len()))
-                            .collect::<Vec<_>>()
-                    );
-                    calls += callers.len() + callees.len();
-                }
-                if json.len() > largest {
-                    largest = json.len();
-                    largest_source = p.target.source.text.len();
-                    largest_name = format!("{}:{}", path.display(), sym.name);
-                }
-            }
-        }
-        eprintln!(
-            "{documents} documents: {packets} packets, {deps} dependency links, {calls} call edges; largest packet {largest} bytes ({largest_source} bytes of target source) for {largest_name}"
-        );
-        assert!(documents > 0 && packets > 0 && deps > 0 && calls > 0);
-    });
+    // Nothing outside the corpus, and no part is empty.
+    for p in &parts {
+        assert!(!p.is_empty());
+        assert!(p.iter().all(|u| files.contains(&u.file)));
+    }
 }
 
 #[test]
