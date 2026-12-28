@@ -107,7 +107,19 @@ use "@std/text"
 /// `nz.sv_scope_join_to` and `nz.sv_wait` gain one — which a wait records
 /// (`@nz.dl_at`; a pool task's at 176 of its record); a supervised thread's indefinite wait polls for a
 /// cancellation while it stays registered.
-pub fn rb_abi_revision() -> Int ! {} { 65 }
+///
+/// 68 is where channel hand-offs run (handoff-placement, 2026-12-21; 66 and 67 are taken on other
+/// branches): a spawn from outside a worker goes to the chosen worker's inbox 64 at a time, so tasks
+/// started together start on one worker; the worker record is 832 bytes, with an activity count at
+/// 704 that a channel's send and receive move at every 64th position (`nz.pool_note_chan`) and a
+/// task's spawn moves; a worker steals unstarted tasks from one holding 64 or more (`nz.pool_steal`)
+/// or, while it spins, from one whose activity count has rested for 20 microseconds while it ran a
+/// task (`nz.pool_spin`, which keeps what it saw in its worker's frame; `nz.pool_take_half`); a worker
+/// that runs a task with unstarted tasks left behind it (once between idle spells, the flag at 424), a
+/// thief, and `main` at the second spawn of each run of 64 wake one sleeping worker when none spins
+/// (`nz.pool_help`, `nz.pool_rouse`; `@nz.pool_idle` counts the spinning and the sleeping); and the
+/// internal trace counts `wake_near`, `wake_across` and `help`.
+pub fn rb_abi_revision() -> Int ! {} { 68 }
 
 /// The entries the toolchain's runtime added since the freeze that LIR may import, as `runtime.nz`'s
 /// table spells a row: symbol, then signature — the box's, and string equality's (ABI 64).

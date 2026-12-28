@@ -5093,3 +5093,45 @@ the runtime: the runtime's ABI is unchanged. Under `--seed-boxes`, and in the mo
 
 LLVM's `-O0` cost hardly moves (the six runs of each spread over 6%, so −0.1% is noise): a constant string is
 cheap to compile. The IR and the objects shrink.
+
+## 2026-12-21: channel hand-off placement (trace counts and instructions, not time)
+
+`openspec/changes/handoff-placement/` (0.13 plan M3, study 5.1 item 4). The benchmarks built at -O2 by
+`main`'s (`7345d622`) `nazm` and code generator, with `main`'s pipeline (A) or the branch's (B, runtime ABI
+68), run through `cargo xtask host-run`, A and B interleaved, on a host loaded by other work (load 11–15).
+A run's mode is read from its `NAZM_SCHED_TRACE` line: the workers that ran at least 5% of its task parks
+(`1w`, `2w`, …), and `z` when its workers slept 200 times or more. Instructions are the run's retired
+instructions, all threads, from runs without the trace. Nothing was timed.
+
+| program | A: runs on one worker | B: runs on one worker | A instructions, median (least–most) | B instructions, median (least–most) |
+| --- | ---: | ---: | ---: | ---: |
+| `channels` | 24 / 60 | 59 / 60 | 247.9M (83.9–462.9M) | 85.6M (85.2–87.1M) |
+| `pingpong 100000` | 27 / 60 | 60 / 60 | 689.2M (394.7–874.6M) | 399.3M (398.6–400.6M) |
+| `fanin 1` | 30 / 30 | 30 / 30 | 299.8M (296.3–303.9M) | 309.3M (306.0–315.0M) |
+| `fanin 8` | 6 / 60 | 49 / 60 (7 more on two) | 611.9M (298.0–918.9M) | 310.7M (306.2–1,208.9M) |
+| `fanin 16` | 22 / 60 | 54 / 60 | 542.7M (307.1–880.9M) | 309.7M (305.2–356.7M) |
+| `spawn 1000000` | – | – | 3,441.0M (2,923.6–3,640.0M) | 2,701.4M (2,407.4–2,876.7M) |
+| `primes 10` | – | – | 1,939.8M (1,937.3–1,940.9M) | 1,942.1M (1,940.7–1,942.8M) |
+
+Instructions: 20 runs each (10 for `spawn` and `primes`); modes: 60 runs (30 for `fanin 1`).
+
+- **The modes.** On A, a `2w` run of `channels` or `pingpong` has `spin_found` equal to its parks (33,180 of
+  33,329): each hand-off crosses cores. B's one split `channels` run of 60 is the same shape (a worker's
+  thread descheduled for more than 20 µs on the loaded host is the likely way; `stolen` 1). `fanin 8` and
+  `16` on A spread over 2–10 workers, `stolen` 7–22, the producers' claims failing up to 1.3 million times
+  (`cas_failed`); on B the producers stay where `feed` spawned them (`stolen` 0 in 49 and 54 runs).
+- **`spawn`**: B sends the million spawns 64 at a time to a worker and wakes 737 sleeping workers against
+  A's 1,237 (380 of them as helpers); 21% fewer instructions.
+- **`primes`** (tasks that compute): B's `stolen` is 15 against A's 1 — `main`'s tasks start on one
+  worker and helpers spread them; +0.1% instructions.
+- **`fanin 1`** is +3.2% (+9.5M). At `NAZM_WORKERS=1` (no thief, no spinner but the one worker's) it is
+  +1.9% (294.0M against 299.6M, 10 runs each), at 2 workers +2.2%. `nz.chq_enq`'s prologue is unchanged
+  (the call is off its fast path), so the cost is the per-operation check of the position and, at more
+  workers, the idle workers' spin; not traced further. The timed A/B decides whether it shows.
+
+Round by round (`design.md` §6): a switch-count rule kept the pairs together (60/60) but spread `fanin`;
+watching the activity count from any moment let a spinner rob a worker that was still waking (32/60); the
+spawn mark and `main`'s help closed the gaps left. `toolchain/commands/tests/sched-placement.sh` holds the
+modes in 20 runs a check; each of the five mutants (`xtask/mutations/mutations.toml`, `handoff-*`) fails
+it, applied by hand. Left for the main session: the timed A/B of these programs in a quiet window (target:
+each median within 1.3x of its best run), the contained `sched` suite and the self-build, Windows.

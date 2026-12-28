@@ -20487,3 +20487,51 @@ replace = '''    if true { return }
         if ints_get(h.hdel, 2 * i) == c {
             vec_push'''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.monitors_and_delivery` (its mutant is run under `--interpret`: the case's interpreter line); verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+
+[[mutation]]
+name = "handoff-main-spawns-one-at-a-time"
+why = "main's spawns go to the workers one at a time again, so a producer and its consumer start on two workers and every hand-off crosses cores"
+file = "toolchain/pipeline/rtext.nz"
+find = '''  %run = lshr i64 %k, 6'''
+replace = '''  %run = lshr i64 %k, 0'''
+no_killer = "observed by the placement checks, not by a cargo test: `toolchain/commands/tests/sched-placement.sh` (pair, pingpong); verified by applying the mutant by hand (openspec/changes/handoff-placement/tasks.md 3.3)"
+
+[[mutation]]
+name = "handoff-steal-from-a-busy-worker"
+why = "a spinner takes a running worker's unstarted tasks at once, not after its activity count has rested for 20 microseconds, so tasks that hand values to each other are split"
+file = "toolchain/pipeline/rtext.nz"
+find = '''  %long = icmp sge i64 %for, 20000'''
+replace = '''  %long = icmp sge i64 %for, 0'''
+no_killer = "observed by the placement checks, not by a cargo test: `toolchain/commands/tests/sched-placement.sh` (pair, pingpong, fanin); verified by applying the mutant by hand (openspec/changes/handoff-placement/tasks.md 3.3)"
+
+[[mutation]]
+name = "handoff-watch-a-waking-worker"
+why = "a spinner starts watching a worker that runs no task yet (one waking), so it robs it the moment it runs the first of a pair"
+file = "toolchain/pipeline/rtext.nz"
+find = '''  %fresh = select i1 %running, i64 %key, i64 0'''
+replace = '''  %fresh = select i1 true, i64 %key, i64 0'''
+no_killer = "observed by the placement checks, not by a cargo test: `toolchain/commands/tests/sched-placement.sh` (pair, pingpong); verified by applying the mutant by hand (openspec/changes/handoff-placement/tasks.md 3.3)"
+
+[[mutation]]
+name = "handoff-no-helper-is-woken"
+why = "no sleeping worker is woken to help, so tasks queued behind a running one wait for its preemption"
+file = "toolchain/pipeline/rtext.nz"
+find = '''  %none = icmp eq i64 %spinning, 0'''
+replace = '''  %none = icmp eq i64 %spinning, -1'''
+no_killer = "observed by the placement checks, not by a cargo test: `toolchain/commands/tests/sched-placement.sh` (barrier); verified by applying the mutant by hand (openspec/changes/handoff-placement/tasks.md 3.3)"
+
+[[mutation]]
+name = "handoff-channels-leave-no-mark"
+why = "a channel's 64th position no longer moves its worker's activity count, so a worker busy with channels looks quiet and its unstarted producers are stolen"
+file = "toolchain/pipeline/rtext.nz"
+find = '''  %ap = getelementptr i8, ptr %w, i64 704
+  %a = load atomic i64, ptr %ap monotonic, align 8
+  %a1 = add i64 %a, 1
+  store atomic i64 %a1, ptr %ap monotonic, align 8
+  br label %out'''
+replace = '''  %ap = getelementptr i8, ptr %w, i64 704
+  %a = load atomic i64, ptr %ap monotonic, align 8
+  %a1 = add i64 %a, 0
+  store atomic i64 %a1, ptr %ap monotonic, align 8
+  br label %out'''
+no_killer = "observed by the placement checks, not by a cargo test: `toolchain/commands/tests/sched-placement.sh` (fanin); verified by applying the mutant by hand (openspec/changes/handoff-placement/tasks.md 3.3)"
