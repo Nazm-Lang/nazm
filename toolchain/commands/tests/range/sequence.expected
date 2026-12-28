@@ -1,0 +1,6 @@
+150
+0 0
+1 10
+2 30
+status 2
+nazm: error[N0405]: this index is outside the sequence (index 3, length 3) at sequence.nz:20:15

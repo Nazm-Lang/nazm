@@ -1,0 +1,12 @@
+// Range analysis: the counter's step goes, but the addition to `x`, which starts eight below the
+// largest `Int`, is not proved and still overflows on the eighth turn (`Int` never wraps), after seven
+// lines, with the message and position of a build without the analysis.
+
+fn main() {
+    let mut x = 9223372036854775800
+    for i in 0..10 {
+        x += 1
+        println(f"{i} {x}")
+    }
+    println(x)
+}

@@ -106,6 +106,21 @@ for sflags in "-O0 -c" "-O2 -c --release"; do
         exit 1
     fi
 done
+# `--abi` (the driver's memo of the runtime's contract, `nazm build` M2): handed the contract `runtime-abi` makes, every
+# stage that keys an object says what it says without the flag, and handed another, something else (the flag is read).
+abi_words=$(sr 300 "$OUT/pipeline" runtime-abi)
+abi_given="nazm-runtime-abi=${abi_words% *}+${abi_words#* }"
+# shellcheck disable=SC2086
+if [ "$(sr 300 "$OUT/pipeline" $TFLAG --abi "$abi_given" backend "$OUT/probe.report" "$OUT/probe.ll" "$OUT/probe.o")" != "$own_tc" ] \
+    || [ "$(sr 300 "$OUT/pipeline" $TFLAG --abi "$abi_given" shipped -O0 -c)" != "$(sr 300 "$OUT/pipeline" $TFLAG shipped -O0 -c)" ]; then
+    echo "pipeline: \`--abi\` with the runtime's own contract changes a backend or shipped identity"
+    exit 1
+fi
+# shellcheck disable=SC2086
+if [ "$(sr 300 "$OUT/pipeline" $TFLAG --abi "nazm-runtime-abi=0+other" backend "$OUT/probe.report" "$OUT/probe.ll" "$OUT/probe.o")" = "$own_tc" ]; then
+    echo "pipeline: \`--abi\` is not read (another contract gave the same backend line)"
+    exit 1
+fi
 if [ $# -gt 0 ]; then
     printf '%s\n' "$@" > "$OUT/inputs"
 else
@@ -190,7 +205,7 @@ one() {
         # runtime's units (W2); without the unroll hints (`unroll.nz`), which the seed has not got.
         if [ "$TARGET" = wasm32-wasip1 ]; then
             rm -rf "$o.ll"; mkdir -p "$o.ll/rt"
-            if sr 300 "$OUT/pipeline" $TFLAG --llvm --no-moves --no-unroll-hints $SEED build "$o.cir" "$o.ll" - - > /dev/null 2> "$o.llerr"; then
+            if sr 300 "$OUT/pipeline" $TFLAG --llvm --no-moves --no-unroll-hints --no-range-hoist $SEED build "$o.cir" "$o.ll" - - > /dev/null 2> "$o.llerr"; then
                 v=agree; n=0
                 for u in "$o.ll"/*.ll; do
                     n=$((n + 1))

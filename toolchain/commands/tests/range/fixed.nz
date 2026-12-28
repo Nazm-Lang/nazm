@@ -1,0 +1,28 @@
+// Range analysis: every index into a fixed array below is proved inside it, and every counter's step
+// proved not to overflow, so those checks go (the sums of array values stay checked); it prints as before.
+
+fn dot(a: [Int; 8], b: [Int; 8]) -> Int {
+    let mut s = 0
+    for i in 0..8 { s += a[i] * b[7 - i] }
+    s
+}
+
+fn pairs(a: [Int; 5]) -> Int {
+    let mut s = 0
+    for i in 0..5 {
+        for j in i + 1..5 { s += a[i] - a[j] }
+    }
+    s
+}
+
+fn main() {
+    let a: [Int; 8] = [1, 2, 3, 4, 5, 6, 7, 8]
+    let b: [Int; 8] = [8, 7, 6, 5, 4, 3, 2, 1]
+    println(dot(a, b))
+    println(pairs([5, 4, 3, 2, 1]))
+    let mut k = 0
+    while k < 8 {
+        println(f"{k} {a[k]} {a[k % 3]}")
+        k += 2
+    }
+}

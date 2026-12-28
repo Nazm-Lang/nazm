@@ -202,7 +202,7 @@ fn ur_defs(ins: Strs) -> UrDefs {
                 let x = ur_num(strs_get(t, 3), 120)
                 ur_def(d, v, 2, x, 0 - 1, 0, k)
                 if x + 1 > vars { vars = x + 1 }
-            } else if n == 5 && w == "add" {
+            } else if n == 5 && (w == "add" || w == "add.nsw") {
                 ur_def(d, v, 3, ur_num(strs_get(t, 3), 118), ur_num(strs_get(t, 4), 118), 0, k)
             } else if n == 6 && w == "cmp" && (strs_get(t, 3) == "lt" || strs_get(t, 3) == "le") {
                 ur_def(d, v, if strs_get(t, 3) == "lt" { 4 } else { 5 }, ur_num(strs_get(t, 4), 118), ur_num(strs_get(t, 5), 118), 0, k)

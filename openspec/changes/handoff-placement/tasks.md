@@ -22,6 +22,6 @@ timed A/B is the main session's (`design.md` §6).
 
 ## 4 — For the main session
 
-- [ ] 4.1 Timed A/B of `channels`, `pingpong`, `fanin` and `spawn` against `main` in a quiet window (target: median within 1.3x of the best run)
+- [x] 4.1 Timed A/B of `channels`, `pingpong`, `fanin` and `spawn` against `main` in a quiet window (target: median within 1.3x of the best run): met by all six; `fanin 1` is 11% slower than `main`, accepted 2026-12-28 (performance log, decisions log)
 - [ ] 4.2 `cargo xtask contained sched` and the self-build on this branch
 - [ ] 4.3 The scheduler suite on Windows

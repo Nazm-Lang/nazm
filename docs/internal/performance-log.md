@@ -5094,6 +5094,106 @@ the runtime: the runtime's ABI is unchanged. Under `--seed-boxes`, and in the mo
 LLVM's `-O0` cost hardly moves (the six runs of each spread over 6%, so −0.1% is noise): a constant string is
 cheap to compile. The IR and the objects shrink.
 
+## 2026-12-21: word frequency, round 2 (instructions, not time)
+
+`bench/compare/nazm/words.nz` on the comparison's input (`gen_words.py`), built `--opt-level 2 --heap-limit 2G`
+by stage-0 toolchains of `origin/main` (`2d4123d8`) and of each change, run three times through `cargo xtask
+host-run`; every run printed `words.expected`. Instructions retired (the median of three), not time: the host
+was shared with contained work. Rust's `words.rs` (`rustc -C opt-level=3`) retires 648.8M on the same input.
+
+Where `main`'s instructions went, by programs that stop part way (same input, one run each): reading the lines
+117.0M; splitting them into words 196.5M more (98 a word); hashing each word 118.6M (59 a word); one look-up
+(`hashmap_has`) 246.6M (123 a word); and `m[w] += 1`'s write, `hashmap_set` with the entry just found,
+186.4M (93 a word). Every byte was scanned twice, for the line's end and for the word's, at six or seven
+instructions a byte.
+
+| change | instructions retired | / Rust |
+| --- | ---: | ---: |
+| `origin/main` | 865.2M | 1.33 |
+| a map's slot holds the top 15 bits of its entry's hash: the probe reads no `hashes` | 863.4M (−0.2%) | 1.33 |
+| the byte scan: `while i < m && str_byte(s, i) != b { i = i + 1 }` is one `nz.str_scan`, eight bytes a step (runtime ABI 66) | 776.5M (−10.1%) | 1.20 |
+
+The slot's hash bits save a dependent load of `hashes` on every probe, which instructions barely show; whether
+it shows in time is for the quiet window. Tried and dropped: the map's first slot tried in a small
+`hashmap_find` with the probe and the insertion in functions of their own (`hashmap_probe`, `hashmap_put`,
+`slot_holds`), 897M (+3.7%): ThinLTO inlined none of them, so a look-up made three calls where it had made
+one. `nz.str_scan` is inlined where it is called (`text_split_end`, `line_break`).
+
+Timed on 2026-12-28 in a quiet window (load 2.1 to 2.4, nothing building; 30 runs of each, interleaved in
+rotating order; `base` is `main` with the `nzcg-o0-default` branch, which leaves `-O2` alone):
+
+| program | median | least | quartiles |
+| --- | ---: | ---: | ---: |
+| base | 101.7 ms | 100.6 ms | 101.3–103.1 ms |
+| both changes | 95.2 ms | 94.2 ms | 94.8–96.0 ms |
+| Rust `-O3` | 66.7 ms | 66.1 ms | 66.3–67.3 ms |
+
+6.4% less time, and 1.43 times Rust's (1.52 before). The milestone's target, 1.3 times Rust's time, is **not
+met**: the instruction ratio, 1.20, does not show it.
+
+What is left, by estimate: the two key comparisons a word, each a retain and release of the stored key's
+buffer around it (about 20 instructions a word, a borrowed element read in the pipeline would remove them);
+`m[k] += n` probing in `hashmap_at_or` and checking the key again in `hashmap_set` (a single update needs both
+front ends, and the seed is frozen); FNV-1a and its two finalisers, which `spec.md` fixes.
+
+## 2026-12-21: `nzcg` against LLVM at `-O0` (time)
+
+`82f8ec1b`, `nazm build --opt-level 0 --heap-limit 2G` with the shipped runtime units, so only the program's own
+unit compiles; interleaved rounds, spreads under 1%. The host was not fully quiet (load 5.5 to 7, from the
+system's indexer and an editor). Seconds:
+
+| program | cold `nzcg` | cold LLVM | LLVM / `nzcg` | warm `nzcg` | warm LLVM | LLVM / `nzcg` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| hello | 0.591 | 0.451 | 0.76 | 0.354 | 0.307 | 0.87 |
+| fib | 0.597 | 0.459 | 0.77 | 0.358 | 0.314 | 0.88 |
+| words | 1.666 | 1.908 | 1.15 | 1.315 | 1.431 | 1.09 |
+| `toolchain/pipeline/main.nz` | 27.685 | 34.149 | 1.23 | 23.994 | 27.344 | 1.14 |
+
+The change's target, a cold build at least twice as fast as LLVM's, is **not met**. `nzcg` is faster from the size
+of `words` up and slower on small programs by a fixed cost, so it is the default only for programs whose Core IR
+is at least 256 KiB (`94713594`), which was not timed again.
+
+## 2026-12-21: range analysis removes checks proved never to fail (instructions, not time)
+
+`toolchain/pipeline/range.nz` (M6, `openspec/changes/range-hoist/`, architecture §7.123) removes each overflow or
+bounds check it proves cannot fail, on LIR, for both backends, when optimising. The programs of
+`bench/compare/nazm/` built `--heap-limit 2G` by this tree's seed-built `nazm` and pipeline, with the pipeline
+of `origin/main` (before) and this change's (after), run three times each through `cargo xtask host-run`;
+medians of instructions retired, the two sides counted in the same session. Every run of a program printed the
+same bytes on both sides and both backends. fannkuch and spectral-norm are not in the corpus, so not measured.
+
+What the pass removes, per unit (`pipeline range`): n-body 75 of 173 checks (33 overflow-checked operations made
+plain; 6 of its 22 loops left with no check, among them every loop of `energy` and `advance`); words 103 of 520.
+
+| program (argument) | backend | before | after | change |
+| --- | --- | ---: | ---: | ---: |
+| `nbody` (5,000,000) | LLVM `-O2` | 1,259.9M | 1,261.1M | 0 (the same executable, byte for byte) |
+| `words` (`gen_words.py`) | LLVM `-O2` | 869.7M | 868.9M | −0.1% |
+| `bintrees` (18) | LLVM `-O2` | 34,097M | 34,098M | 0 |
+| `fib` | LLVM `-O2` | 504.5M | 504.7M | 0 (the same executable, byte for byte) |
+| `nbody` (5,000,000) | nzcg `--opt-level 2` | 15,617.9M | 14,131.0M | −9.5% |
+| `words` (`gen_words.py`) | nzcg `--opt-level 2` | 3,625.2M | 3,333.8M | −8.0% |
+| `bintrees` (18) | nzcg `--opt-level 2` | 57,975M | 57,981M | 0 |
+| `fib` | nzcg `--opt-level 2` | 1,149.1M | 1,133.5M | −1.4% |
+
+At `-O2` LLVM had already removed every check of n-body's loops (2026-12-19, above), so the ratio to Rust
+(`rustc -C opt-level=3`, 1,195M) stays 1.05. nzcg has no range analysis of its own and gains where the checks were
+in hot loops: n-body's ratio to Rust goes from 13.1 to 11.8. binary-trees' cost is allocation, not checks.
+`-O0` is unchanged (the analysis is off there, so the text is the seed's).
+
+What the pass costs a build, 2026-12-28 (merged with `main` after M2 and M5; three interleaved runs each, medians,
+spreads under 1%, host lightly loaded):
+
+| build at `-O2` | without | with |
+| --- | ---: | ---: |
+| `fib`, LLVM | 1.375 s | 1.381 s |
+| `words`, LLVM | 3.157 s | 3.227 s (+2.2%) |
+| `fib`, nzcg | 1.997 s | 1.986 s |
+| `words`, nzcg | 2.921 s | 3.011 s (+3.1%) |
+| the pipeline stage alone on its own source, LLVM text | 15.2 s, 151.6G instructions | 20.7 s, 216.9G (+43%) |
+
+With no gain on the LLVM backend, it is off there unless `--range-hoist` asks for it, and on for nzcg.
+
 ## 2026-12-21: channel hand-off placement (trace counts and instructions, not time)
 
 `openspec/changes/handoff-placement/` (0.13 plan M3, study 5.1 item 4). The benchmarks built at -O2 by
@@ -5135,3 +5235,27 @@ spawn mark and `main`'s help closed the gaps left. `toolchain/commands/tests/sch
 modes in 20 runs a check; each of the five mutants (`xtask/mutations/mutations.toml`, `handoff-*`) fails
 it, applied by hand. Left for the main session: the timed A/B of these programs in a quiet window (target:
 each median within 1.3x of its best run), the contained `sched` suite and the self-build, Windows.
+
+## 2026-12-28: channel hand-off placement, timed
+
+`openspec/changes/handoff-placement/` task 4.1. `main` (`7345d622`, A) against the branch (`90b9510a`, B), built -O2,
+40 interleaved runs (`fanin 1` 200, `fanin 16` 100), whole process, macOS arm64, load 3 to 5. Target: median within
+1.3x of the best run.
+
+| program | A median (min) | B median (min) | B median/min | B/A |
+| --- | ---: | ---: | ---: | ---: |
+| `channels` | 38.7 (10.7) ms | 11.4 (10.7) ms | 1.06 | 0.30 |
+| `pingpong 100000` | 82.8 (42.9) ms | 43.6 (43.0) ms | 1.01 | 0.53 |
+| `fanin 1` | 15.4 ms | 17.1 ms | 1.14 | **1.11** |
+| `fanin 8` | 127.5 (21.4) ms | 19.5 (15.7) ms | 1.24 | 0.15 |
+| `fanin 16` | 100.9 ms | 17.9 ms | 1.16 | 0.18 |
+| `spawn 1000000` | 464.8 (429.7) ms | 357.5 (350.5) ms | 1.02 | 0.77 |
+
+`fanin 16` still has slow runs: 7 of 100 over 100 ms (A: 51).
+
+`fanin 1` retires 1.7% more instructions but 18 to 24% more cycles, with one worker as with ten. Variants, 100 interleaved
+runs each, median cycles (A 69 to 71M, B 80 to 87M over the four sessions): without the count in `nz.chq_enq` and
+`nz.chq_deq` 68 to 71M; without it but with one `nop` at each entry 69M, with four 81M; with it and both functions
+aligned to 64 bytes 79M; on the receiver only 83M; every 1,024th position 92M; before the copy and the publish 161M;
+with the slot size loaded, not computed, 81M. So the path is sensitive to a few instructions of any kind, and why was
+not found.

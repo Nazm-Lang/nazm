@@ -40,6 +40,11 @@ env:
 # formatter, lint and project checks run once, in `quick`; the other three hosts run on main and
 # on a pull request that carries the `ci-all-platforms` label; and a pull request that changes only
 # `openspec/` skips the test jobs (everything it can break, the docs checks, is in `quick`).
+#
+# Speed again (2026-12-28): a pull request took 16.5 minutes, 14.6 of them one test, alone on its shard. That test
+# is four binaries now (`crates/nazm-service/tests/common/corpus.rs`), a pull request's Linux suite runs in
+# eight shards, and the mutation runner's lifecycle test and the selftest are a job of their own. Where the other
+# hosts run too it stays four shards: GitHub runs a limited number of jobs at once.
 jobs:
   # What this run has to run. A pull request whose every changed file is under `openspec/` needs no
   # test job; a push, a manual run and an empty or unreadable diff always run everything.
@@ -49,6 +54,7 @@ jobs:
     outputs:
       code: ${{ steps.what.outputs.code }}
       platforms: ${{ steps.what.outputs.platforms }}
+      shards: ${{ steps.what.outputs.shards }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -73,7 +79,9 @@ jobs:
           fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
-          echo "event=$EVENT code=$code platforms=$platforms"
+          if [ "$platforms" = true ]; then shards='[1,2,3,4]'; else shards='[1,2,3,4,5,6,7,8]'; fi
+          echo "shards=$shards" >> "$GITHUB_OUTPUT"
+          echo "event=$EVENT code=$code platforms=$platforms shards=$shards"
 
   # Format, lint and the project checks (docs, claims, seed freeze, ...), once, on Linux: they read the
   # tree and do not depend on the host. Always runs, including for a docs-only pull request.
@@ -114,8 +122,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
-    name: host-safe (${{ matrix.shard }}/4)
+        shard: ${{ fromJSON(needs.changes.outputs.shards) }}
+    name: host-safe (${{ matrix.shard }}/${{ strategy.job-total }})
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
@@ -128,22 +136,34 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # Every test binary of the workspace is built; this shard runs its slice of them, except those
-      # whose source calls the containment guard, which the step names as NOT RUN. Doc-tests, the
-      # lifecycle test and the selftest run in shard 4, which the weights leave the lightest.
-      - name: test (host-safe subset, shard ${{ matrix.shard }}/4)
+      # whose source calls the containment guard, which the step names as NOT RUN. Doc-tests run in the last.
+      - name: test (host-safe subset, shard ${{ matrix.shard }}/${{ strategy.job-total }})
         env:
           NAZM_REQUIRE_NONUTF8: "1"
-        run: cargo xtask workspace-tests --host-safe --jobs 4 --workers 1 --test-threads 4 --shape ci --shard ${{ matrix.shard }}/4
+        run: cargo xtask workspace-tests --host-safe --jobs 4 --workers 1 --test-threads 4 --shape ci --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
-      # `cargo test` does not run these: they drive nested cargo builds of a disposable
-      # project and kill real process groups. They touch no compiler stage, so they are
-      # host-safe, and they are ignored by default only for their cost.
+  # `cargo test` does not run these: they drive nested cargo builds of a disposable project and kill real
+  # process groups. They touch no compiler stage, so they are host-safe, and they are ignored by default
+  # only for their cost.
+  lifecycle:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.98.1"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: host-safe
+          save-if: false
+
       - name: mutation-runner lifecycle
-        if: matrix.shard == 4
         run: cargo test -p xtask --test lifecycle -- --ignored --test-threads=1
 
       - name: accounting selftest
-        if: matrix.shard == 4
         run: cargo run -p nazm-bench -- selftest
 
   # R1.5 7.2 (design D16): the release archive is reproducible. `nazm` is built in release twice,
