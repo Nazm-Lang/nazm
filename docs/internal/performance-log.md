@@ -5119,6 +5119,18 @@ it shows in time is for the quiet window. Tried and dropped: the map's first slo
 `slot_holds`), 897M (+3.7%): ThinLTO inlined none of them, so a look-up made three calls where it had made
 one. `nz.str_scan` is inlined where it is called (`text_split_end`, `line_break`).
 
+Timed on 2026-12-28 in a quiet window (load 2.1 to 2.4, nothing building; 30 runs of each, interleaved in
+rotating order; `base` is `main` with the `nzcg-o0-default` branch, which leaves `-O2` alone):
+
+| program | median | least | quartiles |
+| --- | ---: | ---: | ---: |
+| base | 101.7 ms | 100.6 ms | 101.3–103.1 ms |
+| both changes | 95.2 ms | 94.2 ms | 94.8–96.0 ms |
+| Rust `-O3` | 66.7 ms | 66.1 ms | 66.3–67.3 ms |
+
+6.4% less time, and 1.43 times Rust's (1.52 before). The milestone's target, 1.3 times Rust's time, is **not
+met**: the instruction ratio, 1.20, does not show it.
+
 What is left, by estimate: the two key comparisons a word, each a retain and release of the stored key's
 buffer around it (about 20 instructions a word, a borrowed element read in the pipeline would remove them);
 `m[k] += n` probing in `hashmap_at_or` and checking the key again in `hashmap_set` (a single update needs both
