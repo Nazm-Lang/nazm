@@ -161,9 +161,9 @@ core_arch=$arch
 # --- the steps ----------------------------------------------------------------------------------
 # The release configuration, every Nazm stage's; the seed's is the same but for `--release` (above).
 cfg=(--release --backend "$backend" --no-cache --target "$target")
-# The shipped programs are built at `-O2` (openspec `optimised-toolchain`), in every stage a Nazm-built builder builds;
+# The shipped programs are built at `-O1` (openspec `optimised-toolchain`), in every stage a Nazm-built builder builds;
 # the corpus, the probes and stage 0 stay at the default level. `SELFBUILD_LEVEL=0` builds them as 0.12.0 did.
-level=${SELFBUILD_LEVEL:-2}
+level=${SELFBUILD_LEVEL:-1}
 case $level in 0 | 1 | 2 | 3) ;; *) stage_fail "refused [level]: SELFBUILD_LEVEL is 0 to 3, not '$level'" ;; esac
 cfg_seed=(--backend llvm --no-cache --target "$target")
 

@@ -287,8 +287,8 @@ if [ "$phase" = build ]; then
     say "linux-x86-selfbuild build: target $target, builder $builder_record_sha, commit $src_commit (clean: $src_clean), digest $src_digest"
 
     # The nine for x86_64, twice, by the builder.
-    # The shipped programs at `-O2` (openspec `optimised-toolchain`), the probes at the default level.
-    level=${SELFBUILD_LEVEL:-2}
+    # The shipped programs at `-O1` (openspec `optimised-toolchain`), the probes at the default level.
+    level=${SELFBUILD_LEVEL:-1}
     xbuild() { # DEST NAME SOURCE HEAP [LEVEL]
         NAZM_LIBRARY="$root/library" NAZM_PIPELINE="$builder/pl" NAZM_NZCG="$builder/cg" \
             step "$(basename "$1") $2 build" 1800 "$builder/nazm" build --release --backend "$backend" --no-cache \

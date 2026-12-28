@@ -5194,20 +5194,29 @@ spreads under 1%, host lightly loaded):
 
 With no gain on the LLVM backend, it is off there unless `--range-hoist` asks for it, and on for nzcg.
 
-## 2026-12-29: the shipped toolchain at -O2
+## 2026-12-29: the shipped toolchain at -O1
 
 `openspec/changes/optimised-toolchain/`. The release scripts passed `--release` and no level, so `nazm`, `pipeline` and
-`nzcg` shipped at `-O0`. The three built from one tree (`1061e559`) by the seed at `-O0` and at `-O2`; `nazm build --no-cache
---heap-limit 2G` through `cargo xtask host-run`, five interleaved runs, medians, spreads under 6%, macOS arm64, load 2.7 to 3.7:
+`nzcg` shipped at `-O0`. The three built from one tree (`1061e559`) by the seed at each level; `nazm build --no-cache
+--heap-limit 2G` through `cargo xtask host-run`, seven interleaved runs, medians, macOS arm64, load 7 to 10 (a second set at
+load 3 gave `-O2` the same gains):
 
-| build | `-O0` toolchain | `-O2` toolchain |
-| --- | ---: | ---: |
-| `hello`, `-O0` | 0.374 s | 0.352 s (-6%) |
-| `hello`, `-O2` | 0.391 s | 0.368 s (-6%) |
-| `words`, `-O0` | 1.444 s | 0.811 s (-44%) |
-| `words`, `-O2` | 2.210 s | 1.556 s (-30%) |
-| `nazm check` of `words`, instructions | 848.7M | 360.6M |
-| `pipeline ops` of `words`, instructions | 3,885M | 786M |
+| build | `-O0` toolchain | `-O1` toolchain | `-O2` toolchain |
+| --- | ---: | ---: | ---: |
+| `hello`, `-O0` | 0.396 s | 0.352 s (-11%) | 0.372 s (-6%) |
+| `hello`, `-O2` | 0.412 s | 0.371 s (-10%) | 0.389 s (-6%) |
+| `words`, `-O0` | 1.475 s | 0.835 s (-43%) | 0.811 s (-45%) |
+| `words`, `-O2` | 2.360 s | 1.711 s (-28%) | 1.696 s (-28%) |
+| `nazm check` of `words`, instructions | 849.7M | 397.0M | 360.5M |
 
-The four programs are byte-identical whichever toolchain built them. The cost is the release build's: `nazm` itself took 272 s to
-build at `-O2` with the seed.
+The four programs are byte-identical whichever toolchain built them.
+
+Peak resident memory of the largest process while the seed builds `nazm --release` (sampled every half second):
+
+| level | largest process | peak |
+| --- | --- | ---: |
+| `-O2` (whole-program link) | `ld` | 3,121 MiB |
+| `-O2`, the linker's optimiser at two threads | `ld` | 2,729 MiB |
+| `-O1` | the compiler | 1,167 MiB |
+
+`host-run` allows 2 GiB and 256 MiB of margin, so `-O1` it is.

@@ -143,9 +143,10 @@ case $(uname -m) in arm64) core_arch=aarch64 ;; *) core_arch=x86_64 ;; esac
 # --- the steps ----------------------------------------------------------------------------------
 # release configuration: what slice 18's released binaries are built with.
 cfg=(--release --backend "$backend" --no-cache --target "$target")
-# The shipped programs are built at `-O2` (openspec `optimised-toolchain`), in every stage a Nazm-built builder builds;
+# The shipped programs are built at `-O1` (openspec `optimised-toolchain`), in every stage a Nazm-built builder builds;
 # the corpus, the probes and stage 0 stay at the default level. `SELFBUILD_LEVEL=0` builds them as 0.12.0 did.
-level=${SELFBUILD_LEVEL:-2}
+# Not `-O2`: there the link optimises the whole program, and `ld` peaks at 3.1 GB on `nazm`, past what `host-run` allows.
+level=${SELFBUILD_LEVEL:-1}
 case $level in 0 | 1 | 2 | 3) ;; *) stage_fail "refused [level]: SELFBUILD_LEVEL is 0 to 3, not '$level'" ;; esac
 [ "$backend" = nazm ] && say "host-selfbuild: backend nazm (the Linux self-build's configuration), not the released one"
 
