@@ -107,17 +107,22 @@ use "@std/text"
 /// `nz.sv_scope_join_to` and `nz.sv_wait` gain one — which a wait records
 /// (`@nz.dl_at`; a pool task's at 176 of its record); a supervised thread's indefinite wait polls for a
 /// cancellation while it stays registered.
-pub fn rb_abi_revision() -> Int ! {} { 65 }
+///
+/// 66 is the byte scan (2026-12-20; 65 until supervision took it, 2026-12-21): a native build's `while i < m && str_byte(s, i) != b { i = i + 1 }`
+/// is one call of `nz.str_scan` (the `Strings` part), which reads eight bytes at a time where they lie
+/// inside the string and finds the first `b` among them at once (`scan.nz`).
+pub fn rb_abi_revision() -> Int ! {} { 66 }
 
 /// The entries the toolchain's runtime added since the freeze that LIR may import, as `runtime.nz`'s
-/// table spells a row: symbol, then signature — the box's, and string equality's (ABI 64).
+/// table spells a row: symbol, then signature — the box's, string equality's (ABI 64) and the byte
+/// scan's (ABI 66).
 pub fn rb_runtime_table() -> Str ! {} {
-    "nz.box_new|plain (i64) -> ptr\nnz.box_retain|plain (ptr)\nnz.box_release|plain (ptr, ptr, i64, ptr)\nnz.str_eq|plain (ptr, ptr, i64) -> bit"
+    "nz.box_new|plain (i64) -> ptr\nnz.box_retain|plain (ptr)\nnz.box_release|plain (ptr, ptr, i64, ptr)\nnz.str_eq|plain (ptr, ptr, i64) -> bit\nnz.str_scan|plain (ptr, i64, i64, i64) -> i64"
 }
 
 /// The part each defines: `Boxes`, which a program reaching it needs (`Needs.boxes`), and `Strings`.
 pub fn rb_runtime_parts() -> Str ! {} {
-    "nz.box_new|Boxes\nnz.box_retain|Boxes\nnz.box_release|Boxes\nnz.str_eq|Strings"
+    "nz.box_new|Boxes\nnz.box_retain|Boxes\nnz.box_release|Boxes\nnz.str_eq|Strings\nnz.str_scan|Strings"
 }
 
 /// A box's value is at 8, after its count: no Nazm layout is aligned past 8.

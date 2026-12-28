@@ -300,6 +300,13 @@ else
     bad=$((bad + 1)); say "unroll: FAILED (toolchain/commands/tests/unroll.sh):"; sed 's/^/  /' "$out/unroll.txt"
 fi
 
+# --- the byte scan (runtime ABI 66), which the seed has not got ---
+if bash "$root/toolchain/commands/tests/scan.sh" "$last" "$out/scan" --backend "$backend" --target "$target" > "$out/scan.txt" 2>&1; then
+    say "scan: $(tail -1 "$out/scan.txt") (toolchain/commands/tests/scan.sh)"
+else
+    bad=$((bad + 1)); say "scan: FAILED (toolchain/commands/tests/scan.sh):"; sed 's/^/  /' "$out/scan.txt"
+fi
+
 # --- the conformance corpus held to its own words, by the last stage's toolchain alone (bootstrap removal R3) ---
 # The module cases print their `expected` under `nazm run` and `run --interpret`; every refused case is refused
 # with the code its first line names; the parity probes (`toolchain/conformance/parity/`) print their `.expected` built natively

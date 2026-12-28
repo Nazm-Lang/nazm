@@ -1,0 +1,92 @@
+// The byte-scan idiom (`toolchain/pipeline/scan.nz`) and loops one step away from it. scan.sh builds this file
+// as it is and with each `i = i + 1` written `i = 1 + i`, which is not the idiom: both must behave alike.
+
+fn find(s: Str, b: Int, from: Int, m: Int) -> Int {
+    let mut i = from
+    while i < m && str_byte(s, i) != b { i = i + 1; }
+    i
+}
+
+fn find_space(s: Str, from: Int) -> Int {
+    let n = str_len(s)
+    let mut i = from
+    while i < n && str_byte(s, i) != 32 { i = i + 1; }
+    i
+}
+
+// Not the idiom: the limit included, a step of two, the byte equal, another variable read, a second statement.
+fn near_through(s: Str, b: Int, from: Int, m: Int) -> Int {
+    let mut i = from
+    while i <= m && str_byte(s, i) != b { i = i + 1; }
+    i
+}
+
+fn near_step(s: Str, b: Int, from: Int, m: Int) -> Int {
+    let mut i = from
+    while i < m && str_byte(s, i) != b { i = i + 2; }
+    i
+}
+
+fn near_equal(s: Str, b: Int, from: Int, m: Int) -> Int {
+    let mut i = from
+    while i < m && str_byte(s, i) == b { i = i + 1; }
+    i
+}
+
+fn near_other(s: Str, b: Int, from: Int, m: Int, j: Int) -> Int {
+    let mut i = from
+    while i < m && str_byte(s, j) != b { i = i + 1; }
+    i
+}
+
+fn near_two(s: Str, b: Int, from: Int, m: Int) -> Int {
+    let mut i = from
+    let mut turns = 0
+    while i < m && str_byte(s, i) != b {
+        i = i + 1;
+        turns = turns + 1;
+    }
+    i * 100 + turns
+}
+
+fn main(io: IoCap) {
+    let words = ["", "a", " ", "ab cd", "abcdefg", "abcdefgh", "abcdefghi", "0123456789abcdef ", "x y z w v u t s r q p o n m l k j i h g f e d c b a", "\n\n\n", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab", "a\u{e9}b c", "        ", "abcdefga`a!a a"]
+    let bytes = [32, 97, 98, 10, 0, 255, 256, 0 - 1, 98 + 256, 195, 169]
+    let mut sum = 0
+    let mut cases = 0
+    let mut wrong = 0
+    for s in words {
+        let n = str_len(s)
+        for b in bytes {
+            let mut from = 0
+            while from <= n {
+                let mut m = from - 1
+                while m <= n {
+                    // The answer read byte by byte, last to first: no loop of the idiom's shape.
+                    let mut want = if m > from { m } else { from }
+                    let mut k = m - 1
+                    while k >= from {
+                        if str_byte(s, k) == b { want = k; }
+                        k = k - 1;
+                    }
+                    let got = find(s, b, from, m)
+                    if got != want { wrong += 1; }
+                    sum = (sum * 31 + got + 7) % 1000000007
+                    cases += 1
+                    m += 1
+                }
+                from += 1
+            }
+        }
+    }
+    println(f"{cases} cases, {wrong} wrong, sum {sum}")
+    println(find_space("one two", 0) * 10 + find_space("one two", 4))
+    println(near_through("ab cd", 32, 0, 4))
+    println(near_step("ab cd", 32, 0, 5))
+    println(near_equal("aab", 97, 0, 3))
+    println(near_other("ab cd", 32, 0, 4, 1))
+    println(near_two("ab cd", 32, 0, 5))
+    let k = text_parse_int(arg(1)).unwrap_or(0)
+    let m = text_parse_int(arg(2)).unwrap_or(0)
+    println(find(arg(0), 32, k, m))
+}

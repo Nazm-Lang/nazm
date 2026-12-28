@@ -16935,16 +16935,16 @@ killers = [{ package = "nazm-cli", test = "cli_s_z", name = "speed_text::every_i
 name = "r1-a-removal-loses-the-moved-entry"
 why = "a removal moves the last entry into the freed place but leaves its slot pointing at the old one"
 file = "library/std/hashmap.nz"
-find = '''            vec_set(m.slots, i, e);'''
-replace = '''            vec_set(m.slots, i, i);'''
+find = '''            vec_set(m.slots, i, tag | e);'''
+replace = '''            vec_set(m.slots, i, tag | i);'''
 killers = [{ package = "nazm-cli", test = "cli_s_z", name = "speed_text::the_hash_map_agrees_with_a_model_of_itself" }]
 
 [[mutation]]
 name = "r1-growth-drops-the-first-entry"
 why = "growing the table drops the entry at position 0"
 file = "library/std/hashmap.nz"
-find = '''        if e >= 0 { vec_push(order, e); }'''
-replace = '''        if e > 0 { vec_push(order, e); }'''
+find = '''        if s >= 0 { vec_push(order, s & ENTRY_BITS); }'''
+replace = '''        if s >= 0 && (s & ENTRY_BITS) > 0 { vec_push(order, s & ENTRY_BITS); }'''
 killers = [{ package = "nazm-cli", test = "cli_s_z", name = "speed_text::the_hash_map_agrees_with_a_model_of_itself" }]
 
 [[mutation]]
@@ -17683,9 +17683,11 @@ name = "r1-hashmap-at-or-ignores-its-fallback"
 why = "`hashmap_at_or` traps on an absent key instead of answering the fallback"
 file = "library/std/hashmap.nz"
 find = '''    if at < 0 {
+        vec_set(m.meta, 2, 0 - 1);
         fallback
     } else {'''
 replace = '''    if false {
+        vec_set(m.meta, 2, 0 - 1);
         fallback
     } else {'''
 killers = [{ package = "nazm-cli", test = "cli_m_r", name = "named_methods::map_entries_read_write_and_count_alike_everywhere" }]
@@ -18531,12 +18533,10 @@ killers = [{ package = "nazm-cli", test = "cli_s_z", name = "shorter_forms::a_fo
 
 [[mutation]]
 name = "pl-lib-a-probe-never-finds-entry-zero"
-why = "the probe tests a used slot first and takes the first entry's position, 0, for an unused slot, so the first key put in a map is never found again"
+why = "the probe takes the first entry's position, 0, for an unused slot, so the first key put in a map is never found again"
 file = "library/std/hashmap.nz"
-find = '''        if e >= 0 {
-            if vec_get(m.hashes, e) == h'''
-replace = '''        if e > 0 {
-            if vec_get(m.hashes, e) == h'''
+find = '''            if e < ENTRY_LIMIT && key.same(vec_get(m.keys, e)) {'''
+replace = '''            if e > 0 && e < ENTRY_LIMIT && key.same(vec_get(m.keys, e)) {'''
 killers = [{ package = "nazm-cli", test = "cli_s_z", name = "speed_text::the_hash_map_agrees_with_a_model_of_itself" }]
 
 [[mutation]]
@@ -20487,3 +20487,69 @@ replace = '''    if true { return }
         if ints_get(h.hdel, 2 * i) == c {
             vec_push'''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.monitors_and_delivery` (its mutant is run under `--interpret`: the case's interpreter line); verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+
+[[mutation]]
+name = "scan-the-last-word-looks-before-the-start"
+why = "the last eight bytes before the limit are searched whole: a byte before the scan's start is an answer"
+file = "toolchain/pipeline/rtext.nz"
+find = '''  %lx = or i64 %lx0, %fill'''
+replace = '''  %lx = or i64 %lx0, 0'''
+no_killer = "killed by `toolchain/commands/tests/scan.sh`, not by a cargo test; verified by applying the mutant by hand (openspec/changes/strings-and-maps-2/tasks.md 2.5)"
+
+[[mutation]]
+name = "scan-every-mark-is-kept"
+why = "a word's marks are not cut to the lowest: a word with two of the byte answers a wrong position"
+file = "toolchain/pipeline/rtext.nz"
+find = '''  %tl = and i64 %t3, %tn'''
+replace = '''  %tl = or i64 %t3, 0'''
+no_killer = "killed by `toolchain/commands/tests/scan.sh`, not by a cargo test; verified by applying the mutant by hand (openspec/changes/strings-and-maps-2/tasks.md 2.5)"
+
+[[mutation]]
+name = "scan-a-value-past-a-byte-is-searched-for"
+why = "a value from 256 to 511, which no byte equals, is searched for"
+file = "toolchain/pipeline/rtext.nz"
+find = '''  %byte = icmp ult i64 %c, 256
+  br i1 %byte, label %setup, label %none'''
+replace = '''  %byte = icmp ult i64 %c, 512
+  br i1 %byte, label %setup, label %none'''
+no_killer = "killed by `toolchain/commands/tests/scan.sh`, not by a cargo test; verified by applying the mutant by hand (openspec/changes/strings-and-maps-2/tasks.md 2.5)"
+
+[[mutation]]
+name = "scan-a-negative-start-is-not-refused"
+why = "the scan's check of a negative start is lost: the bytes before the string are read"
+file = "toolchain/pipeline/ops.nz"
+find = '''guard_index(fx, bin(fx, "and", runs, neg), "N0405"'''
+replace = '''guard_index(fx, bin(fx, "and", neg, bin(fx, "xor", neg, neg)), "N0405"'''
+no_killer = "killed by `toolchain/commands/tests/scan.sh`, not by a cargo test; verified by applying the mutant by hand (openspec/changes/strings-and-maps-2/tasks.md 2.5)"
+
+[[mutation]]
+name = "scan-the-end-of-the-string-is-an-answer"
+why = "a scan that reaches the string's end with its limit past it answers the end where the loop failed"
+file = "toolchain/pipeline/ops.nz"
+find = '''let ended = bin(fx, "and", cmp(fx, "eq", r, upto), cmp(fx, "gt", m, n))'''
+replace = '''let ended = bin(fx, "and", cmp(fx, "eq", r, upto), cmp(fx, "lt", m, n))'''
+no_killer = "killed by `toolchain/commands/tests/scan.sh`, not by a cargo test; verified by applying the mutant by hand (openspec/changes/strings-and-maps-2/tasks.md 2.5)"
+
+[[mutation]]
+name = "scan-any-step-is-the-idiom"
+why = "a loop that steps by two is taken for the scan, which looks at every byte"
+file = "toolchain/pipeline/scan.nz"
+find = ''' || !sc_int_is(c, consts, kid(c, add, "rhs"), 1) { return'''
+replace = ''' { return'''
+no_killer = "killed by `toolchain/commands/tests/scan.sh`, not by a cargo test; verified by applying the mutant by hand (openspec/changes/strings-and-maps-2/tasks.md 2.5)"
+
+[[mutation]]
+name = "scan-another-index-is-the-idiom"
+why = "a loop that reads the byte at another variable is taken for the scan of its counter"
+file = "toolchain/pipeline/scan.nz"
+find = ''' || sc_local(c, at(c, gargs, 1)) != i { return'''
+replace = ''' { return'''
+no_killer = "killed by `toolchain/commands/tests/scan.sh`, not by a cargo test; verified by applying the mutant by hand (openspec/changes/strings-and-maps-2/tasks.md 2.5)"
+
+[[mutation]]
+name = "scan-the-limit-included-is-the-idiom"
+why = "a loop whose limit is included is taken for the scan, which leaves it out"
+file = "toolchain/pipeline/scan.nz"
+find = '''if test < 0 || op(c, test) != "<" || sval'''
+replace = '''if test < 0 || (op(c, test) != "<" && op(c, test) != "<=") || sval'''
+no_killer = "killed by `toolchain/commands/tests/scan.sh`, not by a cargo test; verified by applying the mutant by hand (openspec/changes/strings-and-maps-2/tasks.md 2.5)"
