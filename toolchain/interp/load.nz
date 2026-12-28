@@ -365,7 +365,8 @@ fn stmt(l: L, s: Int, outer: (Int, Int, Int)) {
         ints_set(l.nscope, 0, ints_get(l.nscope, 0) + 1)
         block(l, g(l, s, "body"), false, at)
         ints_set(l.nscope, 0, ints_get(l.nscope, 0) - 1)
-        let j = emit(l, OP_JOIN, 0, 0, 0, at)
+        // At the body, where the compiled join is (`N0417`'s site, SV8).
+        let j = emit(l, OP_JOIN, 0, 0, 0, here(l, g(l, s, "body"), at))
     } else if op == "spawn" {
         let args = g(l, s, "args")
         for i in 0..len(l, args) {

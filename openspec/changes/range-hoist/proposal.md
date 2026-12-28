@@ -38,6 +38,8 @@ What is still true, and what this change answers:
   self-build's level), so that text stays the seed's byte for byte, as S2 did with `--no-unroll-hints`;
   `nazm build --no-range-hoist` (hidden) turns it off for an A/B; the seed comparisons (`build.sh`,
   `pipeline/tests/run.sh`) pass it in every mode.
+- **Only for nzcg by default** (2026-12-28): LLVM removes the same checks itself, so on the LLVM backend `nazm build`
+  leaves the pass out unless `--range-hoist` (hidden).
 - **Vectorisation groundwork**: the check-free loops it leaves are recorded per function (design §6);
   no vectorising transform yet.
 

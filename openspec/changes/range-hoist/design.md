@@ -22,7 +22,9 @@ counts (`range: N checks, M removed, K made plain; L loops, F with no check`).
 
 It is on in `pipeline build` unless `--no-range-hoist`. `nazm build` passes `--no-range-hoist` at `-O0` (the
 default, the contained self-build's level and the level of every seed comparison) and when asked (`nazm build
---no-range-hoist`, hidden as `--no-unroll-hints` is). So at `-O0` the text is the seed's, byte for byte, and
+--no-range-hoist`, hidden as `--no-unroll-hints` is). On the LLVM backend it passes the switch at every level unless
+`--range-hoist` (hidden) is given: measured 2026-12-28, the pass gained nothing there and cost 2-3% of `words`' build
+and 5.5 s of the pipeline's own (performance log). So at `-O0` the text is the seed's, byte for byte, and
 `build.sh` and `pipeline/tests/run.sh`, which pass the switch in every mode, compare what they compared before.
 
 ## 2. What a check is, and when one is removed

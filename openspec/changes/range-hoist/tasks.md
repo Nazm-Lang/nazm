@@ -33,4 +33,4 @@
 - [x] 4.1 Instruction counts, before and after, median of three host runs: n-body, words, binary-trees, fib at
   `-O2` and on nzcg, and the ratio to Rust (`performance-log.md`)
 - [x] 4.2 `docs/internal/architecture.md` §7.123; `docs/internal/decisions-log.md`
-- [ ] 4.3 Timing in a quiet window — the main session's
+- [x] 4.3 The pass's own cost, 2026-12-28 (performance log): off by default on the LLVM backend for it

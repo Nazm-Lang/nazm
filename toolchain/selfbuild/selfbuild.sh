@@ -300,6 +300,13 @@ else
     bad=$((bad + 1)); say "unroll: FAILED (toolchain/commands/tests/unroll.sh):"; sed 's/^/  /' "$out/unroll.txt"
 fi
 
+# --- the byte scan (runtime ABI 66), which the seed has not got ---
+if bash "$root/toolchain/commands/tests/scan.sh" "$last" "$out/scan" --backend "$backend" --target "$target" > "$out/scan.txt" 2>&1; then
+    say "scan: $(tail -1 "$out/scan.txt") (toolchain/commands/tests/scan.sh)"
+else
+    bad=$((bad + 1)); say "scan: FAILED (toolchain/commands/tests/scan.sh):"; sed 's/^/  /' "$out/scan.txt"
+fi
+
 # --- the range analysis and `nazm build --no-range-hoist`, which the seed has not got ---------------
 if bash "$root/toolchain/commands/tests/range.sh" "$last" "$out/range" --backend "$backend" --target "$target" > "$out/range.txt" 2>&1; then
     say "range: $(tail -1 "$out/range.txt") (toolchain/commands/tests/range.sh)"

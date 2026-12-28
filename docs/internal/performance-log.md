@@ -4764,6 +4764,59 @@ Rust (the OS-thread languages join in batches of 1,000); fan-in from sixth to se
 unchanged within its spread, as no fix touched it. Not claimed: any lead in spawn or fan-in; the 1,000,000-connection
 run (item 1's second half) is still to come, on Linux in Docker.
 
+## 2026-12-05: SV8's deadlock check, the A/B (`supervision` 6.3)
+
+A = `main` 33baca09, B = `supervise-slice8` b6f87be2 (PR #94, runtime ABI 63), each built by its own seed's stage 0
+(`--opt-level 2 --heap-limit 2G`), run through `cargo xtask host-run` on the holder's Mac in a quiet window (load
+under 3), interleaved A B A B after one warm-up. Medians of wall time in seconds (min–max); round 1 took 10 runs
+each, round 2 re-ran the short pool cells with 30 (fanin) or a longer input (pingpong 1,000,000), and `spawn` under
+`threads` at 10,000 (at 1,000,000 a thread per task passes the 900 s deadline).
+
+| scheduler | program | A | B | B/A |
+| --- | --- | ---: | ---: | ---: |
+| pool | spawn 1,000,000 | 0.461 (0.450–0.481) | 0.465 (0.455–0.482) | 1.008 |
+| threads | pingpong 100,000 | 0.443 (0.427–0.451) | 0.421 (0.411–0.430) | 0.952 |
+| threads | fanin 8 | 0.253 (0.233–0.262) | 0.246 (0.230–0.260) | 0.973 |
+| threads | spawn 10,000 | 0.631 (0.623–0.642) | 0.650 (0.642–0.656) | **1.031** |
+| pool | pingpong 1,000,000 | 0.956 (0.402–1.118) | 0.682 (0.411–1.112) | 0.713 |
+| pool | fanin 8 (30 runs) | 0.114 (0.031–0.256) | 0.099 (0.031–0.197) | 0.868 |
+| pool | fanin 1 (30 runs) | 0.047 (0.031–0.076) | 0.048 (0.035–0.063) | 1.030 |
+| pool | fanin 16 (30 runs) | 0.068 (0.031–0.150) | 0.074 (0.030–0.152) | 1.083 |
+
+**Verdict: not shipped.** `spawn` under `threads` is 3.1% slower with the check, and the two sides' ranges barely
+touch, so it is not noise. The pool's ping-pong and fan-in cells are bimodal (the known bimodality above: minima
+equal, medians set by which mode a run lands in) and decide nothing either way; pool `spawn`, the one steady pool
+cell, is within 1%. By the protocol the design stays and the check does not ship in this form; a cheaper check on
+the thread model's spawn path, then a new A/B, is what would let it ship. Records: `~/nazm-sv8ab` on the holder's Mac.
+
+## 2026-12-10: SV8's deadlock check, round 3 (`supervision` 6.3)
+
+B = `supervise-slice8` ed42d7ee (round 2's B plus a thread's end and join touching no deadlock registry), A and the
+method as round 2: each side built by its own seed's stage 0, every run through `cargo xtask host-run`, interleaved
+A B A B after one warm-up, in the holder's quiet window of 2026-12-10 (load 2.4 at the start; the multi-worker cells
+lift it to about 6 while they run). Round 3a (08:49) ran while macOS's `knowledgeconstructiond` held one core at
+about 90% and is not used; round 3b (09:16, after that process was put at background priority) is the table.
+Medians of wall time in seconds (min–max):
+
+| scheduler | program | A | B | B/A | runs |
+| --- | --- | ---: | ---: | ---: | ---: |
+| threads | spawn 10,000 | 0.614 (0.606–0.620) | 0.614 (0.603–0.624) | 0.999 | 10 |
+| threads | pingpong 100,000 | 0.402 (0.390–0.450) | 0.385 (0.379–0.438) | 0.958 | 10 |
+| threads | fanin 8 | 0.243 (0.235–0.248) | 0.236 (0.229–0.243) | 0.972 | 10 |
+| pool | spawn 1,000,000 | 0.481 (0.454–0.493) | 0.462 (0.442–0.520) | 0.962 | 10 |
+| pool | pingpong 1,000,000 | 0.860 (0.396–0.945) | 0.840 (0.400–0.911) | 0.977 | 10 |
+| pool | fanin 8 | 0.180 (0.065–0.258) | 0.130 (0.030–0.243) | 0.719 | 30 |
+| pool | fanin 16 | 0.133 (0.029–0.183) | 0.119 (0.074–0.319) | 0.894 | 30 |
+| pool | fanin 1 | 0.027 (0.026–0.033) | 0.030 (0.029–0.033) | **1.086** | 30 |
+
+**Verdict: not shipped.** The thread model's cost is gone (`spawn` under `threads` 0.999, was 1.031), and every
+`threads` cell and pool `spawn` is within 1%. Pool `fanin` with one producer is over in both rounds (3a 1.123, 3b
+1.086), and it is not the pool's bimodality: that cell is steady, B's minimum (0.029) is above A's median (0.027),
+about 3 ms on a 27 ms program. The pool's other fan-in and ping-pong cells are bimodal as before and decide nothing.
+By the protocol the check does not ship in this form; what is left is the pool's check at the last sleeper on the
+single-producer path (one sender, one receiver: the check runs on every park of the receiver). Records:
+`~/nazm-sv8ab/runs.tsv`, `~/nazm-quiet/sv8-round3{a,b}.log` on the holder's Mac.
+
 ## 2026-12-10: binary-trees on main, with 0.11.0 on the same harness (`small-object-allocator` 4.1)
 
 The holder's Mac (Apple M1 Pro, 10 processors, 32 GiB, macOS 27.2.1) in a quiet window, `knowledgeconstructiond` held
@@ -5041,6 +5094,65 @@ the runtime: the runtime's ABI is unchanged. Under `--seed-boxes`, and in the mo
 LLVM's `-O0` cost hardly moves (the six runs of each spread over 6%, so −0.1% is noise): a constant string is
 cheap to compile. The IR and the objects shrink.
 
+## 2026-12-21: word frequency, round 2 (instructions, not time)
+
+`bench/compare/nazm/words.nz` on the comparison's input (`gen_words.py`), built `--opt-level 2 --heap-limit 2G`
+by stage-0 toolchains of `origin/main` (`2d4123d8`) and of each change, run three times through `cargo xtask
+host-run`; every run printed `words.expected`. Instructions retired (the median of three), not time: the host
+was shared with contained work. Rust's `words.rs` (`rustc -C opt-level=3`) retires 648.8M on the same input.
+
+Where `main`'s instructions went, by programs that stop part way (same input, one run each): reading the lines
+117.0M; splitting them into words 196.5M more (98 a word); hashing each word 118.6M (59 a word); one look-up
+(`hashmap_has`) 246.6M (123 a word); and `m[w] += 1`'s write, `hashmap_set` with the entry just found,
+186.4M (93 a word). Every byte was scanned twice, for the line's end and for the word's, at six or seven
+instructions a byte.
+
+| change | instructions retired | / Rust |
+| --- | ---: | ---: |
+| `origin/main` | 865.2M | 1.33 |
+| a map's slot holds the top 15 bits of its entry's hash: the probe reads no `hashes` | 863.4M (−0.2%) | 1.33 |
+| the byte scan: `while i < m && str_byte(s, i) != b { i = i + 1 }` is one `nz.str_scan`, eight bytes a step (runtime ABI 66) | 776.5M (−10.1%) | 1.20 |
+
+The slot's hash bits save a dependent load of `hashes` on every probe, which instructions barely show; whether
+it shows in time is for the quiet window. Tried and dropped: the map's first slot tried in a small
+`hashmap_find` with the probe and the insertion in functions of their own (`hashmap_probe`, `hashmap_put`,
+`slot_holds`), 897M (+3.7%): ThinLTO inlined none of them, so a look-up made three calls where it had made
+one. `nz.str_scan` is inlined where it is called (`text_split_end`, `line_break`).
+
+Timed on 2026-12-28 in a quiet window (load 2.1 to 2.4, nothing building; 30 runs of each, interleaved in
+rotating order; `base` is `main` with the `nzcg-o0-default` branch, which leaves `-O2` alone):
+
+| program | median | least | quartiles |
+| --- | ---: | ---: | ---: |
+| base | 101.7 ms | 100.6 ms | 101.3–103.1 ms |
+| both changes | 95.2 ms | 94.2 ms | 94.8–96.0 ms |
+| Rust `-O3` | 66.7 ms | 66.1 ms | 66.3–67.3 ms |
+
+6.4% less time, and 1.43 times Rust's (1.52 before). The milestone's target, 1.3 times Rust's time, is **not
+met**: the instruction ratio, 1.20, does not show it.
+
+What is left, by estimate: the two key comparisons a word, each a retain and release of the stored key's
+buffer around it (about 20 instructions a word, a borrowed element read in the pipeline would remove them);
+`m[k] += n` probing in `hashmap_at_or` and checking the key again in `hashmap_set` (a single update needs both
+front ends, and the seed is frozen); FNV-1a and its two finalisers, which `spec.md` fixes.
+
+## 2026-12-21: `nzcg` against LLVM at `-O0` (time)
+
+`82f8ec1b`, `nazm build --opt-level 0 --heap-limit 2G` with the shipped runtime units, so only the program's own
+unit compiles; interleaved rounds, spreads under 1%. The host was not fully quiet (load 5.5 to 7, from the
+system's indexer and an editor). Seconds:
+
+| program | cold `nzcg` | cold LLVM | LLVM / `nzcg` | warm `nzcg` | warm LLVM | LLVM / `nzcg` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| hello | 0.591 | 0.451 | 0.76 | 0.354 | 0.307 | 0.87 |
+| fib | 0.597 | 0.459 | 0.77 | 0.358 | 0.314 | 0.88 |
+| words | 1.666 | 1.908 | 1.15 | 1.315 | 1.431 | 1.09 |
+| `toolchain/pipeline/main.nz` | 27.685 | 34.149 | 1.23 | 23.994 | 27.344 | 1.14 |
+
+The change's target, a cold build at least twice as fast as LLVM's, is **not met**. `nzcg` is faster from the size
+of `words` up and slower on small programs by a fixed cost, so it is the default only for programs whose Core IR
+is at least 256 KiB (`94713594`), which was not timed again.
+
 ## 2026-12-21: range analysis removes checks proved never to fail (instructions, not time)
 
 `toolchain/pipeline/range.nz` (M6, `openspec/changes/range-hoist/`, architecture §7.123) removes each overflow or
@@ -5067,4 +5179,17 @@ plain; 6 of its 22 loops left with no check, among them every loop of `energy` a
 At `-O2` LLVM had already removed every check of n-body's loops (2026-12-19, above), so the ratio to Rust
 (`rustc -C opt-level=3`, 1,195M) stays 1.05. nzcg has no range analysis of its own and gains where the checks were
 in hot loops: n-body's ratio to Rust goes from 13.1 to 11.8. binary-trees' cost is allocation, not checks.
-`-O0` is unchanged (the analysis is off there, so the text is the seed's). No timing: the main session times.
+`-O0` is unchanged (the analysis is off there, so the text is the seed's).
+
+What the pass costs a build, 2026-12-28 (merged with `main` after M2 and M5; three interleaved runs each, medians,
+spreads under 1%, host lightly loaded):
+
+| build at `-O2` | without | with |
+| --- | ---: | ---: |
+| `fib`, LLVM | 1.375 s | 1.381 s |
+| `words`, LLVM | 3.157 s | 3.227 s (+2.2%) |
+| `fib`, nzcg | 1.997 s | 1.986 s |
+| `words`, nzcg | 2.921 s | 3.011 s (+3.1%) |
+| the pipeline stage alone on its own source, LLVM text | 15.2 s, 151.6G instructions | 20.7 s, 216.9G (+43%) |
+
+With no gain on the LLVM backend, it is off there unless `--range-hoist` asks for it, and on for nzcg.

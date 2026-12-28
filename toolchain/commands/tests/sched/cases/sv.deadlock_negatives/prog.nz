@@ -1,0 +1,97 @@
+// what must never end the program with `N0417`: while `main` receives from a channel only one task
+// will send on, that task is in a pending `chan_select_until`, a sleep, a socket's accept (a child
+// process connects later), or a child process's wait; and a delivery waiting for room in a full
+// channel (a wait record with no task) while `main` sleeps and a task waits on a channel; and `main`
+// joining a task that is still running
+use "@std/net"
+
+fn select_until(r: Chan[Int], never: Chan[Int], tm: TimeCap) -> Int {
+    let cs = vec_new[Chan[Int]]()
+    vec_push(cs, never)
+    let got = vec_new[Int]()
+    let i = chan_select_until(cs, got, 300)
+    chan_send_of(r, i)
+    0
+}
+
+fn sleeps(r: Chan[Int], tm: TimeCap) -> Int {
+    let z = time_sleep_ms(300)
+    chan_send_of(r, 1)
+    0
+}
+
+fn accepts(r: Chan[Int], l: TcpListener) -> Int {
+    match tcp_accept(l) {
+        Ok(s) => { chan_send_of(r, 1) },
+        Err(e) => { chan_send_of(r, 0) },
+    }
+    0
+}
+
+fn child(r: Chan[Int], p: ProcessCap, line: Str) -> Int {
+    let args = vec_new[Str]()
+    vec_push(args, "-c")
+    vec_push(args, line)
+    let h = os_spawn("bash", args)
+    chan_send_of(r, os_wait(h))
+    0
+}
+
+fn waits(c: Chan[Int]) -> Int {
+    let got = vec_new[Int]()
+    chan_recv_of(c, got)
+    vec_get(got, 0)
+}
+
+fn ends() -> Int { 0 }
+
+fn naps(tm: TimeCap) -> Int {
+    let z = time_sleep_ms(300)
+    0
+}
+
+fn take(what: Str, r: Chan[Int]) {
+    let got = vec_new[Int]()
+    chan_recv_of(r, got)
+    println(what + ": " + int_to_str(vec_get(got, 0)))
+}
+
+fn main(tasks: SpawnCap, tm: TimeCap, net: NetCap, p: ProcessCap) -> Int {
+    let r = chan_new_of[Int](1)
+    let never = chan_new_of[Int](1)
+    scope {
+        spawn select_until(r, never, tm)
+        take("select_until timed out", r)
+        spawn sleeps(r, tm)
+        take("slept", r)
+        spawn child(r, p, "sleep 0.3; exit 3")
+        take("child's status", r)
+        let l = match tcp_listen(net, "127.0.0.1:0") {
+            Ok(l) => l,
+            Err(e) => { println("listen failed"); return 1 },
+        }
+        let port = str_slice(tcp_listener_addr(l), 10, str_len(tcp_listener_addr(l)))
+        spawn accepts(r, l)
+        let k = task_spawn(tasks, task_start(child, never, p, "sleep 0.3; exec 3<>/dev/tcp/127.0.0.1/" + port))
+        take("accepted", r)
+        let ck = task_wait(k)
+        let full = chan_new_of[Int](1)
+        chan_send_of(full, 1)
+        let e = task_spawn(tasks, task_start(ends))
+        let m = task_monitor(e, full)
+        let ke = task_wait(e)
+        let w = task_spawn(tasks, task_start(waits, r))
+        let z = time_sleep_ms(300)
+        let got = vec_new[Int]()
+        chan_recv_of(full, got)
+        chan_recv_of(full, got)
+        println("delivered: " + int_to_str(vec_len(got)) + ", the id's " + (if vec_get(got, 1) == task_id(e) { "right" } else { "wrong" }))
+        chan_send_of(r, 5)
+        println("woken: " + int_to_str(task_wait(w)));
+    }
+    // `main` joins a task still running, whose end must count `main` in before it counts itself out
+    scope { spawn naps(tm) }
+    println("joined a task still running")
+    println("done")
+    0
+}

@@ -21,10 +21,21 @@ fn task_of(v: V, h: Heap) -> Int {
 fn place(io: IoCap, p: Prog, h: Heap, t: Int) -> Str {
     let m = ints_get(h.terr, 3 * t)
     if m < 0 { return "" }
+    place_at(io, p, h, m, ints_get(h.terr, 3 * t + 1))
+}
+
+/// Where instruction `pc` is, as a wait's site in the compiled program's `N0417` report (SV8).
+pub fn site_of(io: IoCap, p: Prog, h: Heap, pc: Int) -> Str {
+    let m = ints_get(p.smod, pc)
+    if m < 0 { return "" }
+    place_at(io, p, h, m, ints_get(p.slo, pc))
+}
+
+/// ` at NAME:LINE:COLUMN` of byte `lo` of module `m`, as the compiled program writes a place.
+fn place_at(io: IoCap, p: Prog, h: Heap, m: Int, lo: Int) -> Str {
     let key = strs_get(p.mods, m)
     let root_key = module_of(strs_get(p.fkey, p.entry))
     let text = source(io, key, root_key, strs_get(h.ctx, 0), strs_get(h.ctx, 1), strs_get(h.ctx, 2), strs_get(h.ctx, 3) == "1")
-    let lo = ints_get(h.terr, 3 * t + 1)
     let stop = if lo > str_len(text) { str_len(text) } else { lo }
     let mut line = 1
     let mut col = 1

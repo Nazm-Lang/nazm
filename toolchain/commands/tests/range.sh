@@ -22,6 +22,8 @@
 #             diagnostic (`N0405`, `N0400`) whatever was removed around them
 # and once:
 #   none at -O0   every unit of a -O0 build is the text of a `--no-range-hoist` build, byte for byte
+#   none on LLVM  so is every unit of an `--opt-level 2` build on the LLVM backend, where the analysis is off
+#             unless `--range-hoist` (hidden) asks for it, as the cases above do: LLVM removes the checks itself
 #
 # Prints `range: ok CASE NAME`, `range: FAILED CASE NAME: why` or `range: skipped CASE NAME: why` for each,
 # then `range: N passed, M failed, K skipped`; exit 0 only when none failed. The driver and the programs
@@ -92,7 +94,7 @@ for spec in fixed:12 negative:5 atlen:1 pastlen:3 wrap:1 minimum:2 product:2 seq
     name=${spec%%:*} want=${spec#*:}
     f="$src/$name.nz"
     prefix="nz.m.${name}_2Enz."
-    build "$name-on" "$f" --opt-level 2 --emit-ir --objects objs
+    build "$name-on" "$f" --opt-level 2 --emit-ir --objects objs --range-hoist
     build "$name-off" "$f" --opt-level 2 --emit-ir --objects objs --no-range-hoist
     if [ ! -d "$work/$name-on/objs" ] || [ ! -d "$work/$name-off/objs" ]; then
         no "removed $name" "the build made no objects: $(err "$name-on") $(err "$name-off")"
@@ -108,7 +110,7 @@ for spec in fixed:12 negative:5 atlen:1 pastlen:3 wrap:1 minimum:2 product:2 seq
     sides="llvm-on llvm-off nzcg-on nzcg-off o0"
     for side in $sides; do
         case $side in
-            llvm-on) build "$name-$side" "$f" -o prog --opt-level 2 ;;
+            llvm-on) build "$name-$side" "$f" -o prog --opt-level 2 --range-hoist ;;
             llvm-off) build "$name-$side" "$f" -o prog --opt-level 2 --no-range-hoist ;;
             nzcg-on) build "$name-$side" "$f" -o prog --opt-level 2 --backend nazm ;;
             nzcg-off) build "$name-$side" "$f" -o prog --opt-level 2 --backend nazm --no-range-hoist ;;
@@ -130,17 +132,21 @@ for spec in fixed:12 negative:5 atlen:1 pastlen:3 wrap:1 minimum:2 product:2 seq
     if [ -z "$bad" ]; then ok "same $name"; else no "same $name" "$bad"; fi
 done
 
-# At -O0 (the default) `nazm build` leaves the analysis out: the text is the seed's, as the comparisons need.
-build zero "$src/fixed.nz" --emit-ir --objects objs
-build zero-off "$src/fixed.nz" --emit-ir --objects objs --no-range-hoist
-bad=""
-if [ ! -d "$work/zero/objs" ] || [ ! -d "$work/zero-off/objs" ]; then bad="the build made no objects: $(err zero)"
-else
-    for u in $(cd "$work/zero-off" && find . -name '*.ll' | sort); do
-        if ! cmp -s "$work/zero/$u" "$work/zero-off/$u"; then bad="$u differs"; break; fi
-    done
-fi
-if [ -z "$bad" ]; then ok "none at -O0"; else no "none at -O0" "$bad"; fi
+# At -O0 (the default) `nazm build` leaves the analysis out: the text is the seed's, as the comparisons need. On
+# the LLVM backend it leaves it out at every level.
+for level in 0 2; do
+    case $level in 0) case_name="none at -O0" ;; 2) case_name="none on LLVM" ;; esac
+    build "plain$level" "$src/fixed.nz" --opt-level "$level" --emit-ir --objects objs
+    build "plain$level-off" "$src/fixed.nz" --opt-level "$level" --emit-ir --objects objs --no-range-hoist
+    bad=""
+    if [ ! -d "$work/plain$level/objs" ] || [ ! -d "$work/plain$level-off/objs" ]; then bad="the build made no objects: $(err "plain$level")"
+    else
+        for u in $(cd "$work/plain$level-off" && find . -name '*.ll' | sort); do
+            if ! cmp -s "$work/plain$level/$u" "$work/plain$level-off/$u"; then bad="$u differs"; break; fi
+        done
+    fi
+    if [ -z "$bad" ]; then ok "$case_name"; else no "$case_name" "$bad"; fi
+done
 
 printf 'range: %s passed, %s failed, %s skipped\n' "$passed" "$failed" "$skipped"
 [ "$failed" -eq 0 ]

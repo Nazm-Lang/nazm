@@ -25,11 +25,11 @@ In a loop counted over a fixed array, or over a sequence's length with nothing w
 loop, the analysis SHALL remove the index checks and the counters' overflow checks.
 
 #### Scenario: n-body's loops
-- **WHEN** `bench/compare/nazm/nbody.nz` is built at `-O2`
+- **WHEN** `bench/compare/nazm/nbody.nz` is built at `-O2` with nzcg, or with LLVM and `--range-hoist`
 - **THEN** no index check and no overflow-checked operation is left in `energy` and `advance`
 
 ### Requirement: The seed's text at -O0
-`nazm build` at `-O0`, and any build with `--no-range-hoist`, SHALL write every unit as it did before
+`nazm build` at `-O0`, on the LLVM backend without `--range-hoist`, and any build with `--no-range-hoist`, SHALL write every unit as it did before
 this change.
 
 #### Scenario: -O0 is untouched

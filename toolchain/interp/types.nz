@@ -143,6 +143,7 @@ pub struct Heap {
     tmsg: Strs,
     terr: Ints,
     ctx: Strs,
+    // (`ctx` 4: the report of a program every task of which waits with nothing to wake one, SV8.)
     // Links and monitors (SV3 + SV4), per task: 0 not linked, 1 linked, 2 trapped; the task that spawned
     // it; a trapped child's channel (its object, a reference of its own; 0 none); the task whose end
     // killed it by a link (-1 none); and the failure that kill carries — code, message and help, and its
