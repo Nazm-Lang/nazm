@@ -15,5 +15,5 @@
 ## 4 — The gate
 
 - [x] 4.1 macOS self-build: stages 1 to 3 byte-identical (`bc1840a8`, aarch64)
-- [ ] 4.2 Windows self-build: reproducible, answers agree
+- [x] 4.2 Windows self-build: reproducible, answers agree (`bc1840a8`, one PC: 784 identical, 132 equal after normalising, 0 differ)
 - [x] 4.3 Contained `selfbuild` (`bc1840a8`)

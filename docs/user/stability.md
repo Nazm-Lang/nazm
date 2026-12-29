@@ -345,7 +345,7 @@ reference host for a subset. A target is promoted by evidence, in a minor releas
 
 ## History: the pre-1.0 policy
 
-*0.13.0 (TODO(gate): release date).* No syntax added. One change can alter a 0.12.0 program: one in which every task
+*0.13.0 (2026-12-29).* No syntax added. One change can alter a 0.12.0 program: one in which every task
 and `main` wait with nothing to wake them, which hung, fails with `N0417` and exit status 2.
 
 *0.12.0 (2026-12-13).* Linux and WASI builds from the Nazm-built toolchain, and task supervision
