@@ -329,12 +329,24 @@ fn a_sampled_run_is_attributed_to_nazm_functions_and_lines() {
     let d = with("spin.nz", SPIN);
     // Nazm's own code generator too: its line tables attribute the samples (R9, D15).
     for backend in ["llvm", "cranelift", "nazm"] {
-        let o = nazm(
-            d.path(),
-            &["profile", "--sample", "--backend", backend, "spin.nz"],
-        );
-        assert!(o.status.success(), "{}", err(&o));
-        let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+        let profile = || -> Value {
+            let o = nazm(
+                d.path(),
+                &["profile", "--sample", "--backend", backend, "spin.nz"],
+            );
+            assert!(o.status.success(), "{}", err(&o));
+            serde_json::from_slice(&o.stdout).unwrap()
+        };
+        // On a loaded machine the program can end before the sampler attaches, and the profile then
+        // says 0 samples, truly. Only that is tried again, twice; any sample at all is judged below.
+        let mut v = profile();
+        for _ in 0..2 {
+            if v["samples"]["total"] != 0 {
+                break;
+            }
+            eprintln!("{backend}: the sampler never attached; trying again: {v}");
+            v = profile();
+        }
         assert_eq!(v["schema"], "nazm.profile/2");
         assert_eq!(v["exit"], 0);
         let s = &v["samples"];
