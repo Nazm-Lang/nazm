@@ -39,7 +39,8 @@
 #     one difference counted apart: a recursion the native build (an 8 MiB thread stack) finishes, stopped
 #     under WASI by the module's 1 MiB stack with its own `N0408`, status 2, after a prefix of the native
 #     output. A program the driver refuses with `N0381` (a C pointer, 64 bits, on a 32-bit target) is
-#     counted as refused by name, `C-pointer`.
+#     counted as refused by name, `C-pointer`. A program whose link lacks only C functions it declares
+#     itself (`extern "C"`) is counted apart, `foreign`: the driver leaves those to whoever links it.
 #
 # Nothing is timed; deadlines only stop a hung program. `OUT/wasi-run.txt` (`nazm.wasi-run/1`) is
 # written last; its last line is `result passed` only when every check above passed.
@@ -330,7 +331,19 @@ wasi_parts() {
         if grep -q 'error\[N0381\]' "$1"; then echo C-pointer; fi
     } | sort -u | tr '\n' ',' | sed 's/,$//'
 }
-agree=0 differ=0 stack=0 refused=0 unbuilt=0 nonative=0 total=0
+# `own_foreign LINK-LOG FILE`: the undefined symbols of a failed link, `,`-separated, when the link failed for
+# nothing else and each is a C function FILE itself declares (`extern "C" fn f(…) = "symbol";`): the driver
+# leaves those to whoever links the objects (`wasi_unhosted`'s `foreign`). "" otherwise.
+own_foreign() {
+    grep -E '^wasm-ld: error: ' "$1" | grep -qvE ': undefined symbol: [A-Za-z0-9_.$]+$' && return
+    undef=$(sed -n 's/^wasm-ld: error: .*: undefined symbol: \([A-Za-z0-9_.$]*\)$/\1/p' "$1" | sort -u)
+    [ -n "$undef" ] || return
+    for u in $undef; do
+        grep -qE "^[[:space:]]*extern \"C\" fn .*= \"$u\";" "$2" || return
+    done
+    echo "$undef" | tr '\n' ',' | sed 's/,$//'
+}
+agree=0 differ=0 stack=0 refused=0 foreign=0 unbuilt=0 nonative=0 total=0
 : > "$out/corpus.txt"
 : > "$out/refused-parts.txt"
 for rel in $(corpus_files); do
@@ -353,6 +366,11 @@ for rel in $(corpus_files); do
     fi
     why=$(link "$d")
     if [ -n "$why" ]; then
+        missing=$(own_foreign "$d/link.log" "$root/$rel")
+        if [ -n "$missing" ]; then
+            foreign=$((foreign + 1)); echo "foreign $rel $missing" >> "$out/corpus.txt"
+            say "  left to its linker: $rel: its own C function, which WASI has no library for: $missing"; continue
+        fi
         unbuilt=$((unbuilt + 1)); echo "not-linked $rel" >> "$out/corpus.txt"; say "  not linked: $rel: $why"; continue
     fi
     if ! nz "$d" build --backend llvm --no-cache --target "$target" --heap-limit 256M "$root/$rel" -o native > "$d/native.build.out"; then
@@ -382,7 +400,7 @@ for rel in $(corpus_files); do
     fi
 done
 byparts=$(sort "$out/refused-parts.txt" | uniq -c | awk '{ printf "%s%s %s", sep, $2, $1; sep = ", " }')
-say "corpus: $total programs; $agree agree with their native answers, $stack stopped earlier by WASI's 1 MiB stack (N0408), $differ differ; $refused refused by name ($byparts); $unbuilt neither built nor refused by name; $nonative not built natively"
+say "corpus: $total programs; $agree agree with their native answers, $stack stopped earlier by WASI's 1 MiB stack (N0408), $differ differ; $refused refused by name ($byparts); $foreign left to their linker (their own C functions); $unbuilt neither built nor refused by name; $nonative not built natively"
 [ "$differ" -eq 0 ] && [ "$unbuilt" -eq 0 ] && [ "$nonative" -eq 0 ] || bad=$((bad + 1))
 
 [ "$(sh "$root/scripts/source-digest.sh" --root "$root" 2> /dev/null || echo unknown)" = "$src_digest" ] \
@@ -406,7 +424,7 @@ result=passed
     echo "tour $tours of 2 (-O0, -O2)"
     echo "failure $failure of 1 (status 2, N0405, after a sleep)"
     echo "refusals $refusals of 3 (tasks, channels, networking)"
-    echo "corpus total $total agree $agree stack $stack differ $differ refused $refused unbuilt $unbuilt no-native $nonative"
+    echo "corpus total $total agree $agree stack $stack differ $differ refused $refused foreign $foreign unbuilt $unbuilt no-native $nonative"
     echo "corpus refused-parts $byparts"
     sed 's/^/program /' "$out/corpus.txt"
     echo "result $result"
