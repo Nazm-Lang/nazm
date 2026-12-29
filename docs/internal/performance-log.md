@@ -5259,3 +5259,21 @@ runs each, median cycles (A 69 to 71M, B 80 to 87M over the four sessions): with
 aligned to 64 bytes 79M; on the receiver only 83M; every 1,024th position 92M; before the copy and the publish 161M;
 with the slot size loaded, not computed, 81M. So the path is sensitive to a few instructions of any kind, and why was
 not found.
+
+## 2026-12-29: channel hand-off placement after the Linux hang's fix, timed again
+
+Task 4.1 again, on `f3662255` (the monitor wakes a helper). `main` with M6 (`422e5a0b`, A) against the branch (B), built
+-O2, 40 interleaved runs each, whole process, macOS arm64.
+
+| program | A median (min) | B median (min) | B median/min | B/A |
+| --- | ---: | ---: | ---: | ---: |
+| `channels` | 58.6 (10.8) ms | 11.5 (10.9) ms | 1.06 | 0.20 |
+| `pingpong 100000` | 84.9 (42.8) ms | 44.5 (43.4) ms | 1.02 | 0.52 |
+| `fanin 1` | 16.8 (14.3) ms | 19.0 (15.9) ms | 1.19 | **1.13** |
+| `fanin 8` | 130.8 (14.4) ms | 19.5 (15.7) ms | 1.24 | 0.15 |
+| `fanin 16` | 87.3 (14.4) ms | 20.2 (16.3) ms | 1.24 | 0.23 |
+| `spawn 1000000` | 472.4 (443.1) ms | 363.8 (350.1) ms | 1.04 | 0.77 |
+
+Every median is still within 1.3x of its best run, so the fix costs the target nothing. `fanin 1` is 13% slower than
+`main` (11% on 2026-12-28, accepted then). The best runs of `fanin` are 9 to 13% slower than `main`'s best: `main` is
+faster when its placement happens to be right, and is right less often.
