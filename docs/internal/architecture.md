@@ -7883,6 +7883,27 @@ that bit before it parks and after it wakes, and a cancelled wait takes its reco
 on, as a close does. The pool's scheduling, pinning, stealing and preemption are unchanged: a
 cancellation is cooperative and preempts nothing. §7.122 gives the rest.
 
+**Amended (handoff-placement, 0.13, 2026-12-21): where hand-offs run.** A started task never changes
+worker (6.2), so two tasks that pass values through a channel run, for the whole run, either on one worker
+(each hand-off a switch on one core) or on two (each a wake across cores, the waiting side spinning or
+sleeping). Which one was decided at start-up by a race: `main`'s spawns went round robin to the workers'
+inboxes, splitting the pair, and every worker, idle as the pool starts, stole any unstarted task. That race
+was the trimodal spread of `channels`, `pingpong` and `fanin` (study 5.1, item 4). Now: `main`'s spawns go
+64 at a time to one worker (`(k >> 6) mod workers`). An idle worker takes another's unstarted tasks at once
+only when it holds 64 or more (`nz.pool_steal`); a spinner (`nz.pool_spin`) otherwise takes them from a
+worker whose *activity count* (offset 704 of the worker record, 832 bytes now, on a line only its own
+thread writes) has rested for 20 µs, watched from a moment the worker was running a task. A channel's every
+64th position (`nz.pool_note_chan`, from `nz.chq_enq` and `nz.chq_deq`, through `@nz.cur_task`) and a
+task's spawn move the count, so tasks busy with each other through a channel, or still starting their
+siblings, are not robbed. Since stealing is narrower, a sleeping worker is woken to help when no worker
+spins (`nz.pool_help`, `nz.pool_rouse`, `nz.pool_push`'s rule and deadlock detection's count; the spinning
+and sleeping counts in `@nz.pool_idle`): by a worker running a task with unstarted tasks behind it, once
+between two idle spells (a flag at 424), by a thief after it takes tasks, and by `main` at the second spawn
+of each run of 64. A helper that finds nothing sleeps again; helpers are hints and never needed for
+progress (preemption is). With one worker nothing changes: no spin, no steal, no help. The trace adds
+`wake_near`, `wake_across` and `help`, 21 counts a thread. Runtime ABI 66 → 68 (67 is held for
+another branch).
+
 ## 7.85 The standard library 1.0 — N84, 2026-10-04
 
 Written before the code. Area 16 is PARTIAL: N45's foundation is 34 functions in eight modules, enough

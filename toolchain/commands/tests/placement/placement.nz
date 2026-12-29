@@ -1,0 +1,136 @@
+// Where the pool runs tasks (`openspec/changes/handoff-placement/`), for `sched-placement.sh`, which
+// reads the scheduler's trace of each run (`NAZM_SCHED_TRACE`), never a time. ARG 0 picks the program:
+//
+//   pair N      one producer and one consumer spawned together by `main`, N values through a channel of
+//               capacity 1 (`bench/programs/channels.nz`'s shape): they should share a worker, every
+//               wake near (the trace's `wake_across` small)
+//   pingpong N  two tasks spawned together, N round trips over two channels of capacity 1
+//   fanin P     `main` spawns one task that spawns P producers, 200,000 values in all through one channel of
+//               capacity 1,024 that `main` drains (`bench/compare/nazm/fanin.nz`'s shape): the producers
+//               should stay on the worker they were spawned on (the trace's `stolen` 0)
+//   barrier W   once every worker has gone to sleep, `main` spawns W tasks that each wait, spinning, for
+//               all W to arrive: they start on one worker, and only helpers woken to steal them
+//               (`nz.pool_help`) let them run at once (the trace's `stolen` at least W - 1); without
+//               helpers they still end, by preemption
+//
+// Prints one line, the same under any schedule.
+use "@std/text"
+
+fn number(s: Str, d: Int) -> Int ! {} {
+    match text_parse_int(s) {
+        Result.Ok(value: v) => v,
+        Result.Err(error: e) => d,
+    }
+}
+
+fn produce(jobs: Chan, n: Int) -> Int {
+    let mut i = 1
+    while i <= n {
+        chan_send(jobs, i)
+        i += 1
+    }
+    0
+}
+
+fn consume(jobs: Chan, out: Chan) -> Int {
+    let buf = ints_new()
+    let mut sum = 0
+    while chan_recv(jobs, buf) { sum += ints_pop(buf) }
+    chan_send(out, sum)
+    0
+}
+
+fn ponger(ping: Chan, pong: Chan) -> Int {
+    let buf = ints_new()
+    while chan_recv(ping, buf) { chan_send(pong, ints_pop(buf) + 1) }
+    chan_close(pong)
+}
+
+fn pinger(n: Int, ping: Chan, pong: Chan, out: Chan) -> Int {
+    let buf = ints_new()
+    let mut sum = 0
+    let mut i = 0
+    while i < n {
+        chan_send(ping, i)
+        if chan_recv(pong, buf) { sum += ints_pop(buf) }
+        i += 1
+    }
+    chan_close(ping)
+    chan_send(out, sum)
+    0
+}
+
+fn send_range(from: Int, count: Int, c: Chan) -> Int {
+    let mut i = from
+    while i < from + count {
+        chan_send(c, i)
+        i += 1
+    }
+    0
+}
+
+fn feed(producers: Int, each: Int, c: Chan, tasks: SpawnCap) -> Int ! {spawn} {
+    scope {
+        let mut p = 0
+        while p < producers {
+            spawn send_range(p * each, each, c)
+            p += 1
+        }
+    }
+    chan_close(c)
+}
+
+fn arrive(arrived: Atomic, w: Int) -> Int {
+    atomic_add(arrived, 1)
+    let mut seen = atomic_load(arrived)
+    while seen < w { seen = atomic_load(arrived) }
+    0
+}
+
+fn nothing() -> Int { 0 }
+
+fn main(io: IoCap, tasks: SpawnCap, clock: TimeCap) {
+    let what = arg(0)
+    let n = number(arg(1), 1000)
+    let out = chan_new(1)
+    let buf = ints_new()
+    if what == "pair" {
+        let jobs = chan_new(1)
+        scope {
+            spawn consume(jobs, out)
+            scope { spawn produce(jobs, n) }
+            chan_close(jobs);
+        }
+        if chan_recv(out, buf) { println(ints_pop(buf)) }
+    } else if what == "pingpong" {
+        let ping = chan_new(1)
+        let pong = chan_new(1)
+        scope {
+            spawn ponger(ping, pong)
+            spawn pinger(n, ping, pong, out)
+        }
+        if chan_recv(out, buf) { println(ints_pop(buf)) }
+    } else if what == "fanin" {
+        let each = 200000 / n
+        let c = chan_new(1024)
+        let mut sum = 0
+        scope {
+            spawn feed(n, each, c, tasks)
+            while chan_recv(c, buf) { sum += ints_pop(buf) }
+        }
+        println(sum)
+    } else {
+        // The pool started, then every worker asleep (a spin lasts 50 microseconds).
+        scope { spawn nothing() }
+        time_sleep_ms(100)
+        let arrived = atomic_new(0)
+        scope {
+            let mut i = 0
+            while i < n {
+                spawn arrive(arrived, n)
+                i += 1
+            }
+        }
+        println(atomic_load(arrived))
+    }
+}

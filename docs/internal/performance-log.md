@@ -5193,3 +5193,87 @@ spreads under 1%, host lightly loaded):
 | the pipeline stage alone on its own source, LLVM text | 15.2 s, 151.6G instructions | 20.7 s, 216.9G (+43%) |
 
 With no gain on the LLVM backend, it is off there unless `--range-hoist` asks for it, and on for nzcg.
+
+## 2026-12-21: channel hand-off placement (trace counts and instructions, not time)
+
+`openspec/changes/handoff-placement/` (0.13 plan M3, study 5.1 item 4). The benchmarks built at -O2 by
+`main`'s (`7345d622`) `nazm` and code generator, with `main`'s pipeline (A) or the branch's (B, runtime ABI
+68), run through `cargo xtask host-run`, A and B interleaved, on a host loaded by other work (load 11–15).
+A run's mode is read from its `NAZM_SCHED_TRACE` line: the workers that ran at least 5% of its task parks
+(`1w`, `2w`, …), and `z` when its workers slept 200 times or more. Instructions are the run's retired
+instructions, all threads, from runs without the trace. Nothing was timed.
+
+| program | A: runs on one worker | B: runs on one worker | A instructions, median (least–most) | B instructions, median (least–most) |
+| --- | ---: | ---: | ---: | ---: |
+| `channels` | 24 / 60 | 59 / 60 | 247.9M (83.9–462.9M) | 85.6M (85.2–87.1M) |
+| `pingpong 100000` | 27 / 60 | 60 / 60 | 689.2M (394.7–874.6M) | 399.3M (398.6–400.6M) |
+| `fanin 1` | 30 / 30 | 30 / 30 | 299.8M (296.3–303.9M) | 309.3M (306.0–315.0M) |
+| `fanin 8` | 6 / 60 | 49 / 60 (7 more on two) | 611.9M (298.0–918.9M) | 310.7M (306.2–1,208.9M) |
+| `fanin 16` | 22 / 60 | 54 / 60 | 542.7M (307.1–880.9M) | 309.7M (305.2–356.7M) |
+| `spawn 1000000` | – | – | 3,441.0M (2,923.6–3,640.0M) | 2,701.4M (2,407.4–2,876.7M) |
+| `primes 10` | – | – | 1,939.8M (1,937.3–1,940.9M) | 1,942.1M (1,940.7–1,942.8M) |
+
+Instructions: 20 runs each (10 for `spawn` and `primes`); modes: 60 runs (30 for `fanin 1`).
+
+- **The modes.** On A, a `2w` run of `channels` or `pingpong` has `spin_found` equal to its parks (33,180 of
+  33,329): each hand-off crosses cores. B's one split `channels` run of 60 is the same shape (a worker's
+  thread descheduled for more than 20 µs on the loaded host is the likely way; `stolen` 1). `fanin 8` and
+  `16` on A spread over 2–10 workers, `stolen` 7–22, the producers' claims failing up to 1.3 million times
+  (`cas_failed`); on B the producers stay where `feed` spawned them (`stolen` 0 in 49 and 54 runs).
+- **`spawn`**: B sends the million spawns 64 at a time to a worker and wakes 737 sleeping workers against
+  A's 1,237 (380 of them as helpers); 21% fewer instructions.
+- **`primes`** (tasks that compute): B's `stolen` is 15 against A's 1 — `main`'s tasks start on one
+  worker and helpers spread them; +0.1% instructions.
+- **`fanin 1`** is +3.2% (+9.5M). At `NAZM_WORKERS=1` (no thief, no spinner but the one worker's) it is
+  +1.9% (294.0M against 299.6M, 10 runs each), at 2 workers +2.2%. `nz.chq_enq`'s prologue is unchanged
+  (the call is off its fast path), so the cost is the per-operation check of the position and, at more
+  workers, the idle workers' spin; not traced further. The timed A/B decides whether it shows.
+
+Round by round (`design.md` §6): a switch-count rule kept the pairs together (60/60) but spread `fanin`;
+watching the activity count from any moment let a spinner rob a worker that was still waking (32/60); the
+spawn mark and `main`'s help closed the gaps left. `toolchain/commands/tests/sched-placement.sh` holds the
+modes in 20 runs a check; each of the five mutants (`xtask/mutations/mutations.toml`, `handoff-*`) fails
+it, applied by hand. Left for the main session: the timed A/B of these programs in a quiet window (target:
+each median within 1.3x of its best run), the contained `sched` suite and the self-build, Windows.
+
+## 2026-12-28: channel hand-off placement, timed
+
+`openspec/changes/handoff-placement/` task 4.1. `main` (`7345d622`, A) against the branch (`90b9510a`, B), built -O2,
+40 interleaved runs (`fanin 1` 200, `fanin 16` 100), whole process, macOS arm64, load 3 to 5. Target: median within
+1.3x of the best run.
+
+| program | A median (min) | B median (min) | B median/min | B/A |
+| --- | ---: | ---: | ---: | ---: |
+| `channels` | 38.7 (10.7) ms | 11.4 (10.7) ms | 1.06 | 0.30 |
+| `pingpong 100000` | 82.8 (42.9) ms | 43.6 (43.0) ms | 1.01 | 0.53 |
+| `fanin 1` | 15.4 ms | 17.1 ms | 1.14 | **1.11** |
+| `fanin 8` | 127.5 (21.4) ms | 19.5 (15.7) ms | 1.24 | 0.15 |
+| `fanin 16` | 100.9 ms | 17.9 ms | 1.16 | 0.18 |
+| `spawn 1000000` | 464.8 (429.7) ms | 357.5 (350.5) ms | 1.02 | 0.77 |
+
+`fanin 16` still has slow runs: 7 of 100 over 100 ms (A: 51).
+
+`fanin 1` retires 1.7% more instructions but 18 to 24% more cycles, with one worker as with ten. Variants, 100 interleaved
+runs each, median cycles (A 69 to 71M, B 80 to 87M over the four sessions): without the count in `nz.chq_enq` and
+`nz.chq_deq` 68 to 71M; without it but with one `nop` at each entry 69M, with four 81M; with it and both functions
+aligned to 64 bytes 79M; on the receiver only 83M; every 1,024th position 92M; before the copy and the publish 161M;
+with the slot size loaded, not computed, 81M. So the path is sensitive to a few instructions of any kind, and why was
+not found.
+
+## 2026-12-29: channel hand-off placement after the Linux hang's fix, timed again
+
+Task 4.1 again, on `f3662255` (the monitor wakes a helper). `main` with M6 (`422e5a0b`, A) against the branch (B), built
+-O2, 40 interleaved runs each, whole process, macOS arm64.
+
+| program | A median (min) | B median (min) | B median/min | B/A |
+| --- | ---: | ---: | ---: | ---: |
+| `channels` | 58.6 (10.8) ms | 11.5 (10.9) ms | 1.06 | 0.20 |
+| `pingpong 100000` | 84.9 (42.8) ms | 44.5 (43.4) ms | 1.02 | 0.52 |
+| `fanin 1` | 16.8 (14.3) ms | 19.0 (15.9) ms | 1.19 | **1.13** |
+| `fanin 8` | 130.8 (14.4) ms | 19.5 (15.7) ms | 1.24 | 0.15 |
+| `fanin 16` | 87.3 (14.4) ms | 20.2 (16.3) ms | 1.24 | 0.23 |
+| `spawn 1000000` | 472.4 (443.1) ms | 363.8 (350.1) ms | 1.04 | 0.77 |
+
+Every median is still within 1.3x of its best run, so the fix costs the target nothing. `fanin 1` is 13% slower than
+`main` (11% on 2026-12-28, accepted then). The best runs of `fanin` are 9 to 13% slower than `main`'s best: `main` is
+faster when its placement happens to be right, and is right less often.
