@@ -380,7 +380,7 @@ pub fn ut_libexec(io: IoCap) -> Str {
         let from = ut_libexec_beside(io, shell)
         if from != "" { return from }
     }
-    let path = os_env_get("PATH")
+    let path = ut_path(io)
     let n = str_len(path)
     let sep = if os_family() == 2 { 59 } else { 58 }
     let mut start = 0
@@ -392,6 +392,24 @@ pub fn ut_libexec(io: IoCap) -> Str {
         let found = ut_libexec_beside(io, exe)
         if found != "" { return found }
         start = end + 1
+    }
+    ""
+}
+
+// `PATH`'s value. Windows names it `Path`, and its names do not differ by case, where `os_env_get` compares bytes:
+// up to 0.13.0 an installed `nazm.exe` found no stage through `Path` (0.13.1).
+fn ut_path(io: IoCap) -> Str {
+    let exact = os_env_get("PATH")
+    if exact != "" || os_family() != 2 { return exact }
+    for i in 0..os_env_count() {
+        let entry = os_env_at(i)
+        if str_len(entry) < 5 || str_byte(entry, 4) != 61 { continue }
+        let mut same = true
+        for k in 0..4 {
+            let b = str_byte(entry, k)
+            if b != str_byte("PATH", k) && b != str_byte("path", k) { same = false }
+        }
+        if same { return str_slice(entry, 5, str_len(entry)) }
     }
     ""
 }

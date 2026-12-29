@@ -16,6 +16,8 @@ import tempfile
 import time
 
 NAZM = os.path.abspath(sys.argv[1])
+# As INSTALL.txt says: on macOS a `nazm` that no shell started finds its stages only through `PATH`.
+os.environ["PATH"] = os.path.dirname(NAZM) + os.pathsep + os.environ.get("PATH", "")
 LINES = "".join(f"{i}\n" for i in range(200000))
 PROGRAMS = {
     "hello": 'fn main() { println("hi") }\n',
