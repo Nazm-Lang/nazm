@@ -1,7 +1,7 @@
 # Getting started
 
 From nothing to a checked, tested, formatted, natively compiled program and a small package,
-in about ten minutes. Every program on this page is real Nazm (the 1.0 draft, toolchain 0.13.0), and every command shown
+in about ten minutes. Every program on this page is real Nazm (the 1.0 draft, toolchain 0.13.1), and every command shown
 with its output is run by `crates/nazm-cli/tests/release_examples.rs`, which fails if this page
 stops being true.
 
@@ -15,11 +15,11 @@ nazm --version
 ```
 
 or download the archive for your machine and `SHA256SUMS` from the
-[release page](https://github.com/Nazm-Lang/nazm/releases/tag/v0.13.0), check the digest, unpack,
+[release page](https://github.com/Nazm-Lang/nazm/releases/tag/v0.13.1), check the digest, unpack,
 and put `bin/nazm` on `PATH`: `nazm-aarch64-apple-darwin.tar.gz` for an Apple Silicon Mac,
 `nazm-x86_64-apple-darwin.tar.gz` for an Intel Mac, `nazm-x86_64-pc-windows-gnu.tar.gz` for
 Windows. On a Mac the binary is ad hoc signed and not notarized, so clear the quarantine flag once
-(`docs/user/releases/0.13.0.md`, *Installing*). Either way, `nazm build` also needs `clang`: on
+(`docs/user/releases/0.13.1.md`, *Installing*). Either way, `nazm build` also needs `clang`: on
 macOS the Xcode command-line tools provide it (`xcode-select --install`); on Linux, install your
 distribution's `clang` package.
 A program that speaks TLS (`@std/tls`, or an `https` URL) also links OpenSSL 3 from the system:
@@ -66,9 +66,8 @@ SChannel; nothing more is installed.
 `sudo apt install clang libc6-dev` on Debian or Ubuntu, `sudo dnf install clang glibc-devel` on
 Fedora; glibc 2.38 or later. `nazm build --release` on Linux writes a stripped, position-independent
 executable with full RELRO and a non-executable stack; it is not signed, since Linux has no
-counterpart to macOS's ad hoc signature. The toolchain written in Nazm (0.12.0, in progress) has
-built itself on `aarch64-unknown-linux-gnu`; its `x86_64-unknown-linux-gnu` build has run only under
-emulation so far (`docs/user/support.md` says where).
+counterpart to macOS's ad hoc signature. The toolchain has built itself on
+`aarch64-unknown-linux-gnu`; its `x86_64-unknown-linux-gnu` build has run only under emulation so far (`docs/user/support.md` says where).
 
 ## 2. A first program
 
@@ -145,17 +144,13 @@ Hello, Nazm!
 
 The `authority:` line says what the program may touch — here only the screen, which `main` is
 given without asking; files, the network or other programs would each be named, because each must
-be written in `main`'s signature. There are two code generators, held to the same results. LLVM is the default; Cranelift
-generates code in process instead of through clang (`performance.md` has a dated build-time
-comparison):
+be written in `main`'s signature. There are two code generators, held to the same results. LLVM is the default
+for a program of this size; Nazm's own generates code without clang's optimiser, for quick
+unoptimised builds:
 
-<!-- run -->
-```console
-$ nazm build hello.nz -o hello-fast --backend cranelift
-authority: OutCap (given to main): prints to standard output and error
-hello-fast
-$ ./hello-fast
-Hello, Nazm!
+```sh
+nazm build hello.nz -o hello-fast --backend nazm
+./hello-fast
 ```
 
 ## 5. Test it
