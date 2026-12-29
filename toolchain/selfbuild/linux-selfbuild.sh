@@ -161,6 +161,10 @@ core_arch=$arch
 # --- the steps ----------------------------------------------------------------------------------
 # The release configuration, every Nazm stage's; the seed's is the same but for `--release` (above).
 cfg=(--release --backend "$backend" --no-cache --target "$target")
+# The shipped programs are built at `-O1` (openspec `optimised-toolchain`), in every stage a Nazm-built builder builds;
+# the corpus, the probes and stage 0 stay at the default level. `SELFBUILD_LEVEL=0` builds them as 0.12.0 did.
+level=${SELFBUILD_LEVEL:-1}
+case $level in 0 | 1 | 2 | 3) ;; *) stage_fail "refused [level]: SELFBUILD_LEVEL is 0 to 3, not '$level'" ;; esac
 cfg_seed=(--backend llvm --no-cache --target "$target")
 
 programs=$(grep -v '^[[:space:]]*#' "$root/toolchain/selfbuild/programs.txt" | grep -v '^[[:space:]]*$')
@@ -177,11 +181,11 @@ step() {
     "$tools/peak" "$label" "$peaks" "$deadline" "$@" 2> "$errf" < /dev/null
 }
 
-# `build_with BIN DEST NAME SOURCE [HEAP]`: BIN's builder builds SOURCE into DEST/NAME.
+# `build_with BIN DEST NAME SOURCE [HEAP [LEVEL]]`: BIN's builder builds SOURCE into DEST/NAME.
 build_with() {
-    B=$1; dest=$2; name=$3; src=$4; h=${5:-$heap}
+    B=$1; dest=$2; name=$3; src=$4; h=${5:-$heap}; lv=${6:-0}
     NAZM_LIBRARY="$root/library" NAZM_PIPELINE="$B/pl" NAZM_NZCG="$B/cg" \
-        step "$(basename "$dest") $name build" 1800 "$B/nazm" build "${cfg[@]}" --heap-limit "$h" "$root/$src" -o "$dest/$name" \
+        step "$(basename "$dest") $name build" 1800 "$B/nazm" build "${cfg[@]}" --opt-level "$lv" --heap-limit "$h" "$root/$src" -o "$dest/$name" \
         > "$dest/$name.build.out" || {
             st=$?
             cp "$errf" "$dest/$name.build.err" 2> /dev/null
@@ -191,7 +195,7 @@ build_with() {
     return 0
 }
 
-say "linux-selfbuild: target $target, backend $backend, heap limit $heap, release configuration, $env_kernel, $env_clang, $env_libc"
+say "linux-selfbuild: target $target, backend $backend, heap limit $heap, release configuration at -O$level, $env_kernel, $env_clang, $env_libc"
 say "linux-selfbuild: commit $src_commit (tree clean: $src_clean), build-input digest $src_digest"
 
 # --- stage 0: the seed (Rust, run directly) builds the builder ---------------------------------------
@@ -212,7 +216,7 @@ for s in $(seq 1 "$stages"); do
     mkdir -p "$dest"
     for p in $builder $others; do
         name=${p%%:*}; src=${p#*:}
-        build_with "$prev" "$dest" "$name" "$src" || fail "stage $s: $name did not build; the loop stops here"
+        build_with "$prev" "$dest" "$name" "$src" "$heap" "$level" || fail "stage $s: $name did not build; the loop stops here"
     done
     say "stage $s: stage $((s - 1))'s builder built $(echo "$names" | wc -l | tr -d ' ') programs"
     prev="$dest"

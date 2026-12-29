@@ -129,13 +129,17 @@ sha256_of() { shasum -a 256 "$1" 2> /dev/null | cut -d' ' -f1; }
 wcfg=(--backend llvm --no-cache --target "$target")
 mcfg=(--release --backend llvm --no-cache --target aarch64-apple-darwin)
 [ "$(uname -m)" = arm64 ] || mcfg=(--release --backend llvm --no-cache --target x86_64-apple-darwin)
+# The shipped programs are built at `-O1` (openspec `optimised-toolchain`), in every stage a Nazm-built builder builds;
+# the corpus, the probes and stage 0 stay at the default level. `SELFBUILD_LEVEL=0` builds them as 0.12.0 did.
+level=${SELFBUILD_LEVEL:-1}
+case $level in 0 | 1 | 2 | 3) ;; *) stage_fail "refused [level]: SELFBUILD_LEVEL is 0 to 3, not '$level'" ;; esac
 lib_env=(NAZM_LIBRARY="$root/library" NAZM_PIPELINE="$STAGE/pl" NAZM_NZCG="$STAGE/cg")
 
-# `wbuild DEST NAME SOURCE HEAP`: STAGE's nazm builds SOURCE for Windows into DEST/NAME.exe.
+# `wbuild DEST NAME SOURCE HEAP [LEVEL]`: STAGE's nazm builds SOURCE for Windows into DEST/NAME.exe.
 wbuild() {
-    dest=$1; name=$2; src=$3; h=$4
+    dest=$1; name=$2; src=$3; h=$4; lv=${5:-0}
     mkdir -p "$dest"
-    (export "${lib_env[@]}"; step "win $(basename "$dest") $name build" 1800 "$STAGE/nazm" build "${wcfg[@]}" --heap-limit "$h" \
+    (export "${lib_env[@]}"; step "win $(basename "$dest") $name build" 1800 "$STAGE/nazm" build "${wcfg[@]}" --opt-level "$lv" --heap-limit "$h" \
         "$src" --objects "$dest/$name.o" -o "$dest/$name" > "$dest/$name.build.out" 2> /dev/null) \
         || { cp "$errf" "$dest/$name.build.err"; fail "the Windows build of $src did not finish: $(head -c 400 "$errf")"; }
     cp "$errf" "$dest/$name.build.err"
@@ -152,7 +156,7 @@ if [ -n "${WSB_REUSE:-}" ]; then
     say "WSB_REUSE=$WSB_REUSE: the builds are an earlier run's; a smoke run, not the evidence"
 else
 for d in win win2; do
-    for p in $programs; do wbuild "$out/$d" "${p%%:*}" "$root/${p#*:}" "$heap"; done
+    for p in $programs; do wbuild "$out/$d" "${p%%:*}" "$root/${p#*:}" "$heap" "$level"; done
 done
 same=0; differ=0
 for p in $programs; do
@@ -169,7 +173,7 @@ wbuild "$out/win" probe-big "$root/toolchain/selfbuild/winprobe/fill.nz" 3G 2> /
 mkdir -p "$out/mac"
 for p in $programs; do
     n=${p%%:*}
-    (export "${lib_env[@]}"; step "mac $n build" 1800 "$STAGE/nazm" build "${mcfg[@]}" --heap-limit "$heap" "$root/${p#*:}" -o "$out/mac/$n" \
+    (export "${lib_env[@]}"; step "mac $n build" 1800 "$STAGE/nazm" build "${mcfg[@]}" --opt-level "$level" --heap-limit "$heap" "$root/${p#*:}" -o "$out/mac/$n" \
         > "$out/mac/$n.build.out" 2> /dev/null) || fail "the reference build of $n did not finish: $(head -c 400 "$errf")"
 done
 say "S17.1 reference: the same nine built for this Mac from the same tree"
