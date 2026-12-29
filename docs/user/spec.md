@@ -1,6 +1,6 @@
 # Nazm language specification
 
-**Status: the 1.0 draft of the Nazm language, the executable language of the toolchain 0.12.0
+**Status: the 1.0 draft of the Nazm language, the executable language of the toolchain 0.13.0
 public preview, and the draft of the 1.x line's stable contract** — in force from 1.0, and until
 then a target a 0.x release may still change, saying so in its release notes. It is normative for
 what it settles:
@@ -3269,12 +3269,12 @@ Every one of the following is *not* claimed, because none of it is implemented:
 - **No deadlock freedom.** Two tasks that each wait for the other wait forever. Nothing in
   the capture rules prevents it, and no ownership discipline implies it. Neither does a
   scope: it waits for its tasks unconditionally, so a body that blocks on a task that
-  cannot proceed hangs the program. *(0.12.0)* Detection is designed and **not shipped**: it would
-  fail with `N0417`, naming where each waits, when every task and `main` wait and nothing — no timer,
-  socket, child process or C code — could wake one, but its measured cost on the thread model was
-  over the 1% it was allowed (2026-12-05), so such a program still hangs, and `N0417` is declared and
-  never raised. Were it shipped, a cycle among some tasks while others run would still not be
-  detected.
+  cannot proceed holds it there. *(0.13.0)* What is detected is a program in which nothing can happen
+  again: when every task and `main` wait, and nothing — no timer, socket, child process or C code —
+  could wake one, the program fails with `N0417`, naming where each waits, and exit status 2, under
+  every scheduler and in the interpreter. That is a report of a hang, not freedom from one: a cycle
+  among some tasks while others run, or while something outside the tasks is pending, is not
+  detected, and those tasks wait forever. In 0.12.0 nothing was detected.
 - **Cancellation is cooperative.** Closing a channel, and *(0.12.0)* `task_kill` on a task's
   handle (*Supervision*). A cancelled task stops at its next wait or when it asks
   `task_cancelled()`; a task that computes without waiting is not interrupted. There is no

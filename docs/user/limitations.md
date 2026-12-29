@@ -2,7 +2,7 @@
 
 One list, kept current, of what Nazm does **not** do or does only partly — the v1 foundation and
 everything N49–N74 added to it, as audited in N75, and kept current through the 1.0 draft (Gate 1,
-2026-10-07; the 0.9.0 preview, 2026-10-12; 0.10.0, 2026-10-15; 0.11.0, 2026-11-28; 0.12.0, 2026-12-13). What 1.0 will promise about what is here is
+2026-10-07; the 0.9.0 preview, 2026-10-12; 0.10.0, 2026-10-15; 0.11.0, 2026-11-28; 0.12.0, 2026-12-13; 0.13.0, TODO(gate): release date). What 1.0 will promise about what is here is
 `stability.md`. Each line names the
 capability-matrix area that owns it (`capability-matrix.md`), where the evidence and the status
 live; this file adds nothing a reader could not find there, and exists so nothing material is
@@ -314,7 +314,7 @@ can, since R1.5 D11, from the system's libraries); one Nazm library per C progra
   worker, and a task's stack is fixed (`NAZM_TASK_STACK`, 256 KiB). A program that calls C runs a
   thread per task unless `NAZM_SCHEDULER=pool`, because nothing hands a blocking foreign call off
   its worker. The interpreter keeps a thread per task. *Narrowed in
-  N106:* until then one OS thread per task by default, and the pool verified on macOS only. No detached tasks; deadlock is possible and not detected, on either model
+  N106:* until then one OS thread per task by default, and the pool verified on macOS only. No detached tasks; deadlock is possible, and detected only when every task waits (`N0417`, 0.13.0)
   (areas 14, 15). *Narrowed in N54:* select over typed channels, a select deadline under
   a `TimeCap`, and cancellation by closing a channel a task selects on exist; nothing is cancelled
   on a sibling's failure, and nothing selects over sends or over the `Int` channel. Where a task is
@@ -365,9 +365,9 @@ can, since R1.5 D11, from the system's libraries); one Nazm library per C progra
     (`sv.cancel_at_every_wait` holds the waits that are observed). Not observed: a child process's
     exit (`os_wait`), a read of standard input or of a file, and a wait in C. A pool task holding its
     worker in one of those stays there until the system answers.
-  - **Deadlocks are still not detected.** `N0417` is declared and never raised: detection cost more
-    than its 1% allowance on the thread model (decisions log, 2026-12-05), so tasks that wait on
-    each other, wholly or in part, hang.
+  - **Only a whole-program deadlock is detected** (0.13.0). `N0417` ends a program whose every task
+    and `main` wait with nothing to wake them. Some tasks waiting on each other while others run, or
+    while a timer, a socket, a child process or C code is pending, still wait forever.
   - **A failure cancels no plain task.** A scope whose body fails still waits for the tasks `spawn`
     started, which may hang forever (`sv.failure_joins_plain_children`); only linked and trapped
     children are killed, by a scope left by a failure, a cancellation or a kill. Holder's answer to
