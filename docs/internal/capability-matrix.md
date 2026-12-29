@@ -2642,10 +2642,10 @@ included. `crates/nazm-cli/tests/select.rs`, 5 tests more; `toolchain/interp` an
 
 *Supervision, 0.12.0 (SV1 to SV7), 2026-12-08: task handles, exit reasons, cancellation, links, monitors,
 reaping and `@std/supervise` — VERIFIED for the toolchain written in Nazm; the frozen seed refuses the
-built-ins (epoch 91) and does not carry the module; deadlock detection MISSING.* Specified in
+built-ins (epoch 91) and does not carry the module; deadlock detection MISSING then, VERIFIED since SV8, 2026-12-21.* Specified in
 `docs/user/spec.md` (*Supervision*) before the code; the law is `architecture.md` §7.122; the toolchain's
 semantic epoch is 92 and its runtime ABI 62 (`docs/user/stability.md`); `N0638` and `N0418` are raised,
-`N0417` is declared and never raised. The evidence is the scheduler suite's `sv.*` cases
+`N0417` was declared and never raised until SV8. The evidence is the scheduler suite's `sv.*` cases
 (`toolchain/commands/tests/sched/cases/`, run by `cargo xtask contained sched`), each held to its
 expectation under every build (llvm and nazm, `-O0` and `-O2`), the pool at several worker counts, threads
 and the interpreter; there is no Rust-crate test, the seed being frozen (`crates/nazm-cli/tests/stdlib_1_0.rs`
@@ -2663,7 +2663,7 @@ only leaves the preview module out of the 1.0 manifest by name).
 | `@std/supervise`: strategies, stop order, policies, intensity, escalation; the worked example | VERIFIED (a preview, outside `API-1.0`) | `sv.supervise_strategies`, `sv.supervise_policies_and_dynamic`, `sv.supervise_intensity`, `sv.supervise_escalates_to_main`, `sv.supervise_echo` (`examples/supervised-echo/`, loopback) |
 | A kill of a task that computes without waiting, or waits in a child's exit, standard input, a file or C | MISSING, by decision | cooperative kill (holder's Q1); `docs/user/limitations.md` |
 | Failure of a scope's body cancelling its plain `spawn` tasks | MISSING, by decision | holder's Q5; `sv.failure_joins_plain_children` holds the unchanged behaviour |
-| Deadlock detection (`N0417`) | MISSING | designed (`design.md` §11); its A/B of 2026-12-05 cost more than 1% under `threads` (`decisions-log.md`), so it is not shipped; draft PR #94 |
+| Deadlock detection (`N0417`), every task and `main` waiting with nothing to wake one | VERIFIED | `sv.deadlock_two_tasks`, `sv.deadlock_main_joins_a_task`, `sv.deadlock_many_waiters`, `sv.deadlock_select`; never raised wrongly: `sv.deadlock_negatives`, `sv.deadlock_thread_in_c`. SV8, 0.13.0 (#94); a cycle among some tasks while others run is not detected, by design |
 
 **Contained runs** (`openspec/changes/supervision/tasks.md`, recorded as they ran, each case agreeing under
 every build, scheduler, worker count and the interpreter): 2026-12-03, `cargo xtask contained --profile p4t4
