@@ -9,11 +9,11 @@
 
 ## 3 — The same answers
 
-- [ ] 3.1 Objects, diagnostics and exit statuses of both toolchains over the corpus
-- [ ] 3.2 The self-build's peak memory stays within `host-run`'s limit
+- [x] 3.1 Objects, diagnostics and exit statuses of both toolchains over the corpus: 357 of 357 the same (119 programs, 2026-12-29)
+- [x] 3.2 The self-build's peak memory stays within `host-run`'s limit: 1,745 MiB at most
 
 ## 4 — The gate
 
-- [ ] 4.1 macOS self-build: stages 1 to 3 byte-identical
+- [x] 4.1 macOS self-build: stages 1 to 3 byte-identical (`bc1840a8`, aarch64)
 - [ ] 4.2 Windows self-build: reproducible, answers agree
-- [ ] 4.3 Contained `selfbuild`
+- [x] 4.3 Contained `selfbuild` (`bc1840a8`)
