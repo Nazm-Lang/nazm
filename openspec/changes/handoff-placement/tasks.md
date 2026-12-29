@@ -26,4 +26,4 @@ timed A/B is the main session's (`design.md` §6).
 
 - [x] 4.1 Timed A/B of `channels`, `pingpong`, `fanin` and `spawn` against `main` in a quiet window (target: median within 1.3x of the best run): met by all six; `fanin 1` is 11% slower than `main`, accepted 2026-12-28 (performance log, decisions log)
 - [x] 4.2 `cargo xtask contained sched`, `selfhost` and `selfbuild` on this branch: all passed at `f3662255` (2026-12-29)
-- [ ] 4.3 The scheduler suite on Windows
+- [x] 4.3 The scheduler suite on Windows (2026-12-29, `f3662255`, LLVM -O2, and -O0 for the pool, `select`, `fs.*` and deadlock cases, on one PC): 2,033 of 2,075 runs give the recorded answers; the other 42 are the harness's. 12 start `bash`, which the PC has not (12 of 12 agree with PowerShell children); 20 pass a 10,000-character argument, over `cmd`'s 8,191 (31 of 31 agree with 7,000 tasks); 10 built at -O2 a case that says not to be (-O0 agrees)

@@ -248,13 +248,17 @@ native_own() {
     if [ -n "$progs" ]; then
         # The program's own units (`m0`, ..., and generic instances `g0`, ...) differ: its own only when they call the runtime's string equality
         # (`nz.str_eq`, runtime ABI 64) or define the index failure's helper without a suffix of each site's own
-        # (`nz.h.fail.index`, B6), and, built again with the seed's (`nazm build --seed-boxes`: `memcmp`, a suffix
-        # per site), are the seed's bytes, with only the units made with the runtime different.
+        # (`nz.h.fail.index`, B6) or tell the runtime where a task waits (`nz.chan_send_at` and its fellows: supervision
+        # SV8, 0.13.0), and, built again with the seed's (`nazm build --seed-boxes`: `memcmp`, a suffix per site, the
+        # waits without a place), are the seed's bytes, with only the units made with the runtime different.
         why_own=""
         find "$no/probe/gen" -name '*.[mg][0-9]*.ll' -exec grep -l '@nz\.str_eq' {} + 2> /dev/null | grep -q . &&
             why_own="string equality (nz.str_eq, runtime ABI $(own_abi))"
         if find "$no/probe/gen" -name '*.[mg][0-9]*.ll' -exec grep -l '@nz\.h\.fail\.index' {} + 2> /dev/null | grep -q .; then
             why_own="${why_own:+$why_own; }an index failure's text (nz.h.fail.index, one datum a site)"
+        fi
+        if find "$no/probe/gen" -name '*.[mg][0-9]*.ll' -exec grep -lE '@nz\.(chanv?_(send|recv)|chanv_select|sel_wait|scope_join(_to)?)_at\(' {} + 2> /dev/null | grep -q .; then
+            why_own="${why_own:+$why_own; }a wait's place (deadlock detection, N0417)"
         fi
         [ -n "$why_own" ] || return 1
         own_probe_seed "$no" || return 1
