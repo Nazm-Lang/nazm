@@ -326,7 +326,15 @@ pub fn ld_load_over(root: Str, library: Str, source_root: Str, packages: Package
         } else {
             if over == false {
                 if file_exists(file) == false {
-                    unreadable = "No such file or directory (os error 2)";
+                    // Missing, or not this user's to read: the system says which.
+                    let h = os_open_read(file);
+                    let status = os_status(h);
+                    if status < 0 {
+                        unreadable = str_concat(os_error_text(status), str_concat(str_concat(" (os error ", int_to_str(0 - status)), ")"));
+                    } else {
+                        os_close(h);
+                        unreadable = "No such file or directory (os error 2)";
+                    }
                 } else {
                     if ld_is_directory(file, io) {
                         unreadable = "Is a directory (os error 21)";

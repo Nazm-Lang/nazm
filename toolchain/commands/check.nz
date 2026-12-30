@@ -89,6 +89,14 @@ fn is_dir(io: IoCap, p: Str) -> Bool { stat_kind(io, p) == 1 }
 fn exists(io: IoCap, p: Str) -> Bool { stat_kind(io, p) >= 0 }
 
 // Whether `read_to_string` reads `path` whole: it opens, it is not a directory, and it is UTF-8.
+// Whether the system lets this user read `path`: where it does not, the loader says why (`N0205`).
+fn opens(io: IoCap, path: Str) -> Bool {
+    let h = os_open_read(path)
+    if os_status(h) < 0 { return false }
+    os_close(h)
+    true
+}
+
 fn readable_text(io: IoCap, path: Str) -> Bool {
     if stat_kind(io, path) != 0 { return false }
     let h = os_open_read(path)
@@ -427,7 +435,7 @@ pub fn check_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, c: Cli) -> Int {
     if cli_present(c, 2) && packaged { refuse(io, "`--source-root` for a package's module") }
     let summary = cli_present(c, 5)
     if report && !no_cache { refuse(io, "`--cache-report` with the check cache") }
-    if !entry && exists(io, file) && !readable_text(io, file) { refuse(io, "a root module that is not a readable UTF-8 file") }
+    if !entry && exists(io, file) && opens(io, file) && !readable_text(io, file) { refuse(io, "a root module that is not a readable UTF-8 file") }
 
     let f = fx_check_profiles(abs, if cli_present(c, 2) { given_prefix + given } else { "" }, library, fe_host_os(), fe_host_arch(), profiles_sorted(in_force), io)
     // `root::decide`'s refusal: a manifest that is not one, a marker that is not empty, a given root
