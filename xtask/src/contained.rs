@@ -277,8 +277,25 @@ pub(crate) fn cache_volume(namespace: &str, key: &str) -> String {
     format!("nazm-verify-{namespace}-{}", key.get(..16).unwrap_or(key))
 }
 
+/// What a mutation session links its Rust with: the image's `ld.lld` (LLD 19), as `NAME=VALUE`
+/// words for the session's `export`, one per Linux target. A campaign relinks a test binary for
+/// every mutant, and GNU `ld` took more than half of that: 5.6 s a rebuild of `nazm-cli`'s
+/// `cli_m_r` against 2.6 s (2026-12-29, three each). Cargo's per-target variables reach
+/// only what Cargo builds, never the programs the tests build with `clang`. Every other workload keeps
+/// GNU `ld`, so the suite's evidence is of the binaries it always was.
+pub(crate) fn mutate_linker() -> String {
+    ["AARCH64", "X86_64"]
+        .map(|arch| {
+            format!("CARGO_TARGET_{arch}_UNKNOWN_LINUX_GNU_RUSTFLAGS=\"{MUTATE_LINK_ARGS}\"")
+        })
+        .join(" ")
+}
+
+const MUTATE_LINK_ARGS: &str = "-Clink-arg=-fuse-ld=lld -Clink-arg=-B/usr/lib/llvm-19/bin";
+
 /// This repository's fields, read now. The container sets no `RUSTFLAGS` and the host's is
-/// not passed in, so the flags are the image's; they are recorded rather than assumed.
+/// not passed in, so the flags are the image's, and the mutation session's linker; they are
+/// recorded rather than assumed.
 pub(crate) fn cache_fields(repo: &Path) -> Result<CacheFields, String> {
     let image = Command::new("docker")
         .args([
@@ -311,7 +328,7 @@ pub(crate) fn cache_fields(repo: &Path) -> Result<CacheFields, String> {
             .to_owned(),
         lockfile: digest("Cargo.lock")?,
         toolchain: digest("rust-toolchain.toml")?,
-        rustflags: format!("image env {rustflags}; no RUSTFLAGS passed"),
+        rustflags: format!("image env {rustflags}; no RUSTFLAGS passed; mutate {MUTATE_LINK_ARGS}"),
         profile: "dev and test, as Cargo.toml declares them".to_owned(),
     })
 }
@@ -1290,6 +1307,21 @@ mod tests {
 
     /// Every compatibility field is in the key: a changed lockfile, toolchain, image,
     /// flags or profile is a new key and so a new volume, never a partial reuse. N32-H2.
+    #[test]
+    fn a_mutation_session_links_with_lld_on_both_linux_targets_and_quotes_its_flags() {
+        let words = mutate_linker();
+        for arch in ["AARCH64", "X86_64"] {
+            assert!(
+                words.contains(&format!(
+                    "CARGO_TARGET_{arch}_UNKNOWN_LINUX_GNU_RUSTFLAGS=\"-Clink-arg=-fuse-ld=lld "
+                )),
+                "{words}"
+            );
+        }
+        // `export A="…" B="…"`: a flag outside its quotes would be a name to export.
+        assert_eq!(words.matches('"').count(), 4, "{words}");
+    }
+
     #[test]
     fn every_compatibility_field_changes_the_cache_key() {
         let base = cache_key(&fields());

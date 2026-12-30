@@ -624,12 +624,13 @@ pub(crate) fn run_contained(args: &[String]) -> ExitCode {
             // dies the pid namespace takes every descendant with it.
             let deadline = bounds.deadline.as_secs().saturating_sub(20);
             let par = mutate_parallelism(profile);
+            let linker = contained::mutate_linker();
             (
                 "mutate",
                 shell(&format!(
                     "rm -rf /work/mut && mkdir -p /work/mut /work/campaigns \
                      && tar -C /src -cf - --exclude=./target --exclude=./.git --exclude=.nazm . | tar -C /work/mut -xmf - \
-                     && cd /work/mut && export CARGO_TARGET_DIR=/work/target \
+                     && cd /work/mut && export CARGO_TARGET_DIR=/work/target {linker} \
                      && cargo build -q -p xtask --jobs {j} \
                      && exec timeout -s TERM -k 15 {deadline} /work/target/debug/xtask mutate \
                         --reset-derived-caches --disposable-target --export-journal --campaign-dir /work/campaigns \

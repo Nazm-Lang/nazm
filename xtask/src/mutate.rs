@@ -1833,7 +1833,7 @@ pub(crate) fn verify_killer(
         rebuilt: Vec::new(),
     };
     let build = |ex: &mut campaign::Real<'_>, when: &str| -> Result<(), String> {
-        match ex.build().0 {
+        match ex.build(None).0 {
             campaign::Build::Built => Ok(()),
             other => Err(format!("{when}: the workspace did not build ({other:?})")),
         }

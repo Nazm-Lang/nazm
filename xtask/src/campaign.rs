@@ -228,7 +228,8 @@ pub(crate) struct StepRun {
 
 /// Runs builds and tests. The real one spawns processes; tests use a script.
 pub(crate) trait Executor {
-    fn build(&mut self) -> (Build, f64);
+    /// Builds the mutated tree: what `killer` needs, or the whole workspace, tests included, for `None`.
+    fn build(&mut self, killer: Option<&TestSelector>) -> (Build, f64);
     /// Runs one step. `expected_results` is how many `test result:` lines a complete
     /// run reports.
     fn test(&mut self, step: &Step, expected_results: usize) -> (Observation, f64, f64);
@@ -249,7 +250,7 @@ pub(crate) fn decide(
     ex: &mut dyn Executor,
     baseline_results: usize,
 ) -> Provisional {
-    let (build, build_secs) = ex.build();
+    let (build, build_secs) = ex.build(None);
     let mut runs = Vec::new();
     let stop = |verdict, runs| Provisional {
         verdict,
@@ -310,31 +311,43 @@ pub(crate) fn decide(
 /// later, baseline included. Tier 1 needs no baseline suite: `judge` expects one binary
 /// from an exact killer, and that the killer passed without the mutant is observed
 /// directly, once per session.
+///
+/// Before each killer it builds what that killer needs, not the workspace (2026-12-29): the workspace build
+/// was 63% of a campaign, 92 units for a mutant whose killer uses a few. A killer's failure is the evidence, and
+/// nothing outside its own build is part of it. A mutant that breaks only some other target is `caught` here, on
+/// a killer that built, ran and failed, where the workspace build called it unusable; one whose killer does not build
+/// is unusable in both. A killer that may run a program another package builds gets the workspace build
+/// ([`TestSelector::builds_alone`]), and so does everything [`decide`] decides.
 pub(crate) fn decide_direct(p: &MutationPlan, ex: &mut dyn Executor) -> Option<Provisional> {
-    let (build, build_secs) = ex.build();
-    let stop = |verdict, runs| Provisional {
-        verdict,
-        build_secs,
-        steps: runs,
+    let mut build_secs = 0.0;
+    let mut workspace_built = false;
+    let stop = |verdict, build_secs, runs| {
+        Some(Provisional {
+            verdict,
+            build_secs,
+            steps: runs,
+        })
     };
-    match build {
-        Build::Built => {}
-        Build::Refused => return Some(stop(Verdict::DidNotBuild, Vec::new())),
-        Build::TimedOut(why) => {
-            return Some(stop(Verdict::TimedOut(format!("build: {why}")), Vec::new()))
-        }
-        Build::Failed(why) => {
-            return Some(stop(
-                Verdict::RunnerFailed(format!("build: {why}")),
-                Vec::new(),
-            ))
-        }
-    }
     let mut runs = Vec::new();
     for step in steps(p, Strategy::Targeted)
         .into_iter()
         .filter(|s| s.tier == Tier::Direct)
     {
+        if !workspace_built {
+            let alone = step.selector.as_ref().filter(|s| s.builds_alone());
+            workspace_built = alone.is_none();
+            let (build, secs) = ex.build(alone);
+            build_secs += secs;
+            let verdict = match build {
+                Build::Built => None,
+                Build::Refused => Some(Verdict::DidNotBuild),
+                Build::TimedOut(why) => Some(Verdict::TimedOut(format!("build: {why}"))),
+                Build::Failed(why) => Some(Verdict::RunnerFailed(format!("build: {why}"))),
+            };
+            if let Some(v) = verdict {
+                return stop(v, build_secs, runs);
+            }
+        }
         let (obs, secs, compile_secs) = ex.test(&step, 1);
         let exact = step.selector.as_ref().is_some_and(|s| s.exact.is_some());
         let (outcome, verdict) = judge(&step, &obs, 1, exact);
@@ -346,7 +359,7 @@ pub(crate) fn decide_direct(p: &MutationPlan, ex: &mut dyn Executor) -> Option<P
             compile_secs,
         });
         if let Some(v) = verdict {
-            return Some(stop(v, runs));
+            return stop(v, build_secs, runs);
         }
     }
     None
@@ -361,8 +374,8 @@ pub(crate) struct Recording<'e> {
 }
 
 impl Executor for Recording<'_> {
-    fn build(&mut self) -> (Build, f64) {
-        self.inner.build()
+    fn build(&mut self, killer: Option<&TestSelector>) -> (Build, f64) {
+        self.inner.build(killer)
     }
 
     fn test(&mut self, step: &Step, expected: usize) -> (Observation, f64, f64) {
@@ -718,14 +731,14 @@ impl Real<'_> {
 }
 
 impl Executor for Real<'_> {
-    fn build(&mut self) -> (Build, f64) {
-        let f = self.invoke(
-            "build",
-            plan::workspace_build(self.parallelism),
-            self.deadlines.build_secs,
+    fn build(&mut self, killer: Option<&TestSelector>) -> (Build, f64) {
+        let args = killer.map_or_else(
+            || plan::workspace_build(self.parallelism),
+            |k| k.build_args(self.parallelism),
         );
+        let f = self.invoke("build", args, self.deadlines.build_secs);
         let secs = f.elapsed.as_secs_f64();
-        self.rebuilt = rebuilt_units(&f.stdout);
+        self.rebuilt.extend(rebuilt_units(&f.stdout));
         let b = match &f.ended {
             Ended::Exited(s) if s.success() => Build::Built,
             Ended::Exited(s) => match procs::signal_of(s) {
@@ -1367,10 +1380,13 @@ mod tests {
         build: Build,
         answers: VecDeque<Observation>,
         asked: Vec<Tier>,
+        /// What each build was for: a killer, or the workspace.
+        built: Vec<Option<TestSelector>>,
     }
 
     impl Executor for Script {
-        fn build(&mut self) -> (Build, f64) {
+        fn build(&mut self, killer: Option<&TestSelector>) -> (Build, f64) {
+            self.built.push(killer.cloned());
             (self.build.clone(), 1.0)
         }
         fn test(&mut self, step: &Step, _expected: usize) -> (Observation, f64, f64) {
@@ -1388,6 +1404,7 @@ mod tests {
             build: Build::Built,
             answers: answers.into(),
             asked: Vec::new(),
+            built: Vec::new(),
         }
     }
 
@@ -1516,6 +1533,31 @@ mod tests {
         let d = decide_direct(&a_plan(1, 0), &mut ex).expect("decided");
         assert!(matches!(d.verdict, Verdict::DidNotBuild));
         assert!(ex.asked.is_empty());
+    }
+
+    #[test]
+    fn a_killer_is_built_alone_unless_its_package_reaches_another_build() {
+        // Two killers, each built before it runs; nothing else is.
+        let mut ex = script(vec![pass(), fail()]);
+        let d = decide_direct(&a_plan(2, 2), &mut ex).expect("decided");
+        assert_eq!(ex.built, vec![Some(sel(Some("k"))), Some(sel(Some("k")))]);
+        assert!((d.build_secs - 2.0).abs() < 1e-9);
+        // The first killer decides: the second is never built.
+        let mut ex = script(vec![fail()]);
+        assert!(decide_direct(&a_plan(2, 2), &mut ex).is_some());
+        assert_eq!(ex.built.len(), 1);
+        // One that may run another package's program: the workspace, once.
+        let mut plan = a_plan(2, 0);
+        for k in &mut plan.killers {
+            k.target.package = "nazm-mcp".to_owned();
+        }
+        let mut ex = script(vec![pass(), fail()]);
+        assert!(decide_direct(&plan, &mut ex).is_some());
+        assert_eq!(ex.built, vec![None]);
+        // The full law builds the workspace.
+        let mut ex = script(vec![fail()]);
+        decide(&a_plan(1, 2), Strategy::Targeted, &mut ex, 10);
+        assert_eq!(ex.built, vec![None]);
     }
 
     /// The recording executor hands the verification the very observation the verdict was
