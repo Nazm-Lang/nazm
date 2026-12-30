@@ -56,13 +56,14 @@ pub fn random_int(r: Rng, lo: Int, hi: Int) -> Int ! {} {
     if hi <= lo {
         return lo;
     }
-    let span = wrap_convert[UInt64](hi - lo);
+    // In 64 bits without a sign, where the width of any range fits.
+    let span = wrapping_sub(wrap_convert[UInt64](hi), wrap_convert[UInt64](lo));
     let zone = UInt64(18446744073709551615) - (UInt64(18446744073709551615) % span + UInt64(1)) % span;
     let mut x = random_u64(r);
     while x > zone {
         x = random_u64(r);
     }
-    lo + wrap_convert[Int](x % span)
+    wrap_convert[Int](wrapping_add(wrap_convert[UInt64](lo), x % span))
 }
 
 /// A float in `[0, 1)`: the top 53 bits, scaled.

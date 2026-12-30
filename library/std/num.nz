@@ -28,33 +28,40 @@ pub fn num_clamp(n: Int, lo: Int, hi: Int) -> Int ! {} {
     if n < lo { lo } else { if n > hi { if hi < lo { lo } else { hi } } else { n } }
 }
 
+// `|n|`, of an `n` that is not `Int`'s minimum.
+fn num_abs_of(n: Int) -> Int ! {} {
+    if n < 0 { 0 - n } else { n }
+}
+
 /// `base` to the power `exp`, or `None` when `exp` is negative or the result's magnitude exceeds
 /// `Int`'s maximum — so `num_pow(-2, 63)`, which is `Int`'s minimum, is `None` too.
 pub fn num_pow(base: Int, exp: Int) -> Option[Int] ! {} {
     if exp < 0 {
         Option[Int].None()
     } else {
+        if exp == 0 || base == 1 { return Option[Int].Some(value: 1); }
+        if base == 0 { return Option[Int].Some(value: 0); }
+        if base == 0 - 1 { return Option[Int].Some(value: if exp % 2 == 0 { 1 } else { 0 - 1 }); }
+        let limit = 9223372036854775807;
+        if base < 0 - limit { return Option[Int].None(); }
+        // Checked before multiplying: `acc * base` fits when `|acc| <= limit / |base|`.
+        let most = limit / num_abs_of(base);
         let mut acc = 1;
         let mut i = 0;
-        let mut ok = true;
-        let limit = 9223372036854775807;
-        while ok && i < exp {
-            if base == 0 { acc = 0; i = exp; } else {
-                // Checked before multiplying: `acc * base` fits when `|acc| <= limit / |base|`.
-                let a = if acc < 0 { 0 - (acc + 1) } else { acc };
-                let b = if base < 0 { 0 - (base + 1) } else { base };
-                if b > 0 { if a > limit / (b + 1) { ok = false; } }
-                if ok { acc = acc * base; i = i + 1; }
-            }
+        while i < exp {
+            if num_abs_of(acc) > most { return Option[Int].None(); }
+            acc = acc * base;
+            i = i + 1;
         }
-        if ok { Option[Int].Some(value: acc) } else { Option[Int].None() }
+        Option[Int].Some(value: acc)
     }
 }
 
-/// The greatest common divisor of `a` and `b`, non-negative; `num_gcd(0, 0)` is `0`.
+/// The greatest common divisor of `a` and `b`, non-negative; `num_gcd(0, 0)` is `0`. Worked with
+/// negative numbers, which every `Int` has: only a divisor of 2^63 itself does not fit (`N0400`).
 pub fn num_gcd(a: Int, b: Int) -> Int ! {} {
-    let mut x = if a < 0 { 0 - a } else { a };
-    let mut y = if b < 0 { 0 - b } else { b };
+    let mut x = if a > 0 { 0 - a } else { a };
+    let mut y = if b > 0 { 0 - b } else { b };
     while y != 0 { let r = x % y; x = y; y = r; }
-    x
+    0 - x
 }

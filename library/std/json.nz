@@ -354,11 +354,28 @@ fn hex_value(b: Int) -> Int ! {} {
     if b >= 48 && b <= 57 { b - 48 } else { if b >= 97 && b <= 102 { b - 87 } else { if b >= 65 && b <= 70 { b - 55 } else { 0 - 1 } } }
 }
 
+// The four hexadecimal digits at `i` as a number, or -1.
+fn hex4(s: Str, i: Int) -> Int ! {} {
+    if i + 4 > str_len(s) { return 0 - 1; }
+    let mut code = 0;
+    let mut k = 0;
+    while k < 4 {
+        let h = hex_value(str_byte(s, i + k));
+        if h < 0 { return 0 - 1; }
+        code = code * 16 + h;
+        k = k + 1;
+    }
+    code
+}
+
 // The UTF-8 bytes of the code point `c`.
 fn utf8(c: Int) -> Str ! {} {
     if c < 128 { str_from_byte(c) } else {
         if c < 2048 { str_concat(str_from_byte(192 + c / 64), str_from_byte(128 + c % 64)) } else {
-            str_concat(str_concat(str_from_byte(224 + c / 4096), str_from_byte(128 + (c / 64) % 64)), str_from_byte(128 + c % 64))
+            let last = str_concat(str_from_byte(128 + (c / 64) % 64), str_from_byte(128 + c % 64));
+            if c < 65536 { str_concat(str_from_byte(224 + c / 4096), last) } else {
+                str_concat(str_concat(str_from_byte(240 + c / 262144), str_from_byte(128 + (c / 4096) % 64)), last)
+            }
         }
     }
 }
@@ -388,15 +405,24 @@ fn parse_string(p: Parser) -> Str ! {} {
                         let moved = advance(p, 2);
                     } else {
                         if e == 117 && at(p) + 6 <= str_len(p.text) {
-                            let mut code = 0;
-                            let mut k = 0;
-                            while k < 4 {
-                                let h = hex_value(str_byte(p.text, at(p) + 2 + k));
-                                if h < 0 { code = 0 - 1; k = 4; } else { code = code * 16 + h; k = k + 1; }
-                            }
+                            let code = hex4(p.text, at(p) + 2);
                             if code < 0 { let f = fail(p, "bad \\u escape"); done = true; } else {
-                                strs_push(parts, utf8(code));
-                                let moved = advance(p, 6);
+                                if code < 55296 || code > 57343 {
+                                    strs_push(parts, utf8(code));
+                                    let moved = advance(p, 6);
+                                } else {
+                                    // A character past U+FFFF is two escapes, a high and a low surrogate
+                                    // (RFC 8259 §7); either alone is no character.
+                                    let next = at(p) + 6;
+                                    let low = if next + 6 <= str_len(p.text) && str_byte(p.text, next) == 92 && str_byte(p.text, next + 1) == 117 { hex4(p.text, next + 2) } else { 0 - 1 };
+                                    if code < 56320 && low >= 56320 && low <= 57343 {
+                                        strs_push(parts, utf8(65536 + (code - 55296) * 1024 + low - 56320));
+                                        let moved = advance(p, 12);
+                                    } else {
+                                        let f = fail(p, "half of a surrogate pair in a \\u escape");
+                                        done = true;
+                                    }
+                                }
                             }
                         } else {
                             let f = fail(p, "bad escape"); done = true;
