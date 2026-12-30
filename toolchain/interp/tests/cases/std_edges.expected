@@ -1,0 +1,37 @@
+8650415919381337933
+9065737908494995456
+9223372036854775807
+-9223372036854775807
+none
+4611686018427387904
+none
+none
+-4052555153018976267
+none
+-1
+1
+1
+0
+2
+6
+0
+1000
+5
+4 true 😀
+6 true a𝄞b
+4 true 􏿿
+9 true €퟿
+half of a surrogate pair in a \u escape at byte 1
+half of a surrogate pair in a \u escape at byte 1
+half of a surrogate pair in a \u escape at byte 1
+half of a surrogate pair in a \u escape at byte 1
+half of a surrogate pair in a \u escape at byte 1
+7
+ok one
+two
+0
+ok 
+true
+err no such file: no/such/file
+cannot write: no/such/dir/x
+true

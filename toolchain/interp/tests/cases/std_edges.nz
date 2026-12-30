@@ -1,0 +1,92 @@
+// The edges of the standard library a user meets: each answer is a value, none stops the program.
+use "@std/fs"
+use "@std/json"
+use "@std/num"
+use "@std/random"
+
+fn power(b: Int, e: Int) -> Str {
+    match num_pow(b, e) {
+        Some(n) => int_to_str(n)
+        None => "none"
+    }
+}
+
+fn text_of(json: Str) -> Str {
+    match json_parse(json) {
+        Ok(d) => {
+            let s = json_str(d, json_root(d)).unwrap_or("not text")
+            f"{str_len(s)} {utf8_valid(s)} {s}"
+        }
+        Err(e) => e
+    }
+}
+
+fn shown(r: Result[Str, Str]) -> Str {
+    match r {
+        Ok(s) => f"ok {s}"
+        Err(e) => f"err {e}"
+    }
+}
+
+fn main(io: IoCap) -> Int {
+    // Powers: what fits is given, whatever the sign, and a huge exponent of 1 ends.
+    println(power(13, 17))
+    println(power(38, 12))
+    println(power(9223372036854775807, 1))
+    println(power(-9223372036854775807, 1))
+    println(power(-9223372036854775807 - 1, 1))
+    println(power(2, 62))
+    println(power(2, 63))
+    println(power(-2, 63))
+    println(power(-3, 39))
+    println(power(-3, 40))
+    println(power(-1, 9223372036854775807))
+    println(power(1, 9223372036854775807))
+    println(power(0, 0))
+    println(power(0, 5))
+    println(num_gcd(-9223372036854775807 - 1, 6))
+    println(num_gcd(-12, 18))
+    println(num_gcd(0, 0))
+
+    // Random numbers over a range wider than half of `Int`.
+    let r = random_new(1)
+    let mut inside = 0
+    let mut i = 0
+    while i < 1000 {
+        let n = random_int(r, -5000000000000000000, 5000000000000000000)
+        if n >= -5000000000000000000 && n < 5000000000000000000 { inside += 1 }
+        i += 1
+    }
+    println(inside)
+    println(random_int(r, 5, 5))
+
+    // JSON: a character past U+FFFF is a pair of escapes, and half a pair is refused.
+    println(text_of("\"\\ud83d\\ude00\""))
+    println(text_of("\"a\\uD834\\uDD1Eb\""))
+    println(text_of("\"\\udbff\\udfff\""))
+    println(text_of("\"\\u20ac\\ud7ff\\ue000\""))
+    println(text_of("\"\\ud83d\""))
+    println(text_of("\"\\ud83dx\""))
+    println(text_of("\"\\ude00\\ud83d\""))
+    println(text_of("\"\\ud83d\\u0041\""))
+    println(text_of("\"\\ud83d\\u\""))
+
+    // Files: a path that cannot be read or written is an `Err`.
+    let dir = fs_temp_dir(io).unwrap_or("")
+    let file = f"{dir}/a"
+    println(fs_write(io, file, "one\ntwo").unwrap_or(-1))
+    println(shown(fs_read(io, file)))
+    println(fs_write(io, file, "").unwrap_or(-1))
+    println(shown(fs_read(io, file)))
+    println(shown(fs_read(io, dir)) == f"err cannot read: {dir}")
+    println(shown(fs_read(io, "no/such/file")))
+    match fs_write(io, "no/such/dir/x", "a") {
+        Ok(n) => println(n)
+        Err(e) => println(e)
+    }
+    match fs_write(io, dir, "a") {
+        Ok(n) => println(n)
+        Err(e) => println(e == f"cannot write: {dir}")
+    }
+    0
+}

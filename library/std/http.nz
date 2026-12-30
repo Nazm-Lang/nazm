@@ -830,19 +830,42 @@ fn framing(h: Headers, http10: Bool, max_body: Int) -> Result[Int, HttpError] ! 
     Result[Int, HttpError].Ok(value: n)
 }
 
-// A chunked body in `buf` from `at`, continuing a decode that has `so_far`: `value` is the body,
-// `at` where the message ends. More while incomplete, but `at` and `value` then say how far whole
-// chunks reached, so the next call resumes there (status 2). Refused: a size that is not hex, a
+// The bytes of `got`, a body so far in pieces.
+fn got_len(got: Strs) -> Int ! {} {
+    let mut n = 0;
+    let mut i = 0;
+    while i < strs_len(got) {
+        n = n + str_len(strs_get(got, i));
+        i = i + 1;
+    }
+    n
+}
+
+// Add `fresh` to the pieces of `got`. A small last piece is grown rather than followed by another, so
+// a body that arrives a few bytes at a time is not kept as millions of pieces.
+fn got_add(got: Strs, fresh: Str) -> Int ! {} {
+    if str_len(fresh) == 0 { return 0; }
+    let last = strs_len(got) - 1;
+    if last >= 0 && str_len(strs_get(got, last)) < 4096 { strs_set(got, last, str_concat(strs_get(got, last), fresh)); } else { strs_push(got, fresh); }
+    0
+}
+
+// A chunked body in `buf` from `at`, continuing a decode that has the pieces `got`: `value` is the
+// body, `at` where the message ends. While incomplete (status 2) the whole chunks read are added to
+// `got` and `at` says where they ended, so the next call resumes there and the caller may drop what is
+// before it: a body is copied once, however many reads it takes. Refused: a size that is not hex, a
 // size or a body past `max`, a chunk not followed by CRLF, a control byte in an extension, a
 // malformed trailer field (RFC 9112 §7.1).
-fn chunked(buf: Str, at: Int, so_far: Str, max: Int, max_fields: Int) -> Step ! {} {
+fn chunked(buf: Str, at: Int, got: Strs, max: Int, max_fields: Int) -> Step ! {} {
     let mut pos = at;
-    let mut body = so_far;
+    let before = got_len(got);
+    let mut body = "";
     while true {
         let eol = find_from(buf, crlf(), pos);
         if eol < 0 {
             if str_len(buf) - pos > 4096 { return refuse(400, "a chunk line too long"); }
-            return Step(status: 2, value: body, at: pos, why: "");
+            got_add(got, body);
+            return Step(status: 2, value: "", at: pos, why: "");
         }
         let line = str_slice(buf, pos, eol);
         let mut i = 0;
@@ -858,7 +881,7 @@ fn chunked(buf: Str, at: Int, so_far: Str, max: Int, max_fields: Int) -> Step ! 
             if str_byte(line, i) != 59 { return refuse(400, "text after a chunk size"); }
             if !is_field_value(str_slice(line, i, str_len(line))) { return refuse(400, "a control byte in a chunk extension"); }
         }
-        if str_len(body) + size > max { return refuse(413, "the body is too large"); }
+        if before + str_len(body) + size > max { return refuse(413, "the body is too large"); }
         if size == 0 {
             // Trailer fields, then the empty line.
             let mut t = eol + 2;
@@ -867,9 +890,13 @@ fn chunked(buf: Str, at: Int, so_far: Str, max: Int, max_fields: Int) -> Step ! 
                 let e = find_from(buf, crlf(), t);
                 if e < 0 {
                     if str_len(buf) - t > 4096 { return refuse(431, "a trailer field too long"); }
-                    return Step(status: 2, value: body, at: pos, why: "");
+                    got_add(got, body);
+                    return Step(status: 2, value: "", at: pos, why: "");
                 }
-                if e == t { return Step(status: 0, value: body, at: e + 2, why: ""); }
+                if e == t {
+                    got_add(got, body);
+                    return Step(status: 0, value: str_join(got, ""), at: e + 2, why: "");
+                }
                 let field = str_slice(buf, t, e);
                 if find_byte(field, 10, 0) >= 0 || find_byte(field, 13, 0) >= 0 { return refuse(400, "a bare line end in a trailer"); }
                 let one = strs_new();
@@ -883,7 +910,10 @@ fn chunked(buf: Str, at: Int, so_far: Str, max: Int, max_fields: Int) -> Step ! 
                 t = e + 2;
             }
         }
-        if str_len(buf) < eol + 2 + size + 2 { return Step(status: 2, value: body, at: pos, why: ""); }
+        if str_len(buf) < eol + 2 + size + 2 {
+            got_add(got, body);
+            return Step(status: 2, value: "", at: pos, why: "");
+        }
         if str_byte(buf, eol + 2 + size) != 13 || str_byte(buf, eol + 3 + size) != 10 { return refuse(400, "a chunk not followed by its line end"); }
         body = str_concat(body, str_slice(buf, eol + 2, eol + 2 + size));
         pos = eol + 4 + size;
@@ -905,7 +935,7 @@ pub fn http_parse_request(raw: Str, o: ServeOptions) -> Result[Request, HttpErro
         Result.Ok(value: n) => n,
         Result.Err(error: e) => { return Result[Request, HttpError].Err(error: e); },
     };
-    let body = body_of(raw, head.at, n, o.max_body, o.max_headers);
+    let body = body_of(raw, head.at, n, strs_new(), o.max_body, o.max_headers);
     if body.status != 0 { return bad(if body.status == 1 || body.status == 2 { 400 } else { body.status }, if body.status == 1 || body.status == 2 { "an incomplete body" } else { body.why }); }
     if body.at != str_len(raw) { return bad(400, "bytes after the message"); }
     Result[Request, HttpError].Ok(value: with_body(r, body.value))
@@ -915,13 +945,13 @@ fn with_body(r: Request, body: Str) -> Request ! {} {
     Request(method: r.method, target: r.target, path: r.path, query: r.query, version: r.version, headers: r.headers, body: body, params: r.params, peer: r.peer)
 }
 
-// The body from `at`: `n` bytes, or chunked for -1.
-fn body_of(buf: Str, at: Int, n: Int, max: Int, max_fields: Int) -> Step ! {} {
+// The body from `at`: `n` bytes, or chunked for -1, its pieces so far in `got`.
+fn body_of(buf: Str, at: Int, n: Int, got: Strs, max: Int, max_fields: Int) -> Step ! {} {
     if n >= 0 {
         if str_len(buf) - at < n { return more(); }
         return done(str_slice(buf, at, at + n), at + n);
     }
-    chunked(buf, at, "", max, max_fields)
+    chunked(buf, at, got, max, max_fields)
 }
 
 // A response head: the status line (`HTTP/1.x`, three digits, a space, a reason) and the fields.
@@ -983,7 +1013,7 @@ pub fn http_parse_response(raw: Str, method: Str, o: ClientOptions) -> Result[Re
         if str_len(raw) - head.at > o.max_body { return Result[Response, HttpError].Err(error: HttpError.Protocol(status: 502, why: "the body is too large")); }
         return Result[Response, HttpError].Ok(value: Response(status: r.status, headers: r.headers, body: str_slice(raw, head.at, str_len(raw))));
     }
-    let body = body_of(raw, head.at, n, o.max_body, o.max_headers);
+    let body = body_of(raw, head.at, n, strs_new(), o.max_body, o.max_headers);
     if body.status != 0 { return Result[Response, HttpError].Err(error: HttpError.Protocol(status: 502, why: if body.status == 1 || body.status == 2 { "an incomplete body" } else { body.why })); }
     Result[Response, HttpError].Ok(value: Response(status: r.status, headers: r.headers, body: body.value))
 }
@@ -1325,8 +1355,8 @@ fn conn_loop(s: HttpServer, c: HttpConn, h: fn(Request) -> Response ! { io }) ->
             }
         }
         // The body.
-        let mut body = body_of(pending, head.at, n, o.max_body, o.max_headers);
-        let mut so_far = "";
+        let got = strs_new();
+        let mut body = body_of(pending, head.at, n, got, o.max_body, o.max_headers);
         while body.status == 1 || body.status == 2 {
             if o.body_timeout_ms != wait { set_wait(w, o.body_timeout_ms); wait = o.body_timeout_ms; }
             let f = fill(w);
@@ -1334,12 +1364,13 @@ fn conn_loop(s: HttpServer, c: HttpConn, h: fn(Request) -> Response ! { io }) ->
                 if f.at < 0 && timed_out(f.at) { answer_error(w, 408, "the body did not arrive in time"); }
                 return served;
             }
-            pending = str_concat(pending, f.value);
             if body.status == 2 {
-                so_far = body.value;
-                body = chunked(pending, body.at, so_far, o.max_body, o.max_headers);
+                pending = str_slice(pending, body.at, str_len(pending));
+                pending = str_concat(pending, f.value);
+                body = chunked(pending, 0, got, o.max_body, o.max_headers);
             } else {
-                body = body_of(pending, head.at, n, o.max_body, o.max_headers);
+                pending = str_concat(pending, f.value);
+                body = body_of(pending, head.at, n, got, o.max_body, o.max_headers);
             }
         }
         if body.status != 0 {
@@ -1706,19 +1737,21 @@ fn exchange(c: HttpClient, r: Request, close: Bool) -> Result[Response, HttpErro
                 Result.Ok(value: n) => n,
                 Result.Err(error: e) => { return Result[Response, HttpError].Err(error: e); },
             };
-            let mut body = if n == 0 - 2 { done("", head.at) } else { if n == 0 - 3 { more() } else { body_of(pending, head.at, n, o.max_body, o.max_headers) } };
+            let got = strs_new();
+            let mut body = if n == 0 - 2 { done("", head.at) } else { if n == 0 - 3 { more() } else { body_of(pending, head.at, n, got, o.max_body, o.max_headers) } };
             let mut eof = false;
             while body.status == 1 || body.status == 2 {
                 let f = fill(w);
                 if f.at < 0 { return Result[Response, HttpError].Err(error: HttpError.Io(error: io_error_from(f.at))); }
                 if f.at == 0 { eof = true; }
+                if body.status == 2 { pending = str_slice(pending, body.at, str_len(pending)); }
                 if !eof { pending = str_concat(pending, f.value); }
                 if n == 0 - 3 {
                     if str_len(pending) - head.at > o.max_body { return Result[Response, HttpError].Err(error: HttpError.Protocol(status: 502, why: "the body is too large")); }
                     if eof { body = done(str_slice(pending, head.at, str_len(pending)), str_len(pending)); }
                 } else {
                     if eof { return Result[Response, HttpError].Err(error: HttpError.Protocol(status: 502, why: "the connection ended inside a body")); }
-                    if body.status == 2 { body = chunked(pending, body.at, body.value, o.max_body, o.max_headers); } else { body = body_of(pending, head.at, n, o.max_body, o.max_headers); }
+                    if body.status == 2 { body = chunked(pending, 0, got, o.max_body, o.max_headers); } else { body = body_of(pending, head.at, n, got, o.max_body, o.max_headers); }
                 }
             }
             if body.status != 0 { return Result[Response, HttpError].Err(error: HttpError.Protocol(status: 502, why: body.why)); }
