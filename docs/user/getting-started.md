@@ -99,8 +99,9 @@ program against.
 
 ## 3. Check it
 
-`nazm check` type-checks without running anything. Write a file without the capability to
-see what it catches — printing comes with `main`, and files do not:
+`nazm check` type-checks without running anything. The next program has a mistake on purpose, to
+show how Nazm explains one: it writes a file, and its `main` does not ask for the authority to.
+Printing comes with `main`; files do not:
 
 <!-- file: nocap.nz -->
 ```nazm
@@ -123,6 +124,28 @@ error[N0369]: the built-in `write_file` requires `IoCap` authority, and `main` h
   = help: authority is a value: give `main` an `IoCap` parameter and have each caller pass one. The only source of one is `main`'s parameters
 nazm: 1 error
 ```
+
+The help line says what to do: give `main` an `IoCap` parameter. This is the corrected program:
+
+<!-- file: withcap.nz -->
+```nazm
+fn main(io: IoCap) -> Int {
+    write_file("hello.txt", "Hello, Nazm!\n");
+    0
+}
+```
+
+<!-- run -->
+```console
+$ nazm check withcap.nz
+ok
+$ nazm run withcap.nz
+$ cat hello.txt
+Hello, Nazm!
+```
+
+Run this one on your own computer: a web browser has no files for it to write. The first line of
+`main` now tells every reader that the program may use files.
 
 Every diagnostic has a stable code; `nazm check --json` prints the same thing as
 `nazm.diagnostic/1` for tools.
