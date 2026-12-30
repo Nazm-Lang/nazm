@@ -300,5 +300,11 @@ for mode in $modes; do
     python3 "$root/bench/complexity/growth.py" "Core IR (diagnose --core)" nest 25 5 src "$nazm" "$out/growth" -- \
       "$exe" --core "{in}" "$root/library" "$host_os" "$host_arch" || status=1
   fi
+  # Each arm of a `match` is weighed against those above it: a comparison, not a copy of each.
+  # So 8 times the arms cost 16 times the work, not 46 (2026-12-31); 8 would be linear.
+  if [ "$mode" = check ]; then
+    python3 "$root/bench/complexity/growth.py" "check (diagnose)" arms 500 24 src "$nazm" "$out/growth" -- \
+      "$exe" "{in}" "$root/library" "$host_os" "$host_arch" || status=1
+  fi
 done
 exit ${status:-0}

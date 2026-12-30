@@ -9866,8 +9866,21 @@ fn wilds(c: Ck, n: Int) -> Ints {
     out
 }
 
-// Rows with every or-pattern at their head spread into one row per alternative (`spread`).
+// Whether some row's head is an or-pattern.
+fn has_or(c: Ck, m: Mat) -> Bool {
+    let mut r = 0;
+    while r < mat_rows(m) {
+        let first = mat_first(c, m, r);
+        if first >= 0 && pkind(c, first) == pk_or() { return true; }
+        r = r + 1;
+    }
+    false
+}
+
+// Rows with every or-pattern at their head spread into one row per alternative (`spread`): `m`
+// itself where there is none, since every arm of a `match` asks this of all the arms above it.
 fn spread(c: Ck, m: Mat) -> Mat {
+    if has_or(c, m) == false { return m; }
     let out = mat_new();
     let work = mat_new();
     let mut r = mat_rows(m) - 1;
@@ -9904,19 +9917,17 @@ fn specialise(c: Ck, m: Mat, head: Int, arity: Int) -> Mat {
     let out = mat_new();
     let mut r = 0;
     while r < mat_rows(rows) {
-        let row = mat_row(c, rows, r);
-        if ints_len(row) > 0 {
-            let first = ints_get(row, 0);
-            let rest = tail_of(row, 1);
+        let first = mat_first(c, rows, r);
+        // A row that cannot match is passed over before anything is copied.
+        if first >= 0 && (pkind(c, first) == pk_wild() || (has_head(c, first) && same_head(c, first, head))) {
+            let rest = tail_of(mat_row(c, rows, r), 1);
             if pkind(c, first) == pk_wild() {
                 mat_push(c, out, joined(wilds(c, arity), rest));
             } else {
-                if has_head(c, first) && same_head(c, first, head) {
-                    if pkind(c, first) == pk_ctor() || pkind(c, first) == pk_tuple() {
-                        mat_push(c, out, joined(pargs_of(c, first), rest));
-                    } else {
-                        mat_push(c, out, rest);
-                    }
+                if pkind(c, first) == pk_ctor() || pkind(c, first) == pk_tuple() {
+                    mat_push(c, out, joined(pargs_of(c, first), rest));
+                } else {
+                    mat_push(c, out, rest);
                 }
             }
         }
