@@ -72,9 +72,8 @@ taste
 36
 ```
 
-`nazm run` checks, compiles (Cranelift, in process) and runs; `nazm run --interpret` interprets
-instead, and `nazm build` writes a native executable — all three give the same answer. (Since
-the R1.5 work after 0.10.0; the 0.10.0 release's `nazm run` interprets.)
+`nazm run` checks, compiles and runs; `nazm run --interpret` interprets
+instead, and `nazm build` writes a native executable — all three give the same answer.
 
 ## Install
 
@@ -178,7 +177,8 @@ What each of these does **not** do is in [`docs/user/limitations.md`](docs/user/
 | `aarch64-unknown-none`, `riscv64gc-unknown-none-elf` | emulator-verified (QEMU) | unsupported |
 | `wasm32-unknown-unknown` | run-verified (Node.js) | unsupported |
 
-Windows, 32-bit hosted and big-endian targets are not supported. [`docs/user/support.md`](docs/user/support.md)
+`x86_64-pc-windows-gnu` is run-verified on real Windows PCs. Windows on ARM, 32-bit hosted and
+big-endian targets are not supported. [`docs/user/support.md`](docs/user/support.md)
 has the full matrix — debuggers, runtime restrictions, the optional features (GPU, WebAssembly,
 EVM, sBPF, JIT, formal proof) and the evidence for each cell — and is checked against the
 compiler's own table. Every emitted LLVM module still carries the note it was first given, *"verified on
@@ -193,7 +193,7 @@ reproducibility and provenance, the platform matrix, and smart contracts — and
 something outside this repository**: an in-process JIT (it needs `unsafe`, which the workspace
 forbids), theorem proving (no proof assistant; formal evidence is bounded model checking),
 sBPF/Solana execution (no toolchain or validator), and a second GPU provider (no Metal or SPIR-V
-toolchain). Among the language's own boundaries: no trait objects, no effect handlers, no networking in the standard library, and **a compiled program has no iteration
+toolchain). Among the language's own boundaries: no trait objects, no effect handlers, and **a compiled program has no iteration
 budget** — `nazm run` stops a runaway loop after `--max-iterations`, a native executable does not.
 
 [`docs/user/limitations.md`](docs/user/limitations.md) is the full list;
@@ -235,7 +235,7 @@ does **not** establish as carefully as by what it does:
 | Effects and purity | That an edit preserves behaviour, or that a call may be dropped or reordered |
 | Capabilities (static) | Isolation at run time: nothing sandboxes the process |
 | Provenance (static) | Non-interference or confidentiality: only explicit data flow is tracked |
-| Structured concurrency | Deadlock freedom: a deadlock is possible and not detected |
+| Structured concurrency | Deadlock freedom: a deadlock is possible, and reported (`N0417`) only when every task waits |
 | Foreign functions | Anything about the C side, which is trusted entirely once called |
 | Restriction profiles | Certification, sandboxing or a security property beyond each rule |
 | Bounded model checking | A proof: nothing beyond the stated bounds is covered |
@@ -294,7 +294,7 @@ tokenizers; and `nazm-bench` and `nazm-agent-bench`, the agent-cost evaluation h
 | | |
 | --- | --- |
 | `nazm init DIR [--template T]` | A new project from a template — `cli`, `library`, `server`, `embedded`, `wasm` or `contract` — whose README names the commands that check, test, build and document it; an existing non-empty directory is refused (N74) |
-| `nazm run FILE` | Check, compile with Cranelift and run, passing `main`'s exit status through; `--interpret` evaluates instead (R1.5, D11) |
+| `nazm run FILE` | Check, compile and run, passing `main`'s exit status through; `--interpret` evaluates instead (R1.5, D11) |
 | `nazm check FILE` | Check without evaluating. Reuses the result of checking a module whose source and dependencies' interfaces are unchanged; `--no-cache` checks everything, `--cache-report` says what it did, `--summary-json` prints one compact `nazm.command-summary/1` — status, exit status and a reference to each diagnostic, no prose |
 | `nazm build FILE` | Compile to a native executable. Each module becomes its own object, and an object whose exact LLVM input, backend and codegen configuration were compiled before is reused instead; `--no-cache` compiles everything, `--build-report` says what it did, `--summary-json` prints one `nazm.command-summary/1` with the artifact written. The link runs every time. `--backend llvm\|nazm` picks the code generator (N41), `--target TRIPLE` names one of the seven targets — an executable where this host links it, `--objects` elsewhere (N57) — `--link FILE` adds C objects (N42), `--locked` and a package directory build a package against its lockfile (N46), `--profile NAME` holds it to a restriction profile (N47), `--debug` writes DWARF — under either backend since N91 — and `--timings` reports each phase (N48) |
 | `nazm test PATH…` | Run every `NAME.nz` with a `NAME.expected` beside it, and every `@test` and `@fuzz` function, interpreted **and** compiled. `--filter TEXT` narrows by name; `--fuzz N` sets a fuzz target's inputs. `--summary-json` prints one `nazm.test-summary/1`: counts, and only the cases that did not pass, with how each leg ended |

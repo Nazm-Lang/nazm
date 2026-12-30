@@ -109,7 +109,7 @@ STABLE 1.0 surface is:
 - **Types.** Records and enums (nominal, transparent, construction naming every field, `match`
   exhaustive and the only elimination form, recursion through inline containment refused);
   first-order generics with `Vec[T]`; derived equality and the `Equality` requirement; `Result`,
-  `Option` and `?` (on `Result` only); function values and closures (capture by copy; a `let mut`
+  `Option` and `?` (on both); function values and closures (capture by copy; a `let mut`
   or a capability is not captured); traits, `impl Trait for Type` and methods (nominal and
   static: no trait objects).
 - **Effects, capabilities and provenance** — below.
@@ -119,8 +119,8 @@ STABLE 1.0 surface is:
   `nazm.lock`.
 - **The C boundary** — below.
 
-**Explicitly not in 1.0, and refused by name rather than half-present:** `loop`, loop
-labels, valueless `return`, mutable parameters, trait
+**Explicitly not in 1.0, and refused by name rather than half-present:** loop
+labels, mutable parameters, trait
 objects and dynamic dispatch, user-defined effects and effect handlers, more than one effect
 parameter, macros, generic function values. Adding one is a 1.x minor addition (it was refused,
 so no valid program changes meaning); none is promised. *`for` was on this list until R1a added it

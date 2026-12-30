@@ -140,8 +140,9 @@ fn main() -> Int {
 
 Six things to know, and then you know records:
 
-- **Every field is named when you build one.** There is no positional form, no default
-  value and no partial record. A field you forget is an error that names it.
+- **Every field is given when you build one**, by name — `Point(x: 1, y: 2)` — or all of them in
+  order, `Point(1, 2)`. There is no default value and no partial record. A field you forget is an
+  error that names it.
 - **A record is a value.** `let q = p;` gives you another record. Changing `q.x` does not
   change `p.x` — and if a field is an `Ints`, both records still point at the *same*
   sequence, because that is what an `Ints` is. Each field keeps its own rules; the record
@@ -196,9 +197,8 @@ take the `,`, and `nazm fmt` keeps whichever was written.
 
 Six things to know, and then you know enums:
 
-- **A variant is always written with its enum, and always with brackets.** `State.Ready()`,
-  not `Ready` and not `State.Ready`. That is why two enums may both have a `Ready`, and why
-  importing a module brings in no new bare names.
+- **A variant is written with its enum**, `State.Ready()`, or by its name alone, `Ready`, where only one
+  enum in sight has that variant. Two enums may both have a `Ready`; then the enum's name says which.
 - **`match` is the only way to get at a payload.** There is no `s.code`: which fields a
   value has depends on which variant it is, so the question only has an answer inside an
   arm that has established one.
@@ -276,7 +276,8 @@ Six things to know, and then you know generics:
   definition from `Pair[A, B]`, and renaming `T` to `Value` everywhere changes nothing at all.
 - **`Vec[T]` is a sequence, like `Ints`.** `let b = a;` shares it, and `==` is not offered.
   `vec_get(xs, i)` gives you **your own copy** of an element; `vec_set(xs, i, v)` replaces
-  one; `vec_push` appends and `vec_pop` removes the last. There is no `xs[i]` — to change a
+  one; `vec_push` appends and `vec_pop` removes the last. `xs[i]` and `xs[i] = v` say the
+  same as `vec_get` and `vec_set`. To change a
   field of a record in a `Vec`, get it, change the copy, and set it back.
 - **A type cannot own itself through a `Vec`.** `struct Node { children: Vec[Node], }` is
   refused: a value of it could hold itself, and nothing would ever reclaim it. `Vec[Vec[Int]]`
@@ -384,7 +385,8 @@ not evaluated, every `scope` in between is joined, and everything the function w
 is released. The error value arrives intact.
 
 **`Option[T]`** is `None` or `Some(value: T)`, for a value that may be absent — there is no
-null. In this version `?` does not work on an `Option`; take it apart with `match`:
+null. In a function that returns an `Option`, `?` leaves with `None`; elsewhere,
+take it apart with `match`:
 
 ```nazm
 fn first_or(xs: Vec[Int], fallback: Int) -> Int {

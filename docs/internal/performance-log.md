@@ -2999,6 +2999,24 @@ and re-solving only functions that read a grown cell. Further work would be incr
 receives inside a round. Peak memory was not measured. The runtime is unchanged: provenance is
 erased before Core IR, and `flow_v3.rs` runs an affected program interpreted and natively.
 
+## Chunked HTTP bodies: memory and work (2026-12-31)
+
+`@std/http` rebuilt a chunked body's text on every read and kept every byte of the stream. Client,
+`http_get` of a body from a local server, Apple M1 Pro, `--opt-level 2`, one run each; instructions and
+peak memory from `/usr/bin/time -l` (the machine was not quiet, so no times are claimed):
+
+| Body | Chunks of | Instructions before → after | Peak memory before → after |
+| --- | --- | --- | --- |
+| 15 MiB | 1 KiB | 5,965 M → 120 M | 983 → 48 MiB |
+| 15 MiB | 16 KiB | 5,941 M → 110 M | 983 → 57 MiB |
+| 15 MiB | 64 KiB | 1,511 M → 94 M | 883 → 40 MiB |
+| 15 MiB | 1 MiB | 170 M → 99 M | 162 → 47 MiB |
+| 15 MiB | `content-length` | 88 M → 88 M | 43 → 41 MiB |
+
+A server sent 60 MB of one-byte chunks with 4,000-byte extensions (15,000 bytes of body): peak 126 → 9 MiB.
+Old and new servers were given 4,189 random exchanges (random chunk sizes, cuts, trailers, pipelining, damage):
+every reply the same. Test: `xtask/tests/std_http.rs`.
+
 ## Mutation harness v2 — what a mutant costs (N12.2, 2026-09-24/25)
 
 Tooling, not language performance, recorded here because this is where measured cost lives.

@@ -60,7 +60,7 @@ historical wording: where a section's own sentence was superseded, the class nam
 | `records` | STABLE 1.0 | *What records are not, in N9* is HISTORICAL |
 | `enums` | STABLE 1.0 | *What enums are not, in N10* is HISTORICAL |
 | `generics` | STABLE 1.0 | *What generics are not, in N11* is HISTORICAL; higher-order generics would be an extension |
-| `errors` | STABLE 1.0 | `?` on `Result` only |
+| `errors` | STABLE 1.0 | `?` on `Result` and `Option` |
 | `std` | STABLE 1.0 | the API is `library/std/API-1.0` |
 | `equality` | STABLE 1.0 | |
 | `equality-requirement` | STABLE 1.0 | traits widened bounds (`traits`) |
@@ -3129,7 +3129,7 @@ own, and the parent drains while the workers run.
 
 | | |
 | --- | --- |
-| **Creation** | `spawn f(args);` starts a task running `f`. It is a statement, and `f` must be a named function. *Corrected 2026-10-07, R1:* this row gave "there are no function values" as the reason, true until N50, and the callee is still a named function. *Corrected again 2026-10-08, Q1:* R1 added that a function value may be a `spawn` argument; it may not — the checker refuses it (`N0321`), as *Function values and closures — N50* says under **Tasks** |
+| **Creation** | `spawn f(args);` starts a task running `f`. It is a statement, and `f` must be a named function. A function value may not be an argument of a `spawn` (`N0321`), as *Function values and closures* says under **Tasks** |
 | **Where** | Only inside a `scope { … }` block. `spawn` outside one is `N0320` |
 | **Joining** | A `scope` block does not finish until **every** task spawned inside it has finished. There is no way to leave a task running past its scope, and no way to detach one. That is the whole point of the word |
 | **Nesting** | A `scope` may contain another. The inner one joins first, because it closes first |
@@ -5525,8 +5525,12 @@ and a built-in to do it is left for when the harness needs one.
 ### Not in Nazm 1.0, and unsupported rather than half-present
 <!-- id: not-in-v0-3 -->
 
-Valueless `return`, labelled break, `for`, `loop`, mutable parameters, floating point. A
-program using any of them is rejected by name rather than misparsed into something else.
+Labelled `break` and `continue`, mutable parameters, trait objects and dynamic dispatch, effect
+handlers, user-defined effects, and effect variables beyond one effect parameter per function. A
+program using any of them is refused rather than misparsed into something else.
+
+**Corrected 2026-12-31.** `loop` and a `return` without a value left this list, which had not said so:
+both exist, in the interpreter and compiled.
 
 **Corrected 2026-10-11, R1a.** `for` left this list: `for x in e` and `for x in a..b` exist
 (*`for` loops*, above). A `for` in any other shape is still refused by name, `N0101`.

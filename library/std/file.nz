@@ -160,7 +160,14 @@ pub fn file_write(f: File, data: Bytes) -> Result[Int, IoError] ! { io } {
 
 /// `s`'s bytes, as `file_write`.
 pub fn file_write_str(f: File, s: Str) -> Result[Int, IoError] ! { io } {
-    file_write(f, bytes_from_str(s))
+    // In pieces, so that a long string is not copied whole.
+    let mut at = 0;
+    while at < str_len(s) {
+        let end = if str_len(s) - at > 65536 { at + 65536 } else { str_len(s) };
+        file_write(f, bytes_from_str(str_slice(s, at, end)))?;
+        at = end;
+    }
+    Result[Int, IoError].Ok(value: at)
 }
 
 /// Move to `offset` bytes from the start; the new position.
