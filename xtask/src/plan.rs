@@ -907,7 +907,13 @@ mod tests {
             walk(&dir.join("tests"), &mut files);
             assert!(!files.is_empty(), "{p}");
             for f in files {
-                let rel = f.strip_prefix(&dir).unwrap().display().to_string();
+                // READ is written with `/`; Windows joins paths with `\`.
+                let rel = f
+                    .strip_prefix(&dir)
+                    .unwrap()
+                    .display()
+                    .to_string()
+                    .replace('\\', "/");
                 let text = fs::read_to_string(&f).unwrap();
                 let reaches = [
                     "current_exe",
