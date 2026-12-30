@@ -105,6 +105,7 @@ heapb=$(heap_bytes "$heap")
 # (`nazm`) and its two stages; the front end (`fe`) is one of the others. The interpreter and
 # `nazm-check` joined at R8 slice 1, moved from 0.10.0's `List[T]` to the checkout's `Chain[T]`
 # (R1.5 D7; `openspec/changes/r6-host-qualification/design.md`, *Gaps*; `openspec/changes/r8-cut-over/`).
+. "$root/toolchain/selfbuild/stack.sh"
 programs=$(grep -v '^[[:space:]]*#' "$root/toolchain/selfbuild/programs.txt" | grep -v '^[[:space:]]*$') \
     || fail "toolchain/selfbuild/programs.txt is missing or empty"
 builder=$(echo "$programs" | awk '$1 == "builder" { printf "%s%s:%s", sep, $2, $3; sep = " " }')
@@ -157,7 +158,7 @@ build_with() {
     B=$1; dest=$2; name=$3; src=$4
     st=$(basename "$dest")
     NAZM_LIBRARY="$root/library" NAZM_PIPELINE="$B/pl" NAZM_NZCG="$B/cg" \
-        peak "$st $name build" "$B/nazm" build --backend "$backend" --no-cache --target "$target" --heap-limit "$heapb" \
+        peak "$st $name build" "$B/nazm" build --backend "$backend" --no-cache --target "$target" --heap-limit "$heapb" $(tool_stack "$src") \
         "$root/$src" -o "$dest/$name" > "$dest/$name.build.out" 2> "$dest/$name.build.err" < /dev/null \
         || { say "  $name: \`nazm build\` failed: $(head -c 600 "$dest/$name.build.err")"; return 1; }
     return 0
@@ -170,7 +171,7 @@ say "selfbuild: seed $("$nazm" --version 2>/dev/null)"
 mkdir -p "$out/stage0"
 for p in $builder; do
     name=${p%%:*}; src=${p#*:}
-    peak "stage0 $name seed-build" "$nazm" build --no-cache --heap-limit "$heap" "$root/$src" -o "$out/stage0/$name" > "$out/stage0/$name.log" 2>&1 \
+    peak "stage0 $name seed-build" "$nazm" build --no-cache --heap-limit "$heap" $(tool_stack "$src") "$root/$src" -o "$out/stage0/$name" > "$out/stage0/$name.log" 2>&1 \
         || fail "stage 0: the seed did not build $src: $(tail -5 "$out/stage0/$name.log")"
 done
 say "stage 0: the seed built the builder"

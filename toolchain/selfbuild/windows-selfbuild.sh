@@ -25,6 +25,7 @@ set -u
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 stage_name=windows-selfbuild
 . "$root/toolchain/lib/stage.sh"
+. "$root/toolchain/selfbuild/stack.sh"
 
 say() { printf '%s\n' "$*"; }
 exec 3>&2
@@ -139,7 +140,7 @@ lib_env=(NAZM_LIBRARY="$root/library" NAZM_PIPELINE="$STAGE/pl" NAZM_NZCG="$STAG
 wbuild() {
     dest=$1; name=$2; src=$3; h=$4; lv=${5:-0}
     mkdir -p "$dest"
-    (export "${lib_env[@]}"; step "win $(basename "$dest") $name build" 1800 "$STAGE/nazm" build "${wcfg[@]}" --opt-level "$lv" --heap-limit "$h" \
+    (export "${lib_env[@]}"; step "win $(basename "$dest") $name build" 1800 "$STAGE/nazm" build "${wcfg[@]}" --opt-level "$lv" --heap-limit "$h" $(tool_stack "$src") \
         "$src" --objects "$dest/$name.o" -o "$dest/$name" > "$dest/$name.build.out" 2> /dev/null) \
         || { cp "$errf" "$dest/$name.build.err"; fail "the Windows build of $src did not finish: $(head -c 400 "$errf")"; }
     cp "$errf" "$dest/$name.build.err"
@@ -173,7 +174,7 @@ wbuild "$out/win" probe-big "$root/toolchain/selfbuild/winprobe/fill.nz" 3G 2> /
 mkdir -p "$out/mac"
 for p in $programs; do
     n=${p%%:*}
-    (export "${lib_env[@]}"; step "mac $n build" 1800 "$STAGE/nazm" build "${mcfg[@]}" --opt-level "$level" --heap-limit "$heap" "$root/${p#*:}" -o "$out/mac/$n" \
+    (export "${lib_env[@]}"; step "mac $n build" 1800 "$STAGE/nazm" build "${mcfg[@]}" --opt-level "$level" --heap-limit "$heap" $(tool_stack "${p#*:}") "$root/${p#*:}" -o "$out/mac/$n" \
         > "$out/mac/$n.build.out" 2> /dev/null) || fail "the reference build of $n did not finish: $(head -c 400 "$errf")"
 done
 say "S17.1 reference: the same nine built for this Mac from the same tree"

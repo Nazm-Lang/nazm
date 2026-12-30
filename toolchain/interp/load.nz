@@ -428,6 +428,25 @@ fn looping(l: L, s: Int, at: (Int, Int, Int)) {
     }
 }
 
+/// Whether evaluating `n` may assign `local`: then `local = str_append(local, n)` reads the string
+/// before `n` runs, as any call reads its first argument, and is not done in the slot.
+fn assigns(l: L, n: Int, local: Int) -> Bool {
+    if n < 0 { return false }
+    if json_kind(l.doc, n) == "object" && gs(l, n, "op") == "assign" && gi(l, n, "local") == local { return true }
+    for i in 0..len(l, n) {
+        let kid = match json_kind(l.doc, n) {
+            "array" => nth(l, n, i),
+            "object" => match json_value_at(l.doc, n, i) {
+                Some(v) => v,
+                None => 0 - 1,
+            },
+            _ => 0 - 1,
+        }
+        if assigns(l, kid, local) { return true }
+    }
+    false
+}
+
 /// `local = value`, `local.path = value`, and `local = str_append(local, tail)` (D4).
 fn assign(l: L, s: Int, at: (Int, Int, Int)) {
     let local = gi(l, s, "local")
@@ -436,7 +455,7 @@ fn assign(l: L, s: Int, at: (Int, Int, Int)) {
     if len(l, path) == 0 && gs(l, value, "op") == "builtin" && gs(l, value, "builtin") == "str_append" {
         let args = g(l, value, "args")
         let first = nth(l, args, 0)
-        if gs(l, first, "op") == "local" && gi(l, first, "local") == local {
+        if gs(l, first, "op") == "local" && gi(l, first, "local") == local && !assigns(l, nth(l, args, 1), local) {
             expr(l, nth(l, args, 1), at)
             let o = emit(l, OP_APPEND, local, 0, 0, here(l, value, at))
             set_sp(l, sp(l) - 1)

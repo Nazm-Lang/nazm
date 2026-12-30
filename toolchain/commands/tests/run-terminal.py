@@ -24,6 +24,8 @@ PROGRAMS = {
     "status": 'fn main() -> Int {\n    println("x")\n    7\n}\n',
     "echo": 'use "@std/io"\nfn main(io: IoCap) {\n    for l in io_stdin_lines(io).unwrap_or([]) { println(l) }\n}\n',
     "big": "fn main() {\n    for i in 0..200000 { println(i) }\n}\n",
+    # Prints until it is ended: `nazm run endless.nz | head -1` must end with its reader.
+    "endless": 'fn main() {\n    while true { println("y") }\n}\n',
     # Prints, then waits for input that does not come: what it printed must be seen meanwhile.
     "prompt": 'use "@std/io"\nfn main(io: IoCap) {\n    println("name?")\n    io_stdin_read_line(io);\n}\n',
 }
@@ -97,6 +99,16 @@ def main():
         print(f"{'prompt seen':18}{'yes' if seen else 'NO'}, after {time.time() - t:.1f} s")
         stop(p)
         os.close(keep)
+        p, _ = start("endless", "null")
+        first = p.stdout.readline()
+        p.stdout.close()
+        try:
+            ended = p.wait(30) != 0 and first == b"y\n"
+        except subprocess.TimeoutExpired:
+            ended = False
+            os.killpg(p.pid, signal.SIGKILL)
+        bad += not ended
+        print(f"{'reader gone':18}{'ended' if ended else 'STILL RUNNING'}")
         os.chdir("/")
     print("run-terminal: " + (f"{bad} wrong" if bad else "all right"))
     return 1 if bad else 0

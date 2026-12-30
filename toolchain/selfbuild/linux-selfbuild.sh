@@ -51,6 +51,7 @@ set -u
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 stage_name=linux-selfbuild
 . "$root/toolchain/lib/stage.sh"
+. "$root/toolchain/selfbuild/stack.sh"
 
 say() { printf '%s\n' "$*"; }
 # Descriptor 3 is the script's own standard error, kept whatever a step redirects.
@@ -185,7 +186,7 @@ step() {
 build_with() {
     B=$1; dest=$2; name=$3; src=$4; h=${5:-$heap}; lv=${6:-0}
     NAZM_LIBRARY="$root/library" NAZM_PIPELINE="$B/pl" NAZM_NZCG="$B/cg" \
-        step "$(basename "$dest") $name build" 1800 "$B/nazm" build "${cfg[@]}" --opt-level "$lv" --heap-limit "$h" "$root/$src" -o "$dest/$name" \
+        step "$(basename "$dest") $name build" 1800 "$B/nazm" build "${cfg[@]}" --opt-level "$lv" --heap-limit "$h" $(tool_stack "$src") "$root/$src" -o "$dest/$name" \
         > "$dest/$name.build.out" || {
             st=$?
             cp "$errf" "$dest/$name.build.err" 2> /dev/null
@@ -202,7 +203,7 @@ say "linux-selfbuild: commit $src_commit (tree clean: $src_clean), build-input d
 mkdir -p "$out/stage0"
 for p in $builder; do
     name=${p%%:*}; src=${p#*:}
-    "$tools/peak" "stage0 $name seed-build" "$peaks" 1800 "$seed" build "${cfg_seed[@]}" --heap-limit "$heap" "$root/$src" -o "$out/stage0/$name" \
+    "$tools/peak" "stage0 $name seed-build" "$peaks" 1800 "$seed" build "${cfg_seed[@]}" --heap-limit "$heap" $(tool_stack "$src") "$root/$src" -o "$out/stage0/$name" \
         > "$out/stage0/$name.log" 2>&1 < /dev/null \
         || fail "stage 0: the seed did not build $src: $(tail -5 "$out/stage0/$name.log")"
 done
