@@ -124,8 +124,8 @@ fn main() {
 - `m[k]` stops the program if `k` is absent (`N0405`); `m.at_or(k, fallback)` does not, and `m.get(k)` is an `Option`.
 - In `m[k] += 1` the key is a name, a number or a string: bind a computed key first,
   `let k = w.to_lower()`.
-- `m.keys()` and `for` over a map follow the table's order, not the keys' order. Sort them,
-  `m.keys().sort()`, or use `m.sort_by(less)`, a list of `(key, value)` pairs, `e.0` and `e.1`.
+- A `for` loop does not take a map: write `for k in m.keys()`. The keys come in the table's order:
+  sort them, `m.keys().sort()`, or use `m.sort_by(less)`, a list of `(key, value)` pairs, `e.0` and `e.1`.
   `m.top(n)` is the `n` largest values, largest first.
 
 ## Option and Result
