@@ -332,8 +332,10 @@ fn read_message(io: IoCap, h: OsHandle) -> Str {
         }
         first = false
         if line == crlf() { break }
+        // `Content-Type`, the protocol's other header, says what is read here in any case: UTF-8.
+        if fe_starts(line, "Content-Type: ") { continue }
         if !fe_starts(line, "Content-Length: ") || str_len(line) < 19 || str_byte(line, str_len(line) - 2) != 13 {
-            refuse(io, "a header other than `Content-Length: N`")
+            refuse(io, "a header other than `Content-Length: N` and `Content-Type`")
         }
         let digits = str_slice(line, 16, str_len(line) - 2)
         if str_len(digits) == 0 || str_len(digits) > 9 { refuse(io, "a `Content-Length` this port does not read") }

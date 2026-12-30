@@ -21,6 +21,7 @@ set -u
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 stage_name=host-selfbuild
 . "$root/toolchain/lib/stage.sh"
+. "$root/toolchain/selfbuild/stack.sh"
 
 say() { printf '%s\n' "$*"; }
 # Descriptor 3 is the script's own standard error, kept whatever a step redirects: a refusal or a
@@ -179,7 +180,7 @@ refused_name() { sed -n 's/^host-run: refused \[\([a-z0-9-]*\)\].*/\1/p' "$1" | 
 build_with() {
     B=$1; dest=$2; name=$3; src=$4; h=${5:-$heap}; lv=${6:-0}
     NAZM_LIBRARY="$root/library" NAZM_PIPELINE="$B/pl" NAZM_NZCG="$B/cg" \
-        step "$(basename "$dest") $name build" 1800 "$B/nazm" build "${cfg[@]}" --opt-level "$lv" --heap-limit "$h" "$root/$src" -o "$dest/$name" \
+        step "$(basename "$dest") $name build" 1800 "$B/nazm" build "${cfg[@]}" --opt-level "$lv" --heap-limit "$h" $(tool_stack "$src") "$root/$src" -o "$dest/$name" \
         > "$dest/$name.build.out" || {
             st=$?
             cp "$errf" "$dest/$name.build.err" 2> /dev/null
@@ -205,10 +206,10 @@ mkdir -p "$out/stage0"
 for p in $builder; do
     name=${p%%:*}; src=${p#*:}
     if [ -n "$dry" ]; then
-        printf 'would run directly (the Rust seed): %s build %s --heap-limit %s %s -o %s\n' "$seed" "${cfg0[*]}" "$heap" "$root/$src" "$out/stage0/$name"
+        printf 'would run directly (the Rust seed): %s build %s --heap-limit %s %s %s -o %s\n' "$seed" "${cfg0[*]}" "$heap" "$(tool_stack "$src")" "$root/$src" "$out/stage0/$name"
         continue
     fi
-    "$seed" build "${cfg0[@]}" --heap-limit "$heap" "$root/$src" -o "$out/stage0/$name" > "$out/stage0/$name.log" 2>&1 \
+    "$seed" build "${cfg0[@]}" --heap-limit "$heap" $(tool_stack "$src") "$root/$src" -o "$out/stage0/$name" > "$out/stage0/$name.log" 2>&1 \
         || fail "stage 0: the seed did not build $src: $(tail -5 "$out/stage0/$name.log")"
 done
 say "stage 0: the seed built the builder"
