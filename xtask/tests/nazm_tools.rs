@@ -172,6 +172,32 @@ fn the_shipped_nazm_runs_what_the_language_allows_and_explains_what_it_does_not(
     );
     assert_eq!(String::from_utf8_lossy(&ran.stdout).trim(), "ac");
 
+    // A file this user may not read, or write, is named with the system's reason.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let allow =
+            |mode| std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+        std::fs::write(&file, "fn main() {println(1)}\n").unwrap();
+        for (mode, command, says) in [
+            (0o000, "check", "cannot read"),
+            (0o444, "fmt", "cannot write"),
+        ] {
+            allow(mode);
+            // Root may do both all the same.
+            if mode == 0 && std::fs::read(&file).is_ok() {
+                break;
+            }
+            let ran = run(&nazm, &[command, path], "");
+            let err = String::from_utf8_lossy(&ran.stderr);
+            assert!(
+                err.contains(says) && err.contains("Permission denied (os error 13)"),
+                "{command}: {err}"
+            );
+        }
+        allow(0o644);
+    }
+
     // An editor may send the protocol's other header.
     let body = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}"#;
     let kind = "Content-Type: application/vscode-jsonrpc; charset=utf-8";

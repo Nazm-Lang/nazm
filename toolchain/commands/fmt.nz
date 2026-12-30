@@ -655,6 +655,22 @@ fn utf8_ok(s: Str) -> Bool {
     true
 }
 
+// `path`'s text replaced by `text`; the system's reason where it cannot be written, "" where it was.
+fn replaced(io: IoCap, path: Str, text: Str) -> Str {
+    let h = os_open_write(path, 0)
+    let mut status = os_status(h)
+    if status >= 0 {
+        let data = bytes_from_str(text)
+        let mut done = 0
+        while status >= 0 && done < bytes_len(data) {
+            status = os_write(h, bytes_slice(data, done, bytes_len(data)))
+            if status >= 0 { done += status }
+        }
+        os_close(h)
+    }
+    if status >= 0 { "" } else { os_error_text(status) + " (os error " + int_to_str(0 - status) + ")" }
+}
+
 // Whether `read_to_string` gets past opening `path`: it is there, it opens, and it is not a
 // directory (whose read fails with `IsADirectory`).
 fn readable(io: IoCap, path: Str) -> Bool {
@@ -712,7 +728,13 @@ pub fn fmt_command(io: IoCap, c: Cli) -> Int {
         }
         if formatted == original { continue }
         strs_push(changed, path)
-        if !check { write_file(path, formatted) }
+        if !check {
+            let why = replaced(io, path, formatted)
+            if why != "" {
+                eprint("nazm: cannot write " + path + ": " + why + nl)
+                exit_with(4)
+            }
+        }
     }
 
     if failed {
