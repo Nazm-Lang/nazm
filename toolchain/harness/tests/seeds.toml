@@ -182,8 +182,8 @@ replace = "which is the argument for doing the small thing first.\n\n<!-- id: st
 name = "corpus-no-title"
 why = "docs corpus: a document that does not open with its title"
 file = "docs/internal/bootstrap.md"
-find = "# The bootstrap: how it was designed, what it does, and what it establishes\n"
-replace = "The bootstrap\n\n# The bootstrap: how it was designed, what it does, and what it establishes\n"
+find = "# The bootstrap: how the toolchain is built, and what that trusts\n"
+replace = "The bootstrap\n\n# The bootstrap: how the toolchain is built, and what that trusts\n"
 
 [[mutation]]
 name = "corpus-numbered-and-lettered-headings"
