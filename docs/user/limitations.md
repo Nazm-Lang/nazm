@@ -17,8 +17,8 @@ found only by reading all of it.
   handlers; pass the vector as an argument instead (area 4). *Narrowed from a defect:* Gate 1
   found that such a closure, stored into the `Vec` it captured, was never reclaimed; the refusal
   closes that route and no collector was added.
-- `loop`, loop labels, valueless `return` and mutable parameters are not in 1.0, each
-  refused by name (`N0101`, `N0311`). *Narrowed in Gate 2:* floating point and integers other than
+- Loop labels (`N0001`) and mutable parameters (`N0311`) are not in 1.0, each refused. `loop` and
+  a `return` without a value exist. *Narrowed in Gate 2:* floating point and integers other than
   the 64-bit `Int` exist (`spec.md`, *Numbers*). *Narrowed in R1a:* `for x in e` and `for x in a..b`
   exist (`spec.md`, *`for` loops*); a `for` of any other shape is still refused by name.
 - Patterns (R1a, stable since 0.10.0; guards since R1, 5b.17): no range, record or `@` patterns, no `..`
@@ -88,9 +88,8 @@ found only by reading all of it.
   corpus and no minimisation. `nazm bench` takes one measurement of a fixed count, with no
   warm-up or statistics. Tests run for the host's configuration only.
 
-- Traits and methods (N78) are nominal and static: no trait objects or dynamic dispatch, no default
-  methods, associated items, generic traits or methods, supertraits, impls with bounds or for
-  generic types, or inherent impls; one bound per type parameter; an impl is usable where its
+- Traits and methods (N78) are nominal and static: no trait objects or dynamic dispatch, no
+  associated items, generic traits or supertraits; one bound per type parameter; an impl is usable where its
   module is the caller's or one it imports directly. A check against a persisted interface alone,
   without the module's source, cannot use its traits (a cached check can: N107 checked it). *Narrowed in N78:* until then, no traits or methods. Function values and
   closures exist since N50, and effect parameters since N51 — one per function, named only in

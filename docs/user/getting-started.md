@@ -152,9 +152,8 @@ Every diagnostic has a stable code; `nazm check --json` prints the same thing as
 
 ## 4. Build a native executable
 
-`nazm build` compiles the same program to a native executable you keep — with LLVM by default,
-where `nazm run` uses Cranelift and throws its executable away — no interpreter and no `nazm`
-process at run time. It produces the same output:
+`nazm build` compiles the same program to a native executable you keep, where `nazm run` throws its
+own away. It needs no interpreter and no `nazm` at run time. It produces the same output:
 
 <!-- run -->
 ```console

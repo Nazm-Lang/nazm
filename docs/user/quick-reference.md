@@ -46,7 +46,7 @@ functions above.
 
 ## Output
 
-`println(x)` prints any value and a newline; `print(s)` prints a `Str` without one. An `f"…"` string
+`println(x)` prints a `Str`, a number, a `Bool` or a type with `Show`, and a newline; `print(s)` prints a `Str` without one. An `f"…"` string
 interpolates: `println(f"{word} {count}")`, `f"{n + 1}"`.
 
 ## Values and control flow
