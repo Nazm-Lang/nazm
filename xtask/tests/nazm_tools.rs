@@ -50,6 +50,38 @@ fn run(nazm: &Path, args: &[&str], input: &str) -> Output {
     child.wait_with_output().unwrap()
 }
 
+/// The program `name` of `programs.txt`, built into `dir` as the self-builds build it.
+fn shipped(dir: &Path, name: &str) -> PathBuf {
+    let read = |file: &str| {
+        std::fs::read_to_string(root().join("toolchain/selfbuild").join(file)).unwrap()
+    };
+    let (stack, programs) = (read("stack.sh"), read("programs.txt"));
+    let stack = stack
+        .lines()
+        .find_map(|l| l.strip_prefix("TOOL_STACK="))
+        .unwrap();
+    let source = programs
+        .lines()
+        .map(|l| l.split_whitespace().collect::<Vec<_>>())
+        .find_map(|w| (w.len() == 3 && w[1] == name).then(|| w[2].to_owned()))
+        .unwrap();
+    let out = dir.join(format!("shipped-{name}{}", std::env::consts::EXE_SUFFIX));
+    let built = Command::new(seed())
+        .args(["build", "--heap-limit", "2G", "--stack-size", stack])
+        .arg(root().join(source))
+        .arg("-o")
+        .arg(&out)
+        .env("NAZM_LIBRARY", root().join("library"))
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    out
+}
+
 /// `(shape, program, what it prints)`, each nested `n` levels.
 fn nested(n: usize) -> Vec<(&'static str, String, String)> {
     let mut arms = String::new();
@@ -99,27 +131,7 @@ fn nested(n: usize) -> Vec<(&'static str, String, String)> {
 #[test]
 fn the_shipped_nazm_runs_what_the_language_allows_and_explains_what_it_does_not() {
     let work = tempfile::tempdir().unwrap();
-    let stack = std::fs::read_to_string(root().join("toolchain/selfbuild/stack.sh")).unwrap();
-    let stack = stack
-        .lines()
-        .find_map(|l| l.strip_prefix("TOOL_STACK="))
-        .unwrap();
-    let nazm = work
-        .path()
-        .join(format!("shipped{}", std::env::consts::EXE_SUFFIX));
-    let built = Command::new(seed())
-        .args(["build", "--heap-limit", "2G", "--stack-size", stack])
-        .arg(root().join("toolchain/commands/nazm.nz"))
-        .arg("-o")
-        .arg(&nazm)
-        .env("NAZM_LIBRARY", root().join("library"))
-        .output()
-        .unwrap();
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
+    let nazm = shipped(work.path(), "nazm");
     let file = work.path().join("a.nz");
     let path = file.to_str().unwrap();
     let interpret = |text: &str| {
@@ -171,4 +183,69 @@ fn the_shipped_nazm_runs_what_the_language_allows_and_explains_what_it_does_not(
         String::from_utf8_lossy(&ran.stderr),
     );
     assert!(out.contains("\"capabilities\""), "{out}{err}");
+}
+
+/// The three programs together, compiling with Nazm's own code generator. On macOS, where it is the
+/// default of `nazm run`.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_shipped_compiler_builds_a_large_function_and_a_run_ends_with_its_reader() {
+    use std::io::BufRead as _;
+
+    let work = tempfile::tempdir().unwrap();
+    let dir = work.path();
+    let built = std::thread::scope(|s| {
+        ["nazm", "pl", "cg"]
+            .map(|name| s.spawn(move || shipped(dir, name)))
+            .map(|t| t.join().unwrap())
+    });
+    let file = dir.join("a.nz");
+    let nazm = |text: &str| {
+        std::fs::write(&file, text).unwrap();
+        let mut command = Command::new(&built[0]);
+        command
+            .arg("run")
+            .arg(&file)
+            .env("NAZM_LIBRARY", root().join("library"))
+            .env("NAZM_PIPELINE", &built[1])
+            .env("NAZM_NZCG", &built[2])
+            .env("NAZM_CACHE_DIR", dir.join("cache"))
+            .env_remove("NAZM_RESULT_REPORT")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        command
+    };
+
+    // One function of more than 1 MiB, whose branches do not reach its end by themselves.
+    let items: Vec<String> = (0..20_000).map(|i| i.to_string()).collect();
+    let text = format!(
+        "fn main() {{\n let xs = [{}]\n println(xs.len() + xs[19999])\n}}\n",
+        items.join(", ")
+    );
+    let ran = nazm(&text).output().unwrap();
+    let err = String::from_utf8_lossy(&ran.stderr);
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout).trim(),
+        "39999",
+        "{err}"
+    );
+
+    // `nazm run FILE | head -1`, of a program that prints for ever.
+    let mut child = nazm("fn main() {\n while true { println(\"y\") }\n}\n")
+        .spawn()
+        .unwrap();
+    let mut out = std::io::BufReader::new(child.stdout.take().unwrap());
+    let mut first = String::new();
+    out.read_line(&mut first).unwrap();
+    drop(out);
+    assert_eq!(first, "y\n");
+    for _ in 0..300 {
+        if child.try_wait().unwrap().is_some() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    child.kill().unwrap();
+    panic!("the run did not end when its reader had gone");
 }
