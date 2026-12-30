@@ -356,20 +356,27 @@ fn slow_ms(p: Str) -> Int {
     }
     v
 }
-fn routes(t: TimeCap) -> fn(Request) -> Response ! { io } {
+// `started` counts the slow requests a handler has begun: only then are they in flight.
+fn routes(t: TimeCap, started: Atomic) -> fn(Request) -> Response ! { io } {
     fn(r: Request) -> Response ! { io } {
         let ms = slow_ms(r.path);
-        if ms > 0 { time_sleep_ms(ms); }
+        if ms > 0 { atomic_add(started, 1); time_sleep_ms(ms); }
         http_text(200, "done")
     }
 }
-fn conn(t: TimeCap, s: HttpServer, c: HttpConn) -> Int ! { io } { http_serve_conn(s, c, routes(t)) }
-fn accept_all(tasks: SpawnCap, t: TimeCap, s: HttpServer) -> Int ! { io, spawn } {
+fn conn(t: TimeCap, s: HttpServer, c: HttpConn, started: Atomic) -> Int ! { io } { http_serve_conn(s, c, routes(t, started)) }
+// Wait until `a` counts `n`, however slow the host; ten seconds at most, so a fault still ends.
+fn reached(t: TimeCap, a: Atomic, n: Int) -> Int ! { io } {
+    let limit = time_now_ms() + 10000;
+    while atomic_load(a) < n && time_now_ms() < limit { time_sleep_ms(2); }
+    0
+}
+fn accept_all(tasks: SpawnCap, t: TimeCap, s: HttpServer, started: Atomic) -> Int ! { io, spawn } {
     let mut running = true;
     scope {
         while running {
             match http_accept(s) {
-                Result.Ok(value: c) => { spawn conn(t, s, c); },
+                Result.Ok(value: c) => { spawn conn(t, s, c, started); },
                 Result.Err(error: e) => { running = false; },
             };
         }
@@ -382,8 +389,9 @@ fn count(s: Str, needle: Str) -> Int {
     while i + str_len(needle) <= str_len(s) { if str_slice(s, i, i + str_len(needle)) == needle { n = n + 1; } i = i + 1; }
     n
 }
-// Send `req`, read until the server closes, and say what came back.
-fn talk(net: NetCap, t: TimeCap, addr: Str, path: Str, lines: Chan[Str], tag: Str) -> Int ! { io } {
+// Send a request for `path`, read until the server closes, and say what came back; `answered` counts
+// each part of an answer as it arrives.
+fn talk(net: NetCap, t: TimeCap, addr: Str, path: Str, lines: Chan[Str], answered: Atomic, tag: Str) -> Int ! { io } {
     let t0 = time_now_ms();
     let req = str_concat(str_concat(str_concat("GET ", path), str_concat(" HTTP/1.1", crlf())), str_concat(str_concat("Host: h", crlf()), crlf()));
     match tcp_connect(net, addr, 2000) {
@@ -395,7 +403,7 @@ fn talk(net: NetCap, t: TimeCap, addr: Str, path: Str, lines: Chan[Str], tag: St
             let mut going = true;
             while going {
                 match tcp_read(c, buf) {
-                    Result.Ok(value: n) => { if n == 0 { going = false; } else { all = str_concat(all, bytes_to_str(bytes_slice(buf, 0, n))); } },
+                    Result.Ok(value: n) => { if n == 0 { going = false; } else { all = str_concat(all, bytes_to_str(bytes_slice(buf, 0, n))); atomic_add(answered, 1); } },
                     Result.Err(error: e) => { all = str_concat(all, str_concat(" [", str_concat(io_kind_name(e.kind), "]"))); going = false; },
                 };
             }
@@ -415,8 +423,10 @@ fn main(net: NetCap, tasks: SpawnCap, t: TimeCap, out: OutCap) -> Int ! { io, sp
             let mut forced = 0 - 1;
             let mut took = 0;
             let mut warm = 0;
+            let started = atomic_new(0);
+            let answered = atomic_new(0);
             scope {
-                spawn accept_all(tasks, t, s);
+                spawn accept_all(tasks, t, s, started);
                 // More connections, one after another, than the registry has room for unless
                 // the ended ones are dropped.
                 let mut k = 0;
@@ -427,10 +437,12 @@ fn main(net: NetCap, tasks: SpawnCap, t: TimeCap, out: OutCap) -> Int ! { io, sp
                     };
                     k = k + 1;
                 }
-                spawn talk(net, t, a, "/now", lines, "idle after one answer");
-                spawn talk(net, t, a, "/slow/300", lines, "in flight");
-                spawn talk(net, t, a, "/slow/2500", lines, "past the deadline");
-                time_sleep_ms(150);
+                spawn talk(net, t, a, "/now", lines, answered, "idle after one answer");
+                reached(t, answered, 1);
+                spawn talk(net, t, a, "/slow/2500", lines, answered, "past the deadline");
+                reached(t, started, 1);
+                spawn talk(net, t, a, "/slow/300", lines, answered, "in flight");
+                reached(t, started, 2);
                 let d0 = time_now_ms();
                 forced = http_drain_within(t, s, 800);
                 took = time_now_ms() - d0;
