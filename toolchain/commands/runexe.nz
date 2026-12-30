@@ -73,6 +73,21 @@ fn rx_remove(io: IoCap, dir: Str) -> Int {
     0
 }
 
+// Both output relays to their end (a grandchild holding a pipe open keeps `nazm run` waiting), then the child's status, `work`
+// removed, and this process ended with it. A task, so the end does not wait for the input relay, which may be blocked on a terminal.
+fn rx_finish(io: IoCap, h: OsHandle, out: OsHandle, err: OsHandle, done: Chan[Int], work: Str) -> Int ! { io } {
+    let got = vec_new[Int]()
+    chan_recv_of(done, got);
+    chan_recv_of(done, got);
+    let code = os_wait(h)
+    os_close(out)
+    os_close(err)
+    os_close(h)
+    rx_remove(io, work)
+    exit_with(if code >= 256 { 128 + (code - 256) } else if code >= 0 && code <= 255 { code } else { 255 });
+    0
+}
+
 // Run `exe` with `args`, then remove `work` and end this process with the program's status.
 pub fn rx_run(io: IoCap, proc: ProcessCap, sp: SpawnCap, exe: Str, args: Strs, work: Str) -> Int ! { io, spawn } {
     let env = strs_new()
@@ -84,27 +99,16 @@ pub fn rx_run(io: IoCap, proc: ProcessCap, sp: SpawnCap, exe: Str, args: Strs, w
         exit_with(4)
         return 0
     }
-    let inp = os_child_pipe(h, 0)
     let out = os_child_pipe(h, 1)
     let err = os_child_pipe(h, 2)
     let done = chan_new_of[Int](2)
-    let got = vec_new[Int]()
-    let mut status = 255
     scope {
         spawn rx_pump(out, os_stdout(), done)
         spawn rx_pump(err, os_stderr(), done)
-        spawn rx_feed(os_stdin(), inp)
-        let code = os_wait(h)
-        // Both output relays to their end (a grandchild holding the pipe open keeps `nazm run` waiting); the input relay is
-        // abandoned, for it may be blocked on a terminal: ending the process ends it.
-        chan_recv_of(done, got);
-        chan_recv_of(done, got);
-        os_close(out)
-        os_close(err)
-        os_close(h)
-        rx_remove(io, work)
-        status = if code >= 256 { 128 + (code - 256) } else if code >= 0 && code <= 255 { code } else { 255 }
-        exit_with(status);
+        spawn rx_finish(io, h, out, err, done, work)
+        // Here and not in a task: a read of standard input holds its thread (`docs/user/spec.md`, *Blocking*), and on a worker of
+        // the pool it would hold every task started there, the output relays among them (0.13.0 hung so on a terminal).
+        rx_feed(os_stdin(), os_child_pipe(h, 0));
     }
-    status
+    0
 }

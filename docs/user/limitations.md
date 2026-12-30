@@ -2,7 +2,7 @@
 
 One list, kept current, of what Nazm does **not** do or does only partly — the v1 foundation and
 everything N49–N74 added to it, as audited in N75, and kept current through the 1.0 draft (Gate 1,
-2026-10-07; the 0.9.0 preview, 2026-10-12; 0.10.0, 2026-10-15; 0.11.0, 2026-11-28; 0.12.0, 2026-12-13; 0.13.0, 2026-12-29). What 1.0 will promise about what is here is
+2026-10-07; the 0.9.0 preview, 2026-10-12; 0.10.0, 2026-10-15; 0.11.0, 2026-11-28; 0.12.0, 2026-12-13; 0.13.0, 2026-12-29; 0.13.1, 2026-12-30). What 1.0 will promise about what is here is
 `stability.md`. Each line names the
 capability-matrix area that owns it (`capability-matrix.md`), where the evidence and the status
 live; this file adds nothing a reader could not find there, and exists so nothing material is
@@ -314,7 +314,7 @@ can, since R1.5 D11, from the system's libraries); one Nazm library per C progra
   worker, and a task's stack is fixed (`NAZM_TASK_STACK`, 256 KiB). A program that calls C runs a
   thread per task unless `NAZM_SCHEDULER=pool`, because nothing hands a blocking foreign call off
   its worker. The interpreter keeps a thread per task. *Narrowed in
-  N106:* until then one OS thread per task by default, and the pool verified on macOS only. No detached tasks; deadlock is possible, and detected only when every task waits (`N0417`, 0.13.0)
+  N106:* until then one OS thread per task by default, and the pool verified on macOS only. No detached tasks; deadlock is possible, and detected only when every task waits (`N0417`, 0.13.1)
   (areas 14, 15). *Narrowed in N54:* select over typed channels, a select deadline under
   a `TimeCap`, and cancellation by closing a channel a task selects on exist; nothing is cancelled
   on a sibling's failure, and nothing selects over sends or over the `Int` channel. Where a task is
@@ -385,7 +385,9 @@ can, since R1.5 D11, from the system's libraries); one Nazm library per C progra
 - An installed `nazm` finds its stages (`libexec/nazm/nazm-pipeline` and `nzcg`) in `NAZM_LIBEXEC`, else beside
   its own `bin/`: on Linux through `/proc/self/exe`, elsewhere through the `_` a POSIX shell sets to the command it
   runs (taken only when its file name is `nazm`), else beside the first `nazm` on `PATH`. *Narrowed in 0.12.0:*
-  until then (0.11.0) only `PATH` was looked at, so `nazm` started by a full path asked for `NAZM_LIBEXEC`. Still
+  until then (0.11.0) only `PATH` was looked at, so `nazm` started by a full path asked for `NAZM_LIBEXEC`.
+  *Corrected in 0.13.1:* on Windows `PATH` was never found, because Windows names it `Path`; up to 0.13.0 an installed
+  `nazm run` or `nazm build` there needs `NAZM_LIBEXEC`. Still
   open: a Nazm program cannot ask for its own path, so on macOS and Windows a `nazm` started by a full path from
   something other than a shell (another program's `exec`, an IDE) with its `bin/` not on `PATH` still needs
   `NAZM_LIBEXEC`; the archive's `INSTALL.txt` keeps saying to put `bin/` on `PATH`.
