@@ -62,8 +62,10 @@ fn shipped(dir: &Path, name: &str) -> PathBuf {
         .unwrap();
     let source = programs
         .lines()
-        .map(|l| l.split_whitespace().collect::<Vec<_>>())
-        .find_map(|w| (w.len() == 3 && w[1] == name).then(|| w[2].to_owned()))
+        .find_map(|l| match l.split_whitespace().collect::<Vec<_>>()[..] {
+            [_, n, source] if n == name => Some(source.to_owned()),
+            _ => None,
+        })
         .unwrap();
     let out = dir.join(format!("shipped-{name}{}", std::env::consts::EXE_SUFFIX));
     let built = Command::new(seed())
