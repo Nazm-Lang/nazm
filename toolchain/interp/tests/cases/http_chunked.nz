@@ -1,0 +1,77 @@
+// A chunked request whose chunks are tiny and whose extensions are long: 200 bytes of body in 600 KB
+// on the wire, sent in pieces that cut chunks anywhere. The server keeps the body and what is not yet a
+// whole chunk, not the whole stream: `xtask/tests/std_http.rs` builds this program with a heap limit.
+use "@std/net"
+use "@std/http"
+use "@std/ioerror"
+
+fn times(s: Str, n: Int) -> Str {
+    let mut out = ""
+    let mut i = 0
+    while i < n {
+        out = str_concat(out, s)
+        i += 1
+    }
+    out
+}
+
+fn echo(r: Request) -> Response ! { io } {
+    http_text(200, r.body)
+}
+
+// Send `n` one-byte chunks, three pieces to a chunk; the reply's last line is the body.
+fn client(net: NetCap, s: HttpServer, n: Int, got: Chan[Str]) -> Int ! { io } {
+    match tcp_connect(net, http_server_addr(s), 5000) {
+        Ok(c) => {
+            tcp_set_timeout(c, 20000)
+            tcp_write_str(c, "POST / HTTP/1.1\r\nHost: a\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n")
+            let long = times("e", 1500)
+            let mut i = 0
+            while i < n {
+                tcp_write_str(c, f"1;{long}")
+                tcp_write_str(c, f"{long}\r")
+                tcp_write_str(c, f"\n{i % 10}\r\n")
+                i += 1
+            }
+            tcp_write_str(c, "0\r\nX-Trailer: t\r\n\r\n")
+            let buf = bytes_new(4096)
+            let mut all = ""
+            let mut more = true
+            while more {
+                match tcp_read(c, buf) {
+                    Ok(k) => if k == 0 { more = false } else { all = str_concat(all, bytes_to_str(bytes_slice(buf, 0, k))) }
+                    Err(e) => {
+                        all = io_error_show(e)
+                        more = false
+                    }
+                }
+            }
+            tcp_close(c)
+            chan_send_of(got, all)
+        }
+        Err(e) => chan_send_of(got, io_error_show(e))
+    }
+    http_drain(s)
+}
+
+fn main(net: NetCap, t: SpawnCap) -> Int ! { io, spawn } {
+    match http_listen(net, "127.0.0.1:0", http_serve_options()) {
+        Ok(s) => {
+            let got = chan_new_of[Str](1)
+            scope {
+                spawn client(net, s, 200, got)
+                match http_serve(t, s, echo) {
+                    Ok(st) => println(f"{st.requests} request")
+                    Err(e) => println(io_error_show(e))
+                };
+            }
+            let one = vec_new[Str]()
+            chan_recv_of(got, one)
+            let all = vec_pop(one)
+            println(str_slice(all, 0, 15))
+            println(str_slice(all, str_len(all) - 200, str_len(all)))
+        }
+        Err(e) => println(io_error_show(e))
+    }
+    0
+}
