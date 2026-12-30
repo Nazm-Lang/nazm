@@ -163,11 +163,14 @@ fn main(out: OutCap) -> Int ! {io} {
     m[\"e\"] = 5
     m[\"c\"] += 100
     m[\"d\"] += 4
+    // `c` remembered again, then another key written plainly: only `e` changes.
+    m[\"c\"] += 1
+    m[\"e\"] = 6
     println(f\"{x} {y} {m[\"b\"]} {m[\"c\"]} {m[\"d\"]} {m[\"e\"]} {m.len()} {m.has(\"a\")}\")
     0
 }
 ",
-        "1 3 20 103 4 5 4 false\n0",
+        "1 3 20 104 4 6 4 false\n0",
     );
 }
 

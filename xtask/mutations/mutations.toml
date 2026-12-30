@@ -18276,7 +18276,7 @@ name = "r1-5-a-map-literal-keeps-only-its-first-entry"
 why = "a map literal's entries after the first are not set, so `{\"a\": 1, \"b\": 2}` holds one"
 file = "crates/nazm-syntax/src/parser.rs"
 find = "            statements.push(Stmt::Expr(Expr::Call {\n                qualifier: None,\n                callee: \"hashmap_set\".to_owned(),"
-replace = "            let _ = Stmt::Expr(Expr::Call {\n                qualifier: None,\n                callee: \"hashmap_set\".to_owned(),"
+replace = "            drop(Stmt::Expr(Expr::Call {\n                qualifier: None,\n                callee: \"hashmap_set\".to_owned(),"
 killers = [{ package = "nazm-cli", test = "cli_s_z", name = "shorter_forms::a_map_literal_builds_the_map_everywhere" }]
 
 [[mutation]]
@@ -20010,7 +20010,8 @@ why = "a program of one thread counts every sequence it makes with an atomic add
 file = "crates/nazm-runtime/src/core.rs"
 find = '''    "nz.seq_new",
     "nz.seq_release",'''
-replace = '''    "nz.seq_release",'''
+replace = '''    "nz.seq_release",
+    "nz.seq_release",'''
 killers = [{ package = "nazm-runtime", lib = true, name = "tests::a_program_of_one_thread_counts_without_atomics_and_any_other_with_them" }]
 
 [[mutation]]
