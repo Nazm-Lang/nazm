@@ -15,7 +15,11 @@ pub fn fs_exists(io: IoCap, path: Str) -> Bool ! { io } {
 
 /// The contents of the file at `path`, or an `Err` naming it when there is none or it cannot be read.
 pub fn fs_read(io: IoCap, path: Str) -> Result[Str, Str] ! { io } {
-    if !file_exists(path) { return Result[Str, Str].Err(error: str_concat("no such file: ", path)); }
+    if !file_exists(path) {
+        // What the system knows but will not open: a directory on Windows, a file this user may not read.
+        let what = if os_stat(path, bytes_new(32)) == 0 { "cannot read: " } else { "no such file: " };
+        return Result[Str, Str].Err(error: str_concat(what, path));
+    }
     // One byte first: `read_file` stops the program for what it cannot read, a directory included.
     let readable = match file_open(io, path) {
         Result.Ok(value: f) => {
@@ -67,11 +71,14 @@ pub fn fs_write_lines(io: IoCap, path: Str, lines: Strs) -> Result[Int, Str] ! {
 }
 
 /// A new directory that only this call made, readable and writable by its owner only, under
-/// `TMPDIR` — or `/tmp` where that is unset or empty (R1d): its path, or an `Err` saying why.
+/// `TMPDIR` — or, where that is unset or empty, `TEMP` or `TMP` on Windows and `/tmp` elsewhere (R1d):
+/// its path, or an `Err` saying why.
 /// Nothing removes it.
 pub fn fs_temp_dir(io: IoCap) -> Result[Str, Str] ! { io } {
-    let given = os_env_get("TMPDIR");
-    let parent = if str_len(given) > 0 { given } else { "/tmp" };
+    let mut parent = os_env_get("TMPDIR");
+    if parent == "" && os_family() == 2 { parent = os_env_get("TEMP"); }
+    if parent == "" && os_family() == 2 { parent = os_env_get("TMP"); }
+    if parent == "" { parent = "/tmp"; }
     let made = os_mkdtemp(parent);
     if str_len(made) == 0 {
         return Result[Str, Str].Err(error: str_concat("no temporary directory could be made in ", parent));

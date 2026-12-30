@@ -1269,7 +1269,7 @@ pub fn accel_command(io: IoCap, out: OutCap, tm: TimeCap, net: NetCap, proc: Pro
     let reduce_op = if reduce_name == "add" { 0 } else { if reduce_name == "min" { 1 } else { if reduce_name == "max" { 2 } else { 0 - 1 } } }
     let choice = cli_value(c, 6)
     let scalar = cli_present(c, 7)
-    let dir = os_mkdtemp(tc_temp_dir(io))
+    let dir = os_mkdtemp(ut_temp_dir(io))
     if str_len(dir) == 0 {
         eprint("nazm: cannot make a working directory: could not be made" + nl())
         exit_with(4)

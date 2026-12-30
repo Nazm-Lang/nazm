@@ -16,6 +16,8 @@
 // and a positional's one-or-more, hyphen values, and terminal-width wrapping (the reference is built
 // without `wrap_help`).
 
+use "util.nz"
+
 pub fn cli_nl() -> Str { str_from_byte(10) }
 
 fn cli_k_pos() -> Int { 0 }
@@ -986,7 +988,8 @@ fn cli_react(io: IoCap, c: Cli, a: Int, by: Int, vals: Strs, quiet: Bool) -> Int
     }
     let delim = strs_get(c.delim, a)
     for i in 0..strs_len(vals) {
-        let v = strs_get(vals, i)
+        // A path as Windows' shells complete it, `src\main.nz`, in the form the front end reads.
+        let v = if ints_get(c.path, a) == 1 { ut_host_path(strs_get(vals, i)) } else { strs_get(vals, i) }
         if delim != "" {
             // `split_arg_values`: each piece a value of its own.
             let mut from = 0

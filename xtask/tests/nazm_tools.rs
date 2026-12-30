@@ -172,6 +172,18 @@ fn the_shipped_nazm_runs_what_the_language_allows_and_explains_what_it_does_not(
     );
     assert_eq!(String::from_utf8_lossy(&ran.stdout).trim(), "ac");
 
+    // A program of two files, named as this host writes a path: `C:\\dir\\main.nz` on Windows, where the
+    // tools once looked for the second file in the working directory.
+    std::fs::write(work.path().join("other.nz"), "pub fn two() -> Int { 2 }\n").unwrap();
+    let ran =
+        interpret("use \"other.nz\"\n\nfn main() { println(f\"{two()} {\"a\".to_upper()}\") }\n");
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout).trim(),
+        "2 A",
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+
     // A file this user may not read, or write, is named with the system's reason.
     #[cfg(unix)]
     {

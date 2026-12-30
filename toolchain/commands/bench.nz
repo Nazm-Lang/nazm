@@ -172,7 +172,7 @@ pub fn bench_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, c: 
         exit_with(4)
         return 4
     }
-    let dir = os_mkdtemp(tc_temp_dir(io))
+    let dir = os_mkdtemp(ut_temp_dir(io))
     if str_len(dir) == 0 {
         eprint("nazm: a scratch directory: could not be made" + nl())
         exit_with(4)

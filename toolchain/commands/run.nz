@@ -115,8 +115,7 @@ pub fn run_command(io: IoCap, out: OutCap, time: TimeCap, net: NetCap, proc: Pro
     o.has_harness = cli_present(c, 8)
     o.harness = cli_value(c, 8)
     let stem = ut_stem(o.file)
-    let tmp = os_env_get("TMPDIR")
-    o.out = (if tmp == "" { "/tmp" } else { tmp }) + "/" + (if stem == "" { "program" } else { stem })
+    o.out = ut_temp_dir(io) + "/" + (if stem == "" { "program" } else { stem })
     exit_with(bd_build(io, proc, sp, time, v, o))
     0
 }

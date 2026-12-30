@@ -432,3 +432,33 @@ fn ut_libexec_beside(io: IoCap, exe: Str) -> Str {
     }
     ""
 }
+
+// A path as the system gave it, in the form the front end reads (R8 slice 17, design S17.5): on
+// Windows (`os_family()` 2) every `\` a `/`, so `C:\Users\x` is `C:/Users/x`, which Windows
+// opens as it is and `pk_absolute` knows; unchanged elsewhere.
+pub fn ut_host_path(p: Str) -> Str {
+    if os_family() != 2 { return p }
+    // Joined piece by piece, not through a `Strs`: the path stays as clean as `p` (N0372).
+    let mut out = ""
+    let mut from = 0
+    for i in 0..str_len(p) {
+        if str_byte(p, i) == 92 {
+            out = out + str_slice(p, from, i) + "/"
+            from = i + 1
+        }
+    }
+    out + str_slice(p, from, str_len(p))
+}
+
+// Where temporary files go: `TMPDIR`; else on Windows, which has no `/tmp`, `TEMP` or `TMP`; else `/tmp`.
+pub fn ut_temp_dir(io: IoCap) -> Str {
+    let given = os_env_get("TMPDIR")
+    if given != "" { return given }
+    if os_family() == 2 {
+        let temp = os_env_get("TEMP")
+        if temp != "" { return ut_host_path(temp) }
+        let tmp = os_env_get("TMP")
+        if tmp != "" { return ut_host_path(tmp) }
+    }
+    "/tmp"
+}
