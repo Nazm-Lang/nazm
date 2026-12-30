@@ -345,7 +345,7 @@ reference host for a subset. A target is promoted by evidence, in a minor releas
 
 ## History: the pre-1.0 policy
 
-*0.13.1 (TODO(gate): release date).* A fix of `nazm run` on a terminal; no change to the language or the library.
+*0.13.1 (2026-12-30).* Fixes of `nazm run` on a terminal and of an installed `nazm` on Windows; no change to the language or the library.
 
 *0.13.0 (2026-12-29).* No syntax added. One change can alter a 0.12.0 program: one in which every task
 and `main` wait with nothing to wake them, which hung, fails with `N0417` and exit status 2.
