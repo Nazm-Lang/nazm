@@ -58,6 +58,8 @@ struct G {
 
 /// The callee-saved registers the allocator hands out: x19–x28.
 const NREGS: Int = 10
+/// The instructions past which a function's branches may have more than 1 MiB to go (`branch_to`).
+const FAR_INSTS: Int = 20000
 
 /// The caller-saved registers no template uses as scratch: x8, x13–x15 (4.5).
 const NCALLER: Int = 4
@@ -96,7 +98,10 @@ fn here(g: G) -> Int {
 }
 
 fn refuse(g: G, what: Str) {
-    strs_push(g.c.errors, f"{what}, in `{g.f.name}` of {g.u.source}")
+    // Once: every far branch of a large function would say the same.
+    let said = f"{what}, in `{g.f.name}` of {g.u.source}"
+    let n = strs_len(g.c.errors)
+    if n == 0 || strs_get(g.c.errors, n - 1) != said { strs_push(g.c.errors, said) }
 }
 
 fn reloc(g: G, kind: Int, sym: Int) {
@@ -661,11 +666,18 @@ fn landing_pads(g: G) {
 }
 
 /// A branch to block `b`, patched once blocks are placed: `kind` 0 a `b`, 1 a `cbz`/`cbnz`/
-/// `b.cond`.
-fn branch_to(g: G, kind: Int, word: Int, b: Int) {
+/// `b.cond`. A conditional branch reaches 1 MiB, so in a function that may be longer (a literal of
+/// many elements) it is the opposite condition over a `b`, which reaches 128 MiB.
+fn branch_to(g: G, kind: Int, word: Int, blk: Int) {
+    if kind == 1 && g.f.insts.len() > FAR_INSTS {
+        let conditional = word >> 24 == 0x54
+        w(g, (if conditional { word ^ 1 } else { word ^ 0x01000000 }) | (2 << 5))
+        branch_to(g, 0, b(0), blk)
+        return
+    }
     ints_push(g.fix_at, here(g))
     ints_push(g.fix_kind, kind)
-    ints_push(g.fix_blk, b)
+    ints_push(g.fix_blk, blk)
     w(g, word)
 }
 

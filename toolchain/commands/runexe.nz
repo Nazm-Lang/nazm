@@ -5,10 +5,15 @@
 
 use "@std/file"
 
+// `os_write`'s status where the reader of the pipe has gone (`BrokenPipe`).
+fn rx_closed() -> Int { -32 }
+
 fn rx_nl() -> Str { str_from_byte(10) }
 
-// What `from` yields, written to `to` as it comes, until its end; then a word on `done`.
-fn rx_pump(from: OsHandle, to: OsHandle, done: Chan[Int]) -> Int ! { io } {
+// What the child `h` yields on `from`, written to `to` as it comes, until its end; then a word on `done`. Where `to`'s reader has
+// gone (`nazm run FILE | head -1`) the child is ended: the write that failed is one it would itself have been ended at, and a child
+// of this process does not learn of a closed pipe by a signal (it is started with SIGPIPE ignored).
+fn rx_pump(h: OsHandle, from: OsHandle, to: OsHandle, done: Chan[Int]) -> Int ! { io } {
     let buf = bytes_new(65536)
     let mut going = true
     while going {
@@ -19,6 +24,7 @@ fn rx_pump(from: OsHandle, to: OsHandle, done: Chan[Int]) -> Int ! { io } {
             let mut at = 0
             while at < n {
                 let w = os_write(to, bytes_slice(buf, at, n))
+                if w == rx_closed() { os_kill(h); }
                 if w <= 0 { at = n } else { at += w }
             }
         }
@@ -103,8 +109,8 @@ pub fn rx_run(io: IoCap, proc: ProcessCap, sp: SpawnCap, exe: Str, args: Strs, w
     let err = os_child_pipe(h, 2)
     let done = chan_new_of[Int](2)
     scope {
-        spawn rx_pump(out, os_stdout(), done)
-        spawn rx_pump(err, os_stderr(), done)
+        spawn rx_pump(h, out, os_stdout(), done)
+        spawn rx_pump(h, err, os_stderr(), done)
         spawn rx_finish(io, h, out, err, done, work)
         // Here and not in a task: a read of standard input holds its thread (`docs/user/spec.md`, *Blocking*), and on a worker of
         // the pool it would hold every task started there, the output relays among them (0.13.0 hung so on a terminal).

@@ -55,6 +55,7 @@ set -u
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 stage_name=linux-x86-selfbuild
 . "$root/toolchain/lib/stage.sh"
+. "$root/toolchain/selfbuild/stack.sh"
 
 say() { printf '%s\n' "$*"; }
 exec 3>&2
@@ -292,7 +293,7 @@ if [ "$phase" = build ]; then
     xbuild() { # DEST NAME SOURCE HEAP [LEVEL]
         NAZM_LIBRARY="$root/library" NAZM_PIPELINE="$builder/pl" NAZM_NZCG="$builder/cg" \
             step "$(basename "$1") $2 build" 1800 "$builder/nazm" build --release --backend "$backend" --no-cache \
-            --target "$target" --opt-level "${5:-0}" --heap-limit "$4" "$root/$3" -o "$1/$2" > "$1/$2.build.out" \
+            --target "$target" --opt-level "${5:-0}" --heap-limit "$4" $(tool_stack "$3") "$root/$3" -o "$1/$2" > "$1/$2.build.out" \
             || { cp "$errf" "$1/$2.build.err"; fail "the x86_64 build of $3 did not finish: $(tail -c 1200 "$errf")"; }
         cp "$errf" "$1/$2.build.err"
     }

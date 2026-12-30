@@ -108,7 +108,10 @@ fn here(g: G) -> Int {
 }
 
 fn refuse(g: G, what: Str) {
-    strs_push(g.c.errors, f"{what}, in `{g.f.name}` of {g.u.source}")
+    // Once: every far branch of a large function would say the same.
+    let said = f"{what}, in `{g.f.name}` of {g.u.source}"
+    let n = strs_len(g.c.errors)
+    if n == 0 || strs_get(g.c.errors, n - 1) != said { strs_push(g.c.errors, said) }
 }
 
 fn voff(g: G, v: Int) -> Int {
