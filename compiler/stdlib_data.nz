@@ -3165,7 +3165,11 @@ fn sd_m_fs() -> Str {
     strs_push(l, "");
     strs_push(l, "/// The contents of the file at `path`, or an `Err` naming it when there is none or it cannot be read.");
     strs_push(l, "pub fn fs_read(io: IoCap, path: Str) -> Result[Str, Str] ! { io } {");
-    strs_push(l, "    if !file_exists(path) { return Result[Str, Str].Err(error: str_concat(\"no such file: \", path)); }");
+    strs_push(l, "    if !file_exists(path) {");
+    strs_push(l, "        // What the system knows but will not open: a directory on Windows, a file this user may not read.");
+    strs_push(l, "        let what = if os_stat(path, bytes_new(32)) == 0 { \"cannot read: \" } else { \"no such file: \" };");
+    strs_push(l, "        return Result[Str, Str].Err(error: str_concat(what, path));");
+    strs_push(l, "    }");
     strs_push(l, "    // One byte first: `read_file` stops the program for what it cannot read, a directory included.");
     strs_push(l, "    let readable = match file_open(io, path) {");
     strs_push(l, "        Result.Ok(value: f) => {");

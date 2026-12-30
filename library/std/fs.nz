@@ -15,7 +15,11 @@ pub fn fs_exists(io: IoCap, path: Str) -> Bool ! { io } {
 
 /// The contents of the file at `path`, or an `Err` naming it when there is none or it cannot be read.
 pub fn fs_read(io: IoCap, path: Str) -> Result[Str, Str] ! { io } {
-    if !file_exists(path) { return Result[Str, Str].Err(error: str_concat("no such file: ", path)); }
+    if !file_exists(path) {
+        // What the system knows but will not open: a directory on Windows, a file this user may not read.
+        let what = if os_stat(path, bytes_new(32)) == 0 { "cannot read: " } else { "no such file: " };
+        return Result[Str, Str].Err(error: str_concat(what, path));
+    }
     // One byte first: `read_file` stops the program for what it cannot read, a directory included.
     let readable = match file_open(io, path) {
         Result.Ok(value: f) => {
