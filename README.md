@@ -8,9 +8,9 @@ structured concurrency, compiler-checked effects, authority and data provenance,
 machine-readable tooling for people and coding agents alike. A second compiler, written in Nazm
 for a declared subset of the language, compiles itself.**
 
-## 0.13.0 — a public preview of the 1.0 draft
+## 0.13.1 — a public preview of the 1.0 draft
 
-Nazm **0.13.0** is a preview: the toolchain, written in Nazm and built from a frozen Rust seed, for
+Nazm **0.13.1** is a preview: the toolchain, written in Nazm and built from a frozen Rust seed, for
 **macOS** (Apple Silicon and Intel), **Windows** (x86_64) and **Linux** (aarch64, and x86_64 tested
 under emulation only), and the language as a **1.0 draft**. There is **no compatibility
 promise until 1.0**: [`docs/user/stability.md`](docs/user/stability.md) states the contract 1.0 will make —
@@ -21,7 +21,7 @@ a preview may still change what they say. The toolchain is being rewritten in Na
 
 The preview is backed by contained self-build, mutation, fuzzing and artifact-verification evidence,
 and by the gates and release notes in [`docs/user/releases/`](docs/user/releases) — what was not run for it
-is named there ([`docs/user/releases/0.13.0.md`](docs/user/releases/0.13.0.md)). Optional subsystems — GPU
+is named there ([`docs/user/releases/0.13.1.md`](docs/user/releases/0.13.1.md)). Optional subsystems — GPU
 kernels, smart contracts, the freestanding and WebAssembly targets, the agent and editor tooling —
 remain experimental or partial where documented, and nothing in Nazm is certified, proved correct
 or claimed free of defects. External contributions are not accepted yet: the contributor licence
@@ -30,7 +30,7 @@ agreement awaits legal review ([`docs/user/licensing.md`](docs/user/licensing.md
 | | |
 | --- | --- |
 | Language | **1.0 draft** — [`docs/user/spec.md`](docs/user/spec.md) |
-| Toolchain | **0.13.0** — `nazm --version` |
+| Toolchain | **0.13.1** — `nazm --version` |
 | Targets | macOS on Apple Silicon (`aarch64-apple-darwin`) and Intel (`x86_64-apple-darwin`), Linux (`aarch64-unknown-linux-gnu`, and `x86_64-unknown-linux-gnu` tested under emulation only), and Windows (`x86_64-pc-windows-gnu`); others are unverified rather than unsupported, and not released |
 | Standard library | **1.0 draft** |
 | Licence | Apache-2.0 WITH LLVM-exception — what Nazm compiles into a program carries no obligation; the toolchain binary's third-party notices are in `THIRD-PARTY-NOTICES.md` ([`docs/user/licensing.md`](docs/user/licensing.md)) |
@@ -78,14 +78,14 @@ the R1.5 work after 0.10.0; the 0.10.0 release's `nazm run` interprets.)
 
 ## Install
 
-On macOS, the 0.13.0 preview installs prebuilt:
+On macOS, the 0.13.1 preview installs prebuilt:
 
 ```sh
 brew install nazm-lang/tap/nazm
 ```
 
-or from the archive on the [release page](https://github.com/Nazm-Lang/nazm/releases/tag/v0.13.0)
-([`docs/user/releases/0.13.0.md`](docs/user/releases/0.13.0.md), *Installing*). `nazm build` also needs the
+or from the archive on the [release page](https://github.com/Nazm-Lang/nazm/releases/tag/v0.13.1)
+([`docs/user/releases/0.13.1.md`](docs/user/releases/0.13.1.md), *Installing*). `nazm build` also needs the
 Xcode command-line tools.
 
 To build from source, you need the Rust toolchain pinned in `rust-toolchain.toml` (rustup installs it on first use) and
@@ -97,10 +97,10 @@ git clone https://github.com/Nazm-Lang/nazm
 cd nazm
 cargo build --release -p nazm-cli            # target/release/nazm
 # or: cargo install --path crates/nazm-cli --locked
-nazm --version                                # nazm 0.13.0
+nazm --version                                # nazm 0.13.1
 ```
 
-On Windows x86_64 (`nazm.exe` built for `x86_64-pc-windows-gnu`; a Windows archive ships with 1.0),
+On Windows x86_64 (`nazm.exe` built for `x86_64-pc-windows-gnu`; `nazm-x86_64-pc-windows-gnu.tar.gz` on the release page),
 `nazm build` needs llvm-mingw — a portable clang, lld and MinGW-w64 C runtime,
 unpacked from its release zip with no installer or administrator, its `bin` on `PATH`; Microsoft's
 SDK is not used. [`docs/user/getting-started.md`](docs/user/getting-started.md), *On Windows*, has the steps,
@@ -128,7 +128,7 @@ every command on it. In short:
 ```sh
 nazm run FILE.nz        # check, compile, run; main's result is the exit status (--interpret to interpret)
 nazm check FILE.nz      # type-check only; --json for nazm.diagnostic/1
-nazm build FILE.nz -o OUT [--backend llvm|cranelift] [--debug]
+nazm build FILE.nz -o OUT [--backend llvm|nazm] [--debug]
 nazm test DIR           # every NAME.nz with a NAME.expected, interpreted and compiled
 nazm fmt FILE…          # the one layout; --check to verify
 nazm inspect FILE.nz    # everything the compiler knows about a program, as JSON
@@ -296,7 +296,7 @@ tokenizers; and `nazm-bench` and `nazm-agent-bench`, the agent-cost evaluation h
 | `nazm init DIR [--template T]` | A new project from a template — `cli`, `library`, `server`, `embedded`, `wasm` or `contract` — whose README names the commands that check, test, build and document it; an existing non-empty directory is refused (N74) |
 | `nazm run FILE` | Check, compile with Cranelift and run, passing `main`'s exit status through; `--interpret` evaluates instead (R1.5, D11) |
 | `nazm check FILE` | Check without evaluating. Reuses the result of checking a module whose source and dependencies' interfaces are unchanged; `--no-cache` checks everything, `--cache-report` says what it did, `--summary-json` prints one compact `nazm.command-summary/1` — status, exit status and a reference to each diagnostic, no prose |
-| `nazm build FILE` | Compile to a native executable. Each module becomes its own object, and an object whose exact LLVM input, backend and codegen configuration were compiled before is reused instead; `--no-cache` compiles everything, `--build-report` says what it did, `--summary-json` prints one `nazm.command-summary/1` with the artifact written. The link runs every time. `--backend llvm\|cranelift` picks the code generator (N41), `--target TRIPLE` names one of the seven targets — an executable where this host links it, `--objects` elsewhere (N57) — `--link FILE` adds C objects (N42), `--locked` and a package directory build a package against its lockfile (N46), `--profile NAME` holds it to a restriction profile (N47), `--debug` writes DWARF — under either backend since N91 — and `--timings` reports each phase (N48) |
+| `nazm build FILE` | Compile to a native executable. Each module becomes its own object, and an object whose exact LLVM input, backend and codegen configuration were compiled before is reused instead; `--no-cache` compiles everything, `--build-report` says what it did, `--summary-json` prints one `nazm.command-summary/1` with the artifact written. The link runs every time. `--backend llvm\|nazm` picks the code generator (N41), `--target TRIPLE` names one of the seven targets — an executable where this host links it, `--objects` elsewhere (N57) — `--link FILE` adds C objects (N42), `--locked` and a package directory build a package against its lockfile (N46), `--profile NAME` holds it to a restriction profile (N47), `--debug` writes DWARF — under either backend since N91 — and `--timings` reports each phase (N48) |
 | `nazm test PATH…` | Run every `NAME.nz` with a `NAME.expected` beside it, and every `@test` and `@fuzz` function, interpreted **and** compiled. `--filter TEXT` narrows by name; `--fuzz N` sets a fuzz target's inputs. `--summary-json` prints one `nazm.test-summary/1`: counts, and only the cases that did not pass, with how each leg ended |
 | `nazm bench PATH…` | Measure every `@bench` function, built natively at `-O2` and called `--iterations` times; `--json` prints one `nazm.bench/1` per function |
 | `nazm fmt FILE…` | Lay files out canonically. `--check` writes nothing and fails if any would change |
