@@ -35,12 +35,12 @@ program = { use_item } , { { attribute } , ( function | foreign_function | recor
  * exist and what each takes is the checker's (`N0619`), not the grammar's. See
  * `docs/user/spec.md`, *Attributes* and *Conditional compilation*.
  *)
-(* @example @test fn checks() -> Int { 0 } fn main() -> Int { 0 } *)
+(* @example @test fn checks() -> Result[Int, Str] { Ok(0) } fn main() -> Int { 0 } *)
 (* @example @cfg(all(os = "macos", any(arch = "aarch64", arch = "x86_64"))) fn f() -> Int { 0 } fn main() -> Int { 0 } *)
 attribute = "@" , IDENT , [ "(" , [ attribute_arg , { "," , attribute_arg } , [ "," ] ] , ")" ] ;
 
-(* @example @deprecated("use g") fn f() -> Int { 0 } fn main() -> Int { 0 } *)
-(* @example @test(fails) fn f() -> Int { 0 } fn main() -> Int { 0 } *)
+(* @example @deprecated("use g") pub fn f() -> Int { 0 } fn main() -> Int { 0 } *)
+(* @example @test(fails) fn f() -> Result[Int, Str] { Err("no") } fn main() -> Int { 0 } *)
 attribute_arg = STRING
               | IDENT , [ "=" , STRING | "(" , [ attribute_arg , { "," , attribute_arg } , [ "," ] ] , ")" ] ;
 
@@ -58,7 +58,7 @@ attribute_arg = STRING
  *)
 (* @example const MASK: UInt8 = 0xF0; fn main() -> Int { Int(MASK) } *)
 (* @example static TICKS: Atomic = atomic_new(0); fn main() -> Int { atomic_add(TICKS, 1) } *)
-(* @example struct K { s: Str, n: Int, } pub const TABLE: [K; 2] = [K(s: "a", n: 1), K(s: "b", n: 2)]; fn main() -> Int { TABLE[1].n } *)
+(* @example pub struct K { s: Str, n: Int, } pub const TABLE: [K; 2] = [K(s: "a", n: 1), K(s: "b", n: 2)]; fn main() -> Int { TABLE[1].n } *)
 constant = [ visibility ] , ( "const" | "static" ) , IDENT , ":" , type , "=" , expression , ";" ;
 
 (* A trait (N78): a named set of methods a type may implement. Each method is a signature
@@ -585,7 +585,7 @@ initialiser = IDENT , ":" , expression | expression ;
 (* @example enum Maybe[T] { None, Some(value: T), } fn main() -> Int { match Maybe[Int].None() { Maybe.None() => 0, Maybe.Some(value: v) => v, } } *)
 variant_construction = [ qualifier ] , IDENT , [ type_arguments ] , "." , IDENT , "(" , [ initialisers ] , ")" ;
 
-(* @example fn main() -> Int { ints_set(ints_new(), 0, 1) } *)
+(* @example fn main() -> Int { let v = [0]; ints_set(v, 0, 1) } *)
 arguments = expression , { "," , expression } ;
 
 (* @example fn main() -> Int { if true { 1 } else { 2 } } *)

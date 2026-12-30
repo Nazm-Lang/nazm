@@ -182,8 +182,8 @@ replace = "which is the argument for doing the small thing first.\n\n<!-- id: st
 name = "corpus-no-title"
 why = "docs corpus: a document that does not open with its title"
 file = "docs/internal/bootstrap.md"
-find = "# The bootstrap: how it was designed, what it does, and what it establishes\n"
-replace = "The bootstrap\n\n# The bootstrap: how it was designed, what it does, and what it establishes\n"
+find = "# The bootstrap: how the toolchain is built, and what that trusts\n"
+replace = "The bootstrap\n\n# The bootstrap: how the toolchain is built, and what that trusts\n"
 
 [[mutation]]
 name = "corpus-numbered-and-lettered-headings"
@@ -313,6 +313,20 @@ why = "mutations apply: an entry with no killer and a blank reason, another nami
 file = "xtask/mutations/mutations.toml"
 find = "count() as f64\"\nkillers = [{ package = \"nazm-bench\", lib = true, name = \"selftest::tests::every_selftest_case_passes\" }]"
 replace = "count() as f64\"\nno_killer = \"   \"\nprofile = \"nonesuch\""
+
+[[mutation]]
+name = "judged-by-beside-a-killer"
+why = "mutations apply: an entry naming the suite that judges it, with a killer and no reason"
+file = "xtask/mutations/mutations.toml"
+find = "count() as f64\"\nkillers = [{ package = \"nazm-bench\", lib = true, name = \"selftest::tests::every_selftest_case_passes\" }]"
+replace = "count() as f64\"\nkillers = [{ package = \"nazm-bench\", lib = true, name = \"selftest::tests::every_selftest_case_passes\" }]\njudged_by = \"scan.sh\""
+
+[[mutation]]
+name = "judged-by-blank"
+why = "mutations apply: an entry whose judging suite is blank"
+file = "xtask/mutations/mutations.toml"
+find = "count() as f64\"\nkillers = [{ package = \"nazm-bench\", lib = true, name = \"selftest::tests::every_selftest_case_passes\" }]"
+replace = "count() as f64\"\nno_killer = \"seeded\"\njudged_by = \" \""
 
 [[mutation]]
 name = "mutation-name-twice"

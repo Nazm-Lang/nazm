@@ -1073,9 +1073,15 @@ fn run_locked(h: Caps, o: Options, started: Instant, text: Str, plan: Plan, cat:
         vec_push(closures, closure_of(h, o.root, p.source));
     }
     let mut unmapped = 0;
+    let elsewhere = strs_new();
     for i in selected {
         let m = vec_get(cat.mutations, i);
         let d = vec_get(plan.entries, i);
+        // Another suite judges it: no build and no suite here, and the campaign does not end clean.
+        if d.has_judged_by {
+            strs_push(elsewhere, f"{m.name} (`{d.judged_by}`)");
+            continue;
+        }
         let mapped = map_killers(h, o.root, m.killers, stays, files);
         let reach = strs_new();
         let mut pi = 0;
@@ -1194,6 +1200,11 @@ fn run_locked(h: Caps, o: Options, started: Instant, text: Str, plan: Plan, cat:
     }
     let summary = summary_new(vec_len(entries));
     let problems = strs_new();
+    if strs_len(elsewhere) > 0 {
+        let left = f"{strs_len(elsewhere)} mutation(s) have no verdict here, because another suite judges them. Apply each and run its suite: {str_join(elsewhere, ", ")}";
+        say(h, f"  other suites         {left}");
+        strs_push(problems, left);
+    }
     let finalized = strs_new();
     let not_reached = strs_new();
     let mut stopped = false;

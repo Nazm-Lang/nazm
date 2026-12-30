@@ -39,6 +39,9 @@ pub struct Defect {
     profile: Str,
     has_no_killer: Bool,
     no_killer: Str,
+    /// The command whose suite judges it, when no cargo test can; a campaign leaves it to that suite.
+    has_judged_by: Bool,
+    judged_by: Str,
 }
 
 /// A named group of whole test targets, and the source prefixes it is the default for.
@@ -155,7 +158,7 @@ fn spec_of(t: Toml, killer: Bool, what: Str) -> Result[Spec, Str] ! {} {
 fn entry_of(t: Toml, i: Int) -> Result[Defect, Str] ! {} {
     let what = f"[[mutation]] entry {i + 1}";
     let allowed = strs_new();
-    for k in text_split("name why file find replace killers profile no_killer", " ") {
+    for k in text_split("name why file find replace killers profile no_killer judged_by", " ") {
         strs_push(allowed, k);
     }
     unknown_key(t, allowed, what)?;
@@ -171,7 +174,8 @@ fn entry_of(t: Toml, i: Int) -> Result[Defect, Str] ! {} {
     let present = strs_new();
     let profile = opt_str(t, "profile", what, present)?;
     let no_killer = opt_str(t, "no_killer", what, present)?;
-    Result[Defect, Str].Ok(value: Defect(name: name, file: file, killers: killers, has_profile: strs_has(present, "profile"), profile: profile, has_no_killer: strs_has(present, "no_killer"), no_killer: no_killer))
+    let judged_by = opt_str(t, "judged_by", what, present)?;
+    Result[Defect, Str].Ok(value: Defect(name: name, file: file, killers: killers, has_profile: strs_has(present, "profile"), profile: profile, has_no_killer: strs_has(present, "no_killer"), no_killer: no_killer, has_judged_by: strs_has(present, "judged_by"), judged_by: judged_by))
 }
 
 fn profile_of(t: Toml, i: Int) -> Result[Profile, Str] ! {} {
@@ -687,6 +691,11 @@ pub fn validate(h: Caps, root: Str, disp: Str, cat: Plan) -> Strs ! { io } {
         if vec_len(m.killers) > 0 && m.has_no_killer {
             strs_push(bad, f"{m.name}: has killers and also says it has none");
         }
+        if m.has_judged_by && blank(m.judged_by) {
+            strs_push(bad, f"{m.name}: `judged_by` is blank");
+        } else if m.has_judged_by && (vec_len(m.killers) > 0 || !m.has_no_killer) {
+            strs_push(bad, f"{m.name}: names the suite that judges it in `judged_by`, which needs a `no_killer` reason and no killers");
+        }
     }
     bad
 }
@@ -772,6 +781,7 @@ pub fn render(cat: Plan, selected: Ints) -> Result[Str, Strs] ! {} {
     let out = strs_new();
     let mut with_killer = 0;
     let mut profile_only = 0;
+    let mut elsewhere = 0;
     for i in selected {
         let m = vec_get(cat.entries, i);
         let block = strs_new();
@@ -838,6 +848,11 @@ pub fn render(cat: Plan, selected: Ints) -> Result[Str, Strs] ! {} {
             }
         }
         strs_push(block, "        tier 3  workspace suite (the only tier that can report SURVIVED)\n");
+        if m.has_judged_by {
+            elsewhere = elsewhere + 1;
+            strs_push(out, f"{pad4(i + 1)}  {m.name}  ({m.file})\n        judged by {m.judged_by}, not by this campaign\n");
+            continue;
+        }
         if killers > 0 {
             with_killer = with_killer + 1;
         } else if has_profile {
@@ -848,7 +863,7 @@ pub fn render(cat: Plan, selected: Ints) -> Result[Str, Strs] ! {} {
     if strs_len(problems) > 0 {
         return Result[Str, Strs].Err(error: problems);
     }
-    let neither = ints_len(selected) - with_killer - profile_only;
-    strs_push(out, f"\n{ints_len(selected)} selected: {with_killer} with a killer, {profile_only} with a profile only, {neither} straight to the workspace suite\n");
+    let neither = ints_len(selected) - with_killer - profile_only - elsewhere;
+    strs_push(out, f"\n{ints_len(selected)} selected: {with_killer} with a killer, {profile_only} with a profile only, {neither} straight to the workspace suite, {elsewhere} judged by another suite\n");
     Result[Str, Strs].Ok(value: str_join(out, ""))
 }
