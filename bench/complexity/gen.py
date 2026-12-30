@@ -9,6 +9,7 @@ checks, builds and prints one number, so each phase of both compilers can be tim
     lines N     about N lines: functions of ten lines each (a loop, a branch, a call to the
                 function before), all called from `main`
     nest D      one function whose body nests D blocks (`if` inside `if`), D deep
+    arms N      one `match` of N literal arms
     chain K     one expression of K terms joined by `+`, ten to a line
     modules M   M modules of ten functions each, `main` importing every one
 
@@ -67,6 +68,13 @@ def chain(k):
     return {"main.nz": out}
 
 
+def arms(n):
+    body = [f"        {i} => {i * 7}," for i in range(n)]
+    out = ["fn pick(n: Int): Int {", "    match n {"] + body + ["        _ => 0", "    }", "}"]
+    out += ["fn main() {", "    println(pick(3))", "}"]
+    return {"main.nz": out}
+
+
 def modules(m):
     files = {}
     for j in range(m):
@@ -84,7 +92,7 @@ def modules(m):
 
 def main():
     shape, size, outdir = sys.argv[1], int(sys.argv[2]), sys.argv[3]
-    files = {"lines": lines, "nest": nest, "chain": chain, "modules": modules}[shape](size)
+    files = {"lines": lines, "nest": nest, "chain": chain, "arms": arms, "modules": modules}[shape](size)
     os.makedirs(outdir, exist_ok=True)
     total = 0
     for name, body in files.items():

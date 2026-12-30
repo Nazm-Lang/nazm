@@ -5322,3 +5322,20 @@ Peak resident memory of the largest process while the seed builds `nazm --releas
 | `-O1` | the compiler | 1,167 MiB |
 
 `host-run` allows 2 GiB and 256 MiB of margin, so `-O1` it is.
+
+## 2026-12-31 — checking a `match` of many arms
+
+Each arm copied every row above it before it was compared; now a row that cannot match is passed over
+first, and rows without an or-pattern are not copied at all. `nazm check` of one `match`, the front end
+built at `-O1`, instructions retired and peak resident memory:
+
+| arms | before | after |
+| --- | ---: | ---: |
+| 4,000 integer literals | 21,873M, 148 MB | 2,790M, 19 MB |
+| 3,000 string literals | 12,287M, 89 MB | 1,604M, 18 MB |
+| 3,000 variants of an enum | 42,533M, 598 MB | 10,645M, 475 MB |
+
+The two front ends print the same for all 3,737 `.nz` files of the checkout and 1,500 generated matches
+of nested, alternative and guarded patterns, 1,320 of these with `N0343` or `N0344`. Building such a
+program is still quadratic: a `match` on literals is nested `if`s in Core IR, whose text grows with the
+square of the depth (500 arms, 14,114M instructions; 2,000 are refused).
