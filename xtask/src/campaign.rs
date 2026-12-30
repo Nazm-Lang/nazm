@@ -1432,6 +1432,7 @@ mod tests {
                     (0..profile_targets).map(|_| sel(None)).collect(),
                 )
             }),
+            judged_by: None,
         }
     }
 

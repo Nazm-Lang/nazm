@@ -22,6 +22,10 @@
 # `owns` is the longest prefix of `file`; naming one without a killer requires a
 # `no_killer = "…"` reason.
 #
+# `judged_by = "…"` beside a `no_killer` reason names the command whose suite kills the mutant when
+# no cargo test can. A campaign gives such an entry no verdict: it neither builds it nor runs the
+# workspace suite for it, prints the command, and does not end clean.
+#
 # A killer or a profile can make a campaign faster. Neither can make it report SURVIVED:
 # only the workspace suite does that. See `docs/internal/runbook.md`, "Mutation campaigns".
 
@@ -20147,6 +20151,7 @@ find = '''            copy(fx, to, from, size_of(fx, t));
             retain_at(fx, to, t);'''
 replace = '''            copy(fx, to, from, size_of(fx, t));'''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.restart_copy_keeps_its_string`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+judged_by = "cargo xtask contained sched sv.restart_copy_keeps_its_string"
 
 [[mutation]]
 name = "sv-the-copier-does-not-retain-a-channel"
@@ -20156,6 +20161,7 @@ find = '''            if owns_ty(fx, t) { retain_value(fx, v, t) }
             store(fx, to, 0, v);'''
 replace = '''            store(fx, to, 0, v);'''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.restart_copies`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+judged_by = "cargo xtask contained sched sv.restart_copies"
 
 [[mutation]]
 name = "sv-the-copier-retains-a-channel-twice"
@@ -20166,6 +20172,7 @@ find = '''            if owns_ty(fx, t) { retain_value(fx, v, t) }
 replace = '''            if owns_ty(fx, t) { retain_value(fx, v, t); retain_value(fx, v, t) }
             store(fx, to, 0, v);'''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.restart_copies`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+judged_by = "cargo xtask contained sched sv.restart_copies"
 
 [[mutation]]
 name = "sv-task-start-accepts-a-closure"
@@ -20174,6 +20181,7 @@ file = "compiler/sema.nz"
 find = '''if kind_of(c, a0) == "Closure" { what = "a closure"; } else { what = "an expression"; }'''
 replace = '''if kind_of(c, a0) == "Closure" { what = ""; } else { what = "an expression"; }'''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.checker_refusals`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+judged_by = "cargo xtask contained sched sv.checker_refusals"
 
 [[mutation]]
 name = "sv-wait-does-not-observe-a-failure"
@@ -20188,6 +20196,7 @@ replace = '''seen:
   %failed = icmp eq i64 %kind, 2
   br i1 false, label %observe, label %out'''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.contained_when_observed`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+judged_by = "cargo xtask contained sched sv.contained_when_observed"
 
 [[mutation]]
 name = "sv-the-scope-join-reports-an-observed-failure"
@@ -20200,6 +20209,7 @@ replace = '''  %unseen = icmp eq i64 %ob, 0
   %report = and i1 %hf, true
   %none0 = icmp eq ptr %msg, null'''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.contained_when_observed`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+judged_by = "cargo xtask contained sched sv.contained_when_observed"
 
 [[mutation]]
 name = "sv-the-interpreters-task-wait-does-not-mark-observed"
@@ -20209,6 +20219,7 @@ find = '''        if kind == 2 { ints_set(h.tobs, t, 1) }
 '''
 replace = ''''''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.contained_when_observed` (its mutant is run under `--interpret`: the case's interpreter line); verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+judged_by = "cargo xtask contained sched sv.contained_when_observed"
 
 [[mutation]]
 name = "sv-the-reap-drops-an-unobserved-failure"
@@ -20219,6 +20230,7 @@ find = '''  %report = and i1 %hf, %unseen
 replace = '''  %report = and i1 %hf, false
   br i1 %report, label %keep, label %unlink'''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.reaping_keeps_what_the_join_reports`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+judged_by = "cargo xtask contained sched sv.reaping_keeps_what_the_join_reports"
 
 [[mutation]]
 name = "sv-the-interpreters-reap-drops-an-unobserved-failure"
@@ -20227,6 +20239,7 @@ file = "toolchain/interp/sched.nz"
 find = '''    s == T_DONE || (s == T_FAILED && contained(h, k))'''
 replace = '''    s == T_DONE || s == T_FAILED'''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.reaping_keeps_what_the_join_reports` (its mutant is run under `--interpret`: the case's interpreter line); verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+judged_by = "cargo xtask contained sched sv.reaping_keeps_what_the_join_reports"
 
 [[mutation]]
 name = "sv-a-channel-park-ignores-a-cancellation"
@@ -20239,6 +20252,7 @@ replace = '''  %w = call i32 @pthread_cond_wait(ptr %rcv, ptr %m)
   %wc = icmp eq i32 %w, -9999
   br i1 %wc, label %cancel, label %look'''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.cancel_at_every_wait`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+judged_by = "cargo xtask contained sched sv.cancel_at_every_wait"
 
 [[mutation]]
 name = "sv-no-task-unwinds-its-defers"
@@ -20249,6 +20263,7 @@ find = '''  %yes = or i1 %handle, %asked
 replace = '''  %yes = or i1 false, false
   ret i1 %yes'''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.defers_on_the_way_out`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+judged_by = "cargo xtask contained sched sv.defers_on_the_way_out"
 
 [[mutation]]
 name = "sv-every-task-unwinds-its-defers"
@@ -20259,6 +20274,7 @@ find = '''  %yes = or i1 %handle, %asked
 replace = '''  %yes = or i1 true, %asked
   ret i1 %yes'''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.no_defer_when_the_program_fails`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+judged_by = "cargo xtask contained sched sv.no_defer_when_the_program_fails"
 
 [[mutation]]
 name = "sv-a-deferred-block-does-not-set-the-failure-aside"
@@ -20273,6 +20289,7 @@ entry:
   %m = load ptr, ptr @nz.errmsg
   store i1 true, ptr @nz.failed'''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.defers_on_the_way_out`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+judged_by = "cargo xtask contained sched sv.defers_on_the_way_out"
 
 [[mutation]]
 name = "sv-a-copy-does-not-disarm-its-defer"
@@ -20282,6 +20299,7 @@ find = '''                ints_push(fx.sk, k_undefer())
                 ints_push(fx.sl, i)'''
 replace = '''                let nothing = 0'''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.defers_on_the_way_out`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+judged_by = "cargo xtask contained sched sv.defers_on_the_way_out"
 
 [[mutation]]
 name = "sv-the-interpreters-waits-ignore-a-cancellation"
@@ -20290,6 +20308,7 @@ file = "toolchain/interp/sched.nz"
 find = '''    if c % 4 != 1 { return false }'''
 replace = '''    if true { return false }'''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.cancel_at_every_wait` (its mutant is run under `--interpret`: the case's interpreter line); verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+judged_by = "cargo xtask contained sched sv.cancel_at_every_wait"
 
 [[mutation]]
 name = "sv-the-interpreters-way-out-skips-deferred-blocks"
@@ -20298,6 +20317,7 @@ file = "toolchain/interp/sched.nz"
 find = '''    if ints_len(p.defers) > 0 && unwinds_defers(vm, t) {'''
 replace = '''    if false && unwinds_defers(vm, t) {'''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.defers_on_the_way_out` (its mutant is run under `--interpret`: the case's interpreter line); verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+judged_by = "cargo xtask contained sched sv.defers_on_the_way_out"
 
 [[mutation]]
 name = "sv-a-linked-childs-end-does-not-kill-its-spawner"
@@ -20306,6 +20326,7 @@ file = "toolchain/pipeline/rtbox.nz"
 find = '''  %up = and i1 %up0, %notparent'''
 replace = '''  %up = and i1 false, %notparent'''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.links_each_row`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+judged_by = "cargo xtask contained sched sv.links_each_row"
 
 [[mutation]]
 name = "sv-a-failing-spawner-does-not-kill-its-linked-children"
@@ -20314,6 +20335,7 @@ file = "toolchain/pipeline/rtbox.nz"
 find = '''  br i1 %fl, label %linkedkids, label %entered'''
 replace = '''  br i1 false, label %linkedkids, label %entered'''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.links_each_row`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+judged_by = "cargo xtask contained sched sv.links_each_row"
 
 [[mutation]]
 name = "sv-a-trapped-child-kills-its-spawner"
@@ -20324,6 +20346,7 @@ find = '''  %linked = icmp eq i64 %link, 1
 replace = '''  %linked = icmp sge i64 %link, 1
   %abnormal'''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.links_each_row`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+judged_by = "cargo xtask contained sched sv.links_each_row"
 
 [[mutation]]
 name = "sv-a-spawners-kill-travels-back-to-it"
@@ -20332,6 +20355,7 @@ file = "toolchain/pipeline/rtbox.nz"
 find = '''  %notparent = xor i1 %fromparent, true'''
 replace = '''  %notparent = xor i1 false, true'''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.links_each_row`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+judged_by = "cargo xtask contained sched sv.links_each_row"
 
 [[mutation]]
 name = "sv-a-monitor-on-an-ended-task-never-delivers"
@@ -20342,6 +20366,7 @@ find = '''  %d = call i1 @nz.sv_deliver(ptr %c, i64 %id)
 replace = '''  %d = icmp eq i64 0, 1
   %failed = icmp eq i64 %k, 2'''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.monitors_and_delivery`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+judged_by = "cargo xtask contained sched sv.monitors_and_delivery"
 
 [[mutation]]
 name = "sv-a-delivery-waits-for-room"
@@ -20351,6 +20376,7 @@ find = '''  %r = call i64 @nz.chq_deliver(ptr %c, ptr %slot)'''
 replace = '''  %rs = call i1 @nz.chq_send(ptr %c, ptr %slot)
   %r = zext i1 %rs to i64'''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.monitors_and_delivery`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+judged_by = "cargo xtask contained sched sv.monitors_and_delivery"
 
 [[mutation]]
 name = "sv-main-has-no-block"
@@ -20360,6 +20386,7 @@ find = '''  store ptr @nz.sv_main, ptr @nz.sv_blk
 '''
 replace = ''''''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.main_killed_by_a_link`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+judged_by = "cargo xtask contained sched sv.main_killed_by_a_link"
 
 [[mutation]]
 name = "sv-the-interpreters-linked-child-does-not-kill-its-spawner"
@@ -20368,6 +20395,7 @@ file = "toolchain/interp/sched.nz"
 find = '''    if ints_get(h.tlink, t) == 1 && kind >= 2 && (ints_get(h.tcan, t) / 8) % 2 == 0 {'''
 replace = '''    if ints_get(h.tlink, t) == 9 && kind >= 2 && (ints_get(h.tcan, t) / 8) % 2 == 0 {'''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.links_each_row` (its mutant is run under `--interpret`: the case's interpreter line); verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+judged_by = "cargo xtask contained sched sv.links_each_row"
 
 [[mutation]]
 name = "sv-the-interpreters-trapped-child-kills-its-spawner"
@@ -20376,6 +20404,7 @@ file = "toolchain/interp/sched.nz"
 find = '''    if ints_get(h.tlink, t) == 1 && kind >= 2 && (ints_get(h.tcan, t) / 8) % 2 == 0 {'''
 replace = '''    if ints_get(h.tlink, t) >= 1 && kind >= 2 && (ints_get(h.tcan, t) / 8) % 2 == 0 {'''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.links_each_row` (its mutant is run under `--interpret`: the case's interpreter line); verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+judged_by = "cargo xtask contained sched sv.links_each_row"
 
 [[mutation]]
 name = "sv-the-interpreters-leaving-spawner-cancels-its-linked-children"
@@ -20386,6 +20415,7 @@ find = '''                link_kill(vm, k, t, carry, 12)
 replace = '''                cancel(h, k)
 '''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.links_each_row` (its mutant is run under `--interpret`: the case's interpreter line); verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+judged_by = "cargo xtask contained sched sv.links_each_row"
 
 [[mutation]]
 name = "sv-a-failed-spawn-task-is-reaped"
@@ -20396,6 +20426,7 @@ find = '''  %clean = icmp eq ptr %em, null
 replace = '''  %clean = icmp eq ptr %em, %em
   br i1 %clean, label %reap, label %keep'''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.reaping_keeps_what_the_join_reports`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+judged_by = "cargo xtask contained sched sv.reaping_keeps_what_the_join_reports"
 
 [[mutation]]
 name = "sv-reaping-is-off"
@@ -20404,6 +20435,7 @@ file = "toolchain/pipeline/rtbox.nz"
 find = '''  %go = and i1 %full, %some'''
 replace = '''  %go = and i1 %full, false'''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.reaping_keeps_a_long_scope_flat`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+judged_by = "cargo xtask contained sched sv.reaping_keeps_a_long_scope_flat"
 
 [[mutation]]
 name = "sv-one-for-all-restarts-only-the-exited-child"
@@ -20412,6 +20444,7 @@ file = "library/std/supervise.nz"
 find = '''        Strategy.OneForAll() => 0,'''
 replace = '''        Strategy.OneForAll() => -1,'''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.supervise_strategies`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+judged_by = "cargo xtask contained sched sv.supervise_strategies"
 
 [[mutation]]
 name = "sv-rest-for-one-restarts-an-earlier-child"
@@ -20420,6 +20453,7 @@ file = "library/std/supervise.nz"
 find = '''        Strategy.RestForOne() => i,'''
 replace = '''        Strategy.RestForOne() => 0,'''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.supervise_strategies`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+judged_by = "cargo xtask contained sched sv.supervise_strategies"
 
 [[mutation]]
 name = "sv-one-for-one-restarts-the-later-children"
@@ -20428,6 +20462,7 @@ file = "library/std/supervise.nz"
 find = '''        Strategy.OneForOne() => -1,'''
 replace = '''        Strategy.OneForOne() => i,'''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.supervise_strategies`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+judged_by = "cargo xtask contained sched sv.supervise_strategies"
 
 [[mutation]]
 name = "sv-the-stop-runs-in-start-order"
@@ -20458,6 +20493,7 @@ replace = '''    let mut i = lo;
     }
     0'''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.supervise_strategies`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+judged_by = "cargo xtask contained sched sv.supervise_strategies"
 
 [[mutation]]
 name = "sv-the-intensity-escalates-at-the-limit"
@@ -20466,6 +20502,7 @@ file = "library/std/supervise.nz"
 find = '''    if kept + 1 > limits.max_restarts { return false; }'''
 replace = '''    if kept + 1 >= limits.max_restarts { return false; }'''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.supervise_intensity`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+judged_by = "cargo xtask contained sched sv.supervise_intensity"
 
 [[mutation]]
 name = "sv-the-intensity-allows-one-more"
@@ -20474,6 +20511,7 @@ file = "library/std/supervise.nz"
 find = '''    if kept + 1 > limits.max_restarts { return false; }'''
 replace = '''    if kept > limits.max_restarts { return false; }'''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.supervise_intensity`; verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+judged_by = "cargo xtask contained sched sv.supervise_intensity"
 
 [[mutation]]
 name = "sv-the-interpreters-receive-does-not-refill-from-a-held-delivery"
@@ -20488,6 +20526,7 @@ replace = '''    if true { return }
         if ints_get(h.hdel, 2 * i) == c {
             vec_push'''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched sv.monitors_and_delivery` (its mutant is run under `--interpret`: the case's interpreter line); verified by applying the mutant by hand (openspec/changes/supervision/tasks.md)"
+judged_by = "cargo xtask contained sched sv.monitors_and_delivery"
 
 [[mutation]]
 name = "scan-the-last-word-looks-before-the-start"
@@ -20496,6 +20535,7 @@ file = "toolchain/pipeline/rtext.nz"
 find = '''  %lx = or i64 %lx0, %fill'''
 replace = '''  %lx = or i64 %lx0, 0'''
 no_killer = "killed by `toolchain/commands/tests/scan.sh`, not by a cargo test; verified by applying the mutant by hand (openspec/changes/strings-and-maps-2/tasks.md 2.5)"
+judged_by = "toolchain/commands/tests/scan.sh"
 
 [[mutation]]
 name = "scan-every-mark-is-kept"
@@ -20504,6 +20544,7 @@ file = "toolchain/pipeline/rtext.nz"
 find = '''  %tl = and i64 %t3, %tn'''
 replace = '''  %tl = or i64 %t3, 0'''
 no_killer = "killed by `toolchain/commands/tests/scan.sh`, not by a cargo test; verified by applying the mutant by hand (openspec/changes/strings-and-maps-2/tasks.md 2.5)"
+judged_by = "toolchain/commands/tests/scan.sh"
 
 [[mutation]]
 name = "scan-a-value-past-a-byte-is-searched-for"
@@ -20514,6 +20555,7 @@ find = '''  %byte = icmp ult i64 %c, 256
 replace = '''  %byte = icmp ult i64 %c, 512
   br i1 %byte, label %setup, label %none'''
 no_killer = "killed by `toolchain/commands/tests/scan.sh`, not by a cargo test; verified by applying the mutant by hand (openspec/changes/strings-and-maps-2/tasks.md 2.5)"
+judged_by = "toolchain/commands/tests/scan.sh"
 
 [[mutation]]
 name = "scan-a-negative-start-is-not-refused"
@@ -20522,6 +20564,7 @@ file = "toolchain/pipeline/ops.nz"
 find = '''guard_index(fx, bin(fx, "and", runs, neg), "N0405"'''
 replace = '''guard_index(fx, bin(fx, "and", neg, bin(fx, "xor", neg, neg)), "N0405"'''
 no_killer = "killed by `toolchain/commands/tests/scan.sh`, not by a cargo test; verified by applying the mutant by hand (openspec/changes/strings-and-maps-2/tasks.md 2.5)"
+judged_by = "toolchain/commands/tests/scan.sh"
 
 [[mutation]]
 name = "scan-the-end-of-the-string-is-an-answer"
@@ -20530,6 +20573,7 @@ file = "toolchain/pipeline/ops.nz"
 find = '''let ended = bin(fx, "and", cmp(fx, "eq", r, upto), cmp(fx, "gt", m, n))'''
 replace = '''let ended = bin(fx, "and", cmp(fx, "eq", r, upto), cmp(fx, "lt", m, n))'''
 no_killer = "killed by `toolchain/commands/tests/scan.sh`, not by a cargo test; verified by applying the mutant by hand (openspec/changes/strings-and-maps-2/tasks.md 2.5)"
+judged_by = "toolchain/commands/tests/scan.sh"
 
 [[mutation]]
 name = "scan-any-step-is-the-idiom"
@@ -20538,6 +20582,7 @@ file = "toolchain/pipeline/scan.nz"
 find = ''' || !sc_int_is(c, consts, kid(c, add, "rhs"), 1) { return'''
 replace = ''' { return'''
 no_killer = "killed by `toolchain/commands/tests/scan.sh`, not by a cargo test; verified by applying the mutant by hand (openspec/changes/strings-and-maps-2/tasks.md 2.5)"
+judged_by = "toolchain/commands/tests/scan.sh"
 
 [[mutation]]
 name = "scan-another-index-is-the-idiom"
@@ -20546,6 +20591,7 @@ file = "toolchain/pipeline/scan.nz"
 find = ''' || sc_local(c, at(c, gargs, 1)) != i { return'''
 replace = ''' { return'''
 no_killer = "killed by `toolchain/commands/tests/scan.sh`, not by a cargo test; verified by applying the mutant by hand (openspec/changes/strings-and-maps-2/tasks.md 2.5)"
+judged_by = "toolchain/commands/tests/scan.sh"
 
 [[mutation]]
 name = "scan-the-limit-included-is-the-idiom"
@@ -20554,6 +20600,7 @@ file = "toolchain/pipeline/scan.nz"
 find = '''if test < 0 || op(c, test) != "<" || sval'''
 replace = '''if test < 0 || (op(c, test) != "<" && op(c, test) != "<=") || sval'''
 no_killer = "killed by `toolchain/commands/tests/scan.sh`, not by a cargo test; verified by applying the mutant by hand (openspec/changes/strings-and-maps-2/tasks.md 2.5)"
+judged_by = "toolchain/commands/tests/scan.sh"
 
 # --- range-hoist (M6): the range analysis, `toolchain/pipeline/range.nz` -------------------------------
 # No cargo test runs a Nazm-built program on the host, so each is killed by
@@ -20566,6 +20613,7 @@ file = "toolchain/pipeline/range.nz"
 find = '''a < ints_len(s.vex) && ints_get(s.vex, a) == 1 {'''
 replace = '''a < ints_len(s.vex) {'''
 no_killer = "killed by `toolchain/commands/tests/range.sh` (`removed`/`same` for wrap, minimum, product: the overflow no longer fails as without the analysis); verified by applying the mutant by hand (openspec/changes/range-hoist/tasks.md 3.3)"
+judged_by = "toolchain/commands/tests/range.sh"
 
 [[mutation]]
 name = "range-a-strict-comparison-narrows-one-too-far"
@@ -20574,6 +20622,7 @@ file = "toolchain/pipeline/range.nz"
 find = '''        return rh_narrow_value(f, s, p, a, rh_low(), rh_sub_sat(bhi, 1)) && rh_narrow_value(f, s, p, b, rh_add_sat(alo, 1), rh_high())'''
 replace = '''        return rh_narrow_value(f, s, p, a, rh_low(), rh_sub_sat(bhi, 2)) && rh_narrow_value(f, s, p, b, rh_add_sat(alo, 1), rh_high())'''
 no_killer = "killed by `toolchain/commands/tests/range.sh` (`removed atlen`, `same atlen`: the index 5 of an array of 5 no longer fails); verified by applying the mutant by hand (openspec/changes/range-hoist/tasks.md 3.3)"
+judged_by = "toolchain/commands/tests/range.sh"
 
 [[mutation]]
 name = "range-an-unsigned-comparison-read-as-signed-with-a-negative-side"
@@ -20582,6 +20631,7 @@ file = "toolchain/pipeline/range.nz"
 find = '''        if alo < 0 || blo < 0 { return 0 - 1 }'''
 replace = '''        if false { return 0 - 1 }'''
 no_killer = "killed by `toolchain/commands/tests/range.sh` (`removed negative`, `same negative`: the index -1 no longer fails); verified by applying the mutant by hand (openspec/changes/range-hoist/tasks.md 3.3)"
+judged_by = "toolchain/commands/tests/range.sh"
 
 [[mutation]]
 name = "range-a-write-to-memory-keeps-the-place-facts"
@@ -20590,6 +20640,7 @@ file = "toolchain/pipeline/range.nz"
 find = '''        if ints_get(f.lw, r) == 1 {'''
 replace = '''        if false {'''
 no_killer = "killed by `toolchain/commands/tests/range.sh` (`removed sequence`, `same sequence`: the index 3 of a sequence shortened to 3 no longer fails); verified by applying the mutant by hand (openspec/changes/range-hoist/tasks.md 3.3)"
+judged_by = "toolchain/commands/tests/range.sh"
 
 [[mutation]]
 name = "range-a-loop-header-widens-every-variable"
@@ -20598,6 +20649,7 @@ file = "toolchain/pipeline/range.nz"
 find = '''        if widen && x < ints_len(written) && ints_get(written, x) == 1 {'''
 replace = '''        if widen {'''
 no_killer = "killed by `toolchain/commands/tests/range.sh` (`removed fixed`: fewer checks removed in `pairs`' inner loop); verified by applying the mutant by hand (openspec/changes/range-hoist/tasks.md 3.3)"
+judged_by = "toolchain/commands/tests/range.sh"
 
 [[mutation]]
 name = "handoff-the-monitor-wakes-no-helper"
@@ -20607,6 +20659,7 @@ find = '''  call void @nz.pool_help(ptr %w)
   br label %keep'''
 replace = '''  br label %keep'''
 no_killer = "observed by the scheduler suite, not by a cargo test: `cargo xtask contained sched scheduler_pool.a_long_loop_yields_its_worker_to_tasks_waiting_behind_it` on Linux; verified by applying the mutant by hand (openspec/changes/handoff-placement/tasks.md 3.5)"
+judged_by = "cargo xtask contained sched scheduler_pool.a_long_loop_yields_its_worker_to_tasks_waiting_behind_it"
 
 [[mutation]]
 name = "handoff-main-spawns-one-at-a-time"
@@ -20615,6 +20668,7 @@ file = "toolchain/pipeline/rtext.nz"
 find = '''  %run = lshr i64 %k, 6'''
 replace = '''  %run = lshr i64 %k, 0'''
 no_killer = "observed by the placement checks, not by a cargo test: `toolchain/commands/tests/sched-placement.sh` (pair, pingpong); verified by applying the mutant by hand (openspec/changes/handoff-placement/tasks.md 3.3)"
+judged_by = "toolchain/commands/tests/sched-placement.sh"
 
 [[mutation]]
 name = "handoff-steal-from-a-busy-worker"
@@ -20623,6 +20677,7 @@ file = "toolchain/pipeline/rtext.nz"
 find = '''  %long = icmp sge i64 %for, 20000'''
 replace = '''  %long = icmp sge i64 %for, 0'''
 no_killer = "observed by the placement checks, not by a cargo test: `toolchain/commands/tests/sched-placement.sh` (pair, pingpong, fanin); verified by applying the mutant by hand (openspec/changes/handoff-placement/tasks.md 3.3)"
+judged_by = "toolchain/commands/tests/sched-placement.sh"
 
 [[mutation]]
 name = "handoff-watch-a-waking-worker"
@@ -20631,6 +20686,7 @@ file = "toolchain/pipeline/rtext.nz"
 find = '''  %fresh = select i1 %running, i64 %key, i64 0'''
 replace = '''  %fresh = select i1 true, i64 %key, i64 0'''
 no_killer = "observed by the placement checks, not by a cargo test: `toolchain/commands/tests/sched-placement.sh` (pair, pingpong); verified by applying the mutant by hand (openspec/changes/handoff-placement/tasks.md 3.3)"
+judged_by = "toolchain/commands/tests/sched-placement.sh"
 
 [[mutation]]
 name = "handoff-no-helper-is-woken"
@@ -20639,6 +20695,7 @@ file = "toolchain/pipeline/rtext.nz"
 find = '''  %none = icmp eq i64 %spinning, 0'''
 replace = '''  %none = icmp eq i64 %spinning, -1'''
 no_killer = "observed by the placement checks, not by a cargo test: `toolchain/commands/tests/sched-placement.sh` (barrier); verified by applying the mutant by hand (openspec/changes/handoff-placement/tasks.md 3.3)"
+judged_by = "toolchain/commands/tests/sched-placement.sh"
 
 [[mutation]]
 name = "handoff-channels-leave-no-mark"
@@ -20655,3 +20712,4 @@ replace = '''  %ap = getelementptr i8, ptr %w, i64 704
   store atomic i64 %a1, ptr %ap monotonic, align 8
   br label %out'''
 no_killer = "observed by the placement checks, not by a cargo test: `toolchain/commands/tests/sched-placement.sh` (fanin); verified by applying the mutant by hand (openspec/changes/handoff-placement/tasks.md 3.3)"
+judged_by = "toolchain/commands/tests/sched-placement.sh"

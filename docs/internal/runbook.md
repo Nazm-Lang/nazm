@@ -579,7 +579,11 @@ mutant in a fresh directory. Probes by hand and killers both run in fresh direct
 
 **No silent tier (N101).** Every catalogue entry declares `killers`, or says why it has none in
 `no_killer`: a known survivor, an equivalent mutant, or one that cannot be injected, with the
-evidence. `cargo xtask check` refuses an entry with neither. A new entry's killer is the test whose
+evidence. `cargo xtask check` refuses an entry with neither. An entry only another suite can kill
+(the scheduler suite, a script under `toolchain/commands/tests/`) also names that command in
+`judged_by`: a campaign then spends no build and no workspace suite on it, gives it **no verdict**,
+lists it with its command and ends with a problem, so it is never read as caught. Run the suite on
+the real code first (green), then with the mutant applied by hand (it must fail). A new entry's killer is the test whose
 failure under the mutant was observed; for a historical entry without one, N101's method was to
 apply the mutant in a dedicated worktree with its own target directory, run the owning crate's
 tests and then `nazm-cli`'s, and take the first failing test that is not a whole-chain test (the
