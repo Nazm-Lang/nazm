@@ -315,6 +315,20 @@ find = "count() as f64\"\nkillers = [{ package = \"nazm-bench\", lib = true, nam
 replace = "count() as f64\"\nno_killer = \"   \"\nprofile = \"nonesuch\""
 
 [[mutation]]
+name = "judged-by-beside-a-killer"
+why = "mutations apply: an entry naming the suite that judges it, with a killer and no reason"
+file = "xtask/mutations/mutations.toml"
+find = "count() as f64\"\nkillers = [{ package = \"nazm-bench\", lib = true, name = \"selftest::tests::every_selftest_case_passes\" }]"
+replace = "count() as f64\"\nkillers = [{ package = \"nazm-bench\", lib = true, name = \"selftest::tests::every_selftest_case_passes\" }]\njudged_by = \"scan.sh\""
+
+[[mutation]]
+name = "judged-by-blank"
+why = "mutations apply: an entry whose judging suite is blank"
+file = "xtask/mutations/mutations.toml"
+find = "count() as f64\"\nkillers = [{ package = \"nazm-bench\", lib = true, name = \"selftest::tests::every_selftest_case_passes\" }]"
+replace = "count() as f64\"\nno_killer = \"seeded\"\njudged_by = \" \""
+
+[[mutation]]
 name = "mutation-name-twice"
 why = "mutations apply: two entries of one name"
 file = "xtask/mutations/mutations.toml"

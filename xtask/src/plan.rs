@@ -51,6 +51,10 @@ pub(crate) struct Mutation {
     /// killer, so the exception is written down where it is made.
     #[serde(default)]
     pub(crate) no_killer: Option<String>,
+    /// The command whose suite judges this mutant, when no cargo test can. A campaign gives it no
+    /// verdict: it neither builds it nor runs the workspace suite for it, and says what to run.
+    #[serde(default)]
+    pub(crate) judged_by: Option<String>,
 }
 
 /// A test target, as the catalogue spells it: exactly one of `lib`, `test`, `bin`.
@@ -364,6 +368,8 @@ pub(crate) struct MutationPlan {
     pub(crate) file: String,
     pub(crate) killers: Vec<TestSelector>,
     pub(crate) profile: Option<(String, ProfileSource, Vec<TestSelector>)>,
+    /// The command that judges it instead of this campaign ([`Mutation::judged_by`]).
+    pub(crate) judged_by: Option<String>,
 }
 
 /// Plan every selected mutation. Pure: reads nothing but the catalogue.
@@ -425,6 +431,7 @@ pub(crate) fn plan(
             file: m.file.clone(),
             killers,
             profile,
+            judged_by: m.judged_by.clone(),
         });
     }
     if problems.is_empty() {
@@ -455,6 +462,10 @@ pub(crate) fn render(plans: &[MutationPlan]) -> String {
     let mut s = String::new();
     for p in plans {
         let _ = writeln!(s, "{:>4}  {}  ({})", p.index + 1, p.name, p.file);
+        if let Some(command) = &p.judged_by {
+            let _ = writeln!(s, "        judged by {command}, not by this campaign");
+            continue;
+        }
         if p.killers.is_empty() {
             let _ = writeln!(s, "        tier 1  —  no verified killer");
         }
@@ -482,13 +493,14 @@ pub(crate) fn render(plans: &[MutationPlan]) -> String {
     let with_killer = plans.iter().filter(|p| !p.killers.is_empty()).count();
     let profile_only = plans
         .iter()
-        .filter(|p| p.killers.is_empty() && p.profile.is_some())
+        .filter(|p| p.killers.is_empty() && p.judged_by.is_none() && p.profile.is_some())
         .count();
-    let neither = plans.len() - with_killer - profile_only;
+    let elsewhere = plans.iter().filter(|p| p.judged_by.is_some()).count();
+    let neither = plans.len() - with_killer - profile_only - elsewhere;
     let _ = writeln!(
         s,
         "\n{} selected: {with_killer} with a killer, {profile_only} with a profile only, \
-         {neither} straight to the workspace suite",
+         {neither} straight to the workspace suite, {elsewhere} judged by another suite",
         plans.len()
     );
     s
@@ -808,6 +820,15 @@ pub(crate) fn validate(root: &Path, catalogue: &Catalogue) -> Vec<String> {
         }
         if !m.killers.is_empty() && m.no_killer.is_some() {
             bad.push(format!("{}: has killers and also says it has none", m.name));
+        }
+        if m.judged_by.as_deref().is_some_and(|w| w.trim().is_empty()) {
+            bad.push(format!("{}: `judged_by` is blank", m.name));
+        } else if m.judged_by.is_some() && (!m.killers.is_empty() || m.no_killer.is_none()) {
+            bad.push(format!(
+                "{}: names the suite that judges it in `judged_by`, \
+                 which needs a `no_killer` reason and no killers",
+                m.name
+            ));
         }
     }
     bad
@@ -1233,6 +1254,33 @@ replace = "r"
         assert!(validate(w.path(), &said).is_empty());
         let blank = cat(&format!("{ONE}no_killer = \"  \"\n"));
         assert!(!validate(w.path(), &blank).is_empty());
+    }
+
+    #[test]
+    fn an_entry_another_suite_judges_names_it_and_has_no_tier_here() {
+        let w = workspace();
+        let good = cat(&format!(
+            "{ONE}no_killer = \"seen by scan.sh\"\njudged_by = \"scan.sh\"\n"
+        ));
+        assert!(validate(w.path(), &good).is_empty());
+        let text = super::render(&plan(&good, &[0]).expect("plan"));
+        assert!(
+            text.contains("judged by scan.sh, not by this campaign"),
+            "{text}"
+        );
+        assert!(!text.contains("tier"), "{text}");
+        assert!(text.contains("0 straight to the workspace suite, 1 judged by another suite"));
+
+        for (entry, said) in [
+            ("judged_by = \"scan.sh\"\n", "needs a `no_killer` reason"),
+            (
+                "no_killer = \"why\"\njudged_by = \" \"\n",
+                "`judged_by` is blank",
+            ),
+        ] {
+            let bad = validate(w.path(), &cat(&format!("{ONE}{entry}")));
+            assert!(bad.iter().any(|b| b.contains(said)), "{bad:?}");
+        }
     }
 
     #[test]

@@ -801,6 +801,12 @@ pub(crate) fn run_all(o: &Options) -> End {
         Ok(p) => p,
         Err(e) => return End::Refused(e),
     };
+    // A mutant another suite judges is neither built nor run here: the workspace suite cannot see
+    // it, and its 40 minutes would end in a false SURVIVED or a timeout. It is no part of the
+    // campaign, and the campaign does not end clean without it.
+    let (elsewhere, plans): (Vec<_>, Vec<_>) =
+        plans.into_iter().partition(|p| p.judged_by.is_some());
+    let elsewhere = judged_elsewhere(&elsewhere);
 
     // Bound to a name that lives to the end of this function on purpose. The kernel
     // lock is released when this handle drops, so it has to outlive recovery, every
@@ -940,6 +946,10 @@ pub(crate) fn run_all(o: &Options) -> End {
     };
 
     let mut problems = Vec::new();
+    if let Some(left) = elsewhere {
+        println!("  other suites         {left}");
+        problems.push(left);
+    }
     let mut finalized = BTreeSet::new();
     let mut not_reached = Vec::new();
     let mut stopped = false;
@@ -1190,6 +1200,28 @@ pub(crate) fn run_all(o: &Options) -> End {
     } else {
         End::Problems(problems)
     }
+}
+
+/// The mutants this campaign has no verdict for because another suite judges them, by command.
+fn judged_elsewhere(plans: &[MutationPlan]) -> Option<String> {
+    let mut by: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for p in plans {
+        if let Some(command) = &p.judged_by {
+            by.entry(command).or_default().push(&p.name);
+        }
+    }
+    let list: Vec<String> = by
+        .iter()
+        .map(|(command, names)| format!("`{command}`: {}", names.join(", ")))
+        .collect();
+    (!list.is_empty()).then(|| {
+        format!(
+            "{} mutation(s) have no verdict here, because another suite judges them. Apply each and \
+             run its suite: {}",
+            plans.len(),
+            list.join("; ")
+        )
+    })
 }
 
 /// The word a verdict prints as, padded like the legacy runner's.
@@ -2244,7 +2276,24 @@ mod tests {
             file: file.to_owned(),
             killers: vec![selector(killer)],
             profile: None,
+            judged_by: None,
         }
+    }
+
+    /// They are named with the command to run, never counted as decided.
+    #[test]
+    fn a_mutant_another_suite_judges_is_said_with_its_command() {
+        assert_eq!(super::judged_elsewhere(&[]), None);
+        let mut plans = [planned(0, "f", "k"), planned(1, "f", "k")];
+        for p in &mut plans {
+            p.judged_by = Some("scan.sh".to_owned());
+        }
+        let said = super::judged_elsewhere(&plans).expect("said");
+        assert!(
+            said.starts_with("2 mutation(s) have no verdict here"),
+            "{said}"
+        );
+        assert!(said.ends_with("`scan.sh`: m0, m1"), "{said}");
     }
 
     /// Execution order groups by owning package, then killer target, then catalogue order —
