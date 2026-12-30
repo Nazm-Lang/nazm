@@ -689,7 +689,7 @@ exist and what each takes is the checker's (`N0619`), not the grammar's. See
 `docs/user/spec.md`, *Attributes* and *Conditional compilation*.
 
 ```nazm
-@test fn checks() -> Int { 0 } fn main() -> Int { 0 }
+@test fn checks() -> Result[Int, Str] { Ok(0) } fn main() -> Int { 0 }
 ```
 
 ```nazm
@@ -703,11 +703,11 @@ attribute_arg = STRING | IDENT , [ "=" , STRING | "(" , [ attribute_arg , { "," 
 ```
 
 ```nazm
-@deprecated("use g") fn f() -> Int { 0 } fn main() -> Int { 0 }
+@deprecated("use g") pub fn f() -> Int { 0 } fn main() -> Int { 0 }
 ```
 
 ```nazm
-@test(fails) fn f() -> Int { 0 } fn main() -> Int { 0 }
+@test(fails) fn f() -> Result[Int, Str] { Err("no") } fn main() -> Int { 0 }
 ```
 
 ### `constant`
@@ -735,7 +735,7 @@ static TICKS: Atomic = atomic_new(0); fn main() -> Int { atomic_add(TICKS, 1) }
 ```
 
 ```nazm
-struct K { s: Str, n: Int, } pub const TABLE: [K; 2] = [K(s: "a", n: 1), K(s: "b", n: 2)]; fn main() -> Int { TABLE[1].n }
+pub struct K { s: Str, n: Int, } pub const TABLE: [K; 2] = [K(s: "a", n: 1), K(s: "b", n: 2)]; fn main() -> Int { TABLE[1].n }
 ```
 
 ### `trait_item`
@@ -1935,7 +1935,7 @@ arguments = expression , { "," , expression } ;
 ```
 
 ```nazm
-fn main() -> Int { ints_set(ints_new(), 0, 1) }
+fn main() -> Int { let v = [0]; ints_set(v, 0, 1) }
 ```
 
 ### `if_expression`
