@@ -245,6 +245,23 @@ impl TestSelector {
         v
     }
 
+    /// Builds what [`Self::cargo_args`] runs and nothing else: the same `cargo test` command stopped before
+    /// it runs (`--no-run`), so the same target, features and binaries (a package's own, which its tests find
+    /// by `CARGO_BIN_EXE_…`, among them). The run that follows finds everything fresh.
+    pub(crate) fn build_args(&self, par: Parallelism) -> Vec<String> {
+        let mut v = vec!["test".to_owned()];
+        v.extend(self.target.flags());
+        v.extend(["--no-run", "--quiet", "--message-format=json"].map(str::to_owned));
+        v.extend(["--jobs".to_owned(), par.cargo_jobs.to_string()]);
+        v
+    }
+
+    /// Whether this selector's own build is all its tests use. Not for a package whose tests or code run a program
+    /// another package builds, or Cargo itself: after only its own build they could run one an earlier mutant left.
+    pub(crate) fn builds_alone(&self) -> bool {
+        !REACHES_OTHER_BUILDS.contains(&self.target.package.as_str())
+    }
+
     pub(crate) fn label(&self) -> String {
         match (&self.exact, &self.module) {
             (Some(n), _) => format!("{} {n}", self.target.label()),
@@ -286,6 +303,17 @@ pub(crate) fn workspace_build(par: Parallelism) -> Vec<String> {
     v.extend(["--jobs".to_owned(), par.cargo_jobs.to_string()]);
     v
 }
+
+/// The packages whose killers are judged after the workspace build, not their own ([`TestSelector::builds_alone`]):
+/// `every_package_that_reaches_another_build_is_listed` reads the sources and fails when one is missing.
+pub(crate) const REACHES_OTHER_BUILDS: &[&str] = &[
+    "nazm-agent-bench",
+    "nazm-bench",
+    "nazm-codegen-nazm",
+    "nazm-mcp",
+    "nazm-repo",
+    "xtask",
+];
 
 /// How much parallelism **one** step of a campaign may use inside itself. N14.1.
 ///
@@ -831,6 +859,94 @@ pub(crate) fn select(catalogue: &Catalogue, only: &[String]) -> Result<Vec<usize
 mod tests {
     use super::{broad_suite, find_test, owner, plan, select, validate, Catalogue, ProfileSource};
     use std::fs;
+
+    /// A killer built alone ([`super::TestSelector::builds_alone`]) must use nothing another build leaves in the
+    /// target directory. A package's own programs are Cargo's to rebuild (`CARGO_BIN_EXE_…`); this looks in the
+    /// tests and sources of every killer's package for the ways to reach any other.
+    #[test]
+    fn every_package_that_reaches_another_build_is_listed() {
+        // Read and found harmless: `nazm` asks for its own path to start itself again (its own program, rebuilt
+        // with it), and the board tests build theirs inside a container of their own.
+        const READ: &[(&str, &str)] = &[
+            ("nazm-cli", "src/trace.rs"),
+            ("nazm-cli", "src/run_profile.rs"),
+            ("nazm-cli", "src/test.rs"),
+            ("nazm-cli", "src/bench.rs"),
+            ("nazm-cli", "tests/boards.rs"),
+            ("nazm-cli", "tests/mcu.rs"),
+        ];
+        fn walk(d: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in fs::read_dir(d).into_iter().flatten().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p, out);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    out.push(p);
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap();
+        let c = super::load(&root.join("xtask/mutations/mutations.toml")).unwrap();
+        let packages: std::collections::BTreeSet<&str> = c
+            .mutation
+            .iter()
+            .flat_map(|m| m.killers.iter().map(|k| k.package.as_str()))
+            .collect();
+        assert!(packages.len() > 10, "{packages:?}");
+        let mut unlisted = Vec::new();
+        for p in packages {
+            if super::REACHES_OTHER_BUILDS.contains(&p) {
+                continue;
+            }
+            let dir = root.join("crates").join(p);
+            assert!(dir.is_dir(), "{p}: not under crates/, so list it");
+            let mut files = Vec::new();
+            walk(&dir.join("src"), &mut files);
+            walk(&dir.join("tests"), &mut files);
+            assert!(!files.is_empty(), "{p}");
+            for f in files {
+                let rel = f.strip_prefix(&dir).unwrap().display().to_string();
+                let text = fs::read_to_string(&f).unwrap();
+                let reaches = [
+                    "current_exe",
+                    "target/debug",
+                    "target/release",
+                    "CARGO_TARGET_DIR",
+                    "Command::new(\"cargo\")",
+                    "env!(\"CARGO\")",
+                    "var(\"CARGO\")",
+                ]
+                .iter()
+                .any(|w| text.contains(w));
+                if reaches && !READ.contains(&(p, rel.as_str())) {
+                    unlisted.push(format!("{p}/{rel}"));
+                }
+            }
+        }
+        assert!(
+            unlisted.is_empty(),
+            "read these; list the package in REACHES_OTHER_BUILDS, or the file here: {unlisted:?}"
+        );
+    }
+
+    #[test]
+    fn a_killers_build_is_its_own_run_stopped_before_it_runs() {
+        let t = super::TestSelector::whole(super::Target {
+            package: "p".to_owned(),
+            kind: super::TargetKind::Test("t".to_owned()),
+        });
+        let par = super::Parallelism {
+            cargo_jobs: 4,
+            test_threads: 2,
+        };
+        let (build, run) = (t.build_args(par), t.cargo_args(par));
+        assert_eq!(build[..5], run[..5], "the same command and target");
+        assert_eq!(build[..5], ["test", "-p", "p", "--test", "t"]);
+        assert!(build.contains(&"--no-run".to_owned()));
+        assert!(build.ends_with(&["--jobs".to_owned(), "4".to_owned()]));
+    }
 
     fn cat(text: &str) -> Catalogue {
         toml::from_str(text).expect("catalogue")
