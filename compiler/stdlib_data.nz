@@ -3217,11 +3217,14 @@ fn sd_m_fs() -> Str {
     strs_push(l, "}");
     strs_push(l, "");
     strs_push(l, "/// A new directory that only this call made, readable and writable by its owner only, under");
-    strs_push(l, "/// `TMPDIR` — or `/tmp` where that is unset or empty (R1d): its path, or an `Err` saying why.");
+    strs_push(l, "/// `TMPDIR` — or, where that is unset or empty, `TEMP` or `TMP` on Windows and `/tmp` elsewhere (R1d):");
+    strs_push(l, "/// its path, or an `Err` saying why.");
     strs_push(l, "/// Nothing removes it.");
     strs_push(l, "pub fn fs_temp_dir(io: IoCap) -> Result[Str, Str] ! { io } {");
-    strs_push(l, "    let given = os_env_get(\"TMPDIR\");");
-    strs_push(l, "    let parent = if str_len(given) > 0 { given } else { \"/tmp\" };");
+    strs_push(l, "    let mut parent = os_env_get(\"TMPDIR\");");
+    strs_push(l, "    if parent == \"\" && os_family() == 2 { parent = os_env_get(\"TEMP\"); }");
+    strs_push(l, "    if parent == \"\" && os_family() == 2 { parent = os_env_get(\"TMP\"); }");
+    strs_push(l, "    if parent == \"\" { parent = \"/tmp\"; }");
     strs_push(l, "    let made = os_mkdtemp(parent);");
     strs_push(l, "    if str_len(made) == 0 {");
     strs_push(l, "        return Result[Str, Str].Err(error: str_concat(\"no temporary directory could be made in \", parent));");

@@ -238,11 +238,11 @@ fn met(expect: Int, want: Str, got: Str, status: Int, started: Bool) -> Bool {
 // A leg's ending, as `Leg` serialises it.
 fn leg_name(k: Int) -> Str {
     if k == 0 { "matched" }
-    else if k == 1 { "mismatched" }
-    else if k == 2 { "not_run" }
-    else if k == 3 { "build_failed" }
-    else if k == 4 { "could_not_build" }
-    else { "could_not_run" }
+            else if k == 1 { "mismatched" }
+            else if k == 2 { "not_run" }
+            else if k == 3 { "build_failed" }
+            else if k == 4 { "could_not_build" }
+            else { "could_not_run" }
 }
 
 // What each case came to.
@@ -495,7 +495,7 @@ fn run_cases(io: IoCap, proc: ProcessCap, sp: SpawnCap, driver: Str, p: Plan, js
         exit_with(3)
         return 3
     }
-    let dir = os_mkdtemp(tc_temp_dir(io))
+    let dir = os_mkdtemp(ut_temp_dir(io))
     if str_len(dir) == 0 {
         if summary { return summarized(io, "toolchain_failed", 4, !interpret_only, p, r, strs_len(p.without)) }
         eprint("nazm: a scratch directory: could not be made" + nl())
@@ -515,12 +515,6 @@ fn run_cases(io: IoCap, proc: ProcessCap, sp: SpawnCap, driver: Str, p: Plan, js
         exit_with(1)
         1
     }
-}
-
-// `std::env::temp_dir()`: `TMPDIR`, else `/tmp`.
-pub fn tc_temp_dir(io: IoCap) -> Str {
-    let t = os_env_get("TMPDIR")
-    if t == "" { "/tmp" } else { t }
 }
 
 // `remove_dir_all` of the executables' directory, each failure ignored.

@@ -119,7 +119,7 @@ fn first_quoted(line: Str) -> Str {
 
 fn link_row(io: IoCap, proc: ProcessCap, sp: SpawnCap, r: Row) -> Int ! { io, spawn } {
     let needed = "every executable `nazm build` writes"
-    let tmp = if os_env_has("TMPDIR") && os_env_get("TMPDIR") != "" { os_env_get("TMPDIR") } else { "/tmp" }
+    let tmp = ut_temp_dir(io)
     // `scratch::temporary`: a private directory named by the process id, fresh.
     let mut dir = ""
     let mut n = 0

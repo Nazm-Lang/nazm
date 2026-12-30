@@ -401,8 +401,7 @@ pub struct CiStaged { out: Str, err: Str, expanding: Bool }
 pub fn ci_staged_or(io: IoCap, proc: ProcessCap, sp: SpawnCap, command: Str, doc: Str, args: Strs) -> CiStaged {
     let pipeline = ci_stage(io, command)
     let limit = sr_check_stage(io, pipeline, "nazm-pipeline")
-    let tmp = os_env_get("TMPDIR")
-    let work = sr_workdir(io, (if tmp == "" { "/tmp" } else { tmp }) + "/nazm-" + command)
+    let work = sr_workdir(io, ut_temp_dir(io) + "/nazm-" + command)
     if write_file(work + "/core.json", doc) < 0 {
         sr_remove(io, work)
         sr_fail(io, "nazm: cannot write " + work + "/core.json", 4)

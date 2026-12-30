@@ -67,11 +67,14 @@ pub fn fs_write_lines(io: IoCap, path: Str, lines: Strs) -> Result[Int, Str] ! {
 }
 
 /// A new directory that only this call made, readable and writable by its owner only, under
-/// `TMPDIR` — or `/tmp` where that is unset or empty (R1d): its path, or an `Err` saying why.
+/// `TMPDIR` — or, where that is unset or empty, `TEMP` or `TMP` on Windows and `/tmp` elsewhere (R1d):
+/// its path, or an `Err` saying why.
 /// Nothing removes it.
 pub fn fs_temp_dir(io: IoCap) -> Result[Str, Str] ! { io } {
-    let given = os_env_get("TMPDIR");
-    let parent = if str_len(given) > 0 { given } else { "/tmp" };
+    let mut parent = os_env_get("TMPDIR");
+    if parent == "" && os_family() == 2 { parent = os_env_get("TEMP"); }
+    if parent == "" && os_family() == 2 { parent = os_env_get("TMP"); }
+    if parent == "" { parent = "/tmp"; }
     let made = os_mkdtemp(parent);
     if str_len(made) == 0 {
         return Result[Str, Str].Err(error: str_concat("no temporary directory could be made in ", parent));
