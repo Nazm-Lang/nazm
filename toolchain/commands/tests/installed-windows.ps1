@@ -15,6 +15,16 @@ $programs = @{
     echo   = "use `"@std/io`"`nfn main(io: IoCap) {`n    for l in io_stdin_lines(io).unwrap_or([]) { println(l) }`n}`n"
 }
 foreach ($n in $programs.Keys) { [IO.File]::WriteAllText("$work\$n.nz", $programs[$n], $utf8) }
+# A package with a dependency: until 0.13.3 its source root, a directory, was asked for as a file, which Windows opens none as.
+$package = "schema = `"nazm.package/1`"`n`n[package]`nname = `"{0}`"`nversion = `"0.1.0`"`n"
+foreach ($f in @(
+        @("geo", "nazm.toml", ($package -f "geo")),
+        @("geo\src", "lib.nz", "pub fn area(w: Int, h: Int) -> Int { w * h }`n"),
+        @("app", "nazm.toml", (($package -f "app") + "main = `"main.nz`"`n`n[dependencies]`ngeo = { path = `"../geo`", version = `"0.1.0`" }`n")),
+        @("app\src", "main.nz", "use `"geo:lib.nz`"`nfn main() { println(area(2, 3)) }`n"))) {
+    New-Item -ItemType Directory -Force "$work\$($f[0])" | Out-Null
+    [IO.File]::WriteAllText("$work\$($f[0])\$($f[1])", $f[2], $utf8)
+}
 
 function Run($name, $arguments, $feed, $end) {
     $i = New-Object Diagnostics.ProcessStartInfo "$Dir\bin\nazm.exe", $arguments
@@ -37,6 +47,10 @@ foreach ($c in @(
         @("PATH, idle pipe", "0:hi|", "PATH", "run hello.nz", $null, $false, 2),
         @("exit status", "7:x|", "Path", "run status.nz", $null, $false, 2),
         @("input passed on", "0:a|b|", "Path", "run echo.nz", "a`nb`n", $true, 4),
+        @("package, run", "0:6|", "Path", "run app\src\main.nz", $null, $true, 1),
+        @("package, check", "0:ok|", "Path", "check --no-cache app\src\main.nz", $null, $true, 1),
+        @("package, root", "0:ok|", "Path", "check --no-cache app\src\main.nz --source-root app\src", $null, $true, 1),
+        @("package, build", "0:app.exe|", "Path", "build app\src\main.nz -o app.exe", $null, $true, 1),
         @("build", "0:hello.exe|", "Path", "build hello.nz -o hello.exe", $null, $true, 1))) {
     $wrong = @(1..$c[6] | ForEach-Object { Run $c[2] $c[3] $c[4] $c[5] } | Where-Object { $_ -ne $c[1] })
     $bad += $wrong.Count
