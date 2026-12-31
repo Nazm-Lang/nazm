@@ -3713,10 +3713,12 @@ fn sd_m_hashmap() -> Str {
     strs_push(l, "}");
     strs_push(l, "");
     strs_push(l, "/// The value `m` holds for `key`, which it must hold: `m[key]` (R1, 5b.7). Where it holds none");
-    strs_push(l, "/// this traps, as an index out of range does.");
+    strs_push(l, "/// this stops the program, as an index out of range does: ask `hashmap_get` where a key may be missing.");
     strs_push(l, "pub fn hashmap_at[K: Hash, V](m: HashMap[K, V], key: K) -> V ! {} {");
     strs_push(l, "    let at = hashmap_find(m, key, key_hash(m.seed, key));");
-    strs_push(l, "    vec_get(m.values, slot_entry(m, at))");
+    strs_push(l, "    // `slot_entry`, written here: a missing key is a negative `at`, and the compiler and the interpreter");
+    strs_push(l, "    // give a failure in this function, which has no other, the words for it.");
+    strs_push(l, "    vec_get(m.values, vec_get(m.slots, at) & ENTRY_BITS)");
     strs_push(l, "}");
     strs_push(l, "");
     strs_push(l, "/// The value `m` holds for `key`, or `fallback`: what `m[key] += n` reads (R1, 5b.7). The entry");

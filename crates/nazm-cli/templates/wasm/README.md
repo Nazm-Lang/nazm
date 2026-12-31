@@ -1,5 +1,10 @@
 # {{name}}
 
-A WebAssembly module. `nazm run .` runs it here; `nazm test tests` replays the tests; `nazm build
---target wasm32-unknown-unknown . --objects build` writes the objects, `link.txt` (its `wasm-ld`
-line) and `host.mjs`, the reference host granting exactly the module's imports.
+A program meant for WebAssembly.
+
+- `nazm check .` checks it.
+- `nazm run .` runs it on this machine.
+- `nazm test tests` replays the tests.
+
+Building it as a WebAssembly module, the command at the top of `src/main.nz`, is not in this release
+of `nazm` yet.

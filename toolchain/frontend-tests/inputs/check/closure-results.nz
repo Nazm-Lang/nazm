@@ -1,0 +1,11 @@
+// A closure whose result was not written, or does not match (0.13.2).
+fn ap(f: fn(Int) -> Int) -> Int { f(1) }
+fn main() {
+    let mut t = 0
+    let add = || { t += 1 }
+    println(ap(| x | { t += x }))
+    println(ap(| x | "a"))
+    println(ap(fn(x: Int) -> Int { t += x }))
+    println(ap(fn(x: Int) -> Int { "a" }))
+    let g = | s | s
+}

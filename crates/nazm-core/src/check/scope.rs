@@ -272,6 +272,7 @@ impl Checker<'_> {
                 declared_at: b.declared_at,
                 slot,
                 ty: b.ty,
+                by_pattern: b.by_pattern,
             });
         }
         Some(Binding {
@@ -279,6 +280,7 @@ impl Checker<'_> {
             declared_at: None,
             slot,
             ty: b.ty,
+            by_pattern: b.by_pattern,
         })
     }
 

@@ -76,6 +76,11 @@ impl Checker<'_> {
                     );
                     if let Some(near) = self.scopes.nearest(name) {
                         d = d.help(format!("did you mean `{near}`?"));
+                    } else if name.contains("::") && self.types.names.contains_key(name) {
+                        d = d.help(format!(
+                            "`{name}` is a type: a value of an enum is written with its parentheses here, \
+                             `{name}.Variant()`"
+                        ));
                     }
                     self.errors.push(d);
                     Completion::Value(expected.unwrap_or(Type::Int))
@@ -235,7 +240,20 @@ impl Checker<'_> {
                 }
                 let Some(sig) = resolved else {
                     let qualified = qualifier.is_some().then(|| {
-                        unknown_qualified(callee, &self.alias_names(), *callee_span, "function")
+                        let d = unknown_qualified(
+                            callee,
+                            &self.alias_names(),
+                            *callee_span,
+                            "function",
+                        );
+                        if self.types.names.contains_key(callee) {
+                            d.help(format!(
+                                "`{callee}` is a type: name its fields to make a value, \
+                                 `{callee}(field: …)`"
+                            ))
+                        } else {
+                            d
+                        }
                     });
                     let d = qualified
                         .or_else(|| self.why_invisible(callee, *callee_span))

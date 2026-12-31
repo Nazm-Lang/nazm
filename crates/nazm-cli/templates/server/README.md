@@ -1,5 +1,10 @@
 # {{name}}
 
-A worker pool over channels serving the requests in a file: `nazm run . -- requests.txt`. Nazm has
-neither sockets nor a way to read standard input, so a request is a line of a file. `nazm test
-tests` checks the request handler; `nazm build . -o {{name}}` builds it.
+A worker pool over channels: it serves the requests in a file, one on each line, so it needs no
+network to try.
+
+- `nazm run . -- requests.txt` serves the example requests.
+- `nazm test tests` checks the request handler.
+- `nazm build . -o {{name}}` builds an executable.
+
+`@std/net` has the sockets a server on a network needs.

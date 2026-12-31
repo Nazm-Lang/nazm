@@ -45,6 +45,16 @@ fn outside(p: Prog, vm: Vm, pc: Int, message: Str, detail: Str) -> V {
     fail(p, vm, pc, "N0405", message, f"{detail}. `Str` is indexed in bytes, from 0; `str_len` gives the length in bytes")
 }
 
+/// The call `m[key]` was written as, where the frame running is `@std/hashmap`'s `hashmap_at`, whose only
+/// failure is a key the map does not hold; -1 for any other.
+fn map_site(p: Prog, vm: Vm) -> Int {
+    let fb = ints_len(vm.frames) - 4
+    if fb < 4 { return 0 - 1 }
+    let name = strs_get(p.fname, ints_get(vm.frames, fb))
+    if name != "hashmap_at" && !(str_len(name) > 11 && str_slice(name, 0, 11) == "hashmap_at[") { return 0 - 1 }
+    ints_get(vm.frames, fb + 1) - 1
+}
+
 fn bug(p: Prog, vm: Vm, pc: Int, id: Int, what: Str) -> V {
     let name = strs_get(builtin_names(), id)
     fail(p, vm, pc, "N0300", f"`{name}` was called with {what}",
@@ -81,6 +91,10 @@ fn sequence(p: Prog, vm: Vm, pc: Int, op: Int, n: Int) -> V {
     if op == B_VEC_GET {
         let i = int_of(arg_v(vm, n, 1))
         if i < 0 || i >= len {
+            let site = map_site(p, vm)
+            if site >= 0 {
+                return fail(p, vm, site, "N0405", "this map holds no such key", "`m[key]` needs the key to be there: `m.get(key)` answers `None` where it is missing")
+            }
             return outside(p, vm, pc, f"this index is outside the sequence (index {i}, length {len})", f"asked for item {i} of a `Vec` holding {len}")
         }
         let v = vec_get(xs, i)

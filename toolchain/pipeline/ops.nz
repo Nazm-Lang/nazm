@@ -1326,6 +1326,14 @@ fn soa_scatter(fx: Fx, h: Int, i: Int, src: Int, fields: Strs, offsets: Ints) {
     }
 }
 
+/// Whether `f` is `m[key]`'s own function, `@std/hashmap`'s `hashmap_at`: a missing key is its own failure,
+/// which each caller records at the place it is written. It is generic, so it is only ever called by name,
+/// never a function value. Not so in the comparison with the seed, which says what the sequence under the
+/// map says.
+fn map_at(fx: Fx, f: MirFn) -> Bool {
+    sited(fx) && f.module == "@std/hashmap" && (f.name == "hashmap_at" || text_starts_with(f.name, "hashmap_at["))
+}
+
 /// The bounds check every indexed operation makes, before any field is touched.
 fn soa_bounds(fx: Fx, h: Int, i: Int) {
     let len = load(fx, "i64", h, 0)
@@ -1588,7 +1596,13 @@ fn sequence_slot(fx: Fx, h: Int, i: Int, t: Str) -> Int {
     let neg = cmp_imm(fx, "lt", i, "i64", 0)
     let past = cmp(fx, "ge", i, len)
     let bad = bin(fx, "or", neg, past)
-    guard_index(fx, bad, "N0405", "this index is outside the sequence", i, len);
+    if map_at(fx, fx.f) {
+        // Its caller says so, at the `m[key]` written there: only the first failure is kept, and none is
+        // recorded here.
+        leave_if(fx, bad);
+    } else {
+        guard_index(fx, bad, "N0405", "this index is outside the sequence", i, len);
+    }
     let data = load(fx, "ptr", h, 16)
     let stride = iconst(fx, size_of(fx, t))
     let off = bin(fx, "mul", i, stride)
@@ -3607,7 +3621,12 @@ fn direct_call(fx: Fx, dst: Int, callee: Int, args: Vec[Operand]) {
     // What C left in `errno`, before anything else can change it (N85).
     if foreign { rt(fx, "nz.errno_save", ints_new()) }
     for i in 0..ints_len(copies) { rt(fx, "free", ints_of(ints_get(copies, i))) }
-    if !foreign { check_call(fx, ints_get(rf, 1)) }
+    let failed = ints_get(rf, 1)
+    if !foreign && failed >= 0 && map_at(fx, g) {
+        guard(fx, failed, "N0405", "this map holds no such key: `m.get(key)` answers `None` where one may be missing");
+    } else if !foreign {
+        check_call(fx, failed)
+    }
     if !in_memory(dt) {
         if ints_get(rf, 0) >= 0 { set(fx, dst, ints_get(rf, 0)) }
     } else if foreign {

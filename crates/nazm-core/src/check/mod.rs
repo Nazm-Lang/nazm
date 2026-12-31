@@ -110,6 +110,8 @@ struct Binding {
     /// `mut x = 2;`, which is not a statement in this language: a fix that emits
     /// something that does not parse is worse than no fix, because a tool applies it.
     declared_at: Option<Span>,
+    /// Whether a `for` or a pattern introduced it: a name with no `let` to put `mut` in.
+    by_pattern: bool,
 }
 
 /// An attempt to build a capability, which nothing but the runtime may (N37).
@@ -230,8 +232,16 @@ impl Scopes {
                     mutable,
                     declared_at,
                     slot,
+                    by_pattern: false,
                 },
             );
+        }
+    }
+
+    /// The name just defined was introduced by a `for` or a pattern.
+    fn by_pattern(&mut self, name: &str) {
+        if let Some(b) = self.frames.last_mut().and_then(|f| f.get_mut(name)) {
+            b.by_pattern = true;
         }
     }
 }
