@@ -324,6 +324,25 @@ fn the_shipped_nazm_runs_what_the_language_allows_and_explains_what_it_does_not(
         assert!(out.contains(says), "{says}: {out}");
     }
 
+    // A file that begins with a byte-order mark, and a list one item to a line, as the frozen `nazm` has them.
+    std::fs::write(
+        &file,
+        "\u{feff}fn main() {\nlet xs = [\n1, // one\n[2][0],\n]\nprintln(xs.len())\n}\n",
+    )
+    .unwrap();
+    let ran = run(&nazm, &["run", "--interpret", path], "");
+    let err = String::from_utf8_lossy(&ran.stderr);
+    assert_eq!(String::from_utf8_lossy(&ran.stdout).trim(), "2", "{err}");
+    assert_eq!(run(&nazm, &["fmt", path], "").status.code(), Some(0));
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "fn main() {\n    let xs = [\n        1, // one\n        [2][0],\n    ]\n    println(xs.len())\n}\n"
+    );
+    assert_eq!(
+        run(&seed(), &["fmt", "--check", path], "").status.code(),
+        Some(0)
+    );
+
     // The help names no compiler this `nazm` does not have.
     let ran = run(&nazm, &["--help"], "");
     let out = String::from_utf8_lossy(&ran.stdout);

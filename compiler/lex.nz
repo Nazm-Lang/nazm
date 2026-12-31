@@ -1148,6 +1148,8 @@ pub fn lex_all(src: Str, kinds: Ints, starts: Ints, ends: Ints, texts: Strs,
         d: Diags) -> Int {
     let n = str_len(src);
     let mut i = 0;
+    // A byte-order mark that begins the file is not part of the program; anywhere else it is `N0001`.
+    if at(src, 0) == 239 && at(src, 1) == 187 && at(src, 2) == 191 { i = 3; }
     while i < n {
         let b = at(src, i);
         let next = at(src, i + 1);

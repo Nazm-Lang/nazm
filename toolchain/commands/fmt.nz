@@ -44,6 +44,9 @@ struct Fm {
     s_inline: Ints,
     s_brackets: Ints,
     s_squares: Ints,
+    // Per nesting level, for a `[` that ends its line: twice the block level of the line it stands on, and one more where that
+    // line continues a statement; -1 for every other bracket. The list's items are one level in from that line.
+    s_lists: Ints,
 }
 
 fn newline_counts(src: Str) -> Ints {
@@ -235,6 +238,9 @@ fn s_attr() -> Int { 7 }
 fn s_attr_depth() -> Int { 8 }
 fn s_attr_own() -> Int { 9 }
 
+// Whether the last line begun was a continuation.
+fn s_line_continuing() -> Int { 10 }
+
 fn gs(f: Fm, slot: Int) -> Int { ints_get(f.st, slot) }
 fn ss(f: Fm, slot: Int, v: Int) -> Int { ints_set(f.st, slot, v) }
 fn flag(f: Fm, slot: Int) -> Bool { ints_get(f.st, slot) != 0 }
@@ -287,7 +293,16 @@ fn break_line(f: Fm) -> Int {
     0
 }
 
+// Whether what comes next begins an item of a list whose `[` ended its line.
+fn begins_an_item(f: Fm) -> Bool {
+    let n = ints_len(f.s_lists)
+    if n == 0 || ints_get(f.s_lists, n - 1) < 0 { return false }
+    let k = prev_kind(f)
+    k == k_lbracket() || k == k_comma()
+}
+
 fn pad(f: Fm) -> Int {
+    ss(f, s_line_continuing(), gs(f, s_continuing()))
     let mut levels = gs(f, s_indent())
     if flag(f, s_continuing()) { levels += 2 }
     for _ in 0..levels { emit(f, indent_unit()) }
@@ -302,6 +317,7 @@ fn blank(f: Fm) -> Int {
 // One blank line, if the source had at least one there.
 fn blank_if_there_was_one(f: Fm, start: Int) -> Int {
     if out_empty(f) || prev_kind(f) == k_lbrace() { return 0 }
+    if prev_kind(f) == k_lbracket() && begins_an_item(f) { return 0 }
     if breaks(f, gs(f, s_previous_end()), start) >= 2 { blank(f) }
     0
 }
@@ -381,6 +397,14 @@ fn end_attribute_line(f: Fm) -> Int {
     0
 }
 
+// Where the token after piece `at` begins, comments passed over; the piece's own end where there is none.
+fn next_token_start(f: Fm, at: Int) -> Int {
+    for i in at + 1..ints_len(f.pk) {
+        if ints_get(f.pk, i) >= 0 { return ints_get(f.ps, i) }
+    }
+    ints_get(f.pe, at)
+}
+
 fn token(f: Fm, at: Int, next: Int) -> Int {
     let kind = ints_get(f.pk, at)
     let start = ints_get(f.ps, at)
@@ -391,6 +415,14 @@ fn token(f: Fm, at: Int, next: Int) -> Int {
     if rbrace {
         pop(f.s_brackets)
         pop(f.s_squares)
+        pop(f.s_lists)
+    }
+    // The `]` of a list whose `[` ended its line is level with that line.
+    let mut closed = 0 - 1
+    if kind == k_rbracket() && ints_len(f.s_lists) > 0 { closed = ints_pop(f.s_lists) }
+    if closed >= 0 {
+        ss(f, s_indent(), closed / 2)
+        setf(f, s_continuing(), closed % 2 == 1)
     }
     if rbrace && !closing_inline {
         let level = gs(f, s_indent())
@@ -402,12 +434,12 @@ fn token(f: Fm, at: Int, next: Int) -> Int {
     // A line break the author wrote mid-statement is kept.
     if !flag(f, s_fresh()) && !in_inline(f) && !is_set(f, at) && breaks(f, gs(f, s_previous_end()), start) >= 1 {
         break_line(f)
-        setf(f, s_continuing(), !line_ends_a_statement(f, at))
+        if closed < 0 { setf(f, s_continuing(), !line_ends_a_statement(f, at) && !begins_an_item(f)) }
     }
 
     let contract_word = is_word(f, at, "requires") || is_word(f, at, "ensures")
     if flag(f, s_fresh()) {
-        if !rbrace && !flag(f, s_continuing()) { blank_if_there_was_one(f, start) }
+        if !rbrace && closed < 0 && !flag(f, s_continuing()) { blank_if_there_was_one(f, start) }
         // A contract clause starts its line at the top level of a declaration (N87).
         if gs(f, s_indent()) == 0 && flag(f, s_continuing()) && contract_word { setf(f, s_contract(), true) }
         if flag(f, s_contract()) && kind == k_lbrace() { setf(f, s_continuing(), false) }
@@ -426,6 +458,7 @@ fn token(f: Fm, at: Int, next: Int) -> Int {
         push_bool(f.s_inline, inline)
         push_bool(f.s_brackets, true)
         push_bool(f.s_squares, false)
+        ints_push(f.s_lists, 0 - 1)
         if !inline {
             ss(f, s_indent(), gs(f, s_indent()) + 1)
             setf(f, s_continuing(), false)
@@ -434,9 +467,19 @@ fn token(f: Fm, at: Int, next: Int) -> Int {
     } else if kind == k_lparen() || kind == k_lbracket() {
         push_bool(f.s_brackets, false)
         push_bool(f.s_squares, kind == k_lbracket())
+        if kind == k_lbracket() && !in_inline(f) && breaks(f, ints_get(f.pe, at), next_token_start(f, at)) >= 1 {
+            let level = gs(f, s_indent())
+            let continued = flag(f, s_line_continuing())
+            ints_push(f.s_lists, level * 2 + (if continued { 1 } else { 0 }))
+            ss(f, s_indent(), level + (if continued { 3 } else { 1 }))
+            setf(f, s_continuing(), false)
+        } else {
+            ints_push(f.s_lists, 0 - 1)
+        }
     } else if kind == k_rparen() || kind == k_rbracket() {
         pop(f.s_brackets)
         pop(f.s_squares)
+        if kind == k_rparen() { pop(f.s_lists) }
     } else if kind == k_semi() {
         if !in_inline(f) && !top(f.s_squares, false) {
             setf(f, s_continuing(), false)
@@ -446,6 +489,9 @@ fn token(f: Fm, at: Int, next: Int) -> Int {
         if top(f.s_brackets, false) && !in_inline(f) {
             setf(f, s_continuing(), false)
             break_line(f)
+        } else if ints_len(f.s_lists) > 0 && ints_get(f.s_lists, ints_len(f.s_lists) - 1) >= 0 {
+            // The next item of a list one to a line begins a line of its own.
+            setf(f, s_continuing(), false)
         }
     } else if rbrace {
         if !continues_the_line(next_kind) && !in_inline(f) && !is_set(f, at) {
@@ -499,10 +545,10 @@ fn format(src: Str, d: Diags) -> Str {
     lex_all(src, kinds, starts, ends, texts, d)
     if dg_len(d) > 0 { return "" }
     let st = ints_new()
-    for _ in 0..10 { ints_push(st, 0) }
+    for _ in 0..11 { ints_push(st, 0) }
     let f = Fm(src: src, nlc: newline_counts(src), pk: ints_new(), ps: ints_new(), pe: ints_new(), pt: strs_new(),
             inline: ints_new(), set: ints_new(), out: strs_new(), st: st, s_inline: ints_new(), s_brackets: ints_new(),
-            s_squares: ints_new())
+            s_squares: ints_new(), s_lists: ints_new())
     let mut gap = 0
     for i in 0..ints_len(kinds) {
         let s = ints_get(starts, i)

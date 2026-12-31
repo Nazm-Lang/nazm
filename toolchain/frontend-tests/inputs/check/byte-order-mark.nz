@@ -1,0 +1,2 @@
+﻿// A file may begin with a byte-order mark, as some editors on Windows write one.
+fn main() -> Int { 0 }

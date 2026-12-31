@@ -185,6 +185,35 @@ fn the_layout_is_the_one_intended() {
 }
 
 #[test]
+fn a_list_one_item_to_a_line_is_one_level_in() {
+    let laid_out = [
+        "const T: List[Int] = [\n    1, 2, // two\n\n    // three\n    3,\n]\n",
+        "fn main() {\n    let xs = [\n        [1, 2],\n        [\n            3,\n        ],\n        \
+         {\n            \"a\": 1,\n        },\n    ]\n    [\n        xs,\n    ]\n}\n",
+        // Inside an argument list, whose lines are two levels in; and an item that goes on.
+        "fn main() {\n    f(\n            [\n                1,\n            ],\n            2)\n    \
+         f([\n        1\n                + 2,\n    ])\n}\n",
+        // A list that begins on the line of its `[` keeps its continuation lines.
+        "fn main() {\n    let r = [1,\n            2]\n}\n",
+    ];
+    for wanted in laid_out {
+        assert_eq!(holds("laid out", wanted), wanted);
+        let flat: String = wanted
+            .lines()
+            .map(|l| format!("{}\n", l.trim_start()))
+            .collect();
+        assert_eq!(holds("flat", &flat), wanted);
+    }
+}
+
+#[test]
+fn a_byte_order_mark_is_not_part_of_the_program() {
+    let out = nazm_syntax::format::format("\u{feff}fn main() { 1 }\n").unwrap();
+    assert_eq!(out, "fn main() { 1 }\n");
+    assert!(nazm_syntax::format::format("fn main() { \u{feff}1 }\n").is_err());
+}
+
+#[test]
 fn a_block_written_on_one_line_stays_on_one_line() {
     // Both of these are idioms in the tree, and both are one line because being one
     // line is the point. A guard clause spread over three is a guard clause a reader

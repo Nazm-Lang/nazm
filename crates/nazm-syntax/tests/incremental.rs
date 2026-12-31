@@ -151,6 +151,7 @@ const FRAGMENTS: &[&str] = &[
     "use \"other.nz\";\n",
     "pub ",
     "é",
+    "\u{feff}",
     "\\",
     "x",
     "1",
@@ -292,6 +293,9 @@ fn edits_at_the_hard_places_converge() {
             "fn z() -> Int { 0 }",
         ),
         edit(0, 0, "\n"),
+        // A byte-order mark is trivia only where it begins the file: put there, it is; the space
+        // typed before it below makes it a character that is not valid.
+        edit(0, 0, "\u{feff}"),
         edit(0, u32::try_from(base.len()).unwrap(), ""),
         // A whole item deleted, and one duplicated.
         edit(at("struct"), at("fn b"), ""),
@@ -315,6 +319,32 @@ fn edits_at_the_hard_places_converge() {
                 .unwrap();
             assert_converged(&again, &format!("{e:?} then a space"));
         }
+    });
+}
+
+#[test]
+fn a_byte_order_mark_is_trivia_only_where_the_file_begins() {
+    let marked = "\u{feff}fn main() -> Int { 0 }\n";
+    on_the_documented_stack(|| {
+        let r = Revision::new(FileId::ROOT, marked);
+        assert!(r.diagnostics().is_empty(), "{:?}", r.diagnostics());
+        let edit = |r: &Revision, start: u32, end: u32, text: &str| {
+            let next = r
+                .edit(&TextEdit {
+                    start,
+                    end,
+                    text: text.to_owned(),
+                })
+                .unwrap();
+            assert_converged(&next, &format!("{start}..{end} {text:?}"));
+            next
+        };
+        // Pushed off the start it is refused, and back at the start it is trivia again.
+        let pushed = edit(&r, 0, 0, " ");
+        assert_eq!(pushed.diagnostics().len(), 1);
+        assert!(edit(&pushed, 0, 1, "").diagnostics().is_empty());
+        // A second one is a character of the program.
+        assert_eq!(edit(&r, 0, 0, "\u{feff}").diagnostics().len(), 1);
     });
 }
 
