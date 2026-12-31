@@ -2,7 +2,7 @@
 
 One list, kept current, of what Nazm does **not** do or does only partly — the v1 foundation and
 everything N49–N74 added to it, as audited in N75, and kept current through the 1.0 draft (Gate 1,
-2026-10-07; the 0.9.0 preview, 2026-10-12; 0.10.0, 2026-10-15; 0.11.0, 2026-11-28; 0.12.0, 2026-12-13; 0.13.0, 2026-12-29; 0.13.1, 2026-12-30). What 1.0 will promise about what is here is
+2026-10-07; the 0.9.0 preview, 2026-10-12; 0.10.0, 2026-10-15; 0.11.0, 2026-11-28; 0.12.0, 2026-12-13; 0.13.0, 2026-12-29; 0.13.1, 2026-12-30; 0.13.2, TODO(gate): release date). What 1.0 will promise about what is here is
 `stability.md`. Each line names the
 capability-matrix area that owns it (`capability-matrix.md`), where the evidence and the status
 live; this file adds nothing a reader could not find there, and exists so nothing material is
@@ -313,7 +313,7 @@ can, since R1.5 D11, from the system's libraries); one Nazm library per C progra
   worker, and a task's stack is fixed (`NAZM_TASK_STACK`, 256 KiB). A program that calls C runs a
   thread per task unless `NAZM_SCHEDULER=pool`, because nothing hands a blocking foreign call off
   its worker. The interpreter keeps a thread per task. *Narrowed in
-  N106:* until then one OS thread per task by default, and the pool verified on macOS only. No detached tasks; deadlock is possible, and detected only when every task waits (`N0417`, 0.13.1)
+  N106:* until then one OS thread per task by default, and the pool verified on macOS only. No detached tasks; deadlock is possible, and detected only when every task waits (`N0417`, 0.13.2)
   (areas 14, 15). *Narrowed in N54:* select over typed channels, a select deadline under
   a `TimeCap`, and cancellation by closing a channel a task selects on exist; nothing is cancelled
   on a sibling's failure, and nothing selects over sends or over the `Int` channel. Where a task is
