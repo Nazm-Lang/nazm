@@ -1861,6 +1861,75 @@ pub fn build_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: 
     bd_build(io, proc, sp, tm, v, o)
 }
 
+fn bd_name_byte(b: Int) -> Bool { b == 95 || (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) }
+
+// The byte of `text` at `line` and `col`, both from 1, a column a character.
+fn bd_offset(text: Str, line: Int, col: Int) -> Int {
+    let mut at = 0
+    let mut l = 1
+    while l < line && at < str_len(text) {
+        if str_byte(text, at) == 10 { l += 1 }
+        at += 1
+    }
+    let mut c = 1
+    while c < col && at < str_len(text) {
+        at += 1
+        while at < str_len(text) && str_byte(text, at) >= 128 && str_byte(text, at) < 192 { at += 1 }
+        c += 1
+    }
+    at
+}
+
+// The pipeline's `N0357`s, said as the front end says an error: the file as it was named, the place under `--json` and in the
+// summary. The program is checked again, for its facts were let go before the pipeline ran.
+fn bd_endless(io: IoCap, o: Opts, target: Str, said: Str) -> Int {
+    let prefix = fe_prefix(io, o.file)
+    let abs = prefix + o.file
+    let f = fx_check_over_whole(abs, "", strs_new(), strs_new(), os_env_get("NAZM_LIBRARY"), bd_os(target), bd_arch(target), io)
+    let d = fx_diags(f)
+    let first = dg_len(d)
+    let help = if o.run {
+        "`nazm run` compiles, with Nazm's code generator, and falls back to nothing; `nazm run --interpret` runs this program in the interpreter"
+    } else {
+        "`nazm build` generates one native function per list of type arguments, and this call makes each instance need a new one. `nazm run --interpret` runs it: the interpreter does not specialise"
+    }
+    let mut message = ""
+    for line in text_split(said, nl()) {
+        if ut_starts(line, "error[N0357]: ") { message = str_slice(line, 14, str_len(line)) }
+        if message == "" || !ut_starts(ut_trim(line), "--> ") { continue }
+        // `--> FILE:LINE:COLUMN`, a file's name holding colons of its own (`C:/a.nz`).
+        let place = str_slice(ut_trim(line), 4, str_len(ut_trim(line)))
+        let parts = text_split(place, ":")
+        let n = strs_len(parts)
+        if n < 3 { continue }
+        let row = strs_get(parts, n - 2)
+        let col = strs_get(parts, n - 1)
+        let file = str_slice(place, 0, str_len(place) - str_len(row) - str_len(col) - 2)
+        for m in 0..fx_modules(f) {
+            if fx_module_name(f, m) != file { continue }
+            let text = fx_module_text(f, m)
+            let from = bd_offset(text, text_parse_count(row), text_parse_count(col))
+            let mut to = from
+            while to < str_len(text) && bd_name_byte(str_byte(text, to)) { to += 1 }
+            dg_error(d, "N0357", fx_module_base(f, m) + from, fx_module_base(f, m) + to, message, message, help)
+            message = ""
+            break
+        }
+    }
+    let which = ints_new()
+    for i in first..dg_len(d) { ints_push(which, i) }
+    let n = ints_len(which)
+    // A place in none of the files: the pipeline's own words.
+    if n == 0 { bd_fail(io, o, ut_trim_end(said), 1) }
+    if o.summary { bd_summary_facts(io, o, f, which, "rejected", 1, true) }
+    let out = strs_new()
+    bd_emit(f, fe_names(f, prefix), which, o.json, out)
+    eprint(str_join(out, ""))
+    let what = "nazm: " + int_to_str(n) + " error" + ut_plural(n)
+    bd_fail(io, o, if o.run { what + " in compiling this program. Nothing ran; `nazm run --interpret` runs it in the interpreter." } else { what }, 1)
+    0
+}
+
 // The build `o` asks for. `nazm run` (`o.run`) builds the program for running: the executable is run from the work directory
 // and the build says nothing — no path, no authority line, no report, no checker warnings.
 pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: VouchCap, o0: Opts) -> Int {
@@ -2013,23 +2082,10 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
         bd_end(io, o, "refused", true, ut_trim_end(pr.err), 1)
     }
     // A generic function whose instances would never end (`N0357`): the program's own error, which only a native build
-    // makes and the pipeline finds, rendered by it.
+    // makes and the pipeline finds.
     if pr.started && pr.status == 3 && ut_starts(pr.err, "error[N0357]: ") {
         bd_remove(io, work)
-        let mut n = 0
-        let shown = strs_new()
-        let codes = strs_new()
-        for line in text_split(pr.err, nl()) {
-            if ut_starts(line, "error[N0357]: ") {
-                n += 1
-                strs_push(codes, "N0357")
-                strs_push(shown, bd_synthetic("N0357", str_slice(line, 14, str_len(line)), "`nazm run --interpret` runs it: the interpreter does not specialise", true))
-            }
-        }
-        if o.summary { bd_summary_extra(io, o, "rejected", 1, true, "null", true, codes) }
-        eprint(if o.json { str_join(shown, "") } else { pr.err })
-        let what = "nazm: " + int_to_str(n) + " error" + ut_plural(n)
-        bd_fail(io, o, if o.run { what + " in compiling this program. Nothing ran; `nazm run --interpret` runs it in the interpreter." } else { what }, 1)
+        bd_endless(io, o, target, pr.err)
     }
     if !pr.started || pr.status != 0 {
         bd_remove(io, work)

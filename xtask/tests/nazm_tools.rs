@@ -411,7 +411,7 @@ fn the_shipped_compiler_builds_a_large_function_and_a_run_ends_with_its_reader()
     .unwrap();
     let err = String::from_utf8_lossy(&ran.stderr);
     assert!(
-        err.contains("error[N0357]") && !err.contains("not carried"),
+        err.contains("error[N0357]") && err.contains("a.nz:1:57") && !err.contains("not carried"),
         "{err}"
     );
     assert_eq!(ran.status.code(), Some(1), "{err}");

@@ -614,7 +614,7 @@ record() {
 norm_own_help() {
   grep -q '^Usage: nazm' "$1" || return 0
   perl -0pi -e 's/^ +--max-(iterations|depth) <N>.*?(?=^ +-|\z)//msg; s/Build a program with Cranelift and run it/Build a program and run it/g;
-    s/through LLVM or Cranelift, and the two are held to/natively, and all are held to/; s/interprets a program; `nazm build` compiles it/X/; s/compiles a program and runs it, and `--interpret` interprets it instead; `nazm build` writes an executable; all are held to/X natively, and all are held to/;
+    s/interprets a program; `nazm build` compiles it natively through LLVM or Cranelift, and the two are held to/compiles a program and runs it, and `--interpret` interprets it instead; `nazm build` writes an executable; all are held to/;
     s/Not in this release: refused\. //; s/ +/ /g' "$1"
 }
 
