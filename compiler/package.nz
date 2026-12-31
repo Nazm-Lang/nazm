@@ -916,7 +916,8 @@ pub fn pk_context(source_root: Str, io: IoCap) -> Packages {
         let old = ints_get(order, i);
         let m = vec_get(f.ms, old);
         let sr = pk_normalise(pk_join(strs_get(f.dirs, old), strs_get(m.root, 0)));
-        if file_exists(sr) == false { return refuse(p, pk_cat3("`", strs_get(f.names, old), "`: no source root")); }
+        // Asked of its facts, not by opening it: Windows opens no directory as a file.
+        if os_stat(sr, bytes_new(32)) < 0 { return refuse(p, pk_cat3("`", strs_get(f.names, old), "`: no source root")); }
         if strs_len(m.profile) > 0 { return refuse(p, "a package that names a profile"); }
         strs_push(p.names, strs_get(f.names, old));
         strs_push(p.versions, strs_get(m.version, 0));
