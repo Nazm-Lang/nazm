@@ -247,7 +247,10 @@ fn the_shipped_nazm_runs_what_the_language_allows_and_explains_what_it_does_not(
         std::fs::write(&file, text).unwrap();
         let said = |nazm: &Path| {
             let ran = run(nazm, &["check", path], "");
-            String::from_utf8([ran.stdout, ran.stderr].concat()).unwrap()
+            // On Windows the shipped `nazm` writes a path with `/`, the seed as it was given.
+            String::from_utf8([ran.stdout, ran.stderr].concat())
+                .unwrap()
+                .replace('\\', "/")
         };
         let shipped = said(&nazm);
         assert!(shipped.contains(says), "{text}: {shipped}");
