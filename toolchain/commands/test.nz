@@ -11,7 +11,7 @@
 //
 // The two legs are another `nazm`'s to run: `nazm run --interpret` and `nazm build` (the reference's own seam is
 // `NAZM_TEST_DRIVER`, `test.rs`, `DRIVER`). Without it the driver is this executable (`own_path`: `arg(0)` is the first argument,
-// never the program's name, so `/proc/self/exe` or the path `ps` reports for this process is read), as the reference's is
+// never the program's name, so `/proc/self/exe` or the path the system reports for this process is read), as the reference's is
 // `current_exe()`.
 
 use "@std/file"
@@ -21,6 +21,7 @@ use "../../compiler/configure.nz"
 use "cli.nz"
 use "util.nz"
 use "front.nz"
+use "stagerun.nz"
 
 fn nl() -> Str { str_from_byte(10) }
 
@@ -416,25 +417,13 @@ pub fn tc_env_has(io: IoCap, name: Str) -> Bool {
     false
 }
 
-// This executable's own path, the reference's `current_exe()`. `arg(0)` is the first argument, not the program's name, so the
-// system is asked: `/proc/self/exe` where there is one, else the path `ps` reports for this process id; "" when it cannot be found.
+// This executable's own path, the reference's `current_exe()`: `/proc/self/exe` where there is one, else what the system says
+// (`sr_own_path`); "" when it cannot be found.
 pub fn tc_own_path(io: IoCap, proc: ProcessCap, sp: SpawnCap) -> Str ! { io, spawn } {
-    let mut found = ""
     let linked = fe_canonical(io, "/proc/self/exe")
-    if linked != "" { found = linked }
-    if found == "" {
-        let a = strs_new()
-        strs_push(a, "-p")
-        strs_push(a, int_to_str(os_pid()))
-        strs_push(a, "-o")
-        strs_push(a, "comm=")
-        let r = tc_run_program(io, proc, sp, "ps", a, false)
-        if r.started && r.status == 0 {
-            let said = ut_trim(r.out)
-            if said != "" { found = fe_canonical(io, said) }
-        }
-    }
-    found
+    if linked != "" { return linked }
+    let own = sr_own_path(io, proc, sp)
+    if own == "" { "" } else { fe_canonical(io, own) }
 }
 
 // `nazm test`, its arguments read into `c` (`test_cli`) from where `cli_from` says.

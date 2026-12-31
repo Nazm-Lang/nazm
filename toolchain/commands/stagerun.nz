@@ -165,14 +165,11 @@ pub fn sr_stage_run(io: IoCap, proc: ProcessCap, sp: SpawnCap, program: Str, lim
     r
 }
 
-// The directory the stages are in (`ut_libexec`), else the one beside the executable the system says this process is:
-// `make`, Python or an editor starts an installed `nazm` by its full path with no `_` and perhaps no `PATH` that has it
-// (0.13.3). Asked last, because the question is a process of its own.
-pub fn sr_libexec(io: IoCap, proc: ProcessCap, sp: SpawnCap) -> Str ! { io, spawn } {
-    let known = ut_libexec(io)
-    if known != "" || os_family() == 1 { return known }
+// This program's own path as the system says it, for `arg(0)` is the first argument: `ps` on macOS, PowerShell on Windows; ""
+// where neither says. A process of its own, so asked only when nothing else tells.
+pub fn sr_own_path(io: IoCap, proc: ProcessCap, sp: SpawnCap) -> Str ! { io, spawn } {
     let args = strs_new()
-    let mut asked = "/bin/ps"
+    let mut asked = "ps"
     if os_family() == 2 {
         asked = "powershell.exe"
         strs_push(args, "-NoProfile")
@@ -186,8 +183,16 @@ pub fn sr_libexec(io: IoCap, proc: ProcessCap, sp: SpawnCap) -> Str ! { io, spaw
         strs_push(args, "comm=")
     }
     let r = sr_run(io, proc, sp, asked, args, true, strs_new())
-    if !r.started || r.status != 0 { return "" }
-    let own = ut_trim(r.out)
+    if r.started && r.status == 0 { ut_trim(r.out) } else { "" }
+}
+
+// The directory the stages are in (`ut_libexec`), else the one beside the executable the system says this process is:
+// `make`, Python or an editor starts an installed `nazm` by its full path with no `_` and perhaps no `PATH` that has it
+// (0.13.3).
+pub fn sr_libexec(io: IoCap, proc: ProcessCap, sp: SpawnCap) -> Str ! { io, spawn } {
+    let known = ut_libexec(io)
+    if known != "" || os_family() == 1 { return known }
+    let own = sr_own_path(io, proc, sp)
     if own == "" { "" } else { ut_libexec_beside(io, own) }
 }
 
