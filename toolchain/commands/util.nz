@@ -367,7 +367,7 @@ pub fn ut_exe_name(name: Str) -> Str { if os_family() == 2 { name + ".exe" } els
 //      `nazm` (`nazm.exe`) and a `libexec/nazm` is beside its `bin/`: an installed `nazm` started by a full path;
 //   4. the first `nazm` on `PATH` (R8 slice 12; on Windows `PATH`'s entries are separated by `;` and the program is
 //      `nazm.exe`, R8 slice 18, S18.6).
-// "" where none names one; the archive's `INSTALL.txt` still says to put `bin/` on `PATH`.
+// "" where none names one: `sr_libexec` then asks the system, which takes a process.
 pub fn ut_libexec(io: IoCap) -> Str {
     let named = os_env_get("NAZM_LIBEXEC")
     if named != "" { return named }
@@ -416,7 +416,7 @@ fn ut_path(io: IoCap) -> Str {
 
 // `libexec/nazm` beside the `bin/` the executable `exe` is in, its links followed, or "" where `exe` is not a file or
 // no such directory is there.
-fn ut_libexec_beside(io: IoCap, exe: Str) -> Str {
+pub fn ut_libexec_beside(io: IoCap, exe: Str) -> Str {
     if ut_kind(io, exe) != 0 { return "" }
     let mut room = 4096
     while room <= 1048576 {

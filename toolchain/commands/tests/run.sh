@@ -608,6 +608,16 @@ record() {
   { echo "[stdout]"; sed "s|$canon|DIR|g" "$dir.out"; echo "[stderr]"; sed "s|$canon|DIR|g" "$dir.err"; echo "[tree]"; tree_record "$dir"; } >> "$dir.record"
 }
 
+# `norm_own_help FILE`: a record whose words differ from the frozen reference's on purpose (0.13.3), made comparable:
+# the reference names Cranelift, which this `nazm` does not have, lists `profile` as carried, and its `nazm test` has no
+# `--max-iterations` and `--max-depth` (the interpreter's own message says to raise the last). Only in a record that is a help.
+norm_own_help() {
+  grep -q '^Usage: nazm' "$1" || return 0
+  perl -0pi -e 's/^ +--max-(iterations|depth) <N>.*?(?=^ +-|\z)//msg; s/Build a program with Cranelift and run it/Build a program and run it/g;
+    s/interprets a program; `nazm build` compiles it natively through LLVM or Cranelift, and the two are held to/compiles a program and runs it, and `--interpret` interprets it instead; `nazm build` writes an executable; all are held to/;
+    s/Not in this release: refused\. //; s/ +/ /g' "$1"
+}
+
 # --- args: every command line of every ported command ---------------------------------------------
 
 part_args() {
@@ -630,6 +640,7 @@ part_args() {
       record "$d/ref" "$ref" "$@"
       if [ "$cmd" = reload-check ]; then abi_repoint "$d/ref.record"; fi
       record "$d/got" "$port" "$@"
+      case $cmd in nazm | test) norm_own_help "$d/ref.record"; norm_own_help "$d/got.record" ;; esac
       if grep -q '^exit 6$' "$d/got.record"; then
         refused=$((refused + 1)); echo "  refused: $cmd $line"
       elif cmp -s "$d/ref.record" "$d/got.record"; then

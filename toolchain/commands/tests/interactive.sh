@@ -178,8 +178,19 @@ case_in() {
         return
     fi
     # Intended difference 3 (`wasm-toolchain` W5): `nazm run --target`, which the frozen Rust `nazm run` does not have, is in this side's help.
-    awk '/--target <TRIPLE>/ { skip = 1; next } skip == 1 && /Run the program built for this target/ { skip = 2; next } skip == 2 && /^$/ { skip = 0; next } { skip = 0; print }' "$W/got.err" > "$W/got.err.said"
-    if cmp -s "$W/ref.out" "$W/got.out" && cmp -s "$W/ref.err" "$W/got.err.said" && cmp -s "$W/ref.status" "$W/got.status"; then
+    # Intended difference 5 (0.13.3): the reference's help says "with Cranelift", which this `nazm` does not have.
+    for x in out err; do
+        sed 's/^Build a program with Cranelift and run it,/Build a program and run it,/' "$W/ref.$x" > "$W/ref.$x.own"
+        awk '/--target <TRIPLE>/ { skip = 1; next } skip == 1 && /Run the program built for this target/ { skip = 2; next } skip == 2 && /^$/ { skip = 0; next } { skip = 0; print }' "$W/got.$x" > "$W/got.$x.own"
+    done
+    # Intended difference 6 (0.13.3): the session prints a list, and says what to write in place of a `let`; the reference
+    # answers both with an error about a `main` nobody wrote. Those lines alone are left out on both sides.
+    case $label in "repl "*)
+        for s in ref got; do
+            perl -0pi -e 's/^error\[N0300\]: `main` [^\n]*\n(?:  [^\n]*\n)(?:  \|\n)\d+ \| fn main\(io: IoCap\) -> Int ! \{ io \} \{ (?:let |\[)[^\n]*\n(?:  [^\n]*\n)+//mg; s/^(?:a `let` is not kept|= \[)[^\n]*\n//mg' "$W/$s.out.own" "$W/$s.err.own"
+        done ;;
+    esac
+    if cmp -s "$W/ref.out.own" "$W/got.out.own" && cmp -s "$W/ref.err.own" "$W/got.err.own" && cmp -s "$W/ref.status" "$W/got.status"; then
         intended=$((intended + 1))
         return
     fi

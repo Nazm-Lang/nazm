@@ -94,10 +94,19 @@ fn rx_finish(io: IoCap, h: OsHandle, out: OsHandle, err: OsHandle, done: Chan[In
     0
 }
 
+// Standard input, output or error closed by whoever started `nazm` (`nazm run FILE <&-`, a service): its number is the next one
+// the system gives, so the child's pipes would take it and be lost in the child. Opened on nothing instead, one for each that
+// can be closed; where none is, three handles are held to the end and no more.
+fn rx_fill_standard(io: IoCap) {
+    if os_family() == 2 { return }
+    for _ in 0..3 { let h = os_open_read("/dev/null") }
+}
+
 // Run `exe` with `args`, then remove `work` and end this process with the program's status.
 pub fn rx_run(io: IoCap, proc: ProcessCap, sp: SpawnCap, exe: Str, args: Strs, work: Str) -> Int ! { io, spawn } {
     let env = strs_new()
     for i in 0..os_env_count() { strs_push(env, os_env_at(i)) }
+    rx_fill_standard(io)
     let h = os_spawn_with(exe, args, "", env, 0)
     if os_status(h) < 0 {
         rx_remove(io, work)

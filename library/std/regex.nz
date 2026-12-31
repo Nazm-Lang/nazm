@@ -740,7 +740,7 @@ fn repeated(p: Px, node: Int) -> Int ! {} {
         return fail(p, "a repetition of a repetition");
     }
     let s = ints_get(p.size, node);
-    let size = if max < 0 { s * min + s + 2 } else { s * max + max - min };
+    let size = if max < 0 { s * min + s + 3 } else { s * max + max - min };
     if size > max_size() { return fail_at(p, start, "a repetition too large once written out"); }
     add(p, n_rep(), node, min, max, greedy, size)
 }
@@ -820,6 +820,25 @@ fn patch_split(prog: Ints, at: Int, out: Int, greedy: Bool) -> Int ! {} {
     0
 }
 
+/// Whether node `n` can match nothing.
+fn nullable(p: Px, n: Int) -> Bool ! {} {
+    let kind = ints_get(p.kind, n);
+    let a = ints_get(p.a, n);
+    let b = ints_get(p.b, n);
+    if kind == n_set() { return false; }
+    if kind == n_group() { return nullable(p, a); }
+    if kind == n_rep() { return b == 0 || nullable(p, a); }
+    if kind == n_cat() {
+        for i in 0..b { if !nullable(p, ints_get(p.kids, a + i)) { return false; } }
+        return true;
+    }
+    if kind == n_alt() {
+        for i in 0..b { if nullable(p, ints_get(p.kids, a + i)) { return true; } }
+        return false;
+    }
+    true
+}
+
 fn compile(p: Px, prog: Ints, n: Int) -> Int ! {} {
     let kind = ints_get(p.kind, n);
     let a = ints_get(p.a, n);
@@ -851,6 +870,21 @@ fn compile(p: Px, prog: Ints, n: Int) -> Int ! {} {
     if kind == n_rep() {
         let max = ints_get(p.c, n);
         let greedy = ints_get(p.d, n) == 1;
+        if max < 0 && nullable(p, a) {
+            // What may match nothing is taken once before it is asked for again, so a group in it that
+            // matched nothing took part: `x{n,}` as n - 1 of `x`, then `x` and a split back to it, and
+            // `x*` as an optional `x+`. As `x*` below, `()*` left its group out.
+            let skip = if b == 0 { emit(prog, op_split(), 0, 0, 0) } else { 0 - 1 };
+            for i in 1..b { compile(p, prog, a); }
+            let top = pc(prog);
+            compile(p, prog, a);
+            let s = emit(prog, op_split(), 0, 0, 0);
+            let out = pc(prog);
+            ints_set(prog, 4 * s + 1, if greedy { top } else { out });
+            ints_set(prog, 4 * s + 2, if greedy { out } else { top });
+            if skip >= 0 { patch_split(prog, skip, out, greedy); }
+            return 0;
+        }
         for i in 0..b { compile(p, prog, a); }
         if max < 0 {
             let s = emit(prog, op_split(), 0, 0, 0);

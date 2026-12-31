@@ -128,7 +128,7 @@ pub fn build_cli() -> Cli {
     let summary_json = cli_flag(c, "", "summary-json", "One `nazm.command-summary/1` object on stdout, and nothing else on either stream: the outcome, and a "
             + "reference to each diagnostic — no prose. The exit status is unchanged. `--json` still gives every "
             + "diagnostic in full", "")
-    let backend = cli_option(c, "", "backend", "BACKEND", false, "", false, "The code generator: `llvm` (LLVM IR text compiled by clang), `cranelift` (in process), "
+    let backend = cli_option(c, "", "backend", "BACKEND", false, "", false, "The code generator: `llvm` (LLVM IR text compiled by clang), `cranelift` (not in this release: refused), "
             + "or `nazm` (Nazm's own, `nzcg`, run per unit: installed as `libexec/nazm/nzcg` beside `nazm`, or "
             + "named by `NAZM_NZCG`). Without it, a large program (112 KiB of Core IR or more) built as an executable or library at `--opt-level 0` for a target `nazm` carries "
             + "(and without `--debug`, `--release`, `--emit-ir`, `--link`, `--runtime` or `--board`) uses `nazm`, and every other build "

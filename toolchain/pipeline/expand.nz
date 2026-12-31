@@ -207,5 +207,5 @@ pub fn render_expansion(ms: MirSpans, fname: Str, at: Str) -> Str ! {} {
     for i in 0..width { strs_push(carets, "^") }
     "error[N0357]: " + msg + nl + "  --> " + path + ":" + int_to_str(line) + ":" + int_to_str(col) + nl
         + pad + " |" + nl + gutter + " | " + shown + nl + pad + " | " + spaces_of(col - 1) + str_join(carets, "") + " " + msg + nl
-        + pad + " = help: `nazm build` generates one native function per list of type arguments, and this call makes each instance need a new one. `nazm run` runs it: it does not specialise" + nl
+        + pad + " = help: `nazm build` generates one native function per list of type arguments, and this call makes each instance need a new one. `nazm run --interpret` runs it: the interpreter does not specialise" + nl
 }

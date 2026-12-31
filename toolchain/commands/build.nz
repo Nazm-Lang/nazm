@@ -514,7 +514,7 @@ pub fn bd_undeclared_features(io: IoCap, o: Opts, p: Packages) -> Int {
 // --- the stages, admitted as `host-run` admits a program ----------------------------------------
 
 // The stage `name` (`nazm-pipeline`, `nzcg`): its variable's path, or the one in `NAZM_LIBEXEC`.
-fn bd_stage(io: IoCap, o: Opts, variable: Str, name: Str) -> Str {
+fn bd_stage(io: IoCap, proc: ProcessCap, sp: SpawnCap, o: Opts, variable: Str, name: Str) -> Str ! { io, spawn } {
     let named = os_env_get(variable)
     if named != "" {
         if ut_kind(io, named) != 0 {
@@ -522,7 +522,7 @@ fn bd_stage(io: IoCap, o: Opts, variable: Str, name: Str) -> Str {
         }
         return named
     }
-    let dir = ut_libexec(io)
+    let dir = sr_libexec(io, proc, sp)
     if dir == "" {
         bd_fail(io, o, "nazm: `nazm build` runs " + name + ": set `" + variable + "`, or `NAZM_LIBEXEC` to the directory holding it", 4)
     }
@@ -1415,9 +1415,9 @@ fn bd_generator_memo(io: IoCap, nzcg: Str) -> Str {
 
 // Where the shipped runtime units are (`precompiled-runtime` D1): `NAZM_PRECOMPILED` when set (empty turns them off),
 // else `objects` in the `libexec/nazm` the stages are in. "" for none.
-fn bd_precompiled_root(io: IoCap) -> Str {
+fn bd_precompiled_root(io: IoCap, proc: ProcessCap, sp: SpawnCap) -> Str ! { io, spawn } {
     if bd_env_has(io, "NAZM_PRECOMPILED") { return os_env_get("NAZM_PRECOMPILED") }
-    let dir = ut_libexec(io)
+    let dir = sr_libexec(io, proc, sp)
     if dir == "" { return "" }
     let p = ut_join(dir, "objects")
     if ut_kind(io, p) == 1 { return p }
@@ -1480,7 +1480,7 @@ fn bd_llvm_objects(io: IoCap, o: Opts, proc: ProcessCap, sp: SpawnCap, pipeline:
     let mut usable = false
     // The shipped units' identity (`precompiled-runtime` D2), asked of the probe's own stage run when the build looks
     // among them or files them: a second stage run would write the whole runtime's text again to hash it.
-    let shipped_root = if !o.no_cache && target != "wasm32-wasip1" { bd_precompiled_root(io) } else { "" }
+    let shipped_root = if !o.no_cache && target != "wasm32-wasip1" { bd_precompiled_root(io, proc, sp) } else { "" }
     let wants_shipped = shipped_root != "" || bd_env_has(io, "NAZM_PRECOMPILE_TO")
     let mut sid = strs_new()
     // The driver is asked what it is and what it would do, unless the build reuses nothing (`Backend::discover_whole`).
@@ -1653,7 +1653,7 @@ fn bd_llvm_objects(io: IoCap, o: Opts, proc: ProcessCap, sp: SpawnCap, pipeline:
 
 // The runtime's ABI revision and digest, asked of the pipeline: `[REVISION, DIGEST]`.
 fn bd_runtime_abi(io: IoCap, o: Opts, proc: ProcessCap, sp: SpawnCap) -> Strs {
-    let pipeline = bd_stage(io, o, "NAZM_PIPELINE", "nazm-pipeline")
+    let pipeline = bd_stage(io, proc, sp, o, "NAZM_PIPELINE", "nazm-pipeline")
     let limit = bd_check_stage(io, o, pipeline, "nazm-pipeline")
     let r = bd_stage_run(io, o, proc, sp, pipeline, limit, text_split_spaces("runtime-abi"))
     let words = text_split_spaces(ut_trim(r.out))
@@ -1711,7 +1711,7 @@ fn runtime_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, c: Cli) -> Int {
     // The working files live beside the artifact, and go when it is written.
     let work = ut_join(out, ".nazm-runtime-work")
     if !ut_make_dirs(io, work, why) { rt_refuse(io, "cannot create " + work + ": " + str_join(why, ""), 4) }
-    let pipeline = bd_stage(io, o, "NAZM_PIPELINE", "nazm-pipeline")
+    let pipeline = bd_stage(io, proc, sp, o, "NAZM_PIPELINE", "nazm-pipeline")
     let limit = bd_check_stage(io, o, pipeline, "nazm-pipeline")
     let pargs = strs_new()
     strs_push(pargs, "--target")
@@ -1813,10 +1813,10 @@ fn bd_report(how: Str, modules: Int, units: Int, compiled: Int, reused: Int, rej
 }
 
 // Whether Nazm's own code generator can be found (`bd_stage`'s search, without its refusal).
-fn bd_nzcg_found(io: IoCap) -> Bool {
+fn bd_nzcg_found(io: IoCap, proc: ProcessCap, sp: SpawnCap) -> Bool ! { io, spawn } {
     let named = os_env_get("NAZM_NZCG")
     if named != "" { return ut_kind(io, named) == 0 }
-    let dir = ut_libexec(io)
+    let dir = sr_libexec(io, proc, sp)
     if dir == "" { return false }
     ut_kind(io, ut_join(dir, ut_exe_name("nzcg"))) == 0
 }
@@ -1826,7 +1826,7 @@ fn bd_nzcg_found(io: IoCap) -> Bool {
 // `NAZM_BACKEND=llvm` is the escape hatch to LLVM at `-O0` for a build whose command line cannot be edited. A build
 // `nazm` would refuse, or build differently from the LLVM one (a debug or hardened build, the LLVM text, foreign objects,
 // a runtime artifact, a board, a target it does not carry), stays on LLVM, as does one where `nzcg` is not installed.
-fn bd_default_backend(io: IoCap, o: Opts) -> Str {
+fn bd_default_backend(io: IoCap, proc: ProcessCap, sp: SpawnCap, o: Opts) -> Str ! { io, spawn } {
     let asked = os_env_get("NAZM_BACKEND")
     if asked == "llvm" || asked == "nazm" { return asked }
     if asked != "" {
@@ -1836,7 +1836,7 @@ fn bd_default_backend(io: IoCap, o: Opts) -> Str {
     if o.opt != 0 || o.debug || o.release || o.emit_ir || o.has_runtime || o.has_board || o.watermark || strs_len(o.links) > 0 { return "llvm" }
     let t = if o.has_target { o.target } else { bd_host() }
     if !bd_carried(io, t) || bd_is_board(t) { return "llvm" }
-    if !bd_nzcg_found(io) { return "llvm" }
+    if !bd_nzcg_found(io, proc, sp) { return "llvm" }
     "nazm"
 }
 
@@ -1854,11 +1854,80 @@ fn bd_sized_threshold() -> Int { 114688 }
 pub fn build_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: VouchCap, c: Cli) -> Int {
     let mut o = bo_read(io, c)
     if !bo_backend_given(c) {
-        o.backend = bd_default_backend(io, o)
+        o.backend = bd_default_backend(io, proc, sp, o)
         o.implicit = o.backend == "nazm" && os_env_get("NAZM_BACKEND") == ""
         o.sized = o.implicit
     }
     bd_build(io, proc, sp, tm, v, o)
+}
+
+fn bd_name_byte(b: Int) -> Bool { b == 95 || (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) }
+
+// The byte of `text` at `line` and `col`, both from 1, a column a character.
+fn bd_offset(text: Str, line: Int, col: Int) -> Int {
+    let mut at = 0
+    let mut l = 1
+    while l < line && at < str_len(text) {
+        if str_byte(text, at) == 10 { l += 1 }
+        at += 1
+    }
+    let mut c = 1
+    while c < col && at < str_len(text) {
+        at += 1
+        while at < str_len(text) && str_byte(text, at) >= 128 && str_byte(text, at) < 192 { at += 1 }
+        c += 1
+    }
+    at
+}
+
+// The pipeline's `N0357`s, said as the front end says an error: the file as it was named, the place under `--json` and in the
+// summary. The program is checked again, for its facts were let go before the pipeline ran.
+fn bd_endless(io: IoCap, o: Opts, target: Str, said: Str) -> Int {
+    let prefix = fe_prefix(io, o.file)
+    let abs = prefix + o.file
+    let f = fx_check_over_whole(abs, "", strs_new(), strs_new(), os_env_get("NAZM_LIBRARY"), bd_os(target), bd_arch(target), io)
+    let d = fx_diags(f)
+    let first = dg_len(d)
+    let help = if o.run {
+        "`nazm run` compiles, with Nazm's code generator, and falls back to nothing; `nazm run --interpret` runs this program in the interpreter"
+    } else {
+        "`nazm build` generates one native function per list of type arguments, and this call makes each instance need a new one. `nazm run --interpret` runs it: the interpreter does not specialise"
+    }
+    let mut message = ""
+    for line in text_split(said, nl()) {
+        if ut_starts(line, "error[N0357]: ") { message = str_slice(line, 14, str_len(line)) }
+        if message == "" || !ut_starts(ut_trim(line), "--> ") { continue }
+        // `--> FILE:LINE:COLUMN`, a file's name holding colons of its own (`C:/a.nz`).
+        let place = str_slice(ut_trim(line), 4, str_len(ut_trim(line)))
+        let parts = text_split(place, ":")
+        let n = strs_len(parts)
+        if n < 3 { continue }
+        let row = strs_get(parts, n - 2)
+        let col = strs_get(parts, n - 1)
+        let file = str_slice(place, 0, str_len(place) - str_len(row) - str_len(col) - 2)
+        for m in 0..fx_modules(f) {
+            if fx_module_name(f, m) != file { continue }
+            let text = fx_module_text(f, m)
+            let from = bd_offset(text, text_parse_count(row), text_parse_count(col))
+            let mut to = from
+            while to < str_len(text) && bd_name_byte(str_byte(text, to)) { to += 1 }
+            dg_error(d, "N0357", fx_module_base(f, m) + from, fx_module_base(f, m) + to, message, message, help)
+            message = ""
+            break
+        }
+    }
+    let which = ints_new()
+    for i in first..dg_len(d) { ints_push(which, i) }
+    let n = ints_len(which)
+    // A place in none of the files: the pipeline's own words.
+    if n == 0 { bd_fail(io, o, ut_trim_end(said), 1) }
+    if o.summary { bd_summary_facts(io, o, f, which, "rejected", 1, true) }
+    let out = strs_new()
+    bd_emit(f, fe_names(f, prefix), which, o.json, out)
+    eprint(str_join(out, ""))
+    let what = "nazm: " + int_to_str(n) + " error" + ut_plural(n)
+    bd_fail(io, o, if o.run { what + " in compiling this program. Nothing ran; `nazm run --interpret` runs it in the interpreter." } else { what }, 1)
+    0
 }
 
 // The build `o` asks for. `nazm run` (`o.run`) builds the program for running: the executable is run from the work directory
@@ -1896,8 +1965,8 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
     let sized = o.sized
     let mut llvm = o.backend == "llvm"
     if !llvm && o.debug { bd_refuse(io, o, "`nazm build --debug` with `--backend nazm` (debug information is the LLVM backend's here)") }
-    let pipeline = bd_stage(io, o, "NAZM_PIPELINE", "nazm-pipeline")
-    let mut nzcg = if llvm || sized { "" } else { bd_stage(io, o, "NAZM_NZCG", "nzcg") }
+    let pipeline = bd_stage(io, proc, sp, o, "NAZM_PIPELINE", "nazm-pipeline")
+    let mut nzcg = if llvm || sized { "" } else { bd_stage(io, proc, sp, o, "NAZM_NZCG", "nzcg") }
     let pipeline_limit = bd_check_stage(io, o, pipeline, "nazm-pipeline")
     let mut nzcg_limit = if llvm || sized { 0 } else { bd_check_stage(io, o, nzcg, "nzcg") }
     let named = if o.out != "" { o.out } else { ut_stem(o.file) }
@@ -1917,7 +1986,7 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
     if sized {
         let size = text_parse_count(strs_get(started, 5))
         if size >= bd_sized_threshold() {
-            nzcg = bd_stage(io, o, "NAZM_NZCG", "nzcg")
+            nzcg = bd_stage(io, proc, sp, o, "NAZM_NZCG", "nzcg")
             nzcg_limit = bd_check_stage(io, o, nzcg, "nzcg")
             bd_memo_trace(io, "backend nazm: the program's Core IR is " + int_to_str(size) + " bytes, at least " + int_to_str(bd_sized_threshold()))
         } else {
@@ -2011,6 +2080,12 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
     if pr.started && pr.status == 3 && ut_starts(pr.err, "nazm: `" + target + "` is WASI preview 1") {
         bd_remove(io, work)
         bd_end(io, o, "refused", true, ut_trim_end(pr.err), 1)
+    }
+    // A generic function whose instances would never end (`N0357`): the program's own error, which only a native build
+    // makes and the pipeline finds.
+    if pr.started && pr.status == 3 && ut_starts(pr.err, "error[N0357]: ") {
+        bd_remove(io, work)
+        bd_endless(io, o, target, pr.err)
     }
     if !pr.started || pr.status != 0 {
         bd_remove(io, work)

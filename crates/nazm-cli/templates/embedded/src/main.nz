@@ -2,8 +2,12 @@
 // `virt` machine): no heap, no C library. A register is reached only with an `MmioCap`, and
 // `nazm run` refuses to perform one — the program runs on the board.
 //
+//     nazm check .       checks the whole program
+//     nazm test tests    checks the pure part on this machine
+//
+// Building it for the board is not in this release of `nazm` yet. The command will be:
+//
 //     nazm build --target aarch64-unknown-none . --objects build
-//     then link with build/link.ld as build/link.txt says
 use "board.nz";
 
 fn main(m: MmioCap) -> Int ! {} {

@@ -285,7 +285,59 @@ fn the_shipped_nazm_runs_what_the_language_allows_and_explains_what_it_does_not(
         String::from_utf8_lossy(&ran.stderr),
     );
     assert!(out.contains("\"capabilities\""), "{out}{err}");
+
+    // A body that failed is said before the wait it left its scope in, which was all that was said.
+    let ran = interpret(HIDDEN_FAILURE);
+    let err = String::from_utf8_lossy(&ran.stderr);
+    let (index, wait) = (err.find("error[N0405]"), err.find("error[N0417]"));
+    assert!(index.is_some() && index < wait, "{err}");
+    assert!(err.contains("main waits for its scope's tasks"), "{err}");
+    assert_eq!(ran.status.code(), Some(2), "{err}");
+
+    // `nazm test` takes the interpreter's limits, which its own message says to raise.
+    std::fs::write(
+        &file,
+        "fn deep(n: Int) -> Int { if n == 0 { 0 } else { deep(n - 1) + 1 } }\n\n\
+         fn main() { println(deep(1000)) }\n",
+    )
+    .unwrap();
+    std::fs::write(work.path().join("a.expected"), "1000\n0\n").unwrap();
+    let test = |more: &[&str]| {
+        let args = [&["test", "--interpret-only"], more, &[path]].concat();
+        let ran = run(&nazm, &args, "");
+        let said = String::from_utf8([ran.stdout, ran.stderr].concat()).unwrap();
+        (ran.status.code(), said)
+    };
+    let (code, said) = test(&[]);
+    assert!(code != Some(0) && said.contains("error[N0403]"), "{said}");
+    let (code, said) = test(&["--max-depth", "5000"]);
+    assert_eq!(code, Some(0), "{said}");
+
+    // The session prints a list, and says what to write in place of a `let`.
+    let ran = run(
+        &nazm,
+        &["repl"],
+        "[1, 2]\n{ let v = [\"a\"]; v }\nlet v = 3\n1.5\n1 + 1\n",
+    );
+    let out = String::from_utf8_lossy(&ran.stdout).replace("\r\n", "\n");
+    for says in ["= [1, 2]\n", "= [a]\n", "a `let` is not kept", "= 2"] {
+        assert!(out.contains(says), "{says}: {out}");
+    }
+
+    // The help names no compiler this `nazm` does not have.
+    let ran = run(&nazm, &["--help"], "");
+    let out = String::from_utf8_lossy(&ran.stdout);
+    assert!(
+        out.contains("`nazm build`") && !out.contains("Cranelift"),
+        "{out}"
+    );
 }
+
+/// `main` fails inside a scope whose task waits for ever.
+const HIDDEN_FAILURE: &str =
+    "fn w(c: Chan[Int]) {\n let v: List[Int] = []\n chan_recv_of(c, v)\n}\n\
+     fn main(sp: SpawnCap) {\n let c = chan_new_of[Int](1)\n let x = [1]\n \
+     scope {\n spawn w(c)\n println(x[5]);\n }\n}\n";
 
 const MISSING_KEY: &str = "fn main() {\n let m: Map[Str, Int] = {}\n println(m[\"zz\"])\n}\n";
 
@@ -341,6 +393,78 @@ fn the_shipped_compiler_builds_a_large_function_and_a_run_ends_with_its_reader()
     assert!(
         err.contains("this map holds no such key") && err.contains("a.nz:3:11"),
         "{err}"
+    );
+
+    // The failure and then the wait, as the interpreter says them.
+    let ran = nazm(HIDDEN_FAILURE).output().unwrap();
+    let err = String::from_utf8_lossy(&ran.stderr);
+    let (index, wait) = (err.find("error[N0405]"), err.find("error[N0417]"));
+    assert!(index.is_some() && index < wait, "{err}");
+    assert_eq!(ran.status.code(), Some(2), "{err}");
+
+    // An instance that never ends is the program's error, not something this `nazm` lacks.
+    let ran = nazm(
+        "fn rec[T](x: T, n: Int) -> Int { if n == 0 { 0 } else { rec([x], n - 1) + 1 } }\n\
+         fn main() { println(rec(1, 3)) }\n",
+    )
+    .output()
+    .unwrap();
+    let err = String::from_utf8_lossy(&ran.stderr);
+    assert!(
+        err.contains("error[N0357]") && err.contains("a.nz:1:57") && !err.contains("not carried"),
+        "{err}"
+    );
+    assert_eq!(ran.status.code(), Some(1), "{err}");
+
+    // Standard input closed, as a service may start it.
+    std::fs::write(&file, "fn main() { println(1) }\n").unwrap();
+    let ran = Command::new("/bin/sh")
+        .args(["-c", "exec \"$0\" run \"$1\" <&-"])
+        .args([&built[0], &file])
+        .env("NAZM_LIBRARY", root().join("library"))
+        .env("NAZM_PIPELINE", &built[1])
+        .env("NAZM_NZCG", &built[2])
+        .env("NAZM_CACHE_DIR", dir.join("cache"))
+        .env_remove("NAZM_RESULT_REPORT")
+        .output()
+        .unwrap();
+    assert_eq!(
+        (ran.status.code(), &ran.stdout[..]),
+        (Some(0), &b"1\n"[..]),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+
+    // Installed, and started by its full path from something that is no shell: it finds its own parts.
+    let (bin, parts) = (dir.join("in/bin"), dir.join("in/libexec/nazm"));
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&parts).unwrap();
+    for (from, to) in [
+        (&built[0], bin.join("nazm")),
+        (&built[1], parts.join("nazm-pipeline")),
+        (&built[2], parts.join("nzcg")),
+    ] {
+        std::fs::copy(from, to).unwrap();
+    }
+    let ran = Command::new(bin.join("nazm"))
+        .arg("run")
+        .arg(&file)
+        .env("NAZM_LIBRARY", root().join("library"))
+        .env("NAZM_CACHE_DIR", dir.join("cache2"))
+        .env("PATH", "/usr/bin:/bin")
+        .env_remove("_")
+        .env_remove("NAZM_LIBEXEC")
+        .env_remove("NAZM_RESULT_REPORT")
+        .env_remove("NAZM_PIPELINE")
+        .env_remove("NAZM_NZCG")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(
+        (ran.status.code(), &ran.stdout[..]),
+        (Some(0), &b"1\n"[..]),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
     );
 
     // `nazm run FILE | head -1`, of a program that prints for ever.

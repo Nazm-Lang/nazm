@@ -3,6 +3,7 @@ use "@std/fs"
 use "@std/json"
 use "@std/num"
 use "@std/random"
+use "@std/regex"
 
 fn power(b: Int, e: Int) -> Str {
     match num_pow(b, e) {
@@ -26,6 +27,27 @@ fn shown(r: Result[Str, Str]) -> Str {
         Ok(s) => f"ok {s}"
         Err(e) => f"err {e}"
     }
+}
+
+// The whole match and each group: `START-END`, or `none` for a group that took no part.
+fn groups(pattern: Str, text: Str) -> Str {
+    let mut out = ""
+    match regex_compile(pattern) {
+        Ok(r) => match regex_captures(r, text, 0) {
+            Some(found) => {
+                for i in 0..vec_len(found) {
+                    if i > 0 { out += " " }
+                    out += match vec_get(found, i) {
+                        Some(m) => f"{m.start}-{m.end}"
+                        None => "none"
+                    }
+                }
+            }
+            None => { out = "no match" }
+        }
+        Err(e) => { out = e }
+    }
+    out
 }
 
 fn main(io: IoCap) -> Int {
@@ -88,5 +110,22 @@ fn main(io: IoCap) -> Int {
         Ok(n) => println(n)
         Err(e) => println(e == f"cannot write: {dir}")
     }
+
+    // Regular expressions: a repeated part that can match nothing takes part, as in every other engine.
+    println(groups("()*", ""))
+    println(groups("()*", "a"))
+    println(groups("(a|)*", "ab"))
+    println(groups("(|a)*", "aab"))
+    println(groups("(a*)*", "aab"))
+    println(groups("(a*)+", "b"))
+    println(groups("(a?)*", "aa"))
+    println(groups("(?:(a)|b|)*", "ab"))
+    println(groups("()+", ""))
+    println(groups("(){2,}", ""))
+    println(groups("(a*){0,3}", "b"))
+    println(groups("((a*)*)*", "aa"))
+    println(groups("(a*?)*", "aa"))
+    println(groups("(|a)+", "aa"))
+    println(groups("(a|b*)*?c", "abc"))
     0
 }

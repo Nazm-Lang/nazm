@@ -11,7 +11,7 @@
 //
 // The two legs are another `nazm`'s to run: `nazm run --interpret` and `nazm build` (the reference's own seam is
 // `NAZM_TEST_DRIVER`, `test.rs`, `DRIVER`). Without it the driver is this executable (`own_path`: `arg(0)` is the first argument,
-// never the program's name, so `/proc/self/exe` or the path `ps` reports for this process is read), as the reference's is
+// never the program's name, so `/proc/self/exe` or the path the system reports for this process is read), as the reference's is
 // `current_exe()`.
 
 use "@std/file"
@@ -21,6 +21,7 @@ use "../../compiler/configure.nz"
 use "cli.nz"
 use "util.nz"
 use "front.nz"
+use "stagerun.nz"
 
 fn nl() -> Str { str_from_byte(10) }
 
@@ -43,6 +44,10 @@ pub fn test_cli() -> Cli {
     let fuzz = cli_option(c, "", "fuzz", "N", false, "100", true, "How many generated inputs each `@fuzz` function is given, the same "
             + "ones every run", "")
     cli_numeric(c, fuzz)
+    let iterations = cli_option(c, "", "max-iterations", "N", false, "10000000", true, "Stop an interpreted case after this many loop iterations", "")
+    cli_numeric_size(c, iterations)
+    let depth = cli_option(c, "", "max-depth", "N", false, "512", true, "Stop an interpreted case after this many nested calls", "")
+    cli_vkind(c, depth, 7)
     c
 }
 
@@ -68,6 +73,8 @@ struct Plan {
     without: Strs,
     // Why the gathering stopped, "" if it did not.
     error: Strs,
+    // The interpreter's limits as `nazm run --interpret` takes them, none when not given.
+    limits: Strs,
 }
 
 // Every top-level function the file marks `@test`, `@fuzz` or `@bench`, in source order, among the
@@ -271,6 +278,7 @@ fn run_case(proc: ProcessCap, sp: SpawnCap, io: IoCap, driver: Str, dir: Str, in
     let a = strs_new()
     strs_push(a, "run")
     strs_push(a, "--interpret")
+    for i in 0..strs_len(p.limits) { strs_push(a, strs_get(p.limits, i)) }
     for k in 0..strs_len(harness) { strs_push(a, strs_get(harness, k)) }
     strs_push(a, file)
     let ran = tc_run_program(io, proc, sp, driver, a, true)
@@ -409,25 +417,13 @@ pub fn tc_env_has(io: IoCap, name: Str) -> Bool {
     false
 }
 
-// This executable's own path, the reference's `current_exe()`. `arg(0)` is the first argument, not the program's name, so the
-// system is asked: `/proc/self/exe` where there is one, else the path `ps` reports for this process id; "" when it cannot be found.
+// This executable's own path, the reference's `current_exe()`: `/proc/self/exe` where there is one, else what the system says
+// (`sr_own_path`); "" when it cannot be found.
 pub fn tc_own_path(io: IoCap, proc: ProcessCap, sp: SpawnCap) -> Str ! { io, spawn } {
-    let mut found = ""
     let linked = fe_canonical(io, "/proc/self/exe")
-    if linked != "" { found = linked }
-    if found == "" {
-        let a = strs_new()
-        strs_push(a, "-p")
-        strs_push(a, int_to_str(os_pid()))
-        strs_push(a, "-o")
-        strs_push(a, "comm=")
-        let r = tc_run_program(io, proc, sp, "ps", a, false)
-        if r.started && r.status == 0 {
-            let said = ut_trim(r.out)
-            if said != "" { found = fe_canonical(io, said) }
-        }
-    }
-    found
+    if linked != "" { return linked }
+    let own = sr_own_path(io, proc, sp)
+    if own == "" { "" } else { fe_canonical(io, own) }
 }
 
 // `nazm test`, its arguments read into `c` (`test_cli`) from where `cli_from` says.
@@ -440,6 +436,10 @@ pub fn test_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, c: C
     let has_filter = cli_present(c, 4)
     let filter = cli_value(c, 4)
     let fuzz = to_int(cli_value(c, 5))
+    // The interpreter's limits, handed on to it when given (`N0402` and `N0403` name these options).
+    let limits = strs_new()
+    if cli_present(c, 6) { strs_push(limits, "--max-iterations"); strs_push(limits, cli_value(c, 6)) }
+    if cli_present(c, 7) { strs_push(limits, "--max-depth"); strs_push(limits, cli_value(c, 7)) }
     // The driver is `NAZM_TEST_DRIVER` when it is set (the seam), else this executable.
     let mut driver = os_env_get("NAZM_TEST_DRIVER")
     if driver == "" && !tc_env_has(io, "NAZM_TEST_DRIVER") {
@@ -447,7 +447,7 @@ pub fn test_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, c: C
         if driver == "" {
             if summary {
                 let none = Plan(name: strs_new(), file: strs_new(), expect: ints_new(), want: strs_new(), harness: strs_new(), kind: ints_new(),
-                        without: strs_new(), error: strs_new())
+                        without: strs_new(), error: strs_new(), limits: limits)
                 return summarized(io, "toolchain_failed", 4, !interpret_only, none, empty_results(), 0)
             }
             eprint("nazm: cannot find this executable: no such file or directory (os error 2)" + nl())
@@ -456,7 +456,7 @@ pub fn test_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, c: C
         }
     }
     let p = Plan(name: strs_new(), file: strs_new(), expect: ints_new(), want: strs_new(), harness: strs_new(), kind: ints_new(),
-            without: strs_new(), error: strs_new())
+            without: strs_new(), error: strs_new(), limits: limits)
     let r = empty_results()
     for i in 0..strs_len(paths) {
         if !gather(io, strs_get(paths, i), fuzz, p) {
@@ -469,7 +469,7 @@ pub fn test_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, c: C
     if has_filter {
         // `retain`: the cases whose name contains the text.
         let keep = Plan(name: strs_new(), file: strs_new(), expect: ints_new(), want: strs_new(), harness: strs_new(), kind: ints_new(),
-                without: p.without, error: strs_new())
+                without: p.without, error: strs_new(), limits: limits)
         for i in 0..strs_len(p.name) {
             if ut_contains(strs_get(p.name, i), filter) {
                 strs_push(keep.name, strs_get(p.name, i))

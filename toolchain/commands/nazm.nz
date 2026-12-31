@@ -62,7 +62,7 @@ fn long_about() -> Str {
             + "promise until 1.0. Records, enums and `match`, first-order generics, traits and methods, `Result`, `Option` and "
             + "`?`, closures, modules and packages, declared effects, capabilities and provenance, structured concurrency (scope, "
             + "spawn, channels), integers of every width, floats, fixed arrays, constants, `Bytes` and UTF-8 `Text`. `nazm run` "
-            + "interprets a program; `nazm build` compiles it natively through LLVM or Cranelift, and the two are held to the "
+            + "compiles a program and runs it, and `--interpret` interprets it instead; `nazm build` writes an executable; all are held to the "
             + "same results. Trait objects and effect handlers are not in the language; a program using an absent construct is "
             + "refused by name rather than misparsed. Run `nazm capabilities` for this build's own answer. See docs/user/spec.md and "
             + "docs/user/stability.md."
@@ -73,7 +73,7 @@ fn long_about() -> Str {
 fn commands() -> Strs {
     let s = strs_new()
     strs_push(s, "run")
-    strs_push(s, "Build a program with Cranelift and run it, ending with its exit status; `--interpret` evaluates it in the interpreter instead (R1.5, D11)")
+    strs_push(s, "Build a program and run it, ending with its exit status; `--interpret` evaluates it in the interpreter instead (R1.5, D11)")
     strs_push(s, "check")
     strs_push(s, "Type-check without evaluating")
     strs_push(s, "fix")
@@ -143,7 +143,7 @@ fn commands() -> Strs {
     strs_push(s, "inspect")
     strs_push(s, "Print one program's facts as `nazm.inspect/2` (N48; `/2` since N104): every definition's identity, signature, effects, capabilities, provenance, Core IR and MIR digests, and the toolchain, package and lock identities — one deterministic line of JSON")
     strs_push(s, "profile")
-    strs_push(s, "Build the program and run it once with its memory and scheduler counters on (N58), and print `nazm.profile/2`: its exit status, wall time and the counts; with `--sample`, also where its samples fell (N91)")
+    strs_push(s, "Not in this release: refused. Build the program and run it once with its memory and scheduler counters on (N58), and print `nazm.profile/2`: its exit status, wall time and the counts; with `--sample`, also where its samples fell (N91)")
     strs_push(s, "explain-cost")
     strs_push(s, "Print where each function allocates, retains, blocks, talks to a channel, calls C or starts a task (N52), read off MIR, each with its count per call — `at-most-once` or `unknown`, never a guess. `--json` prints `nazm.cost/2`, which since N106 also says which scheduler a native build runs the program's tasks on, and why")
     strs_push(s, "explain-flow")

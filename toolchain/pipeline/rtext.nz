@@ -4200,7 +4200,9 @@ check:
   br i1 %done, label %free, label %sleep
 sleep:
   store ptr %at, ptr @nz.dl_at
+  %body = call i1 @nz.dl_body_set()
   %w = call i32 @nz.cwait(ptr %jcv, ptr %js)
+  call void @nz.dl_body_clear(i1 %body)
   br label %check
 free:
   %u = call i32 @pthread_mutex_unlock(ptr %js)
@@ -4215,6 +4217,42 @@ freed:
 declare void @qsort(ptr, i64, i64, ptr)
 declare i32 @strcmp(ptr, ptr)
 declare i32 @pthread_mutex_trylock(ptr)
+
+; A scope whose body failed still waits for its tasks, and that failure is written only once they end.
+; Where they never do, the report writes it first: the joiner leaves it here while it waits. One at a
+; time (0 free, 1 being written, 2 set); a second failed body waiting at once is not written.
+@nz.dl_body_on = hidden global i64 0
+@nz.dl_body = hidden global { ptr, i64 } zeroinitializer
+
+define hidden i1 @nz.dl_body_set() noinline {
+entry:
+  %failed = load i1, ptr @nz.failed
+  br i1 %failed, label %take, label %no
+take:
+  %pair = cmpxchg ptr @nz.dl_body_on, i64 0, i64 1 acq_rel monotonic
+  %won = extractvalue { i64, i1 } %pair, 1
+  br i1 %won, label %set, label %no
+set:
+  %m = load ptr, ptr @nz.errmsg
+  %n = load i64, ptr @nz.errlen
+  store ptr %m, ptr @nz.dl_body
+  %np = getelementptr i8, ptr @nz.dl_body, i64 8
+  store i64 %n, ptr %np
+  store atomic i64 2, ptr @nz.dl_body_on release, align 8
+  ret i1 true
+no:
+  ret i1 false
+}
+
+define hidden void @nz.dl_body_clear(i1 %mine) {
+entry:
+  br i1 %mine, label %clear, label %done
+clear:
+  store atomic i64 0, ptr @nz.dl_body_on release, align 8
+  br label %done
+done:
+  ret void
+}
 
 ; The registry's bucket for `%key` (a condition variable, or a thread's spawn block).
 define hidden ptr @nz.dl_slot(ptr %key) {
@@ -4477,9 +4515,11 @@ gone:
   %r0 = call i32 @pthread_join(ptr %tid, ptr null)
   br label %clear
 wait:
+  %body = call i1 @nz.dl_body_set()
   call void @nz.dl_enter(ptr %rec, ptr %blk, i64 1, ptr null, ptr %at)
   %r1 = call i32 @pthread_join(ptr %tid, ptr null)
   %t = call i1 @nz.dl_leave(ptr %rec)
+  call void @nz.dl_body_clear(i1 %body)
   br label %clear
 clear:
   %r = phi i32 [ %r0, %gone ], [ %r1, %wait ]
@@ -4707,10 +4747,20 @@ sort:
   call void @qsort(ptr %lines, i64 %count, i64 8, ptr @nz.dl_cmp)
   br label %say
 say:
+  %bon = load atomic i64, ptr @nz.dl_body_on acquire, align 8
+  %bset = icmp eq i64 %bon, 2
+  br i1 %bset, label %first, label %head
+first:
+  %bm = load ptr, ptr @nz.dl_body
+  %bnp = getelementptr i8, ptr @nz.dl_body, i64 8
+  %bn = load i64, ptr %bnp
+  %bw = call i64 @write(i32 2, ptr %bm, i64 %bn)
+  br label %head
+head:
   %hw = call i64 @write(i32 2, ptr @.dl.head, i64 67)
   br label %each
 each:
-  %e = phi i64 [ 0, %say ], [ %enext, %eline ]
+  %e = phi i64 [ 0, %head ], [ %enext, %eline ]
   %emore = icmp slt i64 %e, %count
   %eroom = icmp slt i64 %e, 16
   %eboth = and i1 %emore, %eroom
