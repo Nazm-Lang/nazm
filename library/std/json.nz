@@ -313,6 +313,8 @@ struct Parser {
     pos: Ints,
     error: Strs,
     floats: Bool,
+    // How many values deep it reads.
+    deepest: Int,
 }
 
 fn at(p: Parser) -> Int ! {} { ints_get(p.pos, 0) }
@@ -497,7 +499,7 @@ fn parse_any_number(p: Parser, doc: JsonDoc) -> Int ! {} {
     let text = str_slice(p.text, start, at(p));
     if whole {
         // An integer `Int` holds stays one; a longer one is a float, as JSON means it.
-        let q = Parser(text: text, pos: ints_new(), error: strs_new(), floats: false);
+        let q = Parser(text: text, pos: ints_new(), error: strs_new(), floats: false, deepest: p.deepest);
         ints_push(q.pos, 0);
         let n = parse_number(q);
         if !failed(q) { return json_add_int(doc, n); }
@@ -509,7 +511,7 @@ fn parse_any_number(p: Parser, doc: JsonDoc) -> Int ! {} {
 // and a 3000-level document was read on the default 8 MiB stack (a 4096-level one was not: N0408).
 fn parse_value(p: Parser, doc: JsonDoc, depth: Int) -> Int ! {} {
     let s = skip_space(p);
-    if depth > 2048 { fail(p, "nesting deeper than 2048") } else {
+    if depth > p.deepest { fail(p, str_concat("nesting deeper than ", int_to_str(p.deepest))) } else {
         let b = peek(p);
         if b == 110 { if expect_word(p, "null") { json_add_null(doc) } else { 0 - 1 } } else {
         if b == 116 { if expect_word(p, "true") { json_add_bool(doc, true) } else { 0 - 1 } } else {
@@ -574,19 +576,25 @@ fn parse_object(p: Parser, doc: JsonDoc, depth: Int) -> Int ! {} {
 /// The document `text` spells, or an `Err` naming what was wrong and the byte offset where.
 /// Whitespace is allowed around values; anything after the one top-level value is an error.
 pub fn json_parse(text: Str) -> Result[JsonDoc, Str] ! {} {
-    parse_document(text, false)
+    parse_document(text, false, 2048)
+}
+
+/// As `json_parse`, reading a document nested up to `depth` values deep in place of its 2048. Each level
+/// takes some of the stack: past the default, build the program with a larger `--stack-size`.
+pub fn json_parse_within(text: Str, depth: Int) -> Result[JsonDoc, Str] ! {} {
+    parse_document(text, false, depth)
 }
 
 /// As `json_parse`, reading a number with a fraction or an exponent — or an integer `Int` cannot
 /// hold — as a `Float64` node (Gate 2).
 pub fn json_parse_floats(text: Str) -> Result[JsonDoc, Str] ! {} {
-    parse_document(text, true)
+    parse_document(text, true, 2048)
 }
 
-fn parse_document(text: Str, floats: Bool) -> Result[JsonDoc, Str] ! {} {
+fn parse_document(text: Str, floats: Bool, deepest: Int) -> Result[JsonDoc, Str] ! {} {
     let pos = ints_new();
     ints_push(pos, 0);
-    let p = Parser(text: text, pos: pos, error: strs_new(), floats: floats);
+    let p = Parser(text: text, pos: pos, error: strs_new(), floats: floats, deepest: deepest);
     let doc = json_new();
     let root = parse_value(p, doc, 0);
     let s = skip_space(p);

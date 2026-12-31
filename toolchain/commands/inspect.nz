@@ -123,7 +123,7 @@ pub fn inspect_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, c: Cli) -> Int
     let root = pk_decide(fe_prefix(io, file) + file, io)
     if pk_root_how(root) == 1 { in_refuse(io, "a package's inspect (its identity and its lock's verification: R8 slice 6)") }
     let f = ci_checked(io, file, false, "")
-    let raw = fx_core_document_with_sources(f)
+    let raw = fx_core_flat_with_sources(f)
     if raw == "" { in_refuse(io, "a program whose Core IR the front end does not carry") }
     let text = ci_unprefix_paths(io, raw, file)
     let d = match json_parse(text) {

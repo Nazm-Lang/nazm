@@ -354,11 +354,12 @@ pub fn core_ir_command(io: IoCap, c: Cli) -> Int {
     // The modules' `source`, `file` and `path` follow `--with-sources` whether or not spans are printed.
     let sources = cli_present(c, 3)
     let f = ci_checked(io, file, cli_present(c, 4), cli_value(c, 4))
-    let raw = if sources { fx_core_document_with_sources(f) } else { fx_core_document(f) }
+    // The indented document only where it is what is printed: the others start from the flat one.
+    let shown = spans && !json
+    let raw = if shown && sources { fx_core_document_with_sources(f) } else if shown { fx_core_document(f) } else if sources { fx_core_flat_with_sources(f) } else { fx_core_flat(f) }
     if raw == "" { ci_refuse(io, "a program whose Core IR the front end does not carry") }
     let doc = if sources { ci_unprefix_paths(io, raw, file) } else { raw }
-    // `fx_core_document` is the indented document; the others are made from its compact form.
-    if spans && !json { print(doc); return 0 }
+    if shown { print(doc); return 0 }
     let compact = if spans { ci_compact(doc) } else { ci_without_at(ci_compact(doc)) }
     if json { print(compact + nl()) } else { print(ci_indent(compact) + nl()) }
     0
@@ -450,7 +451,7 @@ pub fn mir_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, c: Cli) -> Int {
     let file = cli_value(c, 0)
     let json = cli_present(c, 1)
     let f = ci_checked(io, file, cli_present(c, 3), cli_value(c, 3))
-    let raw = fx_core_document_with_sources(f)
+    let raw = fx_core_flat_with_sources(f)
     if raw == "" { ci_refuse(io, "a program whose Core IR the front end does not carry") }
     let doc = ci_unprefix_paths(io, raw, file)
     let args = strs_new()
@@ -473,7 +474,7 @@ pub fn lir_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, c: Cli) -> Int {
     if cli_present(c, 1) && target != "aarch64-apple-darwin" && target != "x86_64-apple-darwin" && target != "x86_64-pc-windows-gnu" {
         ci_refuse(io, "`lir --target " + target + "` (the pipeline lowers for aarch64-apple-darwin, x86_64-apple-darwin and x86_64-pc-windows-gnu)")
     }
-    let raw = fx_core_document_with_sources(f)
+    let raw = fx_core_flat_with_sources(f)
     if raw == "" { ci_refuse(io, "a program whose Core IR the front end does not carry") }
     let doc = ci_unprefix_paths(io, raw, file)
     let args = strs_new()

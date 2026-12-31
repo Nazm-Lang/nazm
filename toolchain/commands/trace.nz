@@ -194,7 +194,7 @@ pub fn trace_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, c: Cli) -> Int {
     let reqfile = cli_value(c, 1)
     let reqs = tr_read(io, reqfile)
     let f = ci_checked(io, file, cli_present(c, 2), cli_value(c, 2))
-    let raw = fx_core_document_with_sources(f)
+    let raw = fx_core_flat_with_sources(f)
     if raw == "" { tr_refuse(io, "a program whose Core IR the front end does not carry") }
     let d = match json_parse(ci_unprefix_paths(io, raw, file)) {
         Result.Ok(value: doc) => doc,
