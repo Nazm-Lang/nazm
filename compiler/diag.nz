@@ -346,17 +346,19 @@ fn line_of(text: Str, at: Int) -> Int {
     n
 }
 
+// Where the line holding byte `at` begins. A byte-order mark that begins the file is no character of its first line.
 fn line_start(text: Str, at: Int) -> Int {
     let mut i = at;
     if i > str_len(text) { i = str_len(text); }
     while i > 0 && str_byte(text, i - 1) != 10 { i = i - 1; }
+    if i == 0 && str_len(text) >= 3 && str_byte(text, 0) == 239 && str_byte(text, 1) == 187 && str_byte(text, 2) == 191 { return 3; }
     i
 }
 
 // The 1-based column of byte `at`, in characters.
 fn column_of(text: Str, at: Int) -> Int {
     let from = line_start(text, at);
-    if at > str_len(text) { return 1; }
+    if at > str_len(text) || at < from { return 1; }
     chars_in(str_slice(text, from, at)) + 1
 }
 

@@ -241,6 +241,9 @@ fn s_attr_own() -> Int { 9 }
 // Whether the last line begun was a continuation.
 fn s_line_continuing() -> Int { 10 }
 
+// Whether a block comment was the last thing printed, and what follows it goes on its line.
+fn s_after_comment() -> Int { 11 }
+
 fn gs(f: Fm, slot: Int) -> Int { ints_get(f.st, slot) }
 fn ss(f: Fm, slot: Int, v: Int) -> Int { ints_set(f.st, slot, v) }
 fn flag(f: Fm, slot: Int) -> Bool { ints_get(f.st, slot) != 0 }
@@ -355,34 +358,37 @@ fn comment(f: Fm, i: Int) -> Int {
     let mut line_end = end
     while line_end < n && str_byte(f.src, line_end) != 10 { line_end += 1 }
     let followed = !only_space(f.src, end, line_end)
-    if block && followed {
-        emit(f, " ")
-        setf(f, s_fresh(), false)
-    } else {
+    // The space after it is written by what follows, which may begin a line of its own instead.
+    if block && followed { setf(f, s_fresh(), false) } else {
         emit(f, newline())
         setf(f, s_fresh(), true)
     }
+    setf(f, s_after_comment(), true)
     ss(f, s_previous_end(), end)
 }
 
 // Whether a space goes between the previous token and piece `at` (of kind `next`).
 fn space_before(f: Fm, at: Int) -> Bool {
     let previous = gs(f, s_previous())
-    if previous < 0 { return false }
+    if previous < 0 { return flag(f, s_after_comment()) }
     let pk = kind_of(f, previous)
     let next = kind_of(f, at)
     let bk = kind_of(f, gs(f, s_before()))
-    if (pk == k_minus() || pk == k_bang() || pk == k_tilde()) && !(bk >= 0 && ends_a_value(bk)) { return false }
+    // A block comment stands apart from what follows it, but for the punctuation below that follows nothing with a space.
+    let apart = flag(f, s_after_comment())
+    if !apart && (pk == k_minus() || pk == k_bang() || pk == k_tilde()) && !(bk >= 0 && ends_a_value(bk)) { return false }
     if next == k_rparen() || next == k_rbracket() || next == k_comma() || next == k_colon() || next == k_semi()
             || next == k_dot() || next == k_question() {
         return false
     }
+    if apart { return true }
     if pk == k_at() { return false }
     if pk == k_dotdot() || next == k_dotdot() { return false }
     if pk == k_lparen() || pk == k_lbracket() || pk == k_dot() || pk == k_coloncolon() || next == k_coloncolon() {
         return false
     }
-    if next == k_lbracket() { return !(pk == k_ident() || pk == k_rbracket() || pk == k_rparen()) }
+    // `for x in [1, 2]`: `in` is reserved, never what is indexed.
+    if next == k_lbracket() { return is_word(f, previous, "in") || !(pk == k_ident() || pk == k_rbracket() || pk == k_rparen()) }
     if next == k_lparen() {
         return is_word(f, previous, "for") || !(pk == k_ident() || pk == k_rbracket() || pk == k_fn())
     }
@@ -450,6 +456,7 @@ fn token(f: Fm, at: Int, next: Int) -> Int {
 
     emit(f, strs_get(f.pt, at))
     setf(f, s_fresh(), false)
+    setf(f, s_after_comment(), false)
 
     if kind == k_lbrace() { setf(f, s_contract(), false) }
     let next_kind = kind_of(f, next)
@@ -545,7 +552,7 @@ fn format(src: Str, d: Diags) -> Str {
     lex_all(src, kinds, starts, ends, texts, d)
     if dg_len(d) > 0 { return "" }
     let st = ints_new()
-    for _ in 0..11 { ints_push(st, 0) }
+    for _ in 0..12 { ints_push(st, 0) }
     let f = Fm(src: src, nlc: newline_counts(src), pk: ints_new(), ps: ints_new(), pe: ints_new(), pt: strs_new(),
             inline: ints_new(), set: ints_new(), out: strs_new(), st: st, s_inline: ints_new(), s_brackets: ints_new(),
             s_squares: ints_new(), s_lists: ints_new())
@@ -599,9 +606,8 @@ fn render(path: Str, src: Str, nlc: Ints, d: Diags, i: Int) -> Str {
     let start = ints_get(d.start, i)
     let end = ints_get(d.end, i)
     let line_idx = ints_get(nlc, start)
-    let mut line_start = start
-    while line_start > 0 && str_byte(src, line_start - 1) != 10 { line_start -= 1 }
-    let mut line_end = start
+    let line_start = line_start_of(src, start)
+    let mut line_end = if start < line_start { line_start } else { start }
     while line_end < n && str_byte(src, line_end) != 10 { line_end += 1 }
     let line = str_slice(src, line_start, line_end)
     let column = chars_in(src, line_start, start) + 1
@@ -644,12 +650,16 @@ fn render(path: Str, src: Str, nlc: Ints, d: Diags, i: Int) -> Str {
     str_join(out, "")
 }
 
-// The 1-based column of `at`: the characters before it on its line, plus one.
-fn column_of(src: Str, at: Int) -> Int {
+// Where the line holding byte `at` begins. A byte-order mark that begins the file is no character of its first line.
+fn line_start_of(src: Str, at: Int) -> Int {
     let mut line_start = at
     while line_start > 0 && str_byte(src, line_start - 1) != 10 { line_start -= 1 }
-    chars_in(src, line_start, at) + 1
+    if line_start == 0 && str_len(src) >= 3 && str_byte(src, 0) == 239 && str_byte(src, 1) == 187 && str_byte(src, 2) == 191 { return 3 }
+    line_start
 }
+
+// The 1-based column of `at`: the characters before it on its line, plus one.
+fn column_of(src: Str, at: Int) -> Int { chars_in(src, line_start_of(src, at), at) + 1 }
 
 // --- the command, as `crates/nazm-cli/src/fmt.rs` ---------------------------------------------
 

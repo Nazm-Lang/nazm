@@ -1865,7 +1865,7 @@ fn bd_name_byte(b: Int) -> Bool { b == 95 || (b >= 48 && b <= 57) || (b >= 65 &&
 
 // The byte of `text` at `line` and `col`, both from 1, a column a character.
 fn bd_offset(text: Str, line: Int, col: Int) -> Int {
-    let mut at = 0
+    let mut at = if str_len(text) >= 3 && str_byte(text, 0) == 239 && str_byte(text, 1) == 187 && str_byte(text, 2) == 191 { 3 } else { 0 }
     let mut l = 1
     while l < line && at < str_len(text) {
         if str_byte(text, at) == 10 { l += 1 }

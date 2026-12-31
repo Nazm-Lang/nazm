@@ -428,11 +428,10 @@ pub fn check_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, c: Cli) -> Int {
     }
     let profile_report = cli_present(c, 9)
     // `--source-root`: the root as given (`root::decide`'s `given`), absolute as the reference makes
-    // it, its refusal in the words the user wrote it in; not carried for a package's file, whose
-    // packages the reference resolves under another root than it loads from.
+    // it, its refusal in the words the user wrote it in. A package's file is held to its package's profiles and
+    // lockfile whatever root is given; its dependencies are found where that root is the package's (`fx_check_profiles`).
     let given = cli_value(c, 2)
     let given_prefix = if cli_present(c, 2) { fe_prefix(io, given) } else { "" }
-    if cli_present(c, 2) && packaged { refuse(io, "`--source-root` for a package's module") }
     let summary = cli_present(c, 5)
     if report && !no_cache { refuse(io, "`--cache-report` with the check cache") }
     if !entry && exists(io, file) && opens(io, file) && !readable_text(io, file) { refuse(io, "a root module that is not a readable UTF-8 file") }

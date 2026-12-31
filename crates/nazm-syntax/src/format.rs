@@ -279,6 +279,8 @@ struct Printer<'a> {
     previous_end: u32,
     /// Whether the current output line is still empty.
     fresh_line: bool,
+    /// Whether a block comment was the last thing printed, and what follows it goes on its line.
+    after_comment: bool,
     /// Whether the current line continues a statement rather than beginning one.
     ///
     /// A continuation is indented two levels past its block, not one. One would put it
@@ -311,6 +313,7 @@ fn print<'a>(text: &'a str, pieces: &'a [Piece<'a>], layout: &'a Layout) -> Stri
         before: None,
         previous_end: 0,
         fresh_line: true,
+        after_comment: false,
         continuing: false,
         contract: false,
         attribute: None,
@@ -386,13 +389,14 @@ impl<'a> Printer<'a> {
             .get(piece.end as usize..)
             .and_then(|rest| rest.split('\n').next())
             .is_some_and(|line| !line.trim().is_empty());
+        // The space after it is written by what follows, which may begin a line of its own instead.
         if block && followed {
-            self.out.push(' ');
             self.fresh_line = false;
         } else {
             self.out.push('\n');
             self.fresh_line = true;
         }
+        self.after_comment = true;
         self.previous_end = piece.end;
     }
 
@@ -475,6 +479,7 @@ impl<'a> Printer<'a> {
 
         self.out.push_str(piece.text);
         self.fresh_line = false;
+        self.after_comment = false;
 
         if *kind == TokenKind::LBrace {
             self.contract = false;
@@ -604,14 +609,16 @@ impl<'a> Printer<'a> {
     /// how a formatter acquires cases nobody can predict.
     fn space_before(&self, next: &TokenKind) -> bool {
         let Some(previous) = self.previous else {
-            return false;
+            return self.after_comment;
         };
         // Negation binds to its operand, arithmetic or logical. A `!` after a value is the
         // effect-set marker, `-> Int ! {io}`, and keeps its spaces.
-        if matches!(
-            previous,
-            TokenKind::Minus | TokenKind::Bang | TokenKind::Tilde
-        ) && !self.before.is_some_and(ends_a_value)
+        if !self.after_comment
+            && matches!(
+                previous,
+                TokenKind::Minus | TokenKind::Bang | TokenKind::Tilde
+            )
+            && !self.before.is_some_and(ends_a_value)
         {
             return false;
         }
@@ -629,6 +636,10 @@ impl<'a> Printer<'a> {
                 | TokenKind::Question
         ) {
             return false;
+        }
+        // A block comment stands apart from anything else that follows it.
+        if self.after_comment {
+            return true;
         }
         // `@name`: an attribute's `@` is glued to its name (Gate 2).
         if *previous == TokenKind::At {
@@ -650,11 +661,13 @@ impl<'a> Printer<'a> {
         // `Pair[` is one thing: a type argument list is glued to what it applies to, and an
         // index to what it indexes (Gate 2) — a name, a closing bracket or a call. Anywhere
         // else a `[` begins an array or an array type, and is spaced like any operand.
+        // `for x in [1, 2]`: `in` is reserved, never what is indexed.
         if *next == TokenKind::LBracket {
-            return !matches!(
-                previous,
-                TokenKind::Ident(_) | TokenKind::RBracket | TokenKind::RParen
-            );
+            return matches!(previous, TokenKind::Ident(w) if w == "in")
+                || !matches!(
+                    previous,
+                    TokenKind::Ident(_) | TokenKind::RBracket | TokenKind::RParen
+                );
         }
         // `f(` is one thing; `while (` is two. The bracket is glued to a name — or to the
         // type arguments after one, `f[Int](` — and separated from anything else.

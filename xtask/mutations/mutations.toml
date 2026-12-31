@@ -20739,3 +20739,31 @@ file = "crates/nazm-syntax/src/incremental.rs"
 find = '''                        && ((i == 0) == (at_old == 0)'''
 replace = '''                        && (true'''
 killers = [{ package = "nazm-syntax", test = "incremental", name = "a_byte_order_mark_is_trivia_only_where_the_file_begins" }]
+
+[[mutation]]
+name = "v0133-a-comment-writes-the-space-after-it"
+why = "a block comment is glued to what follows it as the token before the comment would be: `f(/* c */1)`"
+file = "crates/nazm-syntax/src/format.rs"
+find = '''        if self.after_comment {
+            return true;
+        }'''
+replace = '''        if false {
+            return true;
+        }'''
+killers = [{ package = "nazm-syntax", test = "format", name = "a_block_comment_is_one_space_from_what_follows_it" }]
+
+[[mutation]]
+name = "v0133-in-is-what-a-list-indexes"
+why = "`for x in [1, 2]` is laid out as an index of a value named `in`"
+file = "crates/nazm-syntax/src/format.rs"
+find = '''            return matches!(previous, TokenKind::Ident(w) if w == "in")'''
+replace = '''            return matches!(previous, TokenKind::Ident(w) if w == "no")'''
+killers = [{ package = "nazm-syntax", test = "format", name = "a_list_a_for_goes_over_is_apart_from_its_in" }]
+
+[[mutation]]
+name = "v0133-a-byte-order-mark-is-a-column"
+why = "an error on the first line of a file that begins with a byte-order mark is one column too far right"
+file = "crates/nazm-span/src/lib.rs"
+find = '''vec![mark]'''
+replace = '''vec![0u32]'''
+killers = [{ package = "nazm-span", lib = true, name = "tests::a_byte_order_mark_is_no_character_of_the_first_line" }]

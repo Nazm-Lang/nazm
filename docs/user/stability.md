@@ -346,7 +346,7 @@ reference host for a subset. A target is promoted by evidence, in a minor releas
 ## History: the pre-1.0 policy
 
 *0.13.3 (TODO(gate): release date).* Fixes. A file that begins with a byte-order mark, refused before (`N0001`), is accepted, and
-`nazm fmt` lays a list written one item to a line one level in. No other correct program changes.
+`nazm fmt` lays a list written one item to a line one level in, and spaces block comments and `for x in [` evenly. No other correct program changes.
 
 *0.13.2 (2026-12-31).* Fixes, and one function added (`json_parse_within`). One change can alter a 0.13.1 program:
 `fs_read` and `fs_write` give an `Err` where they stopped the program.
