@@ -91,7 +91,7 @@ fn ct_load(io: IoCap, file: Str, inputs: Strs, texts: Strs, help: Bool) -> Cl {
     ints_push(st, 0)
     let front = tf_front(io, file, inputs, texts, st, true)
     if ints_get(st, 0) != 0 { return Cl(st: st, ct: ct_none(""), front: front) }
-    let raw = fx_core_document_with_sources(front.f)
+    let raw = fx_core_flat_with_sources(front.f)
     if raw == "" { ct_refuse(io, "a program whose Core IR the front end does not carry") }
     let ct = ct_of_text(front.f, ci_unprefix_paths(io, raw, file))
     if ct.why != "" {
@@ -230,7 +230,7 @@ fn ct_int(s: Str, ok: Ints) -> Int {
 fn ct_run(io: IoCap, out: OutCap, tm: TimeCap, net: NetCap, proc: ProcessCap, rnd: RandomCap, cl: Cl, path: Str, text: Str) -> Int {
     let f = cl.front.f
     let ct = cl.ct
-    let raw = fx_core_document(f)
+    let raw = fx_core_flat(f)
     if raw == "" { ct_refuse(io, "a program whose Core IR the front end does not carry") }
     let session = match cx_open(raw, 10000000, 512, out, io, tm, net, proc, rnd) {
         Result.Ok(value: x) => x,

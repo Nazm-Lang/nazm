@@ -656,7 +656,7 @@ pub fn obligations_command(io: IoCap, c: Cli) -> Int {
     let file = cli_value(c, 0)
     let as_json = cli_present(c, 1)
     let f = ci_checked(io, file, cli_present(c, 2), cli_value(c, 2))
-    let raw = fx_core_document_with_sources(f)
+    let raw = fx_core_flat_with_sources(f)
     if raw == "" { ob_refuse(io, "a program whose Core IR the front end does not carry") }
     let text = ci_unprefix_paths(io, raw, file)
     let d = match json_parse(text) {

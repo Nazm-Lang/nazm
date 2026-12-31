@@ -137,7 +137,7 @@ fn ip_document(io: IoCap, proc: ProcessCap, sp: SpawnCap, o: Opts, packages: Pac
         eprint("nazm: " + int_to_str(n) + " error" + ut_plural(n) + nl())
         exit_with(1)
     }
-    let doc = fx_core_document(f)
+    let doc = fx_core_flat(f)
     if doc == "" { ip_refuse(io, "a program whose Core IR the front end does not carry") }
     doc
 }
@@ -215,7 +215,7 @@ pub fn ip_comptime(io: IoCap, out: OutCap, time: TimeCap, net: NetCap, proc: Pro
         ip_comptime_refused(io, f, names, 0, 0, "there is no function `" + function + "` in this module to evaluate",
                 "there is no function `" + function + "` in this module to evaluate", "")
     }
-    let doc = fx_core_document(f)
+    let doc = fx_core_flat(f)
     if doc == "" { ip_refuse(io, "a program whose Core IR the front end does not carry") }
     let params = ck_fn_param_count(c, at)
     let pure = ck_fn_required(c, at) <= 0 && ck_fn_declared(c, at) <= 0
@@ -280,7 +280,7 @@ pub fn ip_check_source(io: IoCap, source: Str, want_doc: Bool) -> Checked {
         }
     }
     if ints_len(starts) > 0 { return Checked(text: str_join(out, ""), starts: starts, doc: "") }
-    let doc = if want_doc { fx_core_document(f) } else { "" }
+    let doc = if want_doc { fx_core_flat(f) } else { "" }
     if want_doc && doc == "" { ip_refuse(io, "a program whose Core IR the front end does not carry") }
     Checked(text: "", starts: starts, doc: doc)
 }

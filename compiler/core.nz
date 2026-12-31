@@ -222,7 +222,7 @@ fn cr_core_with(f: Facts, functions: Str, sources: Bool) -> Str {
     let lines = strs_new();
     strs_push(lines, functions);
     strs_push(lines, parts);
-    let doc = co_pretty_of(functions, parts);
+    let doc = co_pretty_of(functions, parts, false);
     if doc != "" {
         strs_push(lines, str_concat("%%document", co_nl()));
         strs_push(lines, doc);
@@ -232,7 +232,7 @@ fn cr_core_with(f: Facts, functions: Str, sources: Bool) -> Str {
 
 // The document `nazm core-ir` prints of the functions' lines and the parts' (`cr_core_with`'s), where
 // every one was carried; "" otherwise.
-fn co_pretty_of(functions: Str, parts: Str) -> Str {
+fn co_pretty_of(functions: Str, parts: Str, flat: Bool) -> Str {
     let fl = co_lines(functions);
     let pl = co_lines(parts);
     let mut whole = true;
@@ -270,7 +270,7 @@ fn co_pretty_of(functions: Str, parts: Str) -> Str {
     if whole == false { return ""; }
     // Written as it is read (`cdg_pretty_document`); from the whole compact text, as before, only
     // where a value is not one that reader reads cleanly.
-    let doc = cdg_pretty_document(names, values, list_at, objects);
+    let doc = cdg_pretty_document(names, values, list_at, objects, flat);
     if doc != "?" { return doc; }
     let members = strs_new();
     i = 0;
@@ -285,10 +285,10 @@ fn co_pretty_of(functions: Str, parts: Str) -> Str {
 
 // The document of `cr_core_with`'s output: as `co_document_of` finds it there, without making that
 // output — unless the functions' or the parts' lines already hold the marker it looks for.
-fn co_document_direct(f: Facts, functions: Str, sources: Bool) -> Str {
+fn co_document_direct(f: Facts, functions: Str, sources: Bool, flat: Bool) -> Str {
     let parts = cr_parts_with(f, sources);
     if co_has_marker(functions) || co_has_marker(parts) { return co_document_of(cr_core_with(f, functions, sources)); }
-    co_pretty_of(functions, parts)
+    co_pretty_of(functions, parts, flat)
 }
 
 fn co_has_marker(s: Str) -> Bool {
@@ -304,12 +304,18 @@ fn co_has_marker(s: Str) -> Bool {
 
 // The document `nazm core-ir` prints (indented, as `print.rs` writes it), where the lowering carried
 // every function and every part; "" otherwise.
-pub fn cr_document(f: Facts) -> Str { co_document_direct(f, cr_functions(f), false) }
+pub fn cr_document(f: Facts) -> Str { co_document_direct(f, cr_functions(f), false, false) }
 
 // `cr_document` with each module's source text, file index and path (`print_with_sources`, what
 // `nazm core-ir --json --with-sources` prints): what the R3 pipeline needs to name a failure's
 // `file:line:column` (R6, the self-build).
-pub fn cr_document_with_sources(f: Facts) -> Str { co_document_direct(f, cr_functions_with(f, true), true) }
+pub fn cr_document_with_sources(f: Facts) -> Str { co_document_direct(f, cr_functions_with(f, true), true, false) }
+
+// Either document without its line breaks and indentation, for a tool to read.
+pub fn cr_document_flat(f: Facts, sources: Bool) -> Str {
+    if sources { return co_document_direct(f, cr_functions_with(f, true), true, true); }
+    co_document_direct(f, cr_functions(f), false, true)
+}
 
 fn co_document_of(whole: Str) -> Str {
     let marker = str_concat(str_concat("%%document", co_nl()), "");

@@ -130,7 +130,7 @@ pub fn build_cli() -> Cli {
             + "diagnostic in full", "")
     let backend = cli_option(c, "", "backend", "BACKEND", false, "", false, "The code generator: `llvm` (LLVM IR text compiled by clang), `cranelift` (in process), "
             + "or `nazm` (Nazm's own, `nzcg`, run per unit: installed as `libexec/nazm/nzcg` beside `nazm`, or "
-            + "named by `NAZM_NZCG`). Without it, a large program (256 KiB of Core IR or more) built as an executable or library at `--opt-level 0` for a target `nazm` carries "
+            + "named by `NAZM_NZCG`). Without it, a large program (112 KiB of Core IR or more) built as an executable or library at `--opt-level 0` for a target `nazm` carries "
             + "(and without `--debug`, `--release`, `--emit-ir`, `--link`, `--runtime` or `--board`) uses `nazm`, and every other build "
             + "uses `llvm`; `NAZM_BACKEND=llvm` (or `nazm`) answers the same question when this option is not given. "
             + "A program one backend cannot compile is refused by name", "")

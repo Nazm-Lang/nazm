@@ -356,6 +356,7 @@
 @std/json pub fn json_encode(doc: JsonDoc) -> Str ! {}
 @std/json pub fn json_encode_pretty(doc: JsonDoc) -> Str ! {}
 @std/json pub fn json_parse(text: Str) -> Result[JsonDoc, Str] ! {}
+@std/json pub fn json_parse_within(text: Str, depth: Int) -> Result[JsonDoc, Str] ! {}
 @std/json pub fn json_parse_floats(text: Str) -> Result[JsonDoc, Str] ! {}
 @std/linalg pub struct Vec3
 @std/linalg pub struct Mat3

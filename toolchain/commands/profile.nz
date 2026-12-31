@@ -576,7 +576,7 @@ fn pf_needs_cost(profiles: Strs) -> Bool {
 
 /// What the pipeline's `profile-facts` says of the program `f` carries (`file` as the command was given it).
 pub fn pf_mir(io: IoCap, proc: ProcessCap, sp: SpawnCap, f: Facts, file: Str) -> Str {
-    let raw = fx_core_document_with_sources(f)
+    let raw = fx_core_flat_with_sources(f)
     if raw == "" { pf_refuse(io, "a program whose Core IR the front end does not carry") }
     let doc = ci_unprefix_paths(io, raw, file)
     let args = strs_new()
@@ -611,7 +611,7 @@ pub fn pf_enforce(io: IoCap, proc: ProcessCap, sp: SpawnCap, f: Facts, file: Str
     let mut wants_contract = false
     for p in profiles { for r in pf_rules_of(p) { if r == 13 { wants_contract = true } } }
     if wants_contract && mir != "@none" {
-        let raw = fx_core_document_with_sources(f)
+        let raw = fx_core_flat_with_sources(f)
         if raw == "" { pf_refuse(io, "a program whose Core IR the front end does not carry") }
         let ct = ct_of_text(f, ci_unprefix_paths(io, raw, file))
         if ct.why == "" { unsigned = ct_unsigned(ct) }
