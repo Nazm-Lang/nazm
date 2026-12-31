@@ -26,10 +26,14 @@ struct Js {
     st: Ints,
     // What `js_newline` writes at each level, made as the levels are reached.
     indent: Strs,
+    // Whether `js_newline` writes nothing: a document another tool reads, not a person.
+    flat: Bool,
 }
 
-fn js_new() -> Js {
-    let j = Js(kind: ints_new(), text: strs_new(), key: strs_new(), first: ints_new(), count: ints_new(), kids: ints_new(), st: ints_new(), indent: strs_new());
+fn js_new() -> Js { js_new_as(false) }
+
+fn js_new_as(flat: Bool) -> Js {
+    let j = Js(kind: ints_new(), text: strs_new(), key: strs_new(), first: ints_new(), count: ints_new(), kids: ints_new(), st: ints_new(), indent: strs_new(), flat: flat);
     ints_push(j.st, 0);
     ints_push(j.st, 0);
     j
@@ -858,9 +862,11 @@ pub fn cdg_pretty(compact: Str) -> Str {
 // document, which for a large program's Core IR held many times the document's size (R8 slice 7, the
 // self-build's heap). Each value is read as `js_value` reads it; "?" where one is not exactly one value
 // it reads cleanly, as no value the lowering prints is, and the caller then asks `cdg_pretty`.
-pub fn cdg_pretty_document(names: Strs, values: Strs, list_at: Int, items: Strs) -> Str {
+// `flat`: no line break and no indentation, everything else the same. Indentation grows with the square
+// of the nesting, and a `match` of 500 literals nests 500 deep: 43 MB, all but 0.6 of them spaces.
+pub fn cdg_pretty_document(names: Strs, values: Strs, list_at: Int, items: Strs, flat: Bool) -> Str {
     if strs_len(names) == 0 { return "?"; }
-    let j = js_new();
+    let j = js_new_as(flat);
     let parts = strs_new();
     let out = strs_new();
     strs_push(out, "{");
@@ -983,6 +989,7 @@ fn jp_string(j: Js, s: Str, out: Strs) -> Bool {
 // indentation made the parts of a deep document as many as its spaces (performance leadership
 // 7.3).
 fn js_newline(j: Js, out: Strs, level: Int) -> Int {
+    if j.flat { return 0; }
     while strs_len(j.indent) <= level {
         let n = strs_len(j.indent);
         if n == 0 { strs_push(j.indent, str_from_byte(10)); } else { strs_push(j.indent, str_concat(strs_get(j.indent, n - 1), "  ")); }

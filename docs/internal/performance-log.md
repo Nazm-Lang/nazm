@@ -5339,3 +5339,23 @@ The two front ends print the same for all 3,737 `.nz` files of the checkout and 
 of nested, alternative and guarded patterns, 1,320 of these with `N0343` or `N0344`. Building such a
 program is still quadratic: a `match` on literals is nested `if`s in Core IR, whose text grows with the
 square of the depth (500 arms, 14,114M instructions; 2,000 are refused).
+
+## 2026-12-31 — building a `match` of many arms
+
+The front end handed Core IR to the pipeline and the interpreter indented for a person. Indentation grows
+with the square of the nesting: for 500 literal arms it was 43 MB, of which 0.6 MB was not spaces. The
+tools now hand each other the same text without line breaks or indentation; `nazm core-ir` still prints
+it indented. `nazm build` of one `match`, instructions retired by the whole build and the largest process:
+
+| arms | before | after |
+| --- | ---: | ---: |
+| 500 | 42,595M, 157 MB | 6,057M, 72 MB |
+| 1,000 | 151,110M, 440 MB | 9,825M, 126 MB |
+| 2,000 | refused | 20,458M, 242 MB |
+| 4,000 | refused | builds, 476 MB |
+
+A document may nest 10,000 levels, about 5,000 arms, in place of 2,048. The default back end is chosen by
+the document's size; its threshold went from 256 to 112 KiB, the same factor of 2.3 as the text (the median
+of 46 programs). Of the 45 programs of the code generator's, the interpreter's and the benchmarks' tests, 41
+give the same executable byte for byte, 3 are refused alike, and `widths.nz`, near the threshold, is now
+built by LLVM.

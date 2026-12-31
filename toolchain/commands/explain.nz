@@ -67,7 +67,7 @@ pub fn explain_cost_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, c: Cli) -
     cli_parse(io, c)
     let file = ci_entry(io, cli_value(c, 0))
     let f = ci_checked(io, file, false, "")
-    let raw = fx_core_document_with_sources(f)
+    let raw = fx_core_flat_with_sources(f)
     if raw == "" { ex_refuse(io, "a program whose Core IR the front end does not carry") }
     let doc = ci_unprefix_paths(io, raw, file)
     let args = strs_new()

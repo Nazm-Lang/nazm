@@ -299,11 +299,20 @@ pub fn bval(c: Cir, n: Int, key: Str) -> Bool ! {} {
     match json_bool(c.doc, k) { Some(b) => b, None => false }
 }
 
+/// How deep a Core IR document may nest: about 5,000 literal arms of one `match`. The readers are recursive, and 16,000
+/// levels exhausted the 128 MiB of stack this tool is built with (`toolchain/selfbuild/stack.sh`).
+fn cir_deepest() -> Int { 10000 }
+
 /// Read a Core IR document, or say why it is not one.
 pub fn cir_read(text: Str) -> Result[Cir, Str] ! {} {
-    let doc = match json_parse(text) {
+    let doc = match json_parse_within(text, cir_deepest()) {
         Ok(d) => d,
-        Err(e) => { return Err("not JSON: " + e) },
+        Err(e) => {
+            if text_contains(e, "nesting deeper") {
+                return Err("this program nests deeper than " + int_to_str(cir_deepest()) + " levels of Core IR. A `match` nests two for each literal arm: split a very long one into several functions")
+            }
+            return Err("not JSON: " + e)
+        },
     }
     let c0 = Cir(doc: doc, entry: "", fns: vec_new(), by_def: hashmap_new())
     let root = json_root(doc)

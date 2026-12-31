@@ -13734,8 +13734,8 @@ killers = [{ package = "nazm-cli", test = "cli_s_z", name = "stdlib::binary_enco
 name = "g2-json-floats-are-read-as-integers"
 why = "`json_parse_floats` refuses a fraction as `json_parse` does, so a document with a float cannot be read at all"
 file = "library/std/json.nz"
-find = "    parse_document(text, true)"
-replace = "    parse_document(text, false)"
+find = "    parse_document(text, true, 2048)"
+replace = "    parse_document(text, false, 2048)"
 killers = [{ package = "nazm-cli", test = "cli_s_z", name = "stdlib::json_reads_and_writes_floats_beside_its_frozen_integers_everywhere" }]
 
 [[mutation]]

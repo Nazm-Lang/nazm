@@ -979,7 +979,7 @@ fn function(l: L, f: Int, index: Int) {
 
 /// The program `text` spells, or what kept it from loading.
 pub fn load(text: Str) -> Result[Prog, Str] {
-    let doc = match json_parse(text) {
+    let doc = match json_parse_within(text, 10000) {
         Ok(d) => d,
         Err(e) => { return Err(f"the Core IR is not JSON: {e}") },
     }

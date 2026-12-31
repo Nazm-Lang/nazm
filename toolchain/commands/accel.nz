@@ -903,7 +903,7 @@ struct Want {
 }
 
 fn ac_reference(io: IoCap, out: OutCap, tm: TimeCap, net: NetCap, proc: ProcessCap, rnd: RandomCap, f: Facts, name: Str, cols: Ints, n: Int, elements: Int, elem: Int) -> Want {
-    let raw = fx_core_document(f)
+    let raw = fx_core_flat(f)
     if raw == "" { ac_refuse(io, "a program whose Core IR the front end does not carry") }
     let session = match cx_open(raw, 10000000, 512, out, io, tm, net, proc, rnd) {
         Result.Ok(value: x) => x,

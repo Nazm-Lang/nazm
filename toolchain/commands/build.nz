@@ -838,7 +838,7 @@ fn bd_front(io: IoCap, proc: ProcessCap, sp: SpawnCap, o: Opts, packages: Packag
         eprint(str_join(out, ""))
         if o.deny { bd_fail(io, o, "nazm: " + int_to_str(w) + " error" + ut_plural(w), 1) }
     }
-    let doc = fx_core_document_with_sources(f)
+    let doc = fx_core_flat_with_sources(f)
     if doc == "" { bd_refuse(io, o, "a program whose Core IR the front end does not carry") }
     // A C pointer crosses as a 64-bit word (N85), C's pointer only where pointers are 64 bits: on wasm32 a
     // foreign declaration that would pass one is refused by name (`N0381`, `narrow_pointer_refusal`), after a
@@ -1847,8 +1847,9 @@ fn bd_default_backend(io: IoCap, o: Opts) -> Str {
 // IR (words.nz: 773,367 bytes of Core IR, 494 KB of LIR, `clang -O0` 0.45 s against `nzcg` 0.12 s; main.nz of the pipeline:
 // 15.6 MB, 17.5 MB of LIR, 4.70 s against 1.93 s). The two cross at about 240 KB of Core IR; the threshold, 256 KiB, is a little
 // past it, so a program near it stays on LLVM, and well clear of the programs measured below it (hello 4,190 and fib 6,358 bytes,
-// which `nzcg` built 0.14 s slower in `VERDICT2.md`).
-fn bd_sized_threshold() -> Int { 262144 }
+// which `nzcg` built 0.14 s slower in `VERDICT2.md`). Those are bytes of the indented document. The flat one (0.13.2) is 2.3 times
+// smaller at the median of 46 programs, so the same threshold is 256 KiB / 2.3, 112 KiB.
+fn bd_sized_threshold() -> Int { 114688 }
 
 pub fn build_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: VouchCap, c: Cli) -> Int {
     let mut o = bo_read(io, c)

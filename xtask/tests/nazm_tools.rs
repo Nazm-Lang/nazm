@@ -172,6 +172,21 @@ fn the_shipped_nazm_runs_what_the_language_allows_and_explains_what_it_does_not(
     );
     assert_eq!(String::from_utf8_lossy(&ran.stdout).trim(), "ac");
 
+    // A `match` of 2,000 literals nests 4,000 deep on its way between the tools, which once took 80 times
+    // its size in indentation and was refused past 2,048.
+    let arms: String = (0..2000)
+        .map(|i| format!("        {i} => {}\n", i * 7 % 1000))
+        .collect();
+    let ran = interpret(&format!(
+        "fn f(x: Int) -> Int {{\n    match x {{\n{arms}        _ => -1\n    }}\n}}\n\nfn main() {{ println(f(3)) }}\n"
+    ));
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout).trim(),
+        "21",
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+
     // A program of two files, named as this host writes a path: `C:\\dir\\main.nz` on Windows, where the
     // tools once looked for the second file in the working directory.
     std::fs::write(work.path().join("other.nz"), "pub fn two() -> Int { 2 }\n").unwrap();
