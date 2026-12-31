@@ -368,13 +368,13 @@ pub fn core_ir_command(io: IoCap, c: Cli) -> Int {
 // --- the pipeline, as a stage ---------------------------------------------------------------------------
 
 // The pipeline's stage, found as `build` finds it, naming this command's own words.
-fn ci_stage(io: IoCap, command: Str) -> Str {
+fn ci_stage(io: IoCap, proc: ProcessCap, sp: SpawnCap, command: Str) -> Str ! { io, spawn } {
     let named = os_env_get("NAZM_PIPELINE")
     if named != "" {
         if ut_kind(io, named) != 0 { sr_fail(io, "nazm: `" + command + "` runs nazm-pipeline: `NAZM_PIPELINE` names `" + named + "`, which is not a file", 4) }
         return named
     }
-    let dir = ut_libexec(io)
+    let dir = sr_libexec(io, proc, sp)
     if dir == "" { sr_fail(io, "nazm: `" + command + "` runs nazm-pipeline: set `NAZM_PIPELINE`, or `NAZM_LIBEXEC` to the directory holding it", 4) }
     let p = ut_join(dir, ut_exe_name("nazm-pipeline"))
     if ut_kind(io, p) != 0 { sr_fail(io, "nazm: `" + command + "` runs nazm-pipeline: it is not installed at `" + p + "`", 4) }
@@ -400,7 +400,7 @@ pub struct CiStaged { out: Str, err: Str, expanding: Bool }
 
 // As `ci_staged`, but a program with polymorphic recursion (`N0357`, the pipeline's status 3) is answered, not reported.
 pub fn ci_staged_or(io: IoCap, proc: ProcessCap, sp: SpawnCap, command: Str, doc: Str, args: Strs) -> CiStaged {
-    let pipeline = ci_stage(io, command)
+    let pipeline = ci_stage(io, proc, sp, command)
     let limit = sr_check_stage(io, pipeline, "nazm-pipeline")
     let work = sr_workdir(io, ut_temp_dir(io) + "/nazm-" + command)
     if write_file(work + "/core.json", doc) < 0 {

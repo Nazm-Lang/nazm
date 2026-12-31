@@ -179,7 +179,9 @@ case_in() {
     fi
     # Intended difference 3 (`wasm-toolchain` W5): `nazm run --target`, which the frozen Rust `nazm run` does not have, is in this side's help.
     awk '/--target <TRIPLE>/ { skip = 1; next } skip == 1 && /Run the program built for this target/ { skip = 2; next } skip == 2 && /^$/ { skip = 0; next } { skip = 0; print }' "$W/got.err" > "$W/got.err.said"
-    if cmp -s "$W/ref.out" "$W/got.out" && cmp -s "$W/ref.err" "$W/got.err.said" && cmp -s "$W/ref.status" "$W/got.status"; then
+    # Intended difference 5 (0.13.3): the reference's help says "with Cranelift", which this `nazm` does not have.
+    for x in out err; do sed 's/^Build a program with Cranelift and run it,/Build a program and run it,/' "$W/ref.$x" > "$W/ref.$x.own"; done
+    if cmp -s "$W/ref.out.own" "$W/got.out" && cmp -s "$W/ref.err.own" "$W/got.err.said" && cmp -s "$W/ref.status" "$W/got.status"; then
         intended=$((intended + 1))
         return
     fi

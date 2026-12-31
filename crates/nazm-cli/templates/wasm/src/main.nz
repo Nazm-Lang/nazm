@@ -1,8 +1,12 @@
 // A WebAssembly module (`wasm32-unknown-unknown`). Its authority is its imports: printing is
-// `nz.host_write`, which the generated `build/host.mjs` provides.
+// `nz.host_write`, which the host that loads it provides.
+//
+//     nazm check .    checks it
+//     nazm run .      runs it on this machine
+//
+// Building it as a WebAssembly module is not in this release of `nazm` yet. The command will be:
 //
 //     nazm build --target wasm32-unknown-unknown . --objects build
-//     then link and run as build/link.txt says
 use "fib.nz";
 
 fn main(io: IoCap) -> Int ! { io } {

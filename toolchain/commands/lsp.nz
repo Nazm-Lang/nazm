@@ -883,13 +883,13 @@ fn rename(io: IoCap, s: Server, j: J, id: Str) -> Int {
     }
     // `workspace_edit`: versioned changes only, and only for files that are open documents.
     if ints_get(s.flags, 0) == 0 {
-        return respond_error(io, id, 0 - 32803, "this client does not accept versioned edits, so a rename could be applied to a" + spaces(14)
+        return respond_error(io, id, 0 - 32803, "this client does not accept versioned edits, so a rename could be applied to a "
                 + "document that has since changed")
     }
     let changes = strs_new()
     for q in 0..rn_file_count(r) {
         if rn_file_version(r, q) < 0 {
-            return respond_error(io, id, 0 - 32803, rn_file_path(r, q) + " must change and is not open; a closed file's content cannot be made a" + spaces(18)
+            return respond_error(io, id, 0 - 32803, rn_file_path(r, q) + " must change and is not open; a closed file's content cannot be made a "
                     + "condition of the edit, so open it and ask again")
         }
         let text = rn_file_text(r, q)
@@ -901,12 +901,6 @@ fn rename(io: IoCap, s: Server, j: J, id: Str) -> Int {
         strs_push(changes, "{\"edits\":[" + str_join(edits, ",") + "],\"textDocument\":{\"uri\":" + json_str(uri_of(rn_file_path(r, q))) + ",\"version\":" + int_to_str(rn_file_version(r, q)) + "}}")
     }
     respond(io, id, "{\"documentChanges\":[" + str_join(changes, ",") + "]}")
-}
-
-fn spaces(n: Int) -> Str {
-    let mut out = ""
-    for i in 0..n { out = out + " " }
-    out
 }
 
 // --- symbols (`symbols.rs`) -------------------------------------------------------------------------------

@@ -14,7 +14,7 @@ fn nl() -> Str { str_from_byte(10) }
 
 // The command line, as `crates/nazm-cli/src/cli.rs` declares `nazm run`.
 pub fn run_cli() -> Cli {
-    let c = cli_command("run", "Build a program with Cranelift and run it, ending with its exit status; `--interpret` evaluates it in the "
+    let c = cli_command("run", "Build a program and run it, ending with its exit status; `--interpret` evaluates it in the "
             + "interpreter instead (R1.5, D11)", "")
     cli_positional(c, "FILE", true, false, true, "", "")
     let args = cli_positional(c, "ARGS", false, true, false, "Arguments for the program itself, after `--`",

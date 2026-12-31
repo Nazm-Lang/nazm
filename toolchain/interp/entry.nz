@@ -243,7 +243,10 @@ pub fn interp_exec(doc: Str, root: Str, std: Str, over: Str, has_over: Bool, max
     let ran = run_program(p, vm, caps)
     // The Rust interpreter's threads would wait for ever here; this one says so, as the compiled program
     // does (`N0417`, supervision SV8).
-    if ran == 2 { return outcome(4, strs_get(vm.heap.ctx, 4)) }
+    if ran == 2 {
+        let body = if failed(vm) { report(io, p, vm, root, std, over, has_over, json) } else { "" }
+        return outcome(4, body + strs_get(vm.heap.ctx, 4))
+    }
     let memory = memory_line(vm.heap)
     let sched = sched_line(vm.heap)
     let result = if vec_len(vm.res) > 0 { vec_get(vm.res, 0) } else { V.Unset }

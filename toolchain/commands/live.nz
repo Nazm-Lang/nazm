@@ -89,6 +89,11 @@ fn rp_bs() -> Str { str_from_byte(92) }
 fn rp_wrapper(kind: Int, expr: Str) -> Str {
     let head = "fn main(io: IoCap) -> Int ! { io } { "
     if kind == 0 { return head + expr + " }" + nl() }
+    if kind == 3 { return head + "print(" + str_from_byte(34) + "= " + str_from_byte(34) + "); println(" + expr + "); 0 }" + nl() }
+    if kind == 4 {
+        return head + "let mut n = 0; print(\"= [\")" + nl() + "for x in " + expr + " { if n > 0 { print(\", \") }" + nl() + "n += 1; print(f\"{x}\") }" + nl()
+                + "println(\"]\"); 0 }" + nl()
+    }
     if kind == 1 { return head + "if " + expr + " { 1 } else { 0 } }" + nl() }
     head + "print(" + expr + "); print(" + str_from_byte(34) + rp_bs() + "n" + str_from_byte(34) + "); 0 }" + nl()
 }
@@ -162,9 +167,13 @@ fn rp_line(io: IoCap, out: OutCap, time: TimeCap, net: NetCap, proc: ProcessCap,
         strs_push(reply, (if replaced >= 0 { "redefined `" } else { "defined `" }) + name + "`" + nl())
         return reply
     }
-    // An expression: the body of `main`, as an `Int`, then a `Bool`, then a `Str`.
+    if ut_starts(line, "let ") {
+        strs_push(reply, "a `let` is not kept from line to line: write a function, `fn v() -> List[Int] { [3, 4] }`, or the whole block, `{ let v = [3, 4]; v }`" + nl())
+        return reply
+    }
+    // An expression: the body of `main`, as an `Int`, then a `Bool`, then a `Str`, then any value `println` writes, then a list of them.
     let mut first = ""
-    for kind in 0..3 {
+    for kind in 0..5 {
         let source = rp_source(s.names, s.texts, rp_wrapper(kind, line))
         let c = ip_check_source(io, source, true)
         if str_len(c.text) > 0 {

@@ -510,6 +510,8 @@ fn stuck(p: Prog, tasks: Vec[Vm], state: Ints, caps: Caps) -> Str {
     let lines = strs_new()
     for k in 0..vec_len(tasks) {
         let s = ints_get(state, k)
+        // A failed task still waits for its scopes' tasks (`failing`), its place in the program gone.
+        if s == T_FAILING { strs_push(lines, (if k == 0 { "  main" } else { "  a task" }) + " waits for its scope's tasks") }
         if s == T_WAIT || s == T_JOINING {
             let vm = vec_get(tasks, k)
             let pc = ints_get(vm.st, ST_PC)
@@ -652,6 +654,18 @@ pub fn run_program(p: Prog, main: Vm, caps: Caps) -> Int {
             }
             if earliest < 0 {
                 strs_set(main.heap.ctx, 4, stuck(p, tasks, state, caps))
+                // A scope whose body failed still waits for its tasks: that failure is reported with the wait, as the
+                // compiled program's report does. The first task with one, `main` before the others.
+                for k in 0..vec_len(tasks) {
+                    let vm = vec_get(tasks, k)
+                    if ints_get(vm.st, ST_FAILED) != 1 || ints_get(state, k) != T_FAILING { continue }
+                    for i in 0..3 {
+                        strs_set(main.err, i, strs_get(vm.err, i))
+                        ints_set(main.errat, i, ints_get(vm.errat, i))
+                    }
+                    ints_set(main.st, ST_FAILED, 1)
+                    break
+                }
                 return 2
             }
             let time = caps.time

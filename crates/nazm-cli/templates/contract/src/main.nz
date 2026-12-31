@@ -1,6 +1,10 @@
 // A contract (the `web3` profile): ordinary Nazm, deterministic and bounded. The state is a
 // record of `Int`s and `Bool`s; each `pub fn` taking it and a `caller` is an entrypoint.
 //
+//     nazm test tests    replays the tests of its rules
+//
+// Checking and running the contract itself is not in this release of `nazm` yet. The commands will be:
+//
 //     nazm contract src/main.nz                  its facts: entrypoints, reads, writes
 //     nazm contract src/main.nz --txs txs.txt    a deterministic run of those transactions
 //     nazm contract src/main.nz --evm out        EVM bytecode (N70)
