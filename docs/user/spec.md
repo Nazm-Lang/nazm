@@ -1,6 +1,6 @@
 # Nazm language specification
 
-**Status: the 1.0 draft of the Nazm language, the executable language of the toolchain 0.13.2
+**Status: the 1.0 draft of the Nazm language, the executable language of the toolchain 0.13.3
 public preview, and the draft of the 1.x line's stable contract** — in force from 1.0, and until
 then a target a 0.x release may still change, saying so in its release notes. It is normative for
 what it settles:
@@ -190,7 +190,8 @@ as declared and inferred effect sets with one effect parameter per function (*Ef
 (*Provenance*). Where 1.0 has less, the commitment says how more may be added, not that it
 exists.
 
-1. **Source of truth is plain UTF-8 `.nz` files in git.** Content addressing applies to
+1. **Source of truth is plain UTF-8 `.nz` files in git.** A file may begin with a byte-order mark
+   (U+FEFF), which is no part of the program; anywhere else in code it is refused (`N0001`). Content addressing applies to
    derived artifacts only. (`architecture.md` §3)
 2. **Field access is a symbolic projection through Mono MIR.** Byte offsets exist only at
    LIR. Without this, automatic layout selection is unrecoverable. (`architecture.md` §2)
