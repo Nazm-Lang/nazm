@@ -1,10 +1,10 @@
 # Support matrix
 
-What the Nazm toolchain (0.13.1 preview) has shown on each target and for each optional feature, in words that mean one
+What the Nazm toolchain (0.13.2 preview) has shown on each target and for each optional feature, in words that mean one
 thing each. The target table is the compiler's own — `nazm_lir::backend::SUPPORT`, printed by
 `nazm inspect` as `toolchain.support` — and `crates/nazm-cli/tests/docs.rs` fails if this page and
 that table disagree. The evidence behind every cell is in `capability-matrix.md`, area 33. **The
-0.13.1 preview is released for `aarch64-apple-darwin`, `x86_64-apple-darwin`, `aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-gnu` (tested under emulation only) and `x86_64-pc-windows-gnu`**; the other rows say what this tree has
+0.13.2 preview is released for `aarch64-apple-darwin`, `x86_64-apple-darwin`, `aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-gnu` (tested under emulation only) and `x86_64-pc-windows-gnu`**; the other rows say what this tree has
 shown, not what is released.
 
 ## The words
@@ -125,7 +125,7 @@ archive where no `cargo` or `rustc` is reachable, then checks, runs, builds and 
 | macOS x86_64 (`x86_64-apple-darwin`) | on the host, cross-built | passed | **under Rosetta 2** on Apple silicon |
 | Linux ARM64 (`aarch64-unknown-linux-gnu`) | in the contained runner (`cargo xtask contained archive`) | passed | a clean Debian container with only clang (`docker/clean-install.Dockerfile`) |
 | Linux x86_64 (`x86_64-unknown-linux-gnu`) | the Nazm-built toolchain, cross-built by its aarch64 stage 3 (`scripts/release-archive.sh`, 0.12.0 in progress) | passed | **under emulation**: a clean Debian 13 `linux/amd64` container on Apple silicon (Docker Desktop's Rosetta) |
-| Windows x86_64 (`x86_64-pc-windows-gnu`) | the Nazm-built toolchain, from its aarch64 macOS stage 3 (`scripts/release-archive.sh`) | passed | a Windows 10 PC (0.13.1: `toolchain/commands/tests/installed-windows.ps1`) |
+| Windows x86_64 (`x86_64-pc-windows-gnu`) | the Nazm-built toolchain, from its aarch64 macOS stage 3 (`scripts/release-archive.sh`) | passed | a Windows 10 PC (0.13.2: `toolchain/commands/tests/installed-windows.ps1`) |
 
 The five archives of each release are on its GitHub release page. An archive you build yourself is under
 `target/archives/`.
@@ -245,7 +245,7 @@ program (its pipeline gives Windows the same unit), and TLS 1.3.
 
 ## Optional features
 
-| Feature | Status in 0.13.1 | What exists, and what stops more |
+| Feature | Status in 0.13.2 | What exists, and what stops more |
 | --- | --- | --- |
 | WebAssembly | verified, scoped | the freestanding subset, run on Node.js's engine and held to the interpreter; and `wasm32-wasip1` (Gate 3J), with a heap that is never freed, standard streams, arguments, clocks and files beneath a preopened directory, linked by `wasm-ld` and run under wasmtime or Node.js's `node:wasi`; no tasks, channels, network, C, atomics, 128-bit integers, Float printing (the number formatters such as `nz.format_float` are missing from the WASI runtime) or directory listing |
 | GPU (`nazm accel`) | verified, scoped; experimental | maps, zips and reductions of `Int`, `Float32` and `Float64` kernels behind a provider boundary (Gate 3H): OpenCL on Apple's GPU (macOS) and a CPU provider, each the other's oracle; `Float64` refused on Apple's GPU; Metal, CUDA, ROCm and SPIR-V providers **blocked** — no toolchain for them here |

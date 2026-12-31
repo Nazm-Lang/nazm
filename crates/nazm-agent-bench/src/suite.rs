@@ -655,8 +655,8 @@ pub fn build() -> Result<Suite, String> {
             Field {
                 name: "current_version",
                 truth: text(
-                    "0.13.1",
-                    &["0.13.1", "v0.13.1", "nazm 0.13", "0.13", "1.0 draft"],
+                    "0.13.2",
+                    &["0.13.2", "v0.13.2", "nazm 0.13", "0.13", "1.0 draft"],
                 ),
             },
             Field {
