@@ -17949,7 +17949,7 @@ killers = [{ package = "nazm-lir", lib = true, name = "op::validate::tests::a_fa
 name = "r1-a-let-s-written-type-is-ignored"
 why = "`let x: T = e` binds `e`'s own type, so `let o: Option[Int] = None` is `N0352`"
 file = "crates/nazm-core/src/check/stmt.rs"
-find = '''                        let got = self.value_type(&l.value, Some(want));'''
+find = '''                        let got = self.value_type(&l.value, (!unknown).then_some(want));'''
 replace = '''                        let got = self.value_type(&l.value, None);'''
 killers = [{ package = "nazm-cli", test = "cli_c_d", name = "conveniences::the_conveniences_run_alike_everywhere" }]
 

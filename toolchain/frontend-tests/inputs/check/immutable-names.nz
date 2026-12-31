@@ -1,0 +1,22 @@
+// Names that cannot be changed, and what each error says to do (0.13.2).
+struct C { n: Int }
+fn bump(c: C, k: Int) {
+    c.n += 1
+    k = 2
+}
+fn main() {
+    for i in 0..3 { i += 1 }
+    match Some(1) { Some(v) => { v += 2 }, None => { } }
+    if let Some(w) = Some(1) { w = 2 }
+    let n = 1
+    n = 2
+    let t = 0
+    let f = || { t += 1; 0 }
+    f()
+    let list = [C(n: 1)]
+    list[0].n = 5
+    let rows = [[1]]
+    rows[0][0] = 2
+    let k = 3
+    k[0].n = 1
+}

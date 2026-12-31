@@ -141,6 +141,7 @@ pub struct Ck {
     // Scopes: bindings, innermost last, and where each frame begins.
     sname: Strs,
     sty: Ints,
+    // 1 for a `let mut`, 2 for a name a `for` or a pattern introduces, 0 for any other.
     smut: Ints,
     sds: Ints,
     sde: Ints,
@@ -5875,7 +5876,7 @@ fn lookup_var(c: Ck, name: Str, at: Int) -> Int {
     }
     // A `let mut` binding a closure captures is shared with it (R1b, L10): one cell.
     if ints_get(c.smut, b) == 1 { ints_set(c.bshr, ints_get(c.sbid, b), 1); }
-    if ints_get(c.smut, b) == 0 { ss(c, s_captured(), 1); }
+    if ints_get(c.smut, b) != 1 { ss(c, s_captured(), 1); }
     b
 }
 
@@ -6089,12 +6090,19 @@ fn check_let(c: Ck, l: Int) -> Int {
     let value = fld(c, l, "value");
     let mut ty = 0;
     if some(c, l, "ty") {
+        let before = dg_len(c.d);
         let want = resolve_written(c, unwrap(c, l, "ty"), c.tsn, c.tst, c.d);
-        let got = value_type(c, value, want);
-        if assignable(c, got, want) == false {
+        // A type that is not one says nothing about the value, whose own type stands: no second
+        // error blames it.
+        let unknown = dg_len(c.d) > before;
+        let mut wanted = want;
+        if unknown { wanted = none(); }
+        let got = value_type(c, value, wanted);
+        if unknown == false && assignable(c, got, want) == false {
             err(c, "N0300", espan(c, value), cat5(cat3("`", name, "` is declared `"), show(c, want), "`, but this is `", show(c, got), "`"), "");
         }
         ty = want;
+        if unknown { ty = got; }
     } else {
         ty = value_type(c, value, none());
     }
@@ -6160,17 +6168,30 @@ fn check_assign(c: Ck, a: Int) -> Int {
         if element_by_name(c, ints_get(c.sty, b), "set", fld(c, step, "span"), args, 0 - 1, none()) != no_element() { return 0; }
         ss(c, s_unwanted(), 0);
     }
-    if ints_get(c.smut, b) == 0 || copy {
+    // An item of a list or a map is reached through a handle: `mut` would not help, and the walk
+    // below says what does.
+    let handle = ints_len(path) > 0 && sx_kind(c.t, ints_get(path, 0)) != tk_tuple() && (tag(c, ints_get(c.sty, b)) == tag_vec() || is_record(c, ints_get(c.sty, b)));
+    if (ints_get(c.smut, b) != 1 || copy) && handle == false {
         let mut written = cat3("`", name, "` is not mutable");
         if ints_len(path) > 0 { written = cat5("`", name, "` is not mutable, so its `", shown, "` cannot be replaced"); }
-        if ints_get(c.sds, b) >= 0 && copy == false {
+        let written_here = ints_get(c.sds, b) >= 0 && copy == false;
+        let by_pattern = ints_get(c.smut, b) == 2;
+        if written_here && by_pattern {
+            err(c, "N0310", ns, written,
+                    cat3("a name a `for` or a pattern introduces is never mutable. Bind a local from it under another name, `let mut next = ", name,
+                    "`, and change that"));
+            sec_at(c, ints_get(c.sds, b), ints_get(c.sde, b), "declared here");
+        }
+        if written_here && by_pattern == false {
             err(c, "N0310", ns, written, "bindings are immutable unless written `let mut`");
             sec_at(c, ints_get(c.sds, b), ints_get(c.sde, b), "declared here");
             dg_fix(c.d, ints_get(c.sds, b), ints_get(c.sde, b), str_concat("mut ", name), "make the binding mutable", "automatic",
                     "`mut` is the only thing making this assignment illegal, and adding it to a declaration changes nothing else about the program");
-        } else {
+        }
+        if written_here == false {
             err(c, "N0310", ns, written,
-                    "this is a parameter, and parameters are never mutable. Bind a local from it instead: `let mut n = n;`");
+                    cat3("a parameter is never mutable, nor is a `let` a closure captures. Bind a local from it under another name, `let mut next = ",
+                    name, "`, and change that"));
         }
     }
     let mut target = ints_get(c.sty, b);
@@ -6183,7 +6204,12 @@ fn check_assign(c: Ck, a: Int) -> Int {
         if sx_kind(c.t, raw) != tk_tuple() {
             // An element of an array (Gate 2).
             if is_array(c, target) == false {
-                err(c, "N0624", fld(c, raw, "span"), cat3("`[…]` indexes an array, and this is `", show(c, target), "`"), "");
+                let mut steps = "";
+                if handle {
+                    steps = "change an item of a list or a map in three steps: take it out with `let mut item = …[…]`, change `item`, and put it back with `…[…] = item`";
+                }
+                err(c, "N0624", fld(c, raw, "span"), cat3("`[…]` indexes an array, and this is `", show(c, target), "`"),
+                        steps);
                 check_expr(c, value, none());
                 return 0;
             }
@@ -6252,6 +6278,7 @@ fn check_for(c: Ck, f: Int) -> Int {
     trace_span(c, fld(c, body, "span"));
     let ns = fld(c, f, "name_span");
     define(c, fname_of(c, f, "name"), element, false, sps(c, ns), spe(c, ns));
+    ints_set(c.smut, ints_len(c.smut) - 1, 2);
     trace_visible(c, sps(c, fld(c, body, "span")));
     sm_put(c.mvar, sps(c, ns), spe(c, ns), last_binding(c));
     // Its last line's value is discarded, as a `while` body's is (R1, 5b.19).
@@ -6571,6 +6598,9 @@ fn check_var_named(c: Ck, name: Str, span: Int, expected: Int) -> Int {
     let near = nearest_name(c, name);
     let mut hint = "";
     if near != "" { hint = cat3("did you mean `", near, "`?"); }
+    if near == "" && str_has(name, "::") && type_named(c, name) >= 0 {
+        hint = cat5("`", name, "` is a type: a value of an enum is written with its parentheses here, `", name, ".Variant()`");
+    }
     err(c, "N0200", span, cat3("`", name, "` is not defined"), hint);
     or_int(expected)
 }
@@ -6731,7 +6761,7 @@ fn check_closure(c: Ck, e: Int, expected: Int) -> Int {
             } else {
                 let pn = fname_of(c, p, "name");
                 err(c, "N0635", fld(c, p, "name_span"), cat3("write `", pn, "`'s type: no function type is expected here to take it from"),
-                        cat3("`|", pn, ": Int| …`"));
+                        cat3("write it after the name, as `|", pn, ": Int| …` does for an `Int`"));
             }
         } else {
             ty = resolve_written(c, w, c.tsn, c.tst, c.d);
@@ -6832,6 +6862,9 @@ fn check_closure(c: Ck, e: Int, expected: Int) -> Int {
     if infer_ret { want = none(); }
     let completion = check_block(c, body, want);
     let rts = fld(c, rt, "span");
+    // Taken from the function type expected, the result is written nowhere here.
+    let mut said = "";
+    if short && infer_ret == false { said = cat3("the function type expected here returns `", show(c, ret), "`"); }
     if completion >= 0 {
         if infer_ret {
             ty = fn_ty(c, ptys, completion, effects, eparam(c));
@@ -6840,14 +6873,21 @@ fn check_closure(c: Ck, e: Int, expected: Int) -> Int {
             if completion != ret {
                 let mut at = fld(c, body, "span");
                 if some(c, body, "tail") { at = espan(c, unwrap(c, body, "tail")); }
-                err(c, "N0300", at, cat5("this closure returns `", show(c, completion), "`, but its type says `", show(c, ret), "`"), "");
-                sec(c, rts, cat3("declared `", show(c, ret), "` here"));
+                err(c, "N0300", at, cat5("this closure returns `", show(c, completion), "`, but its type says `", show(c, ret), "`"),
+                        said);
+                if short == false { sec(c, rts, cat3("declared `", show(c, ret), "` here")); }
             }
         }
     }
-    if completion == unit() {
-        err(c, "N0300", fld(c, body, "span"), cat5("this closure must produce ", article(show(c, ret)), " `", show(c, ret), "`, but its body does not"), "");
-        sec(c, rts, cat3("declared `", show(c, ret), "` here"));
+    if completion == unit() && infer_ret {
+        err(c, "N0300", fld(c, body, "span"), "this closure's body gives no value, and a closure must give one",
+                "end the body with a value on a line of its own; `0` will do where nobody uses it");
+    }
+    if completion == unit() && infer_ret == false {
+        if short { said = str_concat(said, ": end the body with one"); }
+        err(c, "N0300", fld(c, body, "span"), cat5("this closure must produce ", article(show(c, ret)), " `", show(c, ret), "`, but its body does not"),
+                said);
+        if short == false { sec(c, rts, cat3("declared `", show(c, ret), "` here")); }
     }
     close_scope(c);
     ints_pop(c.cfid);
@@ -7781,6 +7821,11 @@ fn unknown_fn_help(c: Ck, name: Str) -> Str {
     let mods = strs_new();
     std_exports(fns, mods);
     let home = strs_find(fns, name);
+    // `map_remove(m, k)`: a `Map` is `@std/hashmap`'s, which needs no `use`; `@std/map` is the ordered one.
+    if str_starts(name, "map_") {
+        let cand = str_concat("hash", name);
+        if strs_find(fns, cand) >= 0 { return cat5("a `Map`'s functions begin `hashmap_`: `", cand, "`, or `m.", str_slice(name, 4, str_len(name)), "(…)`"); }
+    }
     if home >= 0 {
         return use_line(name, strs_get(mods, home));
     }
@@ -8065,6 +8110,9 @@ fn check_call(c: Ck, e: Int, expected: Int, unwanted: Bool) -> Int {
     if target == 0 - 1 {
         if qualified {
             unknown_qualified(c, c.d, callee, sorted(c.alname), sps(c, cs), spe(c, cs), "function");
+            if type_named(c, callee) >= 0 {
+                dg_set_help(c.d, cat5("`", callee, "` is a type: name its fields to make a value, `", callee, "(field: …)`"));
+            }
         } else {
             if why_invisible(c, callee, cs) == false {
                 // `IoCap()`: the question is where authority comes from (N37).
@@ -10287,6 +10335,7 @@ fn check_match(c: Ck, m: Int, expected: Int) -> Int {
                                 "Nazm allows shadowing in a nested scope but not in the same one, so a later mention of a name is never ambiguous");
                     } else {
                         define(c, name, ints_get(binds.tys, k), false, ints_get(binds.starts, k), ints_get(binds.ends, k));
+                        ints_set(c.smut, ints_len(c.smut) - 1, 2);
                         trace_visible(c, ints_get(binds.ends, k));
                         sm_put(c.mvar, ints_get(binds.starts, k), ints_get(binds.ends, k), last_binding(c));
                     }

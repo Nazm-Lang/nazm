@@ -1,7 +1,9 @@
 # {{name}}
 
 A freestanding program for `aarch64-unknown-none` (QEMU's `virt` board): no heap, no C library.
-`nazm check .`; `nazm test tests` checks the pure part on this machine; `nazm build --target
-aarch64-unknown-none . --objects build` writes the objects, `link.ld` and `link.txt`, and
-`bounds.json` (the stack bound). Run under `qemu-system-aarch64 -M virt -cpu cortex-a53
--semihosting`.
+
+- `nazm check .` checks the whole program.
+- `nazm test tests` checks the pure part on this machine.
+
+It uses the board's registers, so `nazm run .` and `nazm build .` refuse it on this machine. Building
+it for the board, the command at the top of `src/main.nz`, is not in this release of `nazm` yet.

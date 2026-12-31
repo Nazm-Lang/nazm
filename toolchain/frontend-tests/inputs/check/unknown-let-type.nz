@@ -1,0 +1,7 @@
+// A `let` whose type is not one: one error, and the value's own type afterwards (0.13.2).
+fn main() {
+    let s: String = "a"
+    println(str_len(s))
+    let q: Str = 5
+    let z: Vec[Foo] = [1]
+}

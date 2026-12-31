@@ -82,6 +82,12 @@ pub fn dg_push(d: Diags, code: Str, severity: Str, start: Int, end: Int, message
     strs_len(d.code) - 1
 }
 
+// Another help for the last diagnostic, where its caller knows more than the one that made it.
+pub fn dg_set_help(d: Diags, help: Str) -> Int {
+    strs_set(d.help, strs_len(d.help) - 1, help);
+    0
+}
+
 // Say which file the last diagnostic reported is in (by load order).
 pub fn dg_in_file(d: Diags, file: Int) -> Int {
     ints_set(d.file, strs_len(d.code) - 1, file);

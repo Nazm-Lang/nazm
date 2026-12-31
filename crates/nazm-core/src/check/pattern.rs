@@ -109,6 +109,7 @@ impl Checker<'_> {
                 let slot = self.allocate(name, *at, *ty, false);
                 self.record_var(*at, slot);
                 self.define(name, *ty, false, Some(*at), slot, at.end);
+                self.scopes.by_pattern(name);
                 slots.push((name.clone(), slot));
             }
             // An or-pattern's later alternatives bind the same names: the same bindings.

@@ -225,6 +225,53 @@ fn the_shipped_nazm_runs_what_the_language_allows_and_explains_what_it_does_not(
         allow(0o644);
     }
 
+    // Each names a repair that works, in the words the frozen `nazm` uses.
+    for (text, says) in [
+        (
+            "fn main() {\n for i in 0..3 { i += 1 }\n}\n",
+            "`let mut next = i`",
+        ),
+        (
+            "fn bump(count: Int) {\n count = 2\n}\nfn main() {}\n",
+            "`let mut next = count`",
+        ),
+        (
+            "fn main() {\n let mut t = 0\n let f = || { t += 1 }\n}\n",
+            "this closure's body gives no value",
+        ),
+        (
+            "fn main() {\n let rows = [[1]]\n rows[0][0] = 2\n}\n",
+            "`let mut item = …[…]`",
+        ),
+    ] {
+        std::fs::write(&file, text).unwrap();
+        let said = |nazm: &Path| {
+            let ran = run(nazm, &["check", path], "");
+            // On Windows the shipped `nazm` writes a path with `/`, the seed as it was given.
+            String::from_utf8([ran.stdout, ran.stderr].concat())
+                .unwrap()
+                .replace('\\', "/")
+        };
+        let shipped = said(&nazm);
+        assert!(shipped.contains(says), "{text}: {shipped}");
+        assert!(!shipped.contains("fix:"), "{text}: {shipped}");
+        assert_eq!(shipped, said(&seed()), "{text}");
+    }
+    // A type that is not one is one error, not a second about the value.
+    std::fs::write(&file, "fn main() {\n let s: String = \"a\"\n}\n").unwrap();
+    let ran = run(&nazm, &["check", path], "");
+    let said = String::from_utf8([ran.stdout, ran.stderr].concat()).unwrap();
+    assert_eq!(said.matches("error[").count(), 1, "{said}");
+    assert!(said.contains("`String` is not a type"), "{said}");
+
+    // A key the map does not hold is reported where `m[key]` is written, not inside the library.
+    let ran = interpret(MISSING_KEY);
+    let err = String::from_utf8_lossy(&ran.stderr);
+    assert!(
+        err.contains("this map holds no such key") && err.contains("a.nz:3:11"),
+        "{err}"
+    );
+
     // An editor may send the protocol's other header.
     let body = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}"#;
     let kind = "Content-Type: application/vscode-jsonrpc; charset=utf-8";
@@ -239,6 +286,8 @@ fn the_shipped_nazm_runs_what_the_language_allows_and_explains_what_it_does_not(
     );
     assert!(out.contains("\"capabilities\""), "{out}{err}");
 }
+
+const MISSING_KEY: &str = "fn main() {\n let m: Map[Str, Int] = {}\n println(m[\"zz\"])\n}\n";
 
 /// The three programs together, compiling with Nazm's own code generator. On macOS, where it is the
 /// default of `nazm run`.
@@ -283,6 +332,14 @@ fn the_shipped_compiler_builds_a_large_function_and_a_run_ends_with_its_reader()
     assert_eq!(
         String::from_utf8_lossy(&ran.stdout).trim(),
         "39999",
+        "{err}"
+    );
+
+    // A compiled program says where `m[key]` is written too.
+    let ran = nazm(MISSING_KEY).output().unwrap();
+    let err = String::from_utf8_lossy(&ran.stderr);
+    assert!(
+        err.contains("this map holds no such key") && err.contains("a.nz:3:11"),
         "{err}"
     );
 

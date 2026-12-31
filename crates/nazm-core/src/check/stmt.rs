@@ -68,9 +68,13 @@ impl Checker<'_> {
                 let ty = match &l.ty {
                     None => self.value_type(&l.value, None),
                     Some(written) => {
+                        let before = self.errors.len();
                         let want = self.resolve_written_type(written);
-                        let got = self.value_type(&l.value, Some(want));
-                        if !self.assignable(got, want) {
+                        // A type that is not one says nothing about the value, whose own type
+                        // stands: no second error blames it.
+                        let unknown = self.errors.len() > before;
+                        let got = self.value_type(&l.value, (!unknown).then_some(want));
+                        if !unknown && !self.assignable(got, want) {
                             self.errors.push(Diagnostic::error(
                                 codes::TYPE_MISMATCH,
                                 l.value.span(),
@@ -82,7 +86,11 @@ impl Checker<'_> {
                                 ),
                             ));
                         }
-                        want
+                        if unknown {
+                            got
+                        } else {
+                            want
+                        }
                     }
                 };
                 if self.scopes.defined_here(&l.name) {
@@ -402,7 +410,16 @@ impl Checker<'_> {
         // replaces part of what `p` holds, so it needs `let mut p` for the same reason
         // `p = q` does — a record is a value, not a handle to one. `docs/user/spec.md`,
         // *Binding mutability reaches every field*.
-        if !binding.mutable {
+        // An item of a list or a map is reached through a handle: `mut` would not help, and the
+        // walk below says what does.
+        let through_handle = matches!(
+            place.path.first(),
+            Some(nazm_syntax::PlaceStep::Index { .. })
+        ) && matches!(
+            binding.ty,
+            Type::Vec(_) | Type::Ints | Type::Strs | Type::Record(_)
+        );
+        if !binding.mutable && !through_handle {
             let written = if place.path.is_empty() {
                 format!("`{}` is not mutable", place.name)
             } else {
@@ -417,6 +434,13 @@ impl Checker<'_> {
             // — `mut` on one is refused — so it gets the other repair as prose instead
             // of an edit that would not compile.
             self.errors.push(match binding.declared_at {
+                Some(at) if binding.by_pattern => d
+                    .help(format!(
+                        "a name a `for` or a pattern introduces is never mutable. Bind a local \
+                         from it under another name, `let mut next = {}`, and change that",
+                        place.name
+                    ))
+                    .secondary(at, "declared here"),
                 Some(at) => d
                     .help("bindings are immutable unless written `let mut`")
                     .secondary(at, "declared here")
@@ -428,10 +452,11 @@ impl Checker<'_> {
                          adding it to a declaration changes nothing else about the \
                          program",
                     ),
-                None => d.help(
-                    "this is a parameter, and parameters are never mutable. Bind a \
-                     local from it instead: `let mut n = n;`",
-                ),
+                None => d.help(format!(
+                    "a parameter is never mutable, nor is a `let` a closure captures. Bind a \
+                     local from it under another name, `let mut next = {}`, and change that",
+                    place.name
+                )),
             });
         }
 
@@ -456,14 +481,23 @@ impl Checker<'_> {
                             continue;
                         }
                         None => {
-                            self.errors.push(Diagnostic::error(
+                            let d = Diagnostic::error(
                                 codes::ARRAY_INDEX,
                                 *span,
                                 format!(
                                     "`[…]` indexes an array, and this is `{}`",
                                     self.show(target)
                                 ),
-                            ));
+                            );
+                            self.errors.push(if through_handle {
+                                d.help(
+                                    "change an item of a list or a map in three steps: take it out \
+                                     with `let mut item = …[…]`, change `item`, and put it back with \
+                                     `…[…] = item`",
+                                )
+                            } else {
+                                d
+                            });
                             self.check_expr(&a.value, None);
                             return;
                         }
@@ -604,6 +638,7 @@ impl Checker<'_> {
             slot,
             f.body.span.start,
         );
+        self.scopes.by_pattern(&f.name);
         // Its last line's value is discarded, as a `while` body's is (R1, 5b.19).
         self.discard_tail = true;
         let _ = self.check_block_inner(&f.body, None);

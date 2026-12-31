@@ -512,7 +512,10 @@ impl Checker<'_> {
                             p.name
                         ),
                     )
-                    .help(format!("`|{}: Int| …`", p.name)),
+                    .help(format!(
+                        "write it after the name, as `|{}: Int| …` does for an `Int`",
+                        p.name
+                    )),
                 );
                 Type::Int
             })
@@ -619,28 +622,47 @@ impl Checker<'_> {
             Completion::Value(actual) if actual == ret => {}
             Completion::Value(actual) => {
                 let (actual, declared) = (self.show(actual), self.show(ret));
-                self.errors.push(
-                    Diagnostic::error(
-                        codes::TYPE_MISMATCH,
-                        body.tail.as_ref().map_or(body.span, |t| t.span()),
-                        format!("this closure returns `{actual}`, but its type says `{declared}`"),
-                    )
-                    .secondary(return_type.span, format!("declared `{declared}` here")),
+                let d = Diagnostic::error(
+                    codes::TYPE_MISMATCH,
+                    body.tail.as_ref().map_or(body.span, |t| t.span()),
+                    format!("this closure returns `{actual}`, but its type says `{declared}`"),
                 );
+                // Written nowhere here where it is taken from the function type expected.
+                self.errors.push(if short {
+                    d.help(format!(
+                        "the function type expected here returns `{declared}`"
+                    ))
+                } else {
+                    d.secondary(return_type.span, format!("declared `{declared}` here"))
+                });
             }
-            Completion::Unit => {
-                let declared = self.show(ret);
+            Completion::Unit if infer_ret => {
                 self.errors.push(
                     Diagnostic::error(
                         codes::TYPE_MISMATCH,
                         body.span,
-                        format!(
-                            "this closure must produce {} `{declared}`, but its body does not",
-                            super::written::article(&declared)
-                        ),
+                        "this closure's body gives no value, and a closure must give one",
                     )
-                    .secondary(return_type.span, format!("declared `{declared}` here")),
+                    .help("end the body with a value on a line of its own; `0` will do where nobody uses it"),
                 );
+            }
+            Completion::Unit => {
+                let declared = self.show(ret);
+                let d = Diagnostic::error(
+                    codes::TYPE_MISMATCH,
+                    body.span,
+                    format!(
+                        "this closure must produce {} `{declared}`, but its body does not",
+                        super::written::article(&declared)
+                    ),
+                );
+                self.errors.push(if short {
+                    d.help(format!(
+                        "the function type expected here returns `{declared}`: end the body with one"
+                    ))
+                } else {
+                    d.secondary(return_type.span, format!("declared `{declared}` here"))
+                });
             }
         }
         self.close_scope();
