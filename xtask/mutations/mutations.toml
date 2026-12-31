@@ -17013,8 +17013,8 @@ killers = [{ package = "nazm-cli", test = "cli_e_l", name = "line_breaks::what_a
 name = "r1-the-formatter-continues-every-line"
 why = "the formatter reads every line break inside a statement as its continuation, indenting each line of a program without semicolons"
 file = "crates/nazm-syntax/src/format.rs"
-find = '''            self.continuing = !self.line_ends_a_statement(kind);'''
-replace = '''            self.continuing = true;'''
+find = '''                self.continuing = !self.line_ends_a_statement(kind) && !self.begins_an_item();'''
+replace = '''                self.continuing = true;'''
 killers = [{ package = "nazm-cli", test = "cli_e_l", name = "line_breaks::the_formatter_lays_out_a_program_without_semicolons_and_keeps_it" }]
 
 [[mutation]]
@@ -20713,3 +20713,29 @@ replace = '''  %ap = getelementptr i8, ptr %w, i64 704
   br label %out'''
 no_killer = "observed by the placement checks, not by a cargo test: `toolchain/commands/tests/sched-placement.sh` (fanin); verified by applying the mutant by hand (openspec/changes/handoff-placement/tasks.md 3.3)"
 judged_by = "toolchain/commands/tests/sched-placement.sh"
+
+[[mutation]]
+name = "v0133-a-list-s-items-continue-its-line"
+why = "the items of a list one to a line are laid out as the continuation of its line again, two levels past where they belong"
+file = "crates/nazm-syntax/src/format.rs"
+find = '''                self.continuing = !self.line_ends_a_statement(kind) && !self.begins_an_item();'''
+replace = '''                self.continuing = !self.line_ends_a_statement(kind);'''
+killers = [{ package = "nazm-syntax", test = "format", name = "a_list_one_item_to_a_line_is_one_level_in" }]
+
+[[mutation]]
+name = "v0133-a-byte-order-mark-is-trivia-anywhere"
+why = "a byte-order mark inside a program is passed over instead of refused"
+file = "crates/nazm-syntax/src/lexer.rs"
+find = '''    if i == 0 && text.starts_with(BYTE_ORDER_MARK) {
+        i = BYTE_ORDER_MARK.len_utf8();'''
+replace = '''    if text.get(i..).is_some_and(|t| t.starts_with(BYTE_ORDER_MARK)) {
+        i += BYTE_ORDER_MARK.len_utf8();'''
+killers = [{ package = "nazm-syntax", test = "format", name = "a_byte_order_mark_is_not_part_of_the_program" }]
+
+[[mutation]]
+name = "v0133-a-moved-byte-order-mark-is-reused"
+why = "an edit that moves a byte-order mark off the start of the file, or to it, keeps what the old scan made of it"
+file = "crates/nazm-syntax/src/incremental.rs"
+find = '''                        && ((i == 0) == (at_old == 0)'''
+replace = '''                        && (true'''
+killers = [{ package = "nazm-syntax", test = "incremental", name = "a_byte_order_mark_is_trivia_only_where_the_file_begins" }]

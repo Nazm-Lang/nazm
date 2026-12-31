@@ -265,6 +265,12 @@ struct Printer<'a> {
     /// Which bracket opened each nesting level, innermost last: `true` for `[` (Gate 2), where
     /// a `;` separates an array's element from its length rather than ending a statement.
     squares: Vec<bool>,
+    /// For each nesting level, innermost last: the block level and continuation of the line a `[`
+    /// that ends its line stands on, `None` for every other bracket. The items of such a list are
+    /// one level in from that line, and its `]` is back at the line's own.
+    lists: Vec<Option<(usize, bool)>>,
+    /// Whether the last line begun was a continuation.
+    line_continuing: bool,
     /// The last two tokens printed. Two, because whether a `-` is negation depends on
     /// what came before *it*, not on the `-`.
     previous: Option<&'a TokenKind>,
@@ -299,6 +305,8 @@ fn print<'a>(text: &'a str, pieces: &'a [Piece<'a>], layout: &'a Layout) -> Stri
         inline: Vec::new(),
         brackets: Vec::new(),
         squares: Vec::new(),
+        lists: Vec::new(),
+        line_continuing: false,
         previous: None,
         before: None,
         previous_end: 0,
@@ -309,8 +317,15 @@ fn print<'a>(text: &'a str, pieces: &'a [Piece<'a>], layout: &'a Layout) -> Stri
     };
     for (i, piece) in pieces.iter().enumerate() {
         let next = pieces.get(i + 1).and_then(|n| n.kind);
+        // Where the next token begins, comments passed over: whether a `[` ends its line.
+        let next_token = pieces
+            .get(i + 1..)
+            .unwrap_or_default()
+            .iter()
+            .find(|n| n.kind.is_some())
+            .map_or(piece.end, |n| n.start);
         match piece.kind {
-            Some(kind) => p.token(piece, kind, i, next),
+            Some(kind) => p.token(piece, kind, i, next, next_token),
             None => p.comment(piece),
         }
     }
@@ -387,6 +402,7 @@ impl<'a> Printer<'a> {
         kind: &'a TokenKind,
         at: usize,
         next: Option<&TokenKind>,
+        next_token: u32,
     ) {
         // A closing brace is printed at the enclosing level, so the level drops before
         // it rather than after — unless its block is on one line, where there is no
@@ -395,6 +411,17 @@ impl<'a> Printer<'a> {
         if *kind == TokenKind::RBrace {
             self.brackets.pop();
             self.squares.pop();
+            self.lists.pop();
+        }
+        // The `]` of a list whose `[` ended its line is level with that line.
+        let closed = if *kind == TokenKind::RBracket {
+            self.lists.pop().flatten()
+        } else {
+            None
+        };
+        if let Some((indent, continuing)) = closed {
+            self.indent = indent;
+            self.continuing = continuing;
         }
         if *kind == TokenKind::RBrace && !closing_inline {
             self.indent = self.indent.saturating_sub(1);
@@ -413,11 +440,13 @@ impl<'a> Printer<'a> {
             && breaks(self.text, self.previous_end, piece.start) >= 1
         {
             self.break_line();
-            self.continuing = !self.line_ends_a_statement(kind);
+            if closed.is_none() {
+                self.continuing = !self.line_ends_a_statement(kind) && !self.begins_an_item();
+            }
         }
 
         if self.fresh_line {
-            if *kind != TokenKind::RBrace && !self.continuing {
+            if *kind != TokenKind::RBrace && closed.is_none() && !self.continuing {
                 self.blank_if_there_was_one(piece.start);
             }
             // A contract clause starts its line at the top level of a declaration (N87).
@@ -456,6 +485,7 @@ impl<'a> Printer<'a> {
                 self.inline.push(inline);
                 self.brackets.push(true);
                 self.squares.push(false);
+                self.lists.push(None);
                 if !inline {
                     self.indent += 1;
                     self.continuing = false;
@@ -467,10 +497,27 @@ impl<'a> Printer<'a> {
             TokenKind::LParen | TokenKind::LBracket => {
                 self.brackets.push(false);
                 self.squares.push(*kind == TokenKind::LBracket);
+                if *kind == TokenKind::LBracket
+                    && !self.in_inline()
+                    && breaks(self.text, piece.end, next_token) >= 1
+                {
+                    self.lists.push(Some((self.indent, self.line_continuing)));
+                    self.indent += if self.line_continuing { 3 } else { 1 };
+                    self.continuing = false;
+                } else {
+                    self.lists.push(None);
+                }
             }
             TokenKind::RParen | TokenKind::RBracket => {
                 self.brackets.pop();
                 self.squares.pop();
+                if *kind == TokenKind::RParen {
+                    self.lists.pop();
+                }
+            }
+            // The next item of a list one to a line begins a line of its own.
+            TokenKind::Comma if self.lists.last().copied().flatten().is_some() => {
+                self.continuing = false;
             }
             TokenKind::Semi
                 if !self.in_inline() && !self.squares.last().copied().unwrap_or(false) =>
@@ -628,7 +675,10 @@ impl<'a> Printer<'a> {
     /// At most one, whatever the input had: more is a preference, and the whole point of
     /// a canonical layout is not to carry preferences.
     fn blank_if_there_was_one(&mut self, start: u32) {
-        if self.out.is_empty() || self.previous == Some(&TokenKind::LBrace) {
+        if self.out.is_empty()
+            || self.previous == Some(&TokenKind::LBrace)
+            || (self.previous == Some(&TokenKind::LBracket) && self.begins_an_item())
+        {
             return;
         }
         if breaks(self.text, self.previous_end, start) >= 2 {
@@ -649,7 +699,14 @@ impl<'a> Printer<'a> {
         }
     }
 
+    /// Whether what comes next begins an item of a list whose `[` ended its line.
+    fn begins_an_item(&self) -> bool {
+        self.lists.last().copied().flatten().is_some()
+            && matches!(self.previous, Some(TokenKind::LBracket | TokenKind::Comma))
+    }
+
     fn pad(&mut self) {
+        self.line_continuing = self.continuing;
         let levels = self.indent + if self.continuing { 2 } else { 0 };
         for _ in 0..levels {
             self.out.push_str(INDENT);

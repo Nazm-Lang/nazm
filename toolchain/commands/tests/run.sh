@@ -928,6 +928,7 @@ part_lsp() {
     (fixture lsp "$d/ref")
     (fixture lsp "$d/got")
     session "$s" "$d/ref" "$ref"
+    perl -0pi "$root/toolchain/commands/tests/lsp-own-words.pl" "$d/ref.record"
     session "$s" "$d/got" "$port"
     if grep -q '^exit 6$' "$d/got.record"; then
       refused=$((refused + 1)); echo "  refused: $name: $(grep 'not carried' "$d/got.err" | cut -c1-100)"
@@ -969,6 +970,7 @@ part_lsp() {
       if [ $mode = open ]; then m=""; else m=$mode; fi
       if ! python3 -I "$R5_ROOT/toolchain/commands/tests/lsp-session.py" "$R5_ROOT/$f" $m > "$d/$mode.in"; then verdict=skipped; break; fi
       (cd "$R5_ROOT" && { rc=0; "$R5_REF" lsp < "$d/$mode.in" > "$d/ref.$mode" 2>&1 || rc=$?; echo "exit $rc" >> "$d/ref.$mode"; })
+      perl -0pi "$R5_ROOT/toolchain/commands/tests/lsp-own-words.pl" "$d/ref.$mode"
       (cd "$R5_ROOT" && { rc=0; timeout "$R5_DEADLINE" "$R5_PORT" lsp < "$d/$mode.in" > "$d/got.$mode" 2>&1 || rc=$?; echo "exit $rc" >> "$d/got.$mode"; })
       if grep -q "^exit 6$" "$d/got.$mode"; then verdict=refused; why=$(grep -o "lsp: not carried.*" "$d/got.$mode"); break; fi
       if grep -q "^exit 124$" "$d/got.$mode"; then verdict=timeout; break; fi

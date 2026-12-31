@@ -1170,7 +1170,7 @@ pub fn tokens(lexemes: &[Lexeme]) -> Vec<Token> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Lexeme {
     Token(Token),
-    /// A run of ASCII whitespace, newlines included.
+    /// A run of ASCII whitespace, newlines included, or the byte-order mark a file begins with.
     Whitespace(Span),
     /// `//` to the end of its line, the newline excluded.
     Comment(Span),
@@ -1213,13 +1213,16 @@ pub(crate) fn eof(file: FileId, text: &str) -> Lexeme {
     })
 }
 
+/// U+FEFF, which a file may begin with.
+pub(crate) const BYTE_ORDER_MARK: char = '\u{feff}';
+
 /// Scan the one lexeme that begins at byte `i` of `text`, which must be a lexeme boundary,
 /// and return it with the offset just past it.
 ///
 /// **Context-free from a boundary, and one byte of lookahead** (N76): what this returns
 /// depends only on `text[i..]`, and of that only on the lexeme's own bytes and at most the
 /// one byte after it — the byte that ends a run, or the second byte of a two-character
-/// operator. Incremental relexing (`crate::incremental`) rests on exactly that, and its
+/// operator. The one exception is a byte-order mark, trivia only at byte 0. Incremental relexing (`crate::incremental`) rests on exactly that, and its
 /// equality test against a full scan is what would notice if it stopped being true.
 pub(crate) fn scan_one(
     file: FileId,
@@ -1243,6 +1246,13 @@ pub(crate) fn scan_one(
         ($l:expr) => {
             return ($l, i)
         };
+    }
+
+    // A byte-order mark that begins the file, as some editors write one, is not part of the
+    // program: trivia of its own. Anywhere else it is a character like any other (`N0001`).
+    if i == 0 && text.starts_with(BYTE_ORDER_MARK) {
+        i = BYTE_ORDER_MARK.len_utf8();
+        emit!(Lexeme::Whitespace(Span::new(file, at(start), at(i))));
     }
 
     // Whitespace, one lexeme per run: the tree keeps the bytes, and nothing needs to

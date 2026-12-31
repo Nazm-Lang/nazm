@@ -262,6 +262,9 @@ impl Revision {
                         .get(m)
                         .is_some_and(|l| l.span().start as usize == at_old)
                         && m >= first_changed
+                        // A byte-order mark is trivia only where it begins the file.
+                        && ((i == 0) == (at_old == 0)
+                            || !text.get(i..).is_some_and(|t| t.starts_with(lexer::BYTE_ORDER_MARK)))
                     {
                         resync = Some(m);
                         break;
