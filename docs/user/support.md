@@ -125,7 +125,7 @@ archive where no `cargo` or `rustc` is reachable, then checks, runs, builds and 
 | macOS x86_64 (`x86_64-apple-darwin`) | on the host, cross-built | passed | **under Rosetta 2** on Apple silicon |
 | Linux ARM64 (`aarch64-unknown-linux-gnu`) | in the contained runner (`cargo xtask contained archive`) | passed | a clean Debian container with only clang (`docker/clean-install.Dockerfile`) |
 | Linux x86_64 (`x86_64-unknown-linux-gnu`) | the Nazm-built toolchain, cross-built by its aarch64 stage 3 (`scripts/release-archive.sh`, 0.12.0 in progress) | passed | **under emulation**: a clean Debian 13 `linux/amd64` container on Apple silicon (Docker Desktop's Rosetta) |
-| Windows x86_64 (`x86_64-pc-windows-gnu`) | the Nazm-built toolchain, from its aarch64 macOS stage 3 (`scripts/release-archive.sh`) | passed | a Windows 10 PC (0.13.1: `toolchain/commands/tests/installed-windows.ps1`) |
+| Windows x86_64 (`x86_64-pc-windows-gnu`) | the Nazm-built toolchain, from its aarch64 macOS stage 3 (`scripts/release-archive.sh`) | passed | a Windows 10 PC (0.13.2: `toolchain/commands/tests/installed-windows.ps1`) |
 
 The five archives of each release are on its GitHub release page. An archive you build yourself is under
 `target/archives/`.

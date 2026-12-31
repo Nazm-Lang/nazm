@@ -345,7 +345,7 @@ reference host for a subset. A target is promoted by evidence, in a minor releas
 
 ## History: the pre-1.0 policy
 
-*0.13.2 (TODO(gate): release date).* Fixes, and one function added (`json_parse_within`). One change can alter a 0.13.1 program:
+*0.13.2 (2026-12-31).* Fixes, and one function added (`json_parse_within`). One change can alter a 0.13.1 program:
 `fs_read` and `fs_write` give an `Err` where they stopped the program.
 
 *0.13.1 (2026-12-30).* Fixes of `nazm run` on a terminal and of an installed `nazm` on Windows; no change to the language or the library.
