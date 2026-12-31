@@ -207,6 +207,46 @@ fn a_list_one_item_to_a_line_is_one_level_in() {
 }
 
 #[test]
+fn a_block_comment_is_one_space_from_what_follows_it() {
+    for (written, wanted) in [
+        (
+            "fn main() { let a = 1 /* c */ }\n",
+            "fn main() {\n    let a = 1 /* c */\n}\n",
+        ),
+        (
+            "/* c */ fn main() { /* d */ }\n",
+            "/* c */ fn main() { /* d */\n}\n",
+        ),
+        (
+            "fn main() {\n    let a = 1; /* c */ /* d */ // e\n}\n",
+            "fn main() {\n    let a = 1; /* c */ /* d */ // e\n}\n",
+        ),
+        (
+            "fn f(a: Int /* c */, b: Int /* d */) { }\n",
+            "fn f(a: Int /* c */, b: Int /* d */) { }\n",
+        ),
+        (
+            "fn main() {\n    /* c */ f(1, /* d */ -2)\n}\n",
+            "fn main() {\n    /* c */ f(1, /* d */ -2)\n}\n",
+        ),
+        (
+            "fn main() {\n    f(/* c */ 1)\n}\n",
+            "fn main() {\n    f( /* c */ 1)\n}\n",
+        ),
+    ] {
+        assert_eq!(holds("a block comment", written), wanted);
+    }
+}
+
+#[test]
+fn a_list_a_for_goes_over_is_apart_from_its_in() {
+    let wanted =
+        "fn main() {\n    for x in [1, 2] { f(x[0]) }\n    for y in [\n        1,\n    ] { }\n}\n";
+    assert_eq!(holds("spaced", wanted), wanted);
+    assert_eq!(holds("glued", &wanted.replace("in [", "in[")), wanted);
+}
+
+#[test]
 fn a_byte_order_mark_is_not_part_of_the_program() {
     let out = nazm_syntax::format::format("\u{feff}fn main() { 1 }\n").unwrap();
     assert_eq!(out, "fn main() { 1 }\n");

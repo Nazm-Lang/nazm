@@ -1,0 +1,2 @@
+﻿fn main() -> Int { zz } // the mark is no character of this line, whose error is at column 20
+fn f() -> Int { yy }

@@ -184,7 +184,10 @@ impl SourceMap {
             if !text.ends_with('\n') {
                 text.push('\n');
             }
-            let mut line_starts = vec![0u32];
+            // A byte-order mark that begins a file is no character of its first line: nobody sees one,
+            // and an editor counts columns without it.
+            let mark = u32::from(text.starts_with('\u{feff}')) * 3;
+            let mut line_starts = vec![mark];
             for (i, b) in text.bytes().enumerate() {
                 if b == b'\n' {
                     // Saturating rather than panicking: a source file over 4GB is not a
@@ -363,6 +366,17 @@ mod tests {
         let col = m.line_col(at(f, x_at, x_at)).column;
         let char_index = m.text(f).chars().position(|c| c == 'x').unwrap();
         assert_eq!(col, u32::try_from(char_index + 1).unwrap());
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_no_character_of_the_first_line() {
+        let (m, f) = one("\u{feff}one\ntwo\n");
+        assert_eq!(m.line_col(at(f, 0, 0)), LineCol { line: 1, column: 1 });
+        assert_eq!(m.line_col(at(f, 3, 4)), LineCol { line: 1, column: 1 });
+        assert_eq!(m.line_col(at(f, 5, 6)), LineCol { line: 1, column: 3 });
+        assert_eq!(m.line_text(at(f, 0, 0)), "one");
+        assert_eq!(m.line_text(at(f, 5, 6)), "one");
+        assert_eq!(m.line_col(at(f, 8, 8)), LineCol { line: 2, column: 2 });
     }
 
     #[test]
