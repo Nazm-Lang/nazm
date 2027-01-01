@@ -12,8 +12,9 @@ use "@std/text"
 /// move makes (small-object-allocator, design *M*): a drop after a move, and a move of a local that
 /// is read later; and the four a wrong borrow makes (region-allocation, design *P1*): a borrow
 /// returned, its root dropped before a use of it, a borrow stored in a variant, and a borrow dropped;
-/// and the thirteen a wrong region makes (design *R1*), from 11 on, named in `region_kind`.
-fn kinds() -> Int { 24 }
+/// the thirteen a wrong region makes (design *R1*), from 11 on, named in `region_kind`; and a value given to a task by
+/// a copy of it (`language-step-9`, design *D2*).
+fn kinds() -> Int { 25 }
 
 fn kind_name(k: Int) -> Str {
     if k == 0 { "a drop removed" } else if k == 1 { "a failure edge removed" } else if k == 2 { "a jump past the last block" } else if k == 3 { "a return of a local of another type" } else if k == 4 { "a parameter moved" } else if k == 5 { "a drop after a move" } else if k == 6 { "a move of a local read later" } else if k == 7 { "a borrow returned" } else if k == 8 { "a root dropped before its borrow's use" } else if k == 9 { "a borrow stored in a variant" } else if k == 10 { "a borrow dropped" } else { region_kind(k) }
@@ -26,11 +27,11 @@ fn must_say(k: Int) -> Str {
 }
 
 fn region_kind(k: Int) -> Str {
-    if k == 11 { "a region freed before its value's last use" } else if k == 12 { "a region not freed" } else if k == 13 { "a region's value returned" } else if k == 14 { "a region's value given to a task" } else if k == 15 { "a region's value given to a function that can keep it" } else if k == 16 { "another function's boxes in a region's" } else if k == 17 { "a region opened twice" } else if k == 18 { "a region freed later than its value" } else if k == 19 { "a region's box thrown away" } else if k == 20 { "a region's box of a string" } else if k == 21 { "a box of no region in a clone's result" } else if k == 22 { "a region not freed on failure" } else { "a value dropped after its box took it" }
+    if k == 11 { "a region freed before its value's last use" } else if k == 12 { "a region not freed" } else if k == 13 { "a region's value returned" } else if k == 14 { "a region's value given to a task" } else if k == 15 { "a region's value given to a function that can keep it" } else if k == 16 { "another function's boxes in a region's" } else if k == 17 { "a region opened twice" } else if k == 18 { "a region freed later than its value" } else if k == 19 { "a region's box thrown away" } else if k == 20 { "a region's box of a string" } else if k == 21 { "a box of no region in a clone's result" } else if k == 22 { "a region not freed on failure" } else if k == 23 { "a value dropped after its box took it" } else { "a value given by a copy" }
 }
 
 fn region_says(k: Int) -> Str {
-    if k == 11 { "after its region is freed" } else if k == 12 { "may still be open" } else if k == 13 { "which is in region" } else if k == 14 { "gives a task" } else if k == 15 { "can keep it" } else if k == 16 { "not all of region" } else if k == 17 { "opens region" } else if k == 18 { "after its value is dropped" } else if k == 19 { "may not reach its result" } else if k == 20 { "owns more than boxes" } else if k == 21 { "of region" } else if k == 22 { "unwinds while region" } else { "after a move took its value" }
+    if k == 11 { "after its region is freed" } else if k == 12 { "may still be open" } else if k == 13 { "which is in region" } else if k == 14 { "gives a task" } else if k == 15 { "can keep it" } else if k == 16 { "not all of region" } else if k == 17 { "opens region" } else if k == 18 { "after its value is dropped" } else if k == 19 { "may not reach its result" } else if k == 20 { "owns more than boxes" } else if k == 21 { "of region" } else if k == 22 { "unwinds while region" } else if k == 23 { "after a move took its value" } else { "was not given" }
 }
 
 fn caught_by(errors: Strs, k: Int) -> Bool {
@@ -528,6 +529,35 @@ fn mutate_stmt(f: MirFn, s: Stmt, kind: Int) -> Vec[Stmt] {
     out
 }
 
+/// The local a primitive's one operand is, or -1.
+fn one_read(args: Vec[Operand]) -> Int {
+    if vec_len(args) != 1 { return 0 - 1 }
+    match vec_get(args, 0) {
+        Operand.Local(l: l) => l,
+        Operand.Const(c: _) => 0 - 1,
+    }
+}
+
+/// The first value given made a copy: its local keeps a reference to what the task changes.
+fn apply_gives(f: MirFn, tt: TypeTable, undo: Vec[Block], at: Ints) -> Bool {
+    for bi in 0..vec_len(f.blocks) {
+        let b = vec_get(f.blocks, bi)
+        for si in 0..vec_len(b.stmts) {
+            match vec_get(b.stmts, si) {
+                Stmt.Assign(dst: d, value: Rvalue.Primitive(op: op, elem: e, args: args), unwind: _) => {
+                    let l = one_read(args)
+                    if op == "give" && l >= 0 && stores(tt, e) {
+                        replace(f, bi, with_instead(b, si, Stmt.Assign(dst: d, value: Rvalue.Copy(l: l), unwind: 0 - 1)), b.term, undo, at)
+                        return true
+                    }
+                },
+                _ => {},
+            }
+        }
+    }
+    false
+}
+
 /// Run every mutant over every function of `p`; one line per mutant the validator missed, a line for
 /// each kind with the functions it was made in, then a summary: how many were made and how many caught.
 pub fn mutants(p: MirProgram, tt: TypeTable) -> Strs ! {} {
@@ -545,7 +575,7 @@ pub fn mutants(p: MirProgram, tt: TypeTable) -> Strs ! {} {
             for k in 0..kinds() {
                 let undo: Vec[Block] = vec_new()
                 let at = ints_new()
-                if (k < 5 && apply(f, k, undo, at)) || ((k == 5 || k == 6) && apply_moves(f, tt, k, undo, at)) || (k >= 7 && k < 11 && apply_borrows(f, tt, k, undo, at)) || (k >= 11 && apply_regions(p, f, k, undo, at)) {
+                if (k < 5 && apply(f, k, undo, at)) || ((k == 5 || k == 6) && apply_moves(f, tt, k, undo, at)) || (k >= 7 && k < 11 && apply_borrows(f, tt, k, undo, at)) || (k >= 11 && k < 24 && apply_regions(p, f, k, undo, at)) || (k == 24 && apply_gives(f, tt, undo, at)) {
                     made += 1
                     ints_set(sites, k, ints_get(sites, k) + 1)
                     let said = verify_fn(p, tt, f)

@@ -1625,7 +1625,7 @@ fn co_stmt(lo: Lo, s: Int) -> Str {
         let list = sx_items(t, sx_field(t, n, "args"));
         let mut i = 0;
         while i < ints_len(list) {
-            strs_push(args, co_expr(lo, ints_get(list, i)));
+            strs_push(args, co_argument(lo, ints_get(list, i)));
             i = i + 1;
         }
         let cs = sx_field(t, n, "callee_span");
@@ -3341,7 +3341,7 @@ fn co_call_parts(lo: Lo, cs: Int, pre: Strs, list: Ints, span: Int) -> Str {
     co_push_all(args, pre);
     let mut i = 0;
     while i < ints_len(list) {
-        strs_push(args, co_expr(lo, ints_get(list, i)));
+        strs_push(args, co_argument(lo, ints_get(list, i)));
         i = i + 1;
     }
     if co_halted(lo) { return ""; }
@@ -3654,6 +3654,23 @@ fn co_variant_value(lo: Lo, et: Int, v: Int, inits: Strs, at: Int) -> Str {
 }
 
 // A name read (`Var`): a constant's value (Gate 2) or a static `Atomic`'s cell, else its binding.
+// An argument: where it is given (`language-step-9`, D2), the built-in `give` of its local, which no program can
+// name: the local's value moved out of it, once nothing else is found to reach what it holds.
+fn co_argument(lo: Lo, e: Int) -> Str {
+    if sx_kind(lo.t, e) == tk_tuple() || sx_text(lo.t, e) != "Var" { return co_expr(lo, e); }
+    let span = sx_field(lo.t, e, "span");
+    if ck_given(lo.c, co_abs_s(lo, span), co_abs_e(lo, span)) == false { return co_expr(lo, e); }
+    let l = co_local_at(lo, span);
+    if co_halted(lo) { return ""; }
+    if ints_get(lo.lshr, l) >= 0 { return co_stopped(lo, "a shared binding given"); }
+    let ty = ints_get(lo.lty, l);
+    let fields = strs_new();
+    strs_push(fields, co_field_first("builtin", json_str("give")));
+    strs_push(fields, co_field("type_args", co_list(one_str(json_str(co_durable(lo, ty))))));
+    strs_push(fields, co_field("args", co_list(one_str(co_node(lo, "local", co_field_first("local", int_to_str(l)), ty, span)))));
+    co_node(lo, "builtin", str_join(fields, ""), ty, span)
+}
+
 fn co_var(lo: Lo, name: Str, span: Int) -> Str {
     if ck_binding_at(lo.c, co_abs_s(lo, span), co_abs_e(lo, span)) < 0 {
         let u = ck_const_at(lo.c, co_abs_s(lo, span), co_abs_e(lo, span));
@@ -4312,6 +4329,12 @@ fn co_field_first(name: Str, value: Str) -> Str { str_concat(str_concat(json_str
 fn co_field(name: Str, value: Str) -> Str { str_concat(",", co_field_first(name, value)) }
 fn co_op_first(op: Str) -> Str { co_field_first("op", json_str(op)) }
 fn co_object(parts: Strs) -> Str { str_concat(str_concat("{", str_join(parts, "")), "}") }
+fn one_str(s: Str) -> Strs {
+    let out = strs_new();
+    strs_push(out, s);
+    out
+}
+
 fn co_list(items: Strs) -> Str { str_concat(str_concat("[", str_join(items, ",")), "]") }
 fn co_list_of(items: Strs) -> Str { co_list(items) }
 

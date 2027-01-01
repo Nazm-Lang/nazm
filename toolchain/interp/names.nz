@@ -251,6 +251,7 @@ pub fn builtin_names() -> Strs {
     strs_push(n, "task_exit_message")
     strs_push(n, "task_exit_by")
     strs_push(n, "fail_with")
+    strs_push(n, "chan_give")
     n
 }
 
@@ -499,3 +500,4 @@ pub const B_TASK_EXIT_CODE: Int = 241
 pub const B_TASK_EXIT_MESSAGE: Int = 242
 pub const B_TASK_EXIT_BY: Int = 243
 pub const B_FAIL_WITH: Int = 244
+pub const B_CHAN_GIVE: Int = 245

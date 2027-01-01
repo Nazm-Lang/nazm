@@ -3262,8 +3262,17 @@ fn spawn_stmt(p: Px) -> Int {
     }
     if expect(p, k_lparen(), "to start the arguments") < 0 { return 0 - 1; }
     let args = ints_new();
+    // `give xs`: the argument is moved into the task. The word's span, for each argument it is before; `give` is a
+    // name everywhere else.
+    let gives = ints_new();
+    let mut given = false;
     if at(p, k_rparen()) == false {
         while true {
+            if at_word(p, "give") && kat(p, pos(p) + 1) == k_ident() {
+                ints_push(gives, peek_span(p));
+                bump(p);
+                given = true;
+            } else { ints_push(gives, sx_none(t)); }
             let e = expr(p);
             if e < 0 { return 0 - 1; }
             ints_push(args, e);
@@ -3278,6 +3287,8 @@ fn spawn_stmt(p: Px) -> Int {
     fa(f, "callee_span", callee_span);
     fa(f, "args", mk_list(t, args));
     fa(f, "span", join(t, start, end));
+    // Written only where there is one, so a tree without `give` is what it was.
+    if given { fa(f, "gives", mk_list(t, gives)); }
     mk_struct(t, "Spawn", f)
 }
 

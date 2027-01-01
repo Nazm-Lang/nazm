@@ -1,0 +1,78 @@
+fresh: normal
+alias_live: failed N0421: this value cannot be given: something else still holds it, or part of it at give-shared.nz:18:114
+alias_dead: failed N0421: this value cannot be given: something else still holds it, or part of it at give-shared.nz:19:114
+alias_give_other: failed N0421: this value cannot be given: something else still holds it, or part of it at give-shared.nz:20:120
+alias_scope_over: normal
+call_result: normal
+call_alias: failed N0421: this value cannot be given: something else still holds it, or part of it at give-shared.nz:23:120
+made: normal
+kept_in_vec: failed N0421: this value cannot be given: something else still holds it, or part of it at give-shared.nz:25:139
+popped: normal
+got: failed N0421: this value cannot be given: something else still holds it, or part of it at give-shared.nz:27:137
+vec: normal
+vec_part: failed N0421: this value cannot be given: something else still holds it, or part of it at give-shared.nz:29:147
+vec_twice: failed N0421: this value cannot be given: something else still holds it, or part of it at give-shared.nz:30:162
+rec: normal
+rec_copy: failed N0421: this value cannot be given: something else still holds it, or part of it at give-shared.nz:32:122
+rec_id: normal
+rec_field: failed N0421: this value cannot be given: something else still holds it, or part of it at give-shared.nz:34:126
+rec_from_local: failed N0421: this value cannot be given: something else still holds it, or part of it at give-shared.nz:35:128
+rec_lit_used: normal
+two_same: failed N0421: this value cannot be given: something else still holds it, or part of it at give-shared.nz:37:138
+two: normal
+enum: normal
+a4
+enum_str: normal
+enum_n: normal
+enum_alias: failed N0421: this value cannot be given: something else still holds it, or part of it at give-shared.nz:42:132
+matched: normal
+matched_out: failed N0421: this value cannot be given: something else still holds it, or part of it at give-shared.nz:44:181
+arr: normal
+bytes: normal
+bytes_alias: failed N0421: this value cannot be given: something else still holds it, or part of it at give-shared.nz:47:134
+bytes_empty: failed N0421: this value cannot be given: something else still holds it, or part of it at give-shared.nz:48:125
+abc
+bytes_lit: normal
+abcdef
+bytes_view: normal
+a
+strs: normal
+map: normal
+map_part: failed N0421: this value cannot be given: something else still holds it, or part of it at give-shared.nz:53:199
+2
+closure: normal
+1
+reassign: normal
+received: normal
+received_held: failed N0421: this value cannot be given: something else still holds it, or part of it at give-shared.nz:57:189
+refused
+closed: normal
+chan_in_rec: normal
+same_arg: normal
+loop: normal
+swap: normal
+int: normal
+x1
+str: normal
+tuple_vec: normal
+e
+d
+defer_after: normal
+if_value: normal
+block_value: normal
+if_alias: failed N0421: this value cannot be given: something else still holds it, or part of it at give-shared.nz:69:144
+field_set: failed N0421: this value cannot be given: something else still holds it, or part of it at give-shared.nz:70:139
+field_set_fresh: normal
+elem_rec: failed N0421: this value cannot be given: something else still holds it, or part of it at give-shared.nz:72:149
+vecrec: normal
+for_read: normal
+param: failed N0421: this value cannot be given: something else still holds it, or part of it at give-shared.nz:15:85
+param_local: failed N0421: this value cannot be given: something else still holds it, or part of it at give-shared.nz:15:85
+bytes_slice: failed N0421: this value cannot be given: something else still holds it, or part of it at give-shared.nz:77:154
+bytes_slice_give: normal
+bytes_slice_empty: failed N0421: this value cannot be given: something else still holds it, or part of it at give-shared.nz:79:160
+bytes_of_empty: failed N0421: this value cannot be given: something else still holds it, or part of it at give-shared.nz:80:134
+two_gives: failed N0421: this value cannot be given: something else still holds it, or part of it at give-shared.nz:81:136
+wide: failed N0421: this value cannot be given: something else still holds it, or part of it at give-shared.nz:82:219
+opt: normal
+queued_drop: normal

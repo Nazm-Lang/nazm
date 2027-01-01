@@ -252,6 +252,8 @@ fn bi_own_rows() -> Strs {
     strs_push(s, "task_exit_message|TaskHandle|Str|0||1||||fresh|none");
     strs_push(s, "task_exit_by|TaskHandle|Int|0||1||||fresh|none");
     strs_push(s, "fail_with|Str|Int|0||1||||fresh|none");
+    // `give` in a channel (`language-step-9`, D2): `chan_send_of`, moving the value in.
+    strs_push(s, "chan_give|Chan[T],T|Bool|1||1||||derive|write:0:1");
     s
 }
 
@@ -274,7 +276,7 @@ pub fn bi_identity() -> Strs {
     strs_push(s, "0.13.2");
     strs_push(s, "nazm.interface/13");
     strs_push(s, "nazm.check/5");
-    strs_push(s, "234");
+    strs_push(s, "235");
     strs_push(s, "str_len");
     strs_push(s, "0");
     strs_push(s, "1");
@@ -1556,6 +1558,12 @@ pub fn bi_identity() -> Strs {
     strs_push(s, "1");
     strs_push(s, "Str");
     strs_push(s, "Int");
+    strs_push(s, "chan_give");
+    strs_push(s, "1");
+    strs_push(s, "2");
+    strs_push(s, "Chan[T]");
+    strs_push(s, "T");
+    strs_push(s, "Bool");
     strs_push(s, "34");
     strs_push(s, "Int");
     strs_push(s, "Bool");
@@ -1591,7 +1599,7 @@ pub fn bi_identity() -> Strs {
     strs_push(s, "Select");
     strs_push(s, "TaskHandle");
     strs_push(s, "TaskStart");
-    strs_push(s, "111");
+    strs_push(s, "113");
     strs_push(s, "ALIAS_COLLIDES");
     strs_push(s, "ALREADY_DEFINED_IN_SCOPE");
     strs_push(s, "AMBIGUOUS_IMPORT");
@@ -1634,6 +1642,7 @@ pub fn bi_identity() -> Strs {
     strs_push(s, "FOREIGN_SYMBOL");
     strs_push(s, "FOREIGN_TYPE");
     strs_push(s, "GENERIC_MAIN");
+    strs_push(s, "GIVE_REFUSED");
     strs_push(s, "ILLEGAL_TASK_CAPTURE");
     strs_push(s, "IMPL_CONFLICT");
     strs_push(s, "IMPL_METHOD_MISMATCH");
@@ -1698,6 +1707,7 @@ pub fn bi_identity() -> Strs {
     strs_push(s, "UNREACHABLE_STATEMENT");
     strs_push(s, "UNSATISFIED_REQUIREMENT");
     strs_push(s, "UNSUPPORTED_CONSTRUCT");
+    strs_push(s, "USED_AFTER_GIVE");
     strs_push(s, "VARIANT_AMBIGUOUS");
     strs_push(s, "WILDCARD_COVERS_VARIANTS");
     strs_push(s, "WRONG_ARGUMENT_COUNT");

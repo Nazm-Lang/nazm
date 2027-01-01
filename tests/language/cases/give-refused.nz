@@ -1,0 +1,124 @@
+// `give` and `chan_give`: what may not be given, and what is used after it was.
+struct Two { xs: Ints, n: Int }
+
+struct Hooked { f: fn(Int) -> Int }
+
+enum Shape { Dot, Line(points: Ints) }
+
+fn work(xs: Ints) { }
+
+fn part(t: Two) { }
+
+fn count(n: Int) { }
+
+fn hooked(h: Hooked) { }
+
+fn boxed(b: Box[Int]) { }
+
+fn a_parameter(sp: SpawnCap, c: Chan[Ints], xs: Ints) ! { spawn } {
+    scope { spawn work(give xs) }
+    chan_give(c, xs);
+}
+
+fn not_a_name(sp: SpawnCap, c: Chan[Ints]) ! { spawn } {
+    let t = Two(xs: [1], n: 1)
+    scope { spawn work(give t.xs) }
+    chan_give(c, [1, 2]);
+}
+
+fn bound_by_a_pattern(c: Chan[Ints], s: Shape, rows: Vec[Ints]) {
+    match s {
+        Shape.Dot => {},
+        Shape.Line(points: p) => { chan_give(c, p); },
+    }
+    for row in rows { chan_give(c, row); }
+    let (left, right) = ([1], [2])
+    chan_give(c, left);
+}
+
+fn used_after(sp: SpawnCap) -> Int ! { spawn } {
+    let xs = [1]
+    scope {
+        spawn work(give xs)
+        ints_push(xs, 2);
+    }
+    ints_len(xs)
+}
+
+fn on_one_path(c: Chan[Ints], yes: Bool) -> Int {
+    let xs = [1]
+    if yes { chan_give(c, xs); } else { ints_push(xs, 1); }
+    ints_len(xs)
+}
+
+fn a_later_round(c: Chan[Ints]) {
+    let xs = [1]
+    for i in 0..3 { chan_give(c, xs); }
+    let ys = [1]
+    let mut n = 0
+    while n < 3 {
+        n += ints_len(ys)
+        if n == 2 { chan_give(c, ys); continue }
+    }
+}
+
+fn twice(c: Chan[Ints]) {
+    let xs = [1]
+    chan_give(c, xs);
+    chan_give(c, xs);
+}
+
+fn in_one_spawn(sp: SpawnCap, c: Chan[Ints]) ! { spawn } {
+    let xs = [1]
+    scope { spawn both(give xs, give xs) }
+}
+
+fn both(a: Ints, b: Ints) { }
+
+fn held_by_a_closure(c: Chan[Ints]) {
+    let xs = [1]
+    let f = fn() -> Int { ints_len(xs) }
+    chan_give(c, xs);
+}
+
+fn from_a_closure(c: Chan[Ints]) {
+    let xs = [1]
+    let f = fn() -> Bool { chan_give(c, xs) }
+}
+
+fn deferred(c: Chan[Ints]) {
+    let xs = [1]
+    defer { ints_push(xs, 1); }
+    chan_give(c, xs);
+    let ys = [1]
+    defer { chan_give(c, ys); }
+}
+
+fn while_read(c: Chan[Ints], d: Chan[Shape]) {
+    let xs = [1]
+    for x in xs { chan_give(c, xs); break }
+    let s = Shape.Line(points: [1])
+    match s {
+        Shape.Dot => {},
+        Shape.Line(points: p) => { chan_give(d, s); },
+    }
+}
+
+fn of_what(sp: SpawnCap) ! { spawn } {
+    let h = Hooked(f: fn(n: Int) -> Int { n })
+    let b = box_new(1)
+    scope {
+        spawn hooked(give h)
+        spawn boxed(give b)
+        let xs = [1]
+        spawn work(xs)
+    }
+}
+
+fn copied_in(c: Chan[Ints], s: Select, d: Chan[Box[Int]]) {
+    let xs = [1]
+    chan_send_of(c, xs);
+    sel_send(s, c, xs);
+}
+
+fn main() { }

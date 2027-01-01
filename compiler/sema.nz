@@ -344,6 +344,10 @@ pub struct Ck {
     // `break`'s or `continue`'s label, how many loops out the one it names is.
     llabel: Strs,
     mout: Smap,
+    // Each name given to a task or a channel (`give`, `chan_give`), by its span; and how many there are in the
+    // function being checked.
+    mgive: Smap,
+    ngive: Ints,
     mcons: Smap,
     msite: Smap,
     // Per call site: the trait method a call through a bound is (or -1), and the first type
@@ -1570,7 +1574,16 @@ fn derived_by(c: Ck, t: Int, equality: Bool, stop_trait: Int, exact: Bool) -> St
 // to the first component that may not cross, as `derived` writes it.
 fn task_safety(c: Ck, t: Int) -> Str { derived_walk(c, t, 2, 0 - 1, false) }
 
-// The walk, for ordering (`mode` 0), equality (1) or crossing into a task (2).
+// Whether a value of `t` may be given to a task (`language-step-9`, D2), as `task_safety` writes it: what may
+// cross, and the sequences, whose storage then has no other reference: `Ints`, `Strs`, `Bytes`, a `Vec`, and
+// records, enums and arrays of them. Never a `Box`, a `Chain`, a `Cell`, a `Select`, a function value or a type
+// parameter.
+fn give_safety(c: Ck, t: Int) -> Str { derived_walk(c, t, 3, 0 - 1, false) }
+
+// Whether a value of `t` holds storage a task can change, so it crosses only when given.
+fn must_give(c: Ck, t: Int) -> Bool { task_safety(c, t) != "" && give_safety(c, t) == "" }
+
+// The walk, for ordering (`mode` 0), equality (1), crossing into a task (2) or being given to one (3).
 fn derived_walk(c: Ck, top: Int, mode: Int, stop_trait: Int, exact: Bool) -> Str {
     // A `Box` or `Chain` compares by what it holds (L6): equality looks through them.
     let t = open_derived(c, top, mode == 1);
@@ -1671,6 +1684,11 @@ fn open_derived(c: Ck, t: Int, through: Bool) -> Int {
 
 fn leaf_mode(c: Ck, t: Int, mode: Int) -> Bool {
     if mode == 2 { return crosses(c, t); }
+    if mode == 3 {
+        let n = bname_of(c, t);
+        if tag(c, t) == tag_vec() { return give_safety(c, targ(c, t, 0)) == ""; }
+        return crosses(c, t) || n == "Ints" || n == "Strs" || n == "Bytes";
+    }
     leaf(c, t, mode == 1)
 }
 
@@ -1792,7 +1810,7 @@ fn new_ck(t: Tree) -> Ck {
             imtrait: ints_new(), imty: ints_new(), immod: ints_new(), imis: ints_new(), imie: ints_new(), imff: ints_new(), imfn: ints_new(), imrf: ints_new(), imrc: ints_new(), imreq: ints_new(),
             hds: ints_new(), hde: ints_new(), htr: ints_new(), hty: ints_new(), fnmeth: ints_new(), tpbound: ints_new(),
             tsname: strs_new(), tsid: ints_new(), bfn: ints_new(), bty: ints_new(), bnm: strs_new(), bshr: ints_new(), sbid: ints_new(),
-            fnpb: ints_new(), capcl: ints_new(), capbd: ints_new(), capat: ints_new(), fbf: ints_new(), fbc: ints_new(), fbl: ints_new(), fcf: ints_new(), fcc: ints_new(), fcl: ints_new(), clid: ints_new(), clty: ints_new(), mvar: sm_new(), mclo: sm_new(), crfn: ints_new(), crb: ints_new(), mzero: sm_new(), mtyn: sm_new(), mwty: sm_new(), marr: sm_new(), mfor: sm_new(), llabel: strs_new(), mout: sm_new(), mcons: sm_new(), msite: sm_new(),
+            fnpb: ints_new(), capcl: ints_new(), capbd: ints_new(), capat: ints_new(), fbf: ints_new(), fbc: ints_new(), fbl: ints_new(), fcf: ints_new(), fcc: ints_new(), fcl: ints_new(), clid: ints_new(), clty: ints_new(), mvar: sm_new(), mclo: sm_new(), crfn: ints_new(), crb: ints_new(), mzero: sm_new(), mtyn: sm_new(), mwty: sm_new(), marr: sm_new(), mfor: sm_new(), llabel: strs_new(), mout: sm_new(), mgive: sm_new(), ngive: [0], mcons: sm_new(), msite: sm_new(),
             stm: ints_new(), starg: ints_new(), pan: strs_new(), pas: ints_new(), pae: ints_new(), epown: ints_new(), epnm: strs_new(),
             sbind: ints_new(), awty: ints_new(), aws: ints_new(), awe: ints_new(), rrepr: ints_new(), fnfor: ints_new(), fnexp: ints_new(), rx: rx_new(), fnreq: ints_new(), fnrs: Reasons(fnid: ints_new(), effect: ints_new(), start: ints_new(), end: ints_new(), source: ints_new(), which: ints_new()), bds: ints_new(), bde: ints_new(),
             bmut: ints_new(), mlit: sm_new(), mfld: sm_new(), mfldty: sm_new(), ipend: ints_new(), rlog: ints_new(), elog: ints_new(), mvty: sm_new(), mvix: sm_new(),
@@ -3244,7 +3262,8 @@ fn not_generic(c: Ck, d: Diags, name: Str, what: Str, span: Int) -> Int {
 // `N0390` for a `Chan[elem]` whose element may not cross into a task: the rule a `spawn` argument
 // follows, so a channel carries exactly what a task may be given.
 fn channel_element(c: Ck, d: Diags, elem: Int, span: Int) -> Int {
-    let why = task_safety(c, elem);
+    // What a channel carries was copied in (`chan_send_of`) or given (`chan_give`).
+    let why = give_safety(c, elem);
     if why == "" { return 0; }
     let shown = show(c, elem);
     let mut message = cat3("a channel cannot carry `", shown, "`: it may not cross into a task");
@@ -3256,7 +3275,7 @@ fn channel_element(c: Ck, d: Diags, elem: Int, span: Int) -> Int {
 }
 
 fn channel_help() -> Str {
-    "a channel's values reach another task, so they follow the rule a `spawn` argument does: `Int`, `Bool`, `Str`, channels, and records and enums of those"
+    "a channel's values reach another task, so they follow the rule a `spawn` argument does: `Int`, `Bool`, `Str`, channels, and records and enums of those; or, sent with `chan_give`, an `Ints`, a `Strs`, a `Bytes` or a `Vec` too"
 }
 
 fn wrong_arity(c: Ck, d: Diags, name: Str, want: Int, got: Int, span: Int) -> Int {
@@ -5635,6 +5654,7 @@ fn check_function(c: Ck, f: Int) -> Int {
             err(c, "N0634", fld(c, body, "span"), cat3("`", name, "`'s body has no value to take its result type from"),
                     "write the body as a block, `fn f() { … }`, for a function that returns nothing");
         }
+        check_gives(c, body);
         close_scope(c);
         return 0;
     }
@@ -5657,6 +5677,7 @@ fn check_function(c: Ck, f: Int) -> Int {
                 "a function's value is its final expression — one with no `;` after it — or it returns on every path");
         sec(c, rts, cat3("declared `", want, "` here"));
     }
+    check_gives(c, body);
     close_scope(c);
     0
 }
@@ -6324,6 +6345,9 @@ fn loops_out(c: Ck, lname: Str) -> Int {
 }
 
 // The same of the `break` or `continue` whose label is at `s..e`, as `check_loop_control` found it.
+// Whether the name at `s..e` is given away there.
+pub fn ck_given(c: Ck, s: Int, e: Int) -> Bool { sm_get(c.mgive, s, e) >= 0 }
+
 pub fn ck_loops_out(c: Ck, s: Int, e: Int) -> Int { sm_get(c.mout, s, e) }
 
 fn check_while(c: Ck, w: Int) -> Int {
@@ -8339,6 +8363,9 @@ fn check_spawn(c: Ck, s: Int) -> Int {
     let cs = fld(c, s, "callee_span");
     let span = fld(c, s, "span");
     let args = kids(c, s, "args");
+    // `give`, for each argument it is written before.
+    let mut gives = ints_new();
+    if fld(c, s, "gives") >= 0 { gives = kids(c, s, "gives"); }
     if gs(c, s_scope()) == 0 {
         err(c, "N0320", span, "`spawn` is only valid inside a `scope`",
                 "a task outside a scope would be detached work, and nothing would join it; wrap it in `scope { … }`");
@@ -8423,19 +8450,404 @@ fn check_spawn(c: Ck, s: Int) -> Int {
             err(c, "N0300", espan(c, a),
                     cat5(cat3("argument ", int_to_str(i + 1), " of `"), callee, "` is `", show(c, want), cat3("`, but this is `", show(c, got), "`")), "");
         }
-        let why = task_safety(c, got);
+        let given = i < ints_len(gives) && sx_kind(c.t, ints_get(gives, i)) == tk_span();
+        if given { note_give(c, a); }
+        let mut why = task_safety(c, got);
+        if given { why = give_safety(c, got); }
         if why != "" {
             let shown = show(c, got);
             let mut message = cat3("a `", shown, "` may not be passed to a task");
+            if given { message = cat3("a `", shown, "` may not be given to a task"); }
             if derived_path(c, why) != "" {
-                message = cat5(cat3("a `", shown, "` may not be passed to a task: its `"), derived_path(c, why), "` is a `", show(c, derived_type(c, why)), "`");
+                message = cat5(message, ": its `", derived_path(c, why), "` is a `", cat3(show(c, derived_type(c, why)), "`", ""));
             }
-            err(c, "N0321", espan(c, a), message,
-                    "a task cannot be given this, because the task and the code that started it could both change it at the same time. `Ints`, `Strs` and every `Vec[T]` are handles to shared mutable storage with no synchronisation, and a record or enum containing one at any depth inherits that — as does a type parameter, about which nothing is known. For an enum it is every variant that counts, not the one the value currently holds: what a task is given is a value of a type, and the guarantee is about the type. Pass `Int`, `Bool` or `Str` values, a `Chan`, or a record or enum whose every field may cross");
+            if given {
+                err(c, "N0321", espan(c, a), message, give_help());
+            } else {
+                if give_safety(c, got) == "" {
+                    err(c, "N0321", espan(c, a), message,
+                            "a task cannot be passed this, because the task and the code that started it could both change it at the same time. Give it instead: `spawn f(give xs)` moves the local `xs` into the task without copying it, and `xs` is not used again. Or pass `Int`, `Bool` or `Str` values, a `Chan`, or a record or enum whose every field may cross");
+                } else {
+                    err(c, "N0321", espan(c, a), message,
+                            "a task cannot be given this, because the task and the code that started it could both change it at the same time. `Ints`, `Strs` and every `Vec[T]` are handles to shared mutable storage with no synchronisation, and a record or enum containing one at any depth inherits that — as does a type parameter, about which nothing is known. For an enum it is every variant that counts, not the one the value currently holds: what a task is given is a value of a type, and the guarantee is about the type. Pass `Int`, `Bool` or `Str` values, a `Chan`, or a record or enum whose every field may cross");
+                }
+            }
         }
         i = i + 1;
     }
     0
+}
+
+fn give_help() -> Str {
+    "what is given is an `Ints`, a `Strs`, a `Bytes`, a `Vec`, a map, or a record or enum of those and of what may be passed to a task. A `Box`, a `Chain`, a `Cell`, a function value or a type parameter anywhere inside is refused: what else can reach it is not known"
+}
+
+// An argument given: a local's name, which `check_gives` follows once the function is checked.
+fn note_give(c: Ck, a: Int) -> Int {
+    if kind_of(c, a) != "Var" || sx_kind(c.t, a) == tk_tuple() {
+        return err(c, "N0640", espan(c, a), "what is given is the name of a local, and this is an expression",
+                "a field, an element or a call's result has no name to give up: bind it first, `let part = …`, and give `part`");
+    }
+    let span = fld(c, a, "span");
+    sm_put(c.mgive, sps(c, span), spe(c, span), 1);
+    ints_set(c.ngive, 0, 1);
+    0
+}
+
+// --- what is given is not used again (`language-step-9`, D2) ------------------------------------------
+
+// The walk over a function that gives something away, in the order it runs. A binding is its number (`mvar`).
+struct Gives {
+    // What has been given on some path to here: the binding and the span of its name, three numbers each.
+    given: Ints,
+    // 0: whether no path reaches here. 1: the closure being walked starts at this index of `lets`.
+    // 2: how many `defer` bodies this is in.
+    st: Ints,
+    // The bindings a `let` made, in the order met.
+    lets: Ints,
+    // The bindings a loop or `match` around here reads while it runs; those a pending `defer` names.
+    held: Ints,
+    later: Ints,
+    // Each loop around here: its label, what is given where a `break` leaves it and where a `continue` begins its
+    // next round, and whether (1) any `break` was met.
+    labels: Strs,
+    breaks: Vec[Ints],
+    nexts: Vec[Ints],
+    reached: Vec[Ints],
+    // The names already reported.
+    said: Smap,
+}
+
+fn check_gives(c: Ck, body: Int) -> Int {
+    if ints_get(c.ngive, 0) == 0 { return 0; }
+    ints_set(c.ngive, 0, 0);
+    let g = Gives(given: ints_new(), st: [0, 0, 0], lets: ints_new(), held: ints_new(), later: ints_new(), labels: strs_new(),
+            breaks: vec_new[Ints](), nexts: vec_new[Ints](), reached: vec_new[Ints](), said: sm_new());
+    gv_walk(c, g, body)
+}
+
+fn gv_copy(xs: Ints) -> Ints {
+    let out = ints_new();
+    gv_add(out, xs);
+    out
+}
+
+// `xs` joined to `to`, each binding once.
+fn gv_add(to: Ints, xs: Ints) -> Int {
+    let mut i = 0;
+    while i < ints_len(xs) {
+        if gv_index(to, ints_get(xs, i)) < 0 {
+            ints_push(to, ints_get(xs, i));
+            ints_push(to, ints_get(xs, i + 1));
+            ints_push(to, ints_get(xs, i + 2));
+        }
+        i = i + 3;
+    }
+    0
+}
+
+fn gv_index(given: Ints, b: Int) -> Int {
+    let mut i = 0;
+    while i < ints_len(given) {
+        if ints_get(given, i) == b { return i; }
+        i = i + 3;
+    }
+    0 - 1
+}
+
+// What is given here becomes `xs`; `dead` whether no path reaches here.
+fn gv_become(g: Gives, xs: Ints, dead: Bool) -> Int {
+    while ints_len(g.given) > 0 { ints_pop(g.given); }
+    ints_set(g.st, 0, 1);
+    if dead == false {
+        gv_add(g.given, xs);
+        ints_set(g.st, 0, 0);
+    }
+    0
+}
+
+fn gv_dead(g: Gives) -> Bool { ints_get(g.st, 0) == 1 }
+
+fn gv_named(xs: Ints, b: Int) -> Bool {
+    let mut i = 0;
+    while i < ints_len(xs) {
+        if ints_get(xs, i) == b { return true; }
+        i = i + 1;
+    }
+    false
+}
+
+fn gv_cut(xs: Ints, n: Int) -> Int {
+    while ints_len(xs) > n { ints_pop(xs); }
+    0
+}
+
+// The binding an expression is, or is a field of; -1 for none.
+fn gv_root(c: Ck, e: Int) -> Int {
+    let mut at = e;
+    while sx_kind(c.t, at) == tk_struct() && kind_of(c, at) == "Field" { at = fld(c, at, "base"); }
+    if sx_kind(c.t, at) != tk_struct() || kind_of(c, at) != "Var" { return 0 - 1; }
+    sm_get(c.mvar, sps(c, fld(c, at, "span")), spe(c, fld(c, at, "span")))
+}
+
+// Every binding named under `n`, into `out`.
+fn gv_mentions(c: Ck, n: Int, out: Ints) -> Int {
+    if n < 0 { return 0; }
+    if sx_kind(c.t, n) == tk_span() {
+        let b = sm_get(c.mvar, sps(c, n), spe(c, n));
+        if b >= 0 { ints_push(out, b); }
+        return 0;
+    }
+    let mut i = 0;
+    while i < sx_count(c.t, n) {
+        gv_mentions(c, sx_kid(c.t, n, i), out);
+        i = i + 1;
+    }
+    0
+}
+
+// The name at `span`, if it is a binding's: given, or used.
+fn gv_name(c: Ck, g: Gives, span: Int) -> Int {
+    let s = sps(c, span);
+    let e = spe(c, span);
+    let b = sm_get(c.mvar, s, e);
+    if b < 0 || gv_dead(g) { return 0; }
+    let k = gv_index(g.given, b);
+    let name = strs_get(c.bnm, b);
+    let giving = sm_get(c.mgive, s, e) >= 0;
+    if k >= 0 {
+        if sm_get(g.said, s, e) < 0 {
+            sm_put(g.said, s, e, 1);
+            let gs_ = ints_get(g.given, k + 1);
+            let ge = ints_get(g.given, k + 2);
+            let mut message = cat3("`", name, "` is used after it was given away");
+            if gs_ == s && ge == e { message = cat3("`", name, "` is given away again by a later round of this loop"); }
+            err(c, "N0641", span, message,
+                    "`give` moves the value to the other task, and this name has nothing any more, on any path that gave it. Use it before giving it, make it anew with `=` or `let`, or give a copy");
+            if gs_ != s || ge != e { sec_at(c, gs_, ge, "given here"); }
+        }
+        return 0;
+    }
+    if giving == false { return 0; }
+    if sm_get(g.said, s, e) < 0 {
+        let why = gv_refused(c, g, b);
+        if why != "" {
+            sm_put(g.said, s, e, 1);
+            err(c, "N0640", span, cat3("`", name, "` cannot be given"), why);
+        }
+    }
+    ints_push(g.given, b);
+    ints_push(g.given, s);
+    ints_push(g.given, e);
+    0
+}
+
+// Why binding `b` may not be given here, or "".
+fn gv_refused(c: Ck, g: Gives, b: Int) -> Str {
+    if ints_get(g.st, 2) > 0 { return "a `defer` body runs on every way out, and a later one could still use what it gave; give it in the block itself"; }
+    if gv_named(c.capbd, b) { return "a closure of this function holds it too: pass the closure what it needs as an argument, or give another local"; }
+    let mut at = ints_len(g.lets) - 1;
+    while at >= 0 && ints_get(g.lets, at) != b { at = at - 1; }
+    if at < 0 || at < ints_get(g.st, 1) {
+        return "only what a `let` of this function bound is given: a parameter is still its caller's, and what a `for` or a pattern binds is still held by what it was read from. Take it out (`vec_pop`), or build a value of its own, `let own = …`";
+    }
+    if gv_named(g.held, b) { return "the `for` or `match` around this is still reading it: give it after that ends"; }
+    if gv_named(g.later, b) { return "a `defer` before this names it, and runs after it"; }
+    ""
+}
+
+// The binding whose `let` or assignment is at `span` has a value of its own again.
+fn gv_anew(c: Ck, g: Gives, span: Int) -> Int {
+    let b = sm_get(c.mvar, sps(c, span), spe(c, span));
+    let k = gv_index(g.given, b);
+    if b < 0 || k < 0 { return 0; }
+    let keep = ints_new();
+    let mut i = 0;
+    while i < ints_len(g.given) {
+        if i < k || i > k + 2 { ints_push(keep, ints_get(g.given, i)); }
+        i = i + 1;
+    }
+    gv_become(g, keep, false)
+}
+
+fn gv_walk(c: Ck, g: Gives, n: Int) -> Int {
+    if n < 0 { return 0; }
+    let t = c.t;
+    let sort = sx_kind(t, n);
+    if sort == tk_span() { return gv_name(c, g, n); }
+    if sort != tk_struct() { return gv_kids(c, g, n); }
+    let k = kind_of(c, n);
+    if k == "If" {
+        gv_walk(c, g, fld(c, n, "cond"));
+        let before = gv_copy(g.given);
+        let unreached = gv_dead(g);
+        gv_walk(c, g, fld(c, n, "then_block"));
+        let after = gv_copy(g.given);
+        let left = gv_dead(g);
+        gv_become(g, before, unreached);
+        gv_walk(c, g, fld(c, n, "else_block"));
+        return gv_join(g, after, left);
+    }
+    if k == "Match" { return gv_match(c, g, n); }
+    if k == "While" || k == "For" { return gv_loop(c, g, n, k); }
+    if k == "Break" || k == "Continue" {
+        let mut at = strs_len(g.labels) - 1;
+        if fld(c, n, "label") >= 0 {
+            while at >= 0 && strs_get(g.labels, at) != fname_of(c, n, "label") { at = at - 1; }
+        }
+        if at >= 0 && gv_dead(g) == false {
+            if k == "Break" {
+                gv_add(vec_get(g.breaks, at), g.given);
+                ints_set(vec_get(g.reached, at), 0, 1);
+            } else {
+                gv_add(vec_get(g.nexts, at), g.given);
+            }
+        }
+        return gv_become(g, g.given, true);
+    }
+    if k == "Return" {
+        gv_kids(c, g, n);
+        return gv_become(g, g.given, true);
+    }
+    if k == "Closure" {
+        // A function of its own: its loops and what it may give are its own; what is given by now it may not name.
+        let before = gv_copy(g.given);
+        let unreached = gv_dead(g);
+        let base = ints_get(g.st, 1);
+        let bindings = ints_len(g.lets);
+        let pending = ints_len(g.later);
+        ints_set(g.st, 1, bindings);
+        let mut inner = Gives(given: gv_copy(g.given), st: g.st, lets: g.lets, held: g.held, later: g.later, labels: strs_new(),
+                breaks: vec_new[Ints](), nexts: vec_new[Ints](), reached: vec_new[Ints](), said: g.said);
+        gv_walk(c, inner, fld(c, n, "body"));
+        ints_set(g.st, 1, base);
+        gv_cut(g.lets, bindings);
+        gv_cut(g.later, pending);
+        return gv_become(g, before, unreached);
+    }
+    if k == "Let" {
+        gv_walk(c, g, fld(c, n, "value"));
+        let at = fld(c, n, "name_span");
+        gv_anew(c, g, at);
+        let b = sm_get(c.mvar, sps(c, at), spe(c, at));
+        if b >= 0 { ints_push(g.lets, b); }
+        return 0;
+    }
+    if k == "Assign" {
+        gv_walk(c, g, fld(c, n, "value"));
+        let place = fld(c, n, "place");
+        if ints_len(kids(c, place, "path")) == 0 { return gv_anew(c, g, fld(c, place, "name_span")); }
+        return gv_walk(c, g, place);
+    }
+    if k == "Defer" {
+        ints_set(g.st, 2, ints_get(g.st, 2) + 1);
+        let before = gv_copy(g.given);
+        let unreached = gv_dead(g);
+        gv_walk(c, g, fld(c, n, "body"));
+        gv_become(g, before, unreached);
+        ints_set(g.st, 2, ints_get(g.st, 2) - 1);
+        return gv_mentions(c, fld(c, n, "body"), g.later);
+    }
+    if k == "Block" {
+        let pending = ints_len(g.later);
+        gv_kids(c, g, n);
+        return gv_cut(g.later, pending);
+    }
+    gv_kids(c, g, n)
+}
+
+fn gv_kids(c: Ck, g: Gives, n: Int) -> Int {
+    let mut i = 0;
+    while i < sx_count(c.t, n) {
+        gv_walk(c, g, sx_kid(c.t, n, i));
+        i = i + 1;
+    }
+    0
+}
+
+// Here another path arrives, with `xs` given, unless none does (`left`).
+fn gv_join(g: Gives, xs: Ints, left: Bool) -> Int {
+    if left { return 0; }
+    gv_add(g.given, xs);
+    ints_set(g.st, 0, 0)
+}
+
+fn gv_match(c: Ck, g: Gives, n: Int) -> Int {
+    let scrutinee = fld(c, n, "scrutinee");
+    gv_walk(c, g, scrutinee);
+    let reading = ints_len(g.held);
+    ints_push(g.held, gv_root(c, scrutinee));
+    let before = gv_copy(g.given);
+    let unreached = gv_dead(g);
+    let after = ints_new();
+    let mut arrives = false;
+    let arms = kids(c, n, "arms");
+    let mut i = 0;
+    while i < ints_len(arms) {
+        gv_become(g, before, unreached);
+        // A guard that fails goes on to the next arm with what it gave.
+        gv_walk(c, g, fld(c, ints_get(arms, i), "guard"));
+        gv_add(before, g.given);
+        gv_walk(c, g, fld(c, ints_get(arms, i), "body"));
+        if gv_dead(g) == false {
+            gv_add(after, g.given);
+            arrives = true;
+        }
+        i = i + 1;
+    }
+    gv_cut(g.held, reading);
+    gv_become(g, after, arrives == false)
+}
+
+// A loop: what one round gives is gone in the next, so the body is walked again while that says more.
+fn gv_loop(c: Ck, g: Gives, n: Int, k: Str) -> Int {
+    let reading = ints_len(g.held);
+    let mut always = false;
+    if k == "For" {
+        let iter = fld(c, n, "iter");
+        gv_walk(c, g, iter);
+        if sx_kind(c.t, iter) == tk_tuple() { ints_push(g.held, gv_root(c, sx_kid(c.t, iter, 0))); }
+    } else {
+        let cond = fld(c, n, "cond");
+        always = kind_of(c, cond) == "Bool" && sx_text(c.t, fld(c, cond, "value")) == "true";
+    }
+    let mut lname = "";
+    if fld(c, n, "label") >= 0 { lname = fname_of(c, n, "label"); }
+    let breaks = ints_new();
+    let nexts = ints_new();
+    let reached = [0];
+    strs_push(g.labels, lname);
+    vec_push(g.breaks, breaks);
+    vec_push(g.nexts, nexts);
+    vec_push(g.reached, reached);
+    let unreached = gv_dead(g);
+    let top = gv_copy(g.given);
+    let after = ints_new();
+    let mut ends = false;
+    let mut more = true;
+    while more {
+        let known = ints_len(top);
+        gv_become(g, top, unreached);
+        if k == "While" { gv_walk(c, g, fld(c, n, "cond")); }
+        if always == false && gv_dead(g) == false {
+            gv_add(after, g.given);
+            ends = true;
+        }
+        gv_walk(c, g, fld(c, n, "body"));
+        gv_add(top, g.given);
+        gv_add(top, nexts);
+        more = ints_len(top) > known;
+    }
+    if ints_get(reached, 0) == 1 {
+        gv_add(after, breaks);
+        ends = true;
+    }
+    strs_pop(g.labels);
+    vec_pop(g.breaks);
+    vec_pop(g.nexts);
+    vec_pop(g.reached);
+    gv_cut(g.held, reading);
+    gv_become(g, after, ends == false)
 }
 
 // `task_start(f, a…)` (`supervision`, 0.12.0): a recipe for a task — the named function `f` and a
@@ -9174,7 +9586,14 @@ fn check_generic_call(c: Ck, call: Call, targs: Int, expected: Int) -> Int {
         }
         if admits == false { err(c, "N0300", call.at, cat5("`", name, "` applies to ", describe, cat3(", and this is `", show(c, t), "`")), ""); }
         // The one generic built-in that makes a `Chan[T]` from a written `T` (N53).
-        if strs_get(c.bname, call.oid) == "chan_new_of" { channel_element(c, c.d, t, call.at); }
+        let bn = strs_get(c.bname, call.oid);
+        if bn == "chan_new_of" { channel_element(c, c.d, t, call.at); }
+        // What is given is never copied in: another name would still reach it.
+        if (bn == "chan_send_of" || bn == "sel_send") && must_give(c, t) {
+            err(c, "N0390", call.at, cat5("`", bn, "` copies, and a `", show(c, t), "` is not copied into a channel"),
+                    "send it with `chan_give(c, xs)`, which moves the local `xs` into the channel; `xs` is not used again");
+        }
+        if bn == "chan_give" && ints_len(call.args) == 2 { note_give(c, ints_get(call.args, 1)); }
     }
     let sites = ints_len(c.sfn);
     record_site(c, call.at, call.target);
