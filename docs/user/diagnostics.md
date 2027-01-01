@@ -803,6 +803,10 @@ name the same code and the same place, which is the part that is specified. A co
 case that is meant to fail should therefore test one leg, with `--interpret-only`, or
 assert on the code rather than the rendering.
 
+**A `@fuzz` function's input.** In `--json` a case gains `input` where there is more to say: the failing input's `bytes`, as
+`--input` takes them, and `said`, the lines a person reads. What `--fuzz-time` came to is there too, and what differs in a
+snapshot.
+
 **Other orders of tasks.** `--schedules N` runs each case that starts tasks N more times in the interpreter, in the
 orders of the seeds 1 to N. The first that fails is reported with its seed and the command that runs it again. In
 `--json` a case gains `order`, with the `seed` and the `output`; in `--summary-json` a failure gains `order`, the seed.

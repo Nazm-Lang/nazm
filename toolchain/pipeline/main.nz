@@ -83,6 +83,7 @@
 // CORE.json is `nazm core-ir --json FILE`. `openspec/changes/r3-pipeline/` is the design.
 
 use "sandbox.nz"
+use "guide.nz"
 use "cir.nz"
 use "types.nz"
 use "program.nz"
@@ -778,6 +779,11 @@ fn build(io: IoCap, v: VouchCap, c: Cir, tt: TypeTable, p: MirProgram, target: S
         strs_push(rt_names, "sandbox")
         strs_push(rt_texts, sandbox_unit(target, main_params, tls, fl.grants))
     }
+    // `nazm test --fuzz-time`: what the program reached, and the input it runs.
+    if fl.sanitize == "guide" {
+        strs_push(rt_names, "guide")
+        strs_push(rt_texts, guide_unit(target))
+    }
     // A library has no process entry: C's `main` is the caller's.
     if fl.lib {
         let kept_names = strs_new()
@@ -889,7 +895,8 @@ fn build(io: IoCap, v: VouchCap, c: Cir, tt: TypeTable, p: MirProgram, target: S
         }
         // A release build: every function the runtime defines carries a stack canary too.
         if fl.llvm && fl.release { text = lp_stack_protected(text) }
-        text = lp_sanitized(text, fl.sanitize)
+        // What is counted is the program's own places, not the runtime's.
+        text = if fl.sanitize == "guide" { lp_with(text, "nosanitize_coverage") } else { lp_sanitized(text, fl.sanitize) }
         if fl.llvm && fl.release && text_contains(target, "-linux-") { text = lp_position_independent(text) }
         if write_file(str_vouch(dir + "/rt/" + name + ".ll"), text) < 0 {
             eprint("pipeline: cannot write " + dir + "/rt/" + name + ".ll" + nl())

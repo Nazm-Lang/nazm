@@ -220,7 +220,8 @@ pub fn lp_sanitized(text: Str, kind: Str) -> Str ! {} {
     if kind == "address" || kind == "thread" { lp_with(text, "sanitize_" + kind) } else { text }
 }
 
-fn lp_with(text: Str, attr: Str) -> Str ! {} {
+// `text` with every function it defines given the attribute `attr`.
+pub fn lp_with(text: Str, attr: Str) -> Str ! {} {
     let out = strs_new()
     for line in text_split(text, lp_nl()) {
         let p = lp_attributed(line, attr)

@@ -22999,6 +22999,51 @@ no_killer = "observed by `toolchain/commands/tests/fuzzing.sh`, which `xtask/tes
 judged_by = "toolchain/commands/tests/fuzzing.sh NAZM OUT saved"
 
 [[mutation]]
+name = "guide-nothing-kept"
+why = "no input is kept, so each is made from nothing"
+file = "toolchain/commands/fuzzgen.nz"
+find = '''if nz_harness_end() == 1 {'''
+replace = '''if nz_harness_end() == 2 {'''
+no_killer = "observed by `toolchain/commands/tests/fuzzing.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/fuzzing.sh NAZM OUT longer"
+
+[[mutation]]
+name = "guide-no-numbers"
+why = "the numbers a program compares with are not noted"
+file = "toolchain/pipeline/guide.nz"
+find = '''  %skip = or i1 %early, %small
+'''
+replace = '''  %skip = or i1 %early, true
+'''
+no_killer = "observed by `toolchain/commands/tests/fuzzing.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/fuzzing.sh NAZM OUT longer"
+
+[[mutation]]
+name = "guide-failure-passes"
+why = "a longer run that fails is said and the case passes"
+file = "toolchain/commands/test.nz"
+find = '''                Some(f) => {
+                    saved_ok = false
+                    input = f.input
+                    // It'''
+replace = '''                Some(f) => {
+                    input = f.input
+                    // It'''
+no_killer = "observed by `toolchain/commands/tests/fuzzing.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/fuzzing.sh NAZM OUT longer"
+
+[[mutation]]
+name = "guide-not-done-passes"
+why = "a longer run that could not be built counts as done"
+file = "toolchain/commands/test.nz"
+find = '''        return Some(not_fuzzed(ut_trim(ut_lossy(b.err))))
+'''
+replace = '''        return None
+'''
+no_killer = "observed by `toolchain/commands/tests/fuzzing.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/fuzzing.sh NAZM OUT longer"
+
+[[mutation]]
 name = "fuzz-saved-not-tried"
 why = "an input that was kept is not tried again"
 file = "toolchain/commands/test.nz"
@@ -23082,8 +23127,8 @@ judged_by = "tests/language/run.sh NAZM trait-private"
 name = "sanitize-runtime-unchecked"
 why = "the runtime's functions are not checked, so a race in it is not seen"
 file = "toolchain/pipeline/main.nz"
-find = '''text = lp_sanitized(text, fl.sanitize)'''
-replace = '''text = lp_sanitized(text, "")'''
+find = '''} else { lp_sanitized(text, fl.sanitize) }'''
+replace = '''} else { lp_sanitized(text, "") }'''
 no_killer = "observed by `toolchain/commands/tests/sanitize.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
 judged_by = "toolchain/commands/tests/sanitize.sh NAZM OUT seen"
 
@@ -23172,8 +23217,8 @@ judged_by = "toolchain/commands/tests/schedules.sh NAZM"
 name = "schedule-a-failure-is-not-counted"
 why = "a case that fails in one order only passes"
 file = "toolchain/commands/test.nz"
-find = '''if matched && native_ok && in_order {'''
-replace = '''if matched && native_ok {'''
+find = '''if matched && native_ok && saved_ok && in_order {'''
+replace = '''if matched && native_ok && saved_ok {'''
 no_killer = "observed by `toolchain/commands/tests/schedules.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (openspec/changes/testing/tasks.md)"
 judged_by = "toolchain/commands/tests/schedules.sh NAZM"
 

@@ -26,4 +26,4 @@
 - [x] 5.2 `--sanitize` for a program's C
 
 ## G. Longer fuzzing
-- [ ] 6.1 `--fuzz-time`, guided by coverage
+- [x] 6.1 `--fuzz-time`, guided by coverage

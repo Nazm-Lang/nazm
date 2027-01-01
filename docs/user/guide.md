@@ -633,6 +633,64 @@ FAIL  adds::adds  (adds.nz)
 Both tasks read 0 before either wrote. `atomic_add(a, 1)` puts it right. The last line runs that
 order again, as often as you need it.
 
+## Finding inputs you did not think of
+
+A test holds the cases you thought of. A `@fuzz` function says what must be so for every input, and
+`nazm test` makes the inputs:
+
+```nazm
+/// What a payment costs, in cents: 1% and a quarter, or half a percent of a large one.
+fn fee(cents: Int) -> Int {
+    if cents >= 250000 { cents / 200 } else { cents / 100 + 25 }
+}
+
+@fuzz
+fn more_never_costs_less(cents: UInt32) -> Result[Int, Str] {
+    if fee(Int(cents) + 1) >= fee(Int(cents)) { Ok(0) } else { Err("a cent more costs less") }
+}
+```
+
+`nazm test` tries 100 inputs, the same ones every time, and this passes: none is the one amount that
+matters. `nazm test --fuzz-time 60` goes on for up to a minute, and learns from what each input reaches
+and from the numbers the program compares with. A failing input is made as small as it can be:
+
+```text
+FAIL  fees::more_never_costs_less  (fees.nz)
+      expected: passes
+      native:   a cent more costs less
+      for up to 60 s: 119 inputs, 10 kept, 38 places reached
+      the smallest input found that fails so:
+          cents = 249999
+      it says: a cent more costs less
+      again: nazm test fees.nz --filter fees::more_never_costs_less --input e0000000000003d08f
+```
+
+The last line runs that input again.
+
+`--save` keeps a failing input in `fuzz/`, beside the file. Commit it: what is there is tried first
+on every run, so a mistake you have mended stays mended.
+
+## Holding a text to the one you accepted
+
+A test of a long text need not have it written in the test. `snapshot` of `@std/snapshot` prints it,
+and `nazm test` holds it to a file beside the test:
+
+```nazm
+use "@std/snapshot"
+
+fn menu() -> Str { "tea    2.50\ncoffee 3.00\n" }
+
+@test
+fn the_menu(out: OutCap) -> Result[Int, Str] {
+    snapshot(out, "menu", menu());
+    Ok(0)
+}
+```
+
+The first run fails, since nothing is accepted yet. Read what it shows, then `nazm test --accept`
+writes it to `snapshots/`, which you commit. From then on a run fails where the text differs, and
+names the first line that does.
+
 ## Finding out what the tests reach
 
 `nazm test --coverage tests` ends with what the tests ran and what they did not:

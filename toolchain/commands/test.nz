@@ -23,6 +23,7 @@ use "util.nz"
 use "front.nz"
 use "stagerun.nz"
 use "harness.nz"
+use "guided.nz"
 use "shrink.nz"
 use "snapshots.nz"
 use "workspace.nz"
@@ -39,7 +40,7 @@ pub fn test_cli() -> Cli {
     cli_positional(c, "PATHS", true, true, true, "Files or directories. A directory is scanned for `.nz` files, and any without a "
             + "`.expected` beside them are reported rather than ignored", "")
     let json = cli_flag(c, "", "json", "One JSON object per case, on stdout. See `docs/user/diagnostics.md`", "")
-    cli_flag(c, "", "interpret-only", "Skip the native leg. For a machine with no `clang`", "")
+    let only = cli_flag(c, "", "interpret-only", "Skip the native leg. For a machine with no `clang`", "")
     let summary = cli_flag(c, "", "summary-json", "One `nazm.test-summary/1` object on stdout, and nothing else on either stream: "
             + "counts, and every case that did not pass — no passed names, no output. The exit status is unchanged. `--json` still "
             + "gives every case in full", "")
@@ -72,6 +73,10 @@ pub fn test_cli() -> Cli {
     let lcov = cli_option(c, "", "coverage-out", "FILE", false, "", false, "Write the coverage to this file as LCOV, which editors and CI services read", "")
     // One input is one run.
     for other in [orders, order, coverage, lcov] { cli_conflicts(c, input, other) }
+    let longer = cli_option(c, "", "fuzz-time", "SECONDS", false, "", false, "Then give each `@fuzz` function that passes new inputs for this long, "
+            + "each made from one that reached a place in the program no other had. They differ from run to run", "")
+    cli_numeric(c, longer)
+    for other in [only, input, order] { cli_conflicts(c, longer, other) }
     c
 }
 
@@ -298,7 +303,7 @@ struct Results {
 }
 
 /// What `--save`, `--accept` and `--input` ask for, and what measures a run's time; and what is asked of the interpreted leg besides its
-/// answer: how many other orders (`--schedules`), whether its coverage is counted, and whether it is said (`--coverage`).
+/// answer: how many other orders (`--schedules`), for how many seconds a `@fuzz` function is given new inputs (`--fuzz-time`), whether its coverage is counted, and whether it is said (`--coverage`).
 struct Asked {
     tm: TimeCap,
     v: VouchCap,
@@ -307,6 +312,7 @@ struct Asked {
     has_input: Bool,
     input: Str,
     orders: Int,
+    longer: Int,
     counted: Bool,
     said: Bool,
 }
@@ -417,9 +423,20 @@ fn run_case(proc: ProcessCap, sp: SpawnCap, io: IoCap, driver: Str, dir: Str, in
                 Some(f) => {
                     input = f.input
                     say(note, f, "the smallest input found that fails so", p, i);
-                    if z.save {
-                        strs_push(note, match sh_save(io, folder, f.input) { Ok(path) => "saved: " + path, Err(why) => "not saved: " + why })
-                    }
+                    keep(io, z, note, folder, f);
+                },
+                None => {},
+            }
+        } else if saved_ok && z.longer > 0 && built {
+            match guided(io, proc, sp, z.tm, driver, dir, index, p, i, z, note, folder) {
+                Some(f) => {
+                    saved_ok = false
+                    input = f.input
+                    // It is the built program that failed.
+                    let last = ints_len(r.leg_n) - 1
+                    ints_set(r.leg_n, last, 1)
+                    ints_set(r.native_ok, last, 0)
+                    strs_set(r.native_out, last, f.out)
                 },
                 None => {},
             }
@@ -434,6 +451,41 @@ fn run_case(proc: ProcessCap, sp: SpawnCap, io: IoCap, driver: Str, dir: Str, in
     }
     ints_push(r.passed, if matched && native_ok && saved_ok && in_order { 1 } else { 0 })
     0
+}
+
+/// The input saved where `--save` asks for it, and said where.
+fn keep(io: IoCap, z: Asked, note: Strs, folder: Str, f: Found) {
+    if z.save { strs_push(note, match sh_save(io, folder, f.input) { Ok(path) => "saved: " + path, Err(why) => "not saved: " + why }) }
+}
+
+/// What was asked for and not done is no pass.
+fn not_fuzzed(why: Str) -> Found { Found(input: "", values: strs_new(), out: "not fuzzed for longer: " + why, status: 2, padded: false) }
+
+/// `--fuzz-time`: case `i`, a `@fuzz` function that passed, given new inputs until the time is up; the smallest input of a failure.
+fn guided(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, driver: Str, dir: Str, index: Int, p: Plan, i: Int, z: Asked, note: Strs, folder: Str) -> Option[Found] ! { io, spawn } {
+    let file = strs_get(p.file, i)
+    let name = function_of(z.v, strs_get(p.harness, i))
+    let exe = dir + "/guided" + int_to_str(index)
+    // Another beginning each time: what was tried last night need not be tried again.
+    let spec = "guide:" + name + ":" + int_to_str(time_now_ms() % 4294967296)
+    let b = tc_run_program(io, proc, sp, driver, ["build", "--opt-level", "1", "--harness", spec, file, "-o", exe], false)
+    if !b.started || b.status != 0 {
+        return Some(not_fuzzed(ut_trim(ut_lossy(b.err))))
+    }
+    let g = gd_run(io, proc, sp, z.tm, exe, z.longer, exe + ".notes")
+    os_unlink(exe)
+    if g.why != "" { return Some(not_fuzzed(g.why)) }
+    strs_push(note, "for " + (if g.failed { "up to " } else { "" }) + int_to_str(z.longer) + " s: " + int_to_str(g.runs) + " inputs, "
+            + int_to_str(g.kept) + " kept, " + int_to_str(g.reached) + " places reached")
+    if !g.failed { return None }
+    let found = match sh_smaller(io, proc, sp, z.tm, dir + "/case" + int_to_str(index), Again(args: strs_new(), tries: 1000), g.input) {
+        Some(f) => f,
+        // The ordinary build passes it, which is worth knowing too: `--opt-level 1` or what an earlier input left behind.
+        None => Found(input: g.input, values: strs_new(), out: "it failed after the inputs before it, and passes by itself", status: 2, padded: false),
+    }
+    say(note, found, "the smallest input found that fails so", p, i);
+    keep(io, z, note, folder, found)
+    Some(found)
 }
 
 /// The function a `--harness` spec names, which becomes a folder's name: `hs_parse` takes letters, digits and `_` alone.
@@ -654,7 +706,7 @@ fn tc_members(io: IoCap, paths: Strs, named: Strs) -> Strs {
 pub fn test_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, tm: TimeCap, c: Cli) -> Int ! { io, spawn } {
     cli_parse(io, c)
     let z = Asked(tm: tm, v: v, save: cli_present(c, 9), accept: cli_present(c, 11), has_input: cli_present(c, 10), input: cli_value(c, 10),
-            orders: if cli_present(c, 12) { to_int(cli_value(c, 12)) } else { 0 }, counted: cli_present(c, 14) || cli_present(c, 15),
+            orders: if cli_present(c, 12) { to_int(cli_value(c, 12)) } else { 0 }, longer: if cli_present(c, 16) { to_int(cli_value(c, 16)) } else { 0 }, counted: cli_present(c, 14) || cli_present(c, 15),
             said: cli_present(c, 14))
     let lcov = str_vouch(cli_value(c, 15))
     if z.has_input && !sh_is_input(z.input) {

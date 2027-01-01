@@ -18,7 +18,7 @@ fn hs_bs() -> Str { str_from_byte(92) }
 
 fn hs_q() -> Str { str_from_byte(34) }
 
-// `Harness::parse`: the kind (`test`, `fuzz` or `bench`), the function and the count as `[kind, name, count]`;
+// `Harness::parse`: the kind (`test`, `fuzz`, `bench`, or `guide`: a fuzz function for as long as `nazm test --fuzz-time` says), the function and the count as `[kind, name, count]`;
 // an empty list where the spec is not one.
 pub fn hs_parse(spec: Str) -> Strs {
     let out = strs_new()
@@ -42,7 +42,7 @@ pub fn hs_parse(spec: Str) -> Strs {
     }
     if kind == "test" {
         if has_count { return out }
-    } else if kind == "fuzz" || kind == "bench" {
+    } else if kind == "fuzz" || kind == "bench" || kind == "guide" {
         if !has_count || str_len(count) == 0 || str_len(count) > 10 { return out }
         let mut v = 0
         for i in 0..str_len(count) {
@@ -102,7 +102,7 @@ pub fn hs_text(original: Str, h: Strs) -> Result[Str, Str] {
     let params = sx_items(t, sx_field(t, ints_get(fns, target), "params"))
     // A fuzz function's input: what stands before its capabilities.
     let inputs = ints_new()
-    if kind == "fuzz" {
+    if kind == "fuzz" || kind == "guide" {
         for p in params {
             if fz_capability(sx_name(t, sx_field(t, p, "ty"), "name")) { break }
             ints_push(inputs, p)
@@ -160,6 +160,8 @@ pub fn hs_text(original: Str, h: Strs) -> Result[Str, Str] {
         hs_line(out, 0, "}")
     } else if kind == "fuzz" {
         strs_push(out, fuzz_entry(t, program, name, count, inputs, plist, alist))
+    } else if kind == "guide" {
+        strs_push(out, guide_entry(t, program, name, count, inputs, plist, alist))
     } else {
         hs_line(out, 0, "fn main(nz_harness_io: IoCap, nz_harness_out: OutCap, nz_harness_time: TimeCap" + plist + ") -> Int {")
         hs_line(out, 4, "let start = time_now_ns();")

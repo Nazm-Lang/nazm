@@ -83,7 +83,18 @@
 - **A program's C:** `nazm build --sanitize address|thread|undefined`, refused with `--release` and with the code generator that has none.
 
 ## G. Longer fuzzing
-`nazm test --fuzz-time 60s`: new inputs, from a seed that is printed, until the time is up, keeping those that reach a branch D has not seen.
+`nazm test --fuzz-time 60`: new inputs until the time is up, each made from one that reached a place no other had.
+
+### As built (2027-01-02)
+- **Who chooses.** The program itself: `guide_entry` (`toolchain/commands/fuzzgen.nz`) keeps the inputs worth keeping and changes one of
+  them a little each time. They are bytes, as everywhere in A and B, so a failure is made small and saved as any other.
+- **What is counted.** Not D's branches, which are the interpreter's, but places of the built program: clang's 8-bit counters and its
+  comparisons (`-fsanitize-coverage`), answered by the runtime unit `guide` (`toolchain/pipeline/guide.nz`). The runtime itself is left out.
+- **The input that runs** is in a file mapped into memory, so a trap or a signal does not lose it.
+- **A seed is not printed.** The input is, and that is what runs the failure again.
+- **Numbers** the program compares with go in the next inputs. Those a byte or two find by chance are left out: the readers' own
+  comparisons would fill the table.
+
 
 ## Order
 A and B, then C, E, D, F, G: each is of use without the next.
