@@ -22476,3 +22476,57 @@ find = '''if bd_needs_kit(o, target, host) || (other_linux && !o.debug && !o.rel
 replace = '''if bd_needs_kit(o, target, host) || (other_linux && !o.debug) {'''
 no_killer = "observed by `toolchain/commands/tests/cross-build.sh`, which CI runs (`cross-build` and `cross-run`) on Linux; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/cross-build/tasks.md)"
 judged_by = "toolchain/commands/tests/cross-build.sh"
+
+[[mutation]]
+name = "capture-generic-not-asked"
+why = "a closure in a generic function captures a list of function values, and owns itself"
+file = "compiler/sema.nz"
+find = '''        gc_ask(c, g, ints_get(c.gcty, i), 1 + ints_get(c.gcmut, i), ints_get(c.gcs, i), ints_get(c.gce, i));'''
+replace = ''''''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (docs/internal/decisions-log.md)"
+judged_by = "tests/language/run.sh NAZM capture-generic"
+
+[[mutation]]
+name = "capture-generic-shared"
+why = "a `let mut` binding a closure shares may be a function value, through a type parameter"
+file = "compiler/sema.nz"
+find = '''1 + ints_get(c.gcmut, i), ints_get(c.gcs'''
+replace = '''1, ints_get(c.gcs'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (docs/internal/decisions-log.md)"
+judged_by = "tests/language/run.sh NAZM capture-generic"
+
+[[mutation]]
+name = "capture-generic-not-passed-on"
+why = "a generic function that calls another is not held to what the other captures"
+file = "compiler/sema.nz"
+find = '''if judge == false { gc_ask(c, g, t, how'''
+replace = '''if false { gc_ask(c, g, t, how'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (docs/internal/decisions-log.md)"
+judged_by = "tests/language/run.sh NAZM capture-generic"
+
+[[mutation]]
+name = "capture-generic-behind"
+why = "a type parameter behind a list may be a function value"
+file = "compiler/sema.nz"
+find = '''                ints_push(how, 1 + held);'''
+replace = '''                ints_push(how, 1);'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (docs/internal/decisions-log.md)"
+judged_by = "tests/language/run.sh NAZM capture-generic"
+
+[[mutation]]
+name = "capture-generic-by-bound"
+why = "a method called through a bound captures what it may not"
+file = "compiler/sema.nz"
+find = '''if ints_get(c.stm, i) >= 0 { gc_method('''
+replace = '''if false { gc_method('''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (docs/internal/decisions-log.md)"
+judged_by = "tests/language/run.sh NAZM capture-generic"
+
+[[mutation]]
+name = "capture-generic-default"
+why = "a trait's default method captures what it may not, called through a bound"
+file = "compiler/sema.nz"
+find = '''return gc_type(c, g, t, ints_get(c.fntpf, d), seen, site, judge);'''
+replace = '''return 0;'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (docs/internal/decisions-log.md)"
+judged_by = "tests/language/run.sh NAZM capture-generic"

@@ -385,6 +385,12 @@ pub struct Ck {
     duty: Ints,
     dunode: Ints,
     mdyn: Smap,
+    // What a closure captures whose type names a type parameter: the type, whether the binding is shared with the
+    // closure, and where (`generic_captures`).
+    gcty: Ints,
+    gcmut: Ints,
+    gcs: Ints,
+    gce: Ints,
     // How C sees each record (N85, `CRepr`): 0 not at all, 1 an opaque handle, 2 a C layout.
     rrepr: Ints,
     // Whether each function is a foreign declaration (N42) and whether it is an export (N55).
@@ -1837,7 +1843,7 @@ fn new_ck(t: Tree) -> Ck {
             tsname: strs_new(), tsid: ints_new(), bfn: ints_new(), bty: ints_new(), bnm: strs_new(), bshr: ints_new(), sbid: ints_new(),
             fnpb: ints_new(), capcl: ints_new(), capbd: ints_new(), capat: ints_new(), fbf: ints_new(), fbc: ints_new(), fbl: ints_new(), fcf: ints_new(), fcc: ints_new(), fcl: ints_new(), clid: ints_new(), clty: ints_new(), mvar: sm_new(), mclo: sm_new(), crfn: ints_new(), crb: ints_new(), mzero: sm_new(), mtyn: sm_new(), mwty: sm_new(), marr: sm_new(), mfor: sm_new(), llabel: strs_new(), mout: sm_new(), labat: ints_new(), mlab: sm_new(), labnow: ints_new(), mgive: sm_new(), ngive: [0], mcons: sm_new(), msite: sm_new(),
             stm: ints_new(), starg: ints_new(), pan: strs_new(), pas: ints_new(), pae: ints_new(), epown: ints_new(), epnm: strs_new(),
-            sbind: ints_new(), awty: ints_new(), aws: ints_new(), awe: ints_new(), dwty: ints_new(), dws: ints_new(), dwe: ints_new(), dumod: ints_new(), dutr: ints_new(), duty: ints_new(), dunode: ints_new(), mdyn: sm_new(), rrepr: ints_new(), fnfor: ints_new(), fnexp: ints_new(), rx: rx_new(), fnreq: ints_new(), fnrs: Reasons(fnid: ints_new(), effect: ints_new(), start: ints_new(), end: ints_new(), source: ints_new(), which: ints_new()), bds: ints_new(), bde: ints_new(),
+            sbind: ints_new(), awty: ints_new(), aws: ints_new(), awe: ints_new(), dwty: ints_new(), dws: ints_new(), dwe: ints_new(), dumod: ints_new(), dutr: ints_new(), duty: ints_new(), dunode: ints_new(), mdyn: sm_new(), gcty: ints_new(), gcmut: ints_new(), gcs: ints_new(), gce: ints_new(), rrepr: ints_new(), fnfor: ints_new(), fnexp: ints_new(), rx: rx_new(), fnreq: ints_new(), fnrs: Reasons(fnid: ints_new(), effect: ints_new(), start: ints_new(), end: ints_new(), source: ints_new(), which: ints_new()), bds: ints_new(), bde: ints_new(),
             bmut: ints_new(), mlit: sm_new(), mfld: sm_new(), mfldty: sm_new(), ipend: ints_new(), rlog: ints_new(), elog: ints_new(), mvty: sm_new(), mvix: sm_new(),
             minit: sm_new(), mfini: sm_new(), mcref: sm_new(), mtrm: sm_new(), rix: rix_new(), sc: sc_new(), mconst: sm_new(), mrefu: sm_new(), rzb: ints_new(), rzf: ints_new(), uk: ints_new(), ui: ints_new(), us: strs_new(), mconv: sm_new(), cvto: ints_new(),
             cvmode: strs_new(), cvres: ints_new(), sargf: ints_new(), sipf: ints_new(), sip: ints_new(), sargc: ints_new(), sargs: ints_new(), sret: ints_new(), fnix: nm_new(), tyix: nm_new(), bix: nm_new(), envix: nm_new());
@@ -2059,6 +2065,7 @@ pub fn ck_check(t: Tree, programs: Ints, bases: Ints, names: Strs, graph: Graph)
     }
     // Provenance (N38), solved over every module's bodies; then the rules about `main`.
     restricted_flow(c);
+    generic_captures(c);
     main_rules(c);
     c
 }
@@ -5998,6 +6005,12 @@ fn lookup_var(c: Ck, name: Str, at: Int) -> Int {
         return b;
     }
     if captured_by(c, first, b) == false {
+        if concrete(c, ty) == false {
+            ints_push(c.gcty, ty);
+            ints_push(c.gcmut, ints_get(c.smut, b));
+            ints_push(c.gcs, sps(c, at));
+            ints_push(c.gce, spe(c, at));
+        }
         let holder = function_holder(c, ty);
         if holder >= 0 {
             let shown = show(c, ty);
@@ -6040,7 +6053,10 @@ fn holds_fn(c: Ck, t: Int, depth: Int) -> Bool { function_holder(c, holder_of(c,
 // The mutable container through which a value of `t` can hold a function value
 // (`function_holder`), or -1: a function type met inside a `Vec`; records and enums are walked
 // through, last field first, as the reference's stack walks them.
-fn function_holder(c: Ck, t: Int) -> Int {
+fn function_holder(c: Ck, t: Int) -> Int { holder_walk(c, t, ints_new(), ints_new()) }
+
+// `function_holder`; and the type parameters met on the way, each with 1, or 2 where it is behind a mutable handle.
+fn holder_walk(c: Ck, t: Int, params: Ints, how: Ints) -> Int {
     let st = ints_new();
     let sh = ints_new();
     let seen_t = ints_new();
@@ -6063,6 +6079,10 @@ fn function_holder(c: Ck, t: Int) -> Int {
             ints_push(seen_h, held);
             if is_fn(c, ty) || is_dyn(c, ty) {
                 if holder >= 0 { return holder; }
+            }
+            if tag(c, ty) == tag_param() {
+                ints_push(params, ty);
+                ints_push(how, 1 + held);
             }
             // A `Cell` (R1b) is a mutable handle, as a `Vec` is.
             if tag(c, ty) == tag_vec() || tag(c, ty) == tag_chan() || tag(c, ty) == tag_cell() {
@@ -16102,6 +16122,161 @@ fn restricted_flow(c: Ck) -> Int {
         k = k + 1;
     }
     ss(c, s_module(), pr.saved);
+    0
+}
+
+// --- what closures in generic functions capture (`N0616`) ----------------------------------------
+//
+// `lookup_var` refuses a capture by its type. In a generic function the type may name a type parameter, and what that is
+// only a call says: `keep[T](x: T) -> fn() -> Int`, whose closure captures `x`, given a list of function values, made a
+// closure that could be pushed into that list, and own itself. So each type parameter has what its captures ask of it, and
+// each call is held to what the function it calls asks.
+
+// What is asked, by type parameter (the index `fntpf` gives): 0 nothing, 1 no function value behind a mutable handle,
+// 2 none anywhere, and where the capture that asks is; and the trait methods called on a value of it (`on`, `tm`), which
+// ask what the impl's method asks.
+struct Gcap { ask: Ints, s: Ints, e: Ints, on: Ints, tm: Ints, changed: Ints }
+
+fn generic_captures(c: Ck) -> Int {
+    if strs_len(c.stop) > 0 || ints_len(c.gcty) == 0 { return 0; }
+    let g = Gcap(ask: ints_new(), s: ints_new(), e: ints_new(), on: ints_new(), tm: ints_new(), changed: ints_new());
+    while ints_len(g.ask) < ints_len(c.tpbound) {
+        ints_push(g.ask, 0);
+        ints_push(g.s, 0);
+        ints_push(g.e, 0);
+    }
+    let mut i = 0;
+    while i < ints_len(c.gcty) {
+        gc_ask(c, g, ints_get(c.gcty, i), 1 + ints_get(c.gcmut, i), ints_get(c.gcs, i), ints_get(c.gce, i));
+        i = i + 1;
+    }
+    let generic = ints_new();
+    i = 0;
+    while i < ints_len(c.sfn) {
+        if ints_get(c.stm, i) >= 0 { gc_method(c, g, targ(c, ints_get(c.sind, i), 0), ints_get(c.stm, i)); }
+        let f = ints_get(c.suser, i);
+        if f >= 0 && ints_get(c.sargc, i) > 0 && ints_get(c.sargc, i) == ints_get(c.fntpc, f) { ints_push(generic, i); }
+        i = i + 1;
+    }
+    // Each call asks of its own type parameters what the function it calls asks of the types it gives: to a fixed point.
+    ints_push(g.changed, 1);
+    while ints_len(g.changed) > 0 {
+        while ints_len(g.changed) > 0 { ints_pop(g.changed); }
+        i = 0;
+        while i < ints_len(generic) {
+            gc_call(c, g, ints_get(generic, i), false);
+            i = i + 1;
+        }
+    }
+    i = 0;
+    while i < ints_len(generic) {
+        gc_call(c, g, ints_get(generic, i), true);
+        i = i + 1;
+    }
+    0
+}
+
+// The type parameters in `t` are asked `how` (1 or 2), by the capture at `s..e`.
+fn gc_ask(c: Ck, g: Gcap, t: Int, how: Int, s: Int, e: Int) -> Int {
+    let params = ints_new();
+    let hows = ints_new();
+    holder_walk(c, t, params, hows);
+    let mut i = 0;
+    while i < ints_len(params) {
+        let at = gc_slot(c, ints_get(params, i));
+        let mut n = ints_get(hows, i);
+        if how > n { n = how; }
+        if at >= 0 && n > ints_get(g.ask, at) {
+            ints_set(g.ask, at, n);
+            ints_set(g.s, at, s);
+            ints_set(g.e, at, e);
+            ints_push(g.changed, 1);
+        }
+        i = i + 1;
+    }
+    0
+}
+
+fn gc_slot(c: Ck, p: Int) -> Int {
+    if ta(c, p) != own_fn() || ints_get(c.tyc, p) >= ints_get(c.fntpc, ints_get(c.tyb, p)) { return 0 - 1; }
+    ints_get(c.fntpf, ints_get(c.tyb, p)) + ints_get(c.tyc, p)
+}
+
+// The trait method `tm` is called on a value of the type parameter `p`.
+fn gc_method(c: Ck, g: Gcap, p: Int, tm: Int) -> Int {
+    if tag(c, p) != tag_param() { return 0; }
+    let at = gc_slot(c, p);
+    if at < 0 { return 0; }
+    let mut i = 0;
+    while i < ints_len(g.on) {
+        if ints_get(g.on, i) == at && ints_get(g.tm, i) == tm { return 0; }
+        i = i + 1;
+    }
+    ints_push(g.on, at);
+    ints_push(g.tm, tm);
+    ints_push(g.changed, 1);
+    0
+}
+
+// The call at `site` of a generic function: what it asks of its types, passed on; or, `judge`, refused where a type is not
+// what is asked.
+fn gc_call(c: Ck, g: Gcap, site: Int, judge: Bool) -> Int {
+    let f = ints_get(c.suser, site);
+    let seen = sm_new();
+    let mut i = 0;
+    while i < ints_get(c.sargc, site) {
+        let t = ints_get(c.sargs, ints_get(c.sargf, site) + i);
+        if gc_type(c, g, t, ints_get(c.fntpf, f) + i, seen, site, judge) == 1 { return 1; }
+        i = i + 1;
+    }
+    0
+}
+
+// The type `t` given for the type parameter `at`: 1 when it was refused.
+fn gc_type(c: Ck, g: Gcap, t: Int, at: Int, seen: Smap, site: Int, judge: Bool) -> Int {
+    if t < 0 || sm_get(seen, t, at) >= 0 { return 0; }
+    sm_put(seen, t, at, 1);
+    let how = ints_get(g.ask, at);
+    if how > 0 {
+        if judge == false { gc_ask(c, g, t, how, ints_get(g.s, at), ints_get(g.e, at)); }
+        if judge && (function_holder(c, t) >= 0 || (how == 2 && holds_fn(c, t, 0))) {
+            let f = ints_get(c.suser, site);
+            dg_error(c.d, "N0616", ints_get(c.sstart, site), ints_get(c.send, site),
+                    cat5(str_concat(fn_label(c, f), " makes a closure that captures "), "a value of its type parameter, and here that is `", show(c, t), "`, which can hold function values", ""),
+                    "called with that type here",
+                    "a closure owns what it captures, so storing it into this value, or into any value sharing its storage, would make a value that owns itself, which reference counting never reclaims");
+            dg_secondary(c.d, ints_get(g.s, at), ints_get(g.e, at), "captured here");
+            return 1;
+        }
+    }
+    let mut i = 0;
+    while i < ints_len(g.on) {
+        if ints_get(g.on, i) == at && gc_impl(c, g, t, ints_get(g.tm, i), seen, site, judge) == 1 { return 1; }
+        i = i + 1;
+    }
+    0
+}
+
+// The same of the function that answers `tm` for `t`: the impl's, of the type's arguments, or the trait's default, of the
+// type.
+fn gc_impl(c: Ck, g: Gcap, t: Int, tm: Int, seen: Smap, site: Int, judge: Bool) -> Int {
+    if tag(c, t) == tag_param() { return gc_method(c, g, t, tm); }
+    let tr = method_trait(c, tm);
+    let im = applying(c, tr, t);
+    if im < 0 { return 0; }
+    let m = tm - ints_get(c.trmf, tr);
+    let f = ints_get(c.imfn, ints_get(c.imff, im) + m);
+    if f < 0 {
+        let d = ck_trait_method_default(c, tr, m);
+        if d < 0 { return 0; }
+        return gc_type(c, g, t, ints_get(c.fntpf, d), seen, site, judge);
+    }
+    if ints_get(c.fntpc, f) != targc(c, t) { return 0; }
+    let mut i = 0;
+    while i < targc(c, t) {
+        if gc_type(c, g, targ(c, t, i), ints_get(c.fntpf, f) + i, seen, site, judge) == 1 { return 1; }
+        i = i + 1;
+    }
     0
 }
 
