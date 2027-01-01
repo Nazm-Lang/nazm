@@ -6,15 +6,15 @@
 
 ## 2. Linux (aarch64, x86_64)
 - [x] 2.1 Landlock and seccomp in the unit, both architectures' call numbers
-- [x] 2.2 The same attacks in an aarch64 container, `io_uring`, `ptrace` and namespaces added; a kernel without Landlock is `N0419` (41 of 41, 2027-01-01)
+- [x] 2.2 The same attacks in an aarch64 container, `io_uring`, `ptrace` and namespaces added; a kernel without Landlock is `N0419` (41 of 41, 2027-01-01; 77 with the narrower grants)
 - [ ] 2.3 x86_64 on a real kernel, the x32 calls with it: an emulated container shows the filter the other architecture's calls, so only CI can
 - [x] 2.4 `sandbox.sh` in CI on macOS and Linux (`xtask/tests/nazm_tools.rs`)
 
 ## 3. Narrower grants
-- [ ] 3.1 `--allow-read`, `--allow-write`, `--allow-port` on macOS and Linux
+- [x] 3.1 `--allow-read`, `--allow-write`, `--allow-port` on macOS and Linux (69 and 77 checks, 2027-01-01). Left open and said: on Linux a `listen` with no `bind` gets a port of the system's choice, which neither Landlock nor seccomp sees
 
 ## 4. Windows
-- [ ] 4.1 A trial on a real PC: AppContainer with access-list entries against a restricted token; the choice is logged
+- [x] 4.1 A trial on two real PCs, 2027-01-01: AppContainer (`design.md`)
 - [ ] 4.2 The entry's second start, job object, attacks
 
 ## 5. Closing

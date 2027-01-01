@@ -2026,6 +2026,18 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
     if llvm && o.debug { strs_push(pargs, "--debug") }
     if llvm && o.release { strs_push(pargs, "--release") }
     if o.sandbox { strs_push(pargs, "--sandbox") }
+    for d in o.allow_read {
+        strs_push(pargs, "--allow-read")
+        strs_push(pargs, d)
+    }
+    for d in o.allow_write {
+        strs_push(pargs, "--allow-write")
+        strs_push(pargs, d)
+    }
+    for n in o.allow_port {
+        strs_push(pargs, "--allow-port")
+        strs_push(pargs, n)
+    }
     if o.lib { strs_push(pargs, "--lib") }
     // A foreign object may free what the program allocated: C's allocator stays.
     if strs_len(o.links) > 0 { strs_push(pargs, "--no-small") }
@@ -2091,6 +2103,11 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
     if pr.started && pr.status == 3 && ut_starts(pr.err, "error[N0357]: ") {
         bd_remove(io, work)
         bd_endless(io, o, target, pr.err)
+    }
+    // A folder or a port granted to a `main` that takes none (`grants_refused`): the command's own mistake.
+    if pr.started && pr.status == 4 && ut_starts(pr.err, "nazm: `--allow-") {
+        bd_remove(io, work)
+        bd_end(io, o, "refused", true, ut_trim_end(pr.err), 5)
     }
     if !pr.started || pr.status != 0 {
         bd_remove(io, work)

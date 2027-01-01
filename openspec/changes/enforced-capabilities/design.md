@@ -7,7 +7,7 @@
 | macOS 27, `(deny default)` | threads, entropy and inherited streams work; files, sockets, name lookup and `posix_spawn` refused. A child started under a profile that allows it inherits the limits (`cat /etc/hosts`: refused) |
 | macOS start-up, 100 runs each, interleaved | 3.2 ms without, 10.1 ms with (medians; not a quiet window) |
 | Linux 7.0 container, Landlock ABI 8 with seccomp | the granted directory reads, `/etc/passwd` refused, `socket` and `execve` refused; both work under Docker's own seccomp profile |
-| Windows | not tried yet |
+| Windows | AppContainer, tried by hand (decision 5); no code yet |
 
 ## Decisions
 
@@ -31,9 +31,14 @@
    Landlock leaves `stat` alone as well, and so do we: a child cannot start without it.
    Least Landlock ABI: 6 (scopes). Below it: `N0419`.
 5. **Windows.** A process cannot enter an AppContainer, so the entry starts its own executable again inside one,
-   with the same arguments and streams, in a job object, and returns its status. The container has no file access
-   outside its own folder, so `IoCap` and SB3 need entries in the folders' access lists or a restricted token
-   instead. That choice needs the trial of task 4.1 before any code.
+   with the same arguments and streams, in a job object, and returns its status. Tried on two PCs (Windows 11,
+   2027-01-01): with no capability the second start opened neither its own folder nor a connection, resolved no name
+   and started no program; `internetClient` gave back connections and names, and leaving out the child-process policy
+   gave back children; about 30 ms. It could read Windows' own files (`drivers\etc\hosts`), as every container can: a
+   limit to state. A container opens only what an access list names it in, so the folders of SB3 get an entry for a
+   container made for this run, removed after it. All of `IoCap` has no such form: on Windows a `main` that takes one
+   must be given its folders, and a build without them is refused. A restricted token would open all files but cannot
+   keep a program off the network, which is the half that matters more.
 6. **Failure.** `N0419` is written to standard error and the status is 2, as other run-time failures. A refused
    action inside the program is the usual `IoError`, `PermissionDenied`.
 

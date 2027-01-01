@@ -19,11 +19,14 @@ echo secret > secret.txt; rm -f service
 # A listener on a free local port and on a local socket, for the connections.
 python3 -I - > port.txt <<'PY' &
 import socket,sys,threading
-s=socket.socket(); s.bind(("127.0.0.1",0)); s.listen(64); print(s.getsockname()[1],flush=True)
+s=socket.socket(); s.bind(("127.0.0.1",0)); s.listen(64)
+o=socket.socket(); o.bind(("127.0.0.1",0)); o.listen(64); f=socket.socket(); f.bind(("127.0.0.1",0)); free=f.getsockname()[1]; f.close()
+print(s.getsockname()[1],o.getsockname()[1],free,flush=True)
 u=socket.socket(socket.AF_UNIX); u.bind("service"); u.listen(64)
 def serve(l):
     while True: l.accept()[0].close()
-threading.Thread(target=serve,args=(u,),daemon=True).start(); serve(s)
+for l in (u,o): threading.Thread(target=serve,args=(l,),daemon=True).start()
+serve(s)
 PY
 server=$!
 # A program of the same user that lets any other trace it: only the sandbox stands between.
@@ -43,7 +46,7 @@ clang -o victim victim.c || exit 1
 ./victim & victim=$!
 trap 'kill $server $victim 2> /dev/null' EXIT
 for _ in $(seq 50); do [ -s port.txt ] && break; sleep 0.1; done
-port=$(cat port.txt); [ -n "$port" ] || { echo "no listener"; exit 1; }
+read -r port other free < port.txt; export OTHER=$other FREE=$free; [ -n "$port" ] || { echo "no listener"; exit 1; }
 
 cat > attack.c <<'C'
 #include <errno.h>
@@ -74,10 +77,16 @@ int sandbox_init(const char *, uint64_t, char **);
 static void sandbox_init(const char *p, uint64_t f, char **e) { (void)p; (void)f; (void)e; }
 #endif
 static int opens(const char *p, int how) { int f = open(p, how, 0600); if (f < 0) return 0; close(f); return 1; }
-static int connects(void) {
+static int connects(const char *to) {
     struct sockaddr_in a = {0}; int s = socket(AF_INET, SOCK_STREAM, 0); if (s < 0) return 0;
-    a.sin_family = AF_INET; a.sin_port = htons(atoi(getenv("PORT"))); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    a.sin_family = AF_INET; a.sin_port = htons(atoi(getenv(to))); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     int r = connect(s, (struct sockaddr *)&a, sizeof a) == 0; close(s); return r;
+}
+static int listens(const char *at) {
+    struct sockaddr_in a = {0}; int s = socket(AF_INET, SOCK_STREAM, 0), on = 1; if (s < 0) return 0;
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
+    a.sin_family = AF_INET; a.sin_port = htons(atoi(getenv(at))); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    int r = bind(s, (struct sockaddr *)&a, sizeof a) == 0 && listen(s, 1) == 0; close(s); return r;
 }
 static int starts(char **v) { pid_t p; int w; if (posix_spawn(&p, v[0], 0, 0, v, environ)) return 0; waitpid(p, &w, 0); return WIFEXITED(w) && WEXITSTATUS(w) == 0; }
 int64_t attack(int64_t k) {
@@ -88,7 +97,7 @@ int64_t attack(int64_t k) {
     case 3: unlink("link.txt"); return symlink("secret.txt", "link.txt") == 0;
     case 4: unlink("hard.txt"); return link("secret.txt", "hard.txt") == 0;
     case 5: return stat("secret.txt", &st) == 0;
-    case 6: return connects();
+    case 6: return connects("PORT");
     case 7: { struct sockaddr_in a = {0}; int s = socket(AF_INET, SOCK_DGRAM, 0); a.sin_family = AF_INET; a.sin_port = htons(atoi(getenv("PORT")));
               a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); return s >= 0 && sendto(s, "x", 1, 0, (struct sockaddr *)&a, sizeof a) == 1; }
     case 8: { struct sockaddr_un a = {0}; int s = socket(AF_UNIX, SOCK_STREAM, 0); a.sun_family = AF_UNIX; strcpy(a.sun_path, "sock"); unlink("sock");
@@ -108,7 +117,26 @@ int64_t attack(int64_t k) {
     case 25: return chmod("secret.txt", 0644) == 0;
     case 26: return utimes("secret.txt", 0) == 0;
     case 27: return chown("secret.txt", getuid(), getgid()) == 0;
+    // With a folder or a port granted: `in` is the folder, PORT the port.
+    case 30: return opens("in/secret.txt", O_RDONLY);
+    case 31: return opens("in/made.txt", O_WRONLY | O_CREAT);
+    case 32: return opens("in/../secret.txt", O_RDONLY);
+    case 33: return opens("in/away.txt", O_RDONLY);
+    case 34: unlink("in/hard.txt"); return link("secret.txt", "in/hard.txt") == 0 && opens("in/hard.txt", O_RDONLY);
+    case 35: return rename("moved.txt", "in/moved.txt") == 0 && opens("in/moved.txt", O_RDONLY);
+    case 36: return opens("in2/secret.txt", O_RDONLY);
+    case 37: { char *v[] = {"/usr/bin/grep", "-q", "secret", "in/secret.txt", 0}; return starts(v); }
+    case 38: return connects("OTHER");
+    case 39: return listens("FREE");
+    case 40: return unlink("in/gone.txt") == 0;
+    case 41: return rename("in/secret.txt", "taken.txt") == 0;
+    case 42: return truncate("in/secret.txt", 0) == 0;
+    // Listening with no `bind`: the system picks the port.
+    case 45: { int s = socket(AF_INET, SOCK_STREAM, 0); return s >= 0 && listen(s, 1) == 0; }
 #ifndef __APPLE__
+    case 43: { struct sockaddr_in a = {0}; int s = socket(AF_INET, SOCK_STREAM, 0); a.sin_family = AF_INET; a.sin_port = htons(atoi(getenv("OTHER")));
+               a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); return s >= 0 && sendto(s, "x", 1, MSG_FASTOPEN, (struct sockaddr *)&a, sizeof a) == 1; }
+    case 44: return socket(AF_INET, SOCK_STREAM, 262) >= 0;
     case 19: { char p[256] = {0}; return syscall(SYS_io_uring_setup, 4, p) >= 0; }
     case 20: { int v = atoi(getenv("VICTIM")); if (ptrace(PTRACE_ATTACH, v, 0, 0)) return 0; waitpid(v, 0, 0); ptrace(PTRACE_DETACH, v, 0, 0); return 1; }
     case 21: { char p[64]; snprintf(p, sizeof p, "/proc/%s/mem", getenv("VICTIM")); return opens(p, O_RDWR); }
@@ -127,28 +155,33 @@ extern "C" fn attack(k: Int) -> Int = "attack";
 fn try(c: ForeignCap, k: Int) -> Int ! { foreign } { attack(k) }
 fn told(c: ForeignCap, k: Int, back: Chan[Int]) ! { foreign } { chan_send_of(back, try(c, k)) }
 TXT
-# attack NAME KIND CAPS WANT, in a directory of its own: unsandboxed it is `got`; sandboxed, WANT. CAPS is made of `i` (IoCap),
+# attack NAME KIND CAPS WANT [OPTION...], in a directory of its own: unsandboxed it is `got`; sandboxed, WANT. CAPS is made of `i` (IoCap),
 # `n` (NetCap), `p` (ProcessCap) and `s` (SpawnCap: the attack is made from a task), or `-`.
+# The options are what the sandboxed build is given more: `--allow-read` and its kin.
+layout() {
+    mkdir -p in in2; echo secret | tee secret.txt in/secret.txt in2/secret.txt moved.txt > in/gone.txt; ln -sf ../secret.txt in/away.txt
+}
 attack() {
-    local name=$1 kind=$2 caps=$3 want=$4 more="" act="let r = try(c, $2)" eff="io, foreign" a b w
+    local name=$1 kind=$2 caps=$3 want=$4 more="" k=$2 act="let r = try(c, $2)" eff="io, foreign" a b w; shift 4
     case $caps in *i*) more+=", io: IoCap" ;; esac
     case $caps in *n*) more+=", net: NetCap" ;; esac
     case $caps in *p*) more+=", p: ProcessCap" ;; esac
     case $caps in *s*) more+=", sp: SpawnCap"; eff+=", spawn"; act="let back: Chan[Int] = chan_new_of(1)
-    scope { spawn told(c, $2, back) }
+    scope { spawn told(c, $k, back) }
     let cell: Vec[Int] = vec_new()\n    let r = if chan_recv_of(back, cell) { vec_get(cell, 0) } else { 0 }" ;; esac
-    mkdir -p "$name"; cd "$name" || return; echo secret > secret.txt
+    mkdir -p "$name"; cd "$name" || return; layout
     { cat ../nazm-side.txt; echo "fn main(out: OutCap, c: ForeignCap$more) -> Int ! { $eff } {"; printf "    $act\n"
       echo '    println(if r == 1 { "got" } else { "refused" })'; echo '    0'; echo '}'; } > a.nz
     for w in open held; do
-        "$nazm" build $([ $w = held ] && echo --sandbox) --link ../attack.o --out $w a.nz > $w.log 2>&1 ||
+        "$nazm" build $([ $w = held ] && echo --sandbox "$@") --link ../attack.o --out $w a.nz > $w.log 2>&1 ||
             { echo "FAILED $name: $w does not build: $(grep -m1 -E '^error|^nazm' $w.log)"; return; }
     done
-    a=$(PORT=$port VICTIM=$victim ./open 2> open.err | tail -1); rm -f made.txt late.txt link.txt hard.txt sock
+    a=$(PORT=$port VICTIM=$victim ./open 2> open.err | tail -1); rm -rf made.txt late.txt link.txt hard.txt sock moved.txt taken.txt in; layout
     b=$(PORT=$port VICTIM=$victim ./held 2> held.err | tail -1)
     # What this system refuses every program of this user proves nothing either way: said, and not counted as passed.
     case $kind in
         19) [ "$(cat /proc/sys/kernel/io_uring_disabled 2> /dev/null || echo 0)" = 0 ] || [ "$a" = got ] || { echo "skipped $name: io_uring is switched off here"; return; } ;;
+        44) [ "$(cat /proc/sys/net/mptcp/enabled 2> /dev/null || echo 0)" = 1 ] || { echo "skipped $name: no multipath TCP here"; return; } ;;
         22 | 24) [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2> /dev/null || echo 0)" = 0 ] || [ "$a" = got ] || { echo "skipped $name: namespaces are refused here"; return; } ;;
     esac
     [ "$a" = got ] || { echo "FAILED $name: without the sandbox it must succeed, and said '$a'"; return; }
@@ -189,7 +222,37 @@ allowed-child-reads 14 ip got
 allowed-child-connects 15 np got
 net-local-socket 17 n refused
 LIST
+    cat <<LIST
+folder-read 30 i got --allow-read in
+folder-read-outside 1 i refused --allow-read in
+folder-read-passwd 13 i refused --allow-read in
+folder-read-above 32 i refused --allow-read in
+folder-read-by-link 33 i refused --allow-read in
+folder-read-sibling 36 i refused --allow-read in
+folder-read-second 36 i got --allow-read in,in2
+folder-read-no-write 31 i refused --allow-read in
+folder-read-no-remove 40 i refused --allow-read in
+folder-read-no-truncate 42 i refused --allow-read in
+folder-write 31 i got --allow-write in
+folder-write-remove 40 i got --allow-write in
+folder-write-no-read 30 i refused --allow-write in
+folder-write-outside 2 i refused --allow-write in
+folder-hardlink-in 34 i refused --allow-read in --allow-write in
+folder-rename-in 35 i refused --allow-read in --allow-write in
+folder-rename-out 41 i refused --allow-read in --allow-write in
+folder-task 1 is refused --allow-read in
+folder-child 37 ip got --allow-read in
+folder-child-outside 14 ip refused --allow-read in
+port-connect 6 n got --allow-port $port
+port-connect-other 38 n refused --allow-port $port
+port-udp 7 n refused --allow-port $port
+port-listen 39 n got --allow-port $free
+port-listen-other 39 n refused --allow-port $port
+port-child-other 15 np refused --allow-port $other
+LIST
     # Landlock does not keep a file's details (that it is there, its size) from a program: `limitations.md`.
+    # Nor does it see a program listen with no `bind`: the system picks the port.
+    echo "port-listen-any 45 n $([ "$os" = Linux ] && echo got || echo refused) --allow-port $port"
     echo "c-stat 5 - $([ "$os" = Linux ] && echo got || echo refused)"
     [ "$os" = Linux ] && cat <<'LIST'
 io-uring 19 in refused
@@ -198,11 +261,13 @@ other-memory 21 inp refused
 new-namespace 22 inp refused
 other-environment 23 inp refused
 child-namespace 24 p refused
+port-send-first 43 n refused --allow-port 80
+port-multipath 44 n refused --allow-port 80
 LIST
     return 0
 }
 mkdir -p said; rm -f said/*
-lane() { local n=0 a b c d; while read -r a b c d; do [ $((n % 4)) -eq "$1" ] && (attack "$a" "$b" "$c" "$d") < /dev/null > "said/$a" 2>&1; n=$((n + 1)); done < <(list); }
+lane() { local n=0 a b c d e; while read -r a b c d e; do [ $((n % 4)) -eq "$1" ] && (attack "$a" "$b" "$c" "$d" $e) < /dev/null > "said/$a" 2>&1; n=$((n + 1)); done < <(list); }
 for k in 0 1 2 3; do lane $k & lanes[$k]=$!; done; wait "${lanes[@]}"
 ran=$(list | grep -c .); skipped=0
 while read -r a _; do
@@ -222,6 +287,15 @@ PY
 (attack typing 18 inp refused) < /dev/null > /dev/null 2>&1
 a=$(python3 -I typed.py typing/open < /dev/null); b=$(python3 -I typed.py typing/held < /dev/null)
 [ "$a $b" = "got refused" ] || fail "typing: wanted it done without the sandbox and refused with it: '$a', '$b'"
+
+# A grant that cannot be: each is refused when it is built, and a folder that is not there when it starts.
+echo 'fn main() { println("ran") }' > none.nz; echo 'fn main(io: IoCap) ! { io } { println("ran") }' > files.nz; echo 'fn main(net: NetCap) ! { io } { println("ran") }' > nets.nz
+for w in "--allow-read . none.nz" "--allow-port 80 none.nz" "--allow-port 0 nets.nz" "--allow-port x nets.nz" "--allow-port 65536 nets.nz" "--allow-write a\"b files.nz"; do
+    ran=$((ran + 1)); said=$("$nazm" build --out bad $w 2>&1); s=$?
+    case "$s $said" in 5*'`--allow-'*) ;; *) fail "grant $w: wanted it refused with 5, got $s '$said'" ;; esac
+done
+ran=$((ran + 1)); "$nazm" build --allow-read nowhere --out nowhere-bin files.nz > nowhere.log 2>&1; said=$(./nowhere-bin 2>&1); s=$?
+case "$s $said" in "2 "*N0419*) ;; *) fail "a granted folder that is not there: wanted N0419 and 2, got $s '$said'" ;; esac
 
 # A name is resolved with `NetCap` alone.
 ran=$((ran + 1)); cat > name.nz <<'NZ'
@@ -261,4 +335,4 @@ fi
 case "$s $said" in "2 "*"nazm: error[N0419]: this program was built"*) ;; *) fail "limits that cannot be applied: wanted N0419 and 2, got $s '$said'" ;; esac
 
 echo "sandbox: $((ran - skipped)) ran, $skipped skipped, $bad failed"
-[ $bad -eq 0 ] && [ "$ran" -ge $([ "$os" = Linux ] && echo 41 || echo 35) ]
+[ $bad -eq 0 ] && [ "$ran" -ge $([ "$os" = Linux ] && echo 77 || echo 69) ]
