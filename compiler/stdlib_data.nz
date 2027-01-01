@@ -26,6 +26,7 @@ pub fn sd_names() -> Strs {
     strs_push(s, "http");
     strs_push(s, "io");
     strs_push(s, "ioerror");
+    strs_push(s, "iter");
     strs_push(s, "json");
     strs_push(s, "linalg");
     strs_push(s, "log");
@@ -77,6 +78,7 @@ pub fn sd_std(name: Str) -> Str {
     if name == "http" { return sd_m_http(); }
     if name == "io" { return sd_m_io(); }
     if name == "ioerror" { return sd_m_ioerror(); }
+    if name == "iter" { return sd_m_iter(); }
     if name == "json" { return sd_m_json(); }
     if name == "linalg" { return sd_m_linalg(); }
     if name == "log" { return sd_m_log(); }
@@ -6012,6 +6014,26 @@ fn sd_m_ioerror() -> Str {
     strs_push(l, "/// number and the system's message (Gate 2, §13).");
     strs_push(l, "pub fn io_error_from_errno(errno: Int) -> IoError ! {} {");
     strs_push(l, "    io_error_from(0 - errno)");
+    strs_push(l, "}");
+    str_concat(str_join(l, str_from_byte(10)), str_from_byte(10))
+}
+
+fn sd_m_iter() -> Str {
+    let l = strs_new();
+    strs_push(l, "// `@std/iter`: what `for` takes its values from, for a type of the program's own (0.14, a preview).");
+    strs_push(l, "//");
+    strs_push(l, "// Ordinary source, imported with `use \"@std/iter\";`. It is in `library/preview/` and not in `library/std/` because the frozen");
+    strs_push(l, "// seed, whose tests read every file there, has no associated types; it is a standard module like the others otherwise.");
+    strs_push(l, "");
+    strs_push(l, "/// Values one after another. `for x in s` calls `next` on `s` until it returns `None`, and `x` is each value in turn.");
+    strs_push(l, "///");
+    strs_push(l, "/// `next` is given `s` itself each time, not a place to change it: a type that remembers where it is keeps that behind a");
+    strs_push(l, "/// handle, a `Cell[Int]` for instance, so iterating it twice goes on where the first loop stopped.");
+    strs_push(l, "pub trait Source {");
+    strs_push(l, "    /// What one gives.");
+    strs_push(l, "    type Item;");
+    strs_push(l, "    /// The next value, or `None` when there are no more.");
+    strs_push(l, "    fn next(self: Self) -> Option[Self.Item];");
     strs_push(l, "}");
     str_concat(str_join(l, str_from_byte(10)), str_from_byte(10))
 }

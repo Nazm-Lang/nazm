@@ -1,0 +1,17 @@
+// What a `for` takes from a source is given back at the end of each step, however the step ends (the memory report).
+use "@std/iter"
+struct P { s: Str, n: Int }
+struct Lines { at: Cell[Int] }
+impl Source for Lines {
+    type Item = P;
+    fn next(self: Lines) -> Option[P] { let n = cell_get(self.at); if n == 0 { return None } cell_set(self.at, n - 1); Some(P(s: f"line {n}", n: n)) }
+}
+fn main() -> Int {
+    for p in Lines(at: cell_new(5)) {
+        if p.n == 4 { continue }
+        if p.n == 2 { break }
+        println(p.s)
+    }
+    for p in Lines(at: cell_new(3)) { }
+    0
+}

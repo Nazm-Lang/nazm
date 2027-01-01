@@ -159,6 +159,9 @@ pub struct Ck {
     // requires `Equality` (N14).
     fntpf: Ints,
     fntpc: Ints,
+    // How many of them its declaration writes: after those, one for each associated type of a trait one of them requires
+    // (`S.Item`, `language-step-9`, D4), which a call never gives, since it follows from what `S` is.
+    fntpw: Ints,
     tpname: Strs,
     tpeq: Ints,
     // Each built-in's type parameter count, its numeric class, and its shapes as the table
@@ -264,6 +267,10 @@ pub struct Ck {
     // that is not generic is its own reference.
     trpf: Ints,
     trnp: Ints,
+    // Its associated types (D4), a run of `trin`.
+    trif: Ints,
+    trnt: Ints,
+    trin: Strs,
     trpn: Strs,
     rfdef: Ints,
     rfaf: Ints,
@@ -285,6 +292,15 @@ pub struct Ck {
     // the impl's functions are named under, `Trait/Type`.
     imref: Ints,
     imnm: Strs,
+    // What the impl gives for each of its trait's associated types, a run of `imit`, over the type's own parameters; and the
+    // associated types of what those parameters require, which stand after them as a function's do: a run of `imhp`, whose each
+    // is, and `imhk`, which.
+    imif: Ints,
+    imit: Ints,
+    imhf: Ints,
+    imhc: Ints,
+    imhp: Ints,
+    imhk: Ints,
     imty: Ints,
     immod: Ints,
     imis: Ints,
@@ -303,10 +319,19 @@ pub struct Ck {
     htr: Ints,
     hty: Ints,
     hnm: Strs,
+    hitf: Ints,
+    hit: Ints,
+    // What an impl's method may write its trait's associated types as, `Self.Item`: the function, the name and the type.
+    fisf: Ints,
+    fisn: Strs,
+    fist: Ints,
     // Per function, whether it is an impl's method.
     fnmeth: Ints,
     // Per type parameter (beside `tpname`), the trait it is bound by, or -1.
     tpbound: Ints,
+    // For one that is an associated type, which of its function's parameters it is of, and which of the trait's; -1 for others.
+    tphp: Ints,
+    tphk: Ints,
     // The traits the module being checked may name (`trait_scope`), -1 for an ambiguous name.
     tsname: Strs,
     tsid: Ints,
@@ -850,7 +875,9 @@ fn s_supervises() -> Int { 28 }
 fn s_traits() -> Int { 29 }
 // The trait, as it is applied, whose method `lookup_method` found last.
 fn s_found() -> Int { 30 }
-fn s_slots() -> Int { 31 }
+// The iteration trait, `@std/iter`'s `Source`, if it is here (`for`).
+fn s_iter() -> Int { 31 }
+fn s_slots() -> Int { 32 }
 
 fn prelude(c: Ck) -> Int { gs(c, s_prelude()) }
 
@@ -1299,20 +1326,70 @@ fn subst_ref(c: Ck, r: Int, owner: Int, id: Int, args: Ints) -> Int {
     }
     trait_ref(c, tr_def(c, r), out)
 }
-// A trait as an impl of a generic type writes it, over that type's own parameters, for the application `ty` of it.
-fn ref_at(c: Ck, r: Int, ty: Int) -> Int {
-    if targc(c, ty) == 0 { return r; }
-    if is_record(c, ty) { return subst_ref(c, r, own_record(), ta(c, ty), targs(c, ty)); }
-    if is_enum(c, ty) { return subst_ref(c, r, own_enum(), ta(c, ty), targs(c, ty)); }
-    r
+// The trait that impl `im`, which may be of a generic type over its own parameters, is of for `ty`, that type or an application
+// of it; or what one of its parameters must have, `r`. -1 where `ty` has an argument the impl is not for.
+fn ref_at(c: Ck, im: Int, r: Int, ty: Int) -> Int {
+    if ref_argc(c, r) == 0 || targc(c, ty) == 0 { return r; }
+    let args = impl_args(c, im, ty);
+    if ints_len(args) == 0 { return 0 - 1; }
+    subst_ref(c, r, own_of(c, ty), ta(c, ty), args)
 }
-// What a trait's own parameters are, in its methods' signatures, for a value of `me` through `r`: `Self`, then its arguments.
+// The owner of a record's or an enum's own parameters.
+fn own_of(c: Ck, ty: Int) -> Int {
+    if is_enum(c, ty) { return own_enum(); }
+    own_record()
+}
+// What the parameters of impl `im` are for `ty`, an application of its generic type: the type's arguments, then the associated
+// types of those (`language-step-9`, D4). None where an argument has no such type.
+fn impl_args(c: Ck, im: Int, ty: Int) -> Ints {
+    let args = targs(c, ty);
+    let mut h = 0;
+    while h < ints_get(c.imhc, im) && ints_len(args) > 0 {
+        let p = ints_get(c.imhp, ints_get(c.imhf, im) + h);
+        let b = ints_get(c.imreq, ints_get(c.imrf, im) + p);
+        let mut t = 0 - 1;
+        if b >= 0 { t = item_type(c, subst_ref(c, b, own_of(c, ty), ta(c, ty), args), ints_get(args, p), ints_get(c.imhk, ints_get(c.imhf, im) + h)); }
+        if t < 0 { return ints_new(); }
+        ints_push(args, t);
+        h = h + 1;
+    }
+    args
+}
+// The `k`th associated type of the trait `r` for `ty`, or -1: what the impl gives, or for a type parameter a type of its own.
+fn item_type(c: Ck, r: Int, ty: Int, k: Int) -> Int {
+    if tag(c, ty) == tag_param() {
+        if param_bound(c, ty) != r { return 0 - 1; }
+        let id = ints_get(c.tyb, ty);
+        let mut h = ints_get(c.fntpw, id);
+        while h < ints_get(c.fntpc, id) {
+            let at = ints_get(c.fntpf, id) + h;
+            if ints_get(c.tphp, at) == ints_get(c.tyc, ty) && ints_get(c.tphk, at) == k { return fn_param_ty(c, id, h); }
+            h = h + 1;
+        }
+        return 0 - 1;
+    }
+    let im = applying(c, r, ty);
+    if im < 0 || k >= ints_get(c.trnt, tr_def(c, r)) { return 0 - 1; }
+    let t = ints_get(c.imit, ints_get(c.imif, im) + k);
+    if targc(c, ty) == 0 { return t; }
+    let args = impl_args(c, im, ty);
+    if ints_len(args) == 0 { return 0 - 1; }
+    subst(c, t, own_of(c, ty), ta(c, ty), args)
+}
+// What a trait's own parameters are, in its methods' signatures, for a value of `me` through `r`: `Self`, then its arguments,
+// then its associated types.
 fn trait_binding(c: Ck, r: Int, me: Int) -> Ints {
     let out = one(me);
     let args = ref_args(c, r);
     let mut i = 0;
     while i < ints_len(args) {
         ints_push(out, ints_get(args, i));
+        i = i + 1;
+    }
+    i = 0;
+    while i < ints_get(c.trnt, tr_def(c, r)) {
+        // Where there is none, the call is refused.
+        ints_push(out, or_int(item_type(c, r, me, i)));
         i = i + 1;
     }
     out
@@ -1953,7 +2030,7 @@ fn new_ck(t: Tree) -> Ck {
             send: ints_new(), sbuiltin: ints_new(), suser: ints_new(), sheld: ints_new(), ptys: ints_new(), bname: strs_new(),
             bpf: ints_new(), bpc: ints_new(), bret: ints_new(), bok: ints_new(), bprelude: ints_new(), beff: strs_new(),
             bcaps: strs_new(), bpath: ints_new(), bflow: strs_new(), bcont: strs_new(), bsk: strs_new(), tnames: strs_new(), ttys: ints_new(), sname: strs_new(), sty: ints_new(), smut: ints_new(),
-            sds: ints_new(), sde: ints_new(), frames: ints_new(), fjoin: ints_new(), cks: ints_new(), cke: ints_new(), ckt: ints_new(), fntpf: ints_new(), fntpc: ints_new(), tpname: strs_new(),
+            sds: ints_new(), sde: ints_new(), frames: ints_new(), fjoin: ints_new(), cks: ints_new(), cke: ints_new(), ckt: ints_new(), fntpf: ints_new(), fntpc: ints_new(), fntpw: ints_new(), tpname: strs_new(),
             tpeq: ints_new(), bgen: ints_new(), bclass: strs_new(), bshapes: strs_new(), bretshape: strs_new(), tsn: strs_new(),
             tst: ints_new(), pkind: ints_new(), pval: ints_new(), pkey: strs_new(), pty: ints_new(), paf: ints_new(), pac: ints_new(),
             pargs: ints_new(), cells: ints_new(), w: dg_new(), mstd: ints_new(), dfirst: ints_new(), dcount: ints_new(), don: ints_new(),
@@ -1963,10 +2040,10 @@ fn new_ck(t: Tree) -> Ck {
             xkind: ints_new(), xint: ints_new(), xstr: strs_new(), fnclos: ints_new(), cfid: ints_new(), cfbound: ints_new(),
             capf: ints_new(), capb: ints_new(), sind: ints_new(), sspawn: ints_new(), vfn: ints_new(), vstart: ints_new(), vend: ints_new(), vassumed: ints_new(), vty: ints_new(),
             trname: strs_new(), trmod: ints_new(), trns: ints_new(), trne: ints_new(), trpub: ints_new(), trmf: ints_new(), trmc: ints_new(),
-            trpf: ints_new(), trnp: ints_new(), trpn: strs_new(), rfdef: ints_new(), rfaf: ints_new(), rfac: ints_new(), rfargs: ints_new(),
+            trpf: ints_new(), trnp: ints_new(), trif: ints_new(), trnt: ints_new(), trin: strs_new(), trpn: strs_new(), rfdef: ints_new(), rfaf: ints_new(), rfac: ints_new(), rfargs: ints_new(),
             tmname: strs_new(), tmns: ints_new(), tmne: ints_new(), tmpf: ints_new(), tmpc: ints_new(), tmret: ints_new(), tmeff: ints_new(), tmdef: ints_new(),
-            imtrait: ints_new(), imref: ints_new(), imnm: strs_new(), imty: ints_new(), immod: ints_new(), imis: ints_new(), imie: ints_new(), imff: ints_new(), imfn: ints_new(), imrf: ints_new(), imrc: ints_new(), imreq: ints_new(),
-            hds: ints_new(), hde: ints_new(), htr: ints_new(), hty: ints_new(), hnm: strs_new(), fnmeth: ints_new(), tpbound: ints_new(),
+            imtrait: ints_new(), imref: ints_new(), imnm: strs_new(), imif: ints_new(), imit: ints_new(), imhf: ints_new(), imhc: ints_new(), imhp: ints_new(), imhk: ints_new(), imty: ints_new(), immod: ints_new(), imis: ints_new(), imie: ints_new(), imff: ints_new(), imfn: ints_new(), imrf: ints_new(), imrc: ints_new(), imreq: ints_new(),
+            hds: ints_new(), hde: ints_new(), htr: ints_new(), hty: ints_new(), hnm: strs_new(), hitf: ints_new(), hit: ints_new(), fisf: ints_new(), fisn: strs_new(), fist: ints_new(), fnmeth: ints_new(), tpbound: ints_new(), tphp: ints_new(), tphk: ints_new(),
             tsname: strs_new(), tsid: ints_new(), bfn: ints_new(), bty: ints_new(), bnm: strs_new(), bshr: ints_new(), sbid: ints_new(),
             fnpb: ints_new(), capcl: ints_new(), capbd: ints_new(), capat: ints_new(), fbf: ints_new(), fbc: ints_new(), fbl: ints_new(), fcf: ints_new(), fcc: ints_new(), fcl: ints_new(), clid: ints_new(), clty: ints_new(), mvar: sm_new(), mclo: sm_new(), crfn: ints_new(), crb: ints_new(), mzero: sm_new(), mtyn: sm_new(), mwty: sm_new(), marr: sm_new(), mfor: sm_new(), llabel: strs_new(), mout: sm_new(), labat: ints_new(), mlab: sm_new(), labnow: ints_new(), mgive: sm_new(), ngive: [0], mcons: sm_new(), msite: sm_new(),
             stm: ints_new(), stref: ints_new(), starg: ints_new(), pan: strs_new(), pas: ints_new(), pae: ints_new(), epown: ints_new(), epnm: strs_new(),
@@ -2167,9 +2244,12 @@ pub fn ck_check(t: Tree, programs: Ints, bases: Ints, names: Strs, graph: Graph)
     }
     // The trait a record, enum or tuple derives (L6): `@std/hash`'s `Hash`, if it is here.
     ss(c, s_hash(), 0 - 1);
+    ss(c, s_iter(), 0 - 1);
     i = 0;
     while i < strs_len(c.trname) {
         if strs_get(c.trname, i) == "Hash" && strs_get(names, ints_get(c.trmod, i)) == "@std/hash.nz" && gs(c, s_hash()) < 0 { ss(c, s_hash(), i); }
+        // What `for` takes a value of any type by (`language-step-9`, D4): `@std/iter`'s `Source`.
+        if strs_get(c.trname, i) == "Source" && strs_get(names, ints_get(c.trmod, i)) == "@std/iter.nz" { ss(c, s_iter(), i); }
         i = i + 1;
     }
     // Stage 1: each module's definitions; stage 1b, each module's constants in dependency order.
@@ -2836,7 +2916,7 @@ fn declare_types(c: Ck, m: Int) -> Int {
         let ns = fld(c, r, "name_span");
         if refuse_type_name(c, m, name, ns) == false {
             declared_type_params(c, r);
-            requirements(c, r, false, 0, strs_new(), ints_new());
+            requirements(c, r, false, 0, strs_new(), ints_new(), ints_new());
             ints_push(c.rlog, 0 - 1 - strs_len(c.rname));
             strs_push(c.rname, name);
             ints_push(c.rmod, m);
@@ -2858,7 +2938,7 @@ fn declare_types(c: Ck, m: Int) -> Int {
         let ns = fld(c, e, "name_span");
         if refuse_type_name(c, m, name, ns) == false {
             declared_type_params(c, e);
-            requirements(c, e, false, 0, strs_new(), ints_new());
+            requirements(c, e, false, 0, strs_new(), ints_new(), ints_new());
             ints_push(c.elog, 0 - 1 - strs_len(c.ename));
             strs_push(c.ename, name);
             ints_push(c.emod, m);
@@ -2882,7 +2962,16 @@ fn declare_types(c: Ck, m: Int) -> Int {
             let tps = sx_opt_items(c.t, t, "type_params");
             if ints_len(tps) > 0 { trait_params(c, t, tps); }
             let items = sx_opt_items(c.t, t, "types");
-            if ints_len(items) > 0 { err(c, "N0101", fld(c, ints_get(items, 0), "span"), "a trait's associated types are not supported yet", ""); }
+            ints_push(c.trif, strs_len(c.trin));
+            let mut q = 0;
+            while q < ints_len(items) {
+                let item = fname_of(c, ints_get(items, q), "name");
+                if run_find(c.trin, ints_get(c.trif, strs_len(c.trname)), strs_len(c.trin), item) >= 0 {
+                    err(c, "N0203", fld(c, ints_get(items, q), "name_span"), cat5("`", item, "` is declared more than once in trait `", name, "`"), "");
+                } else { strs_push(c.trin, item); }
+                q = q + 1;
+            }
+            ints_push(c.trnt, strs_len(c.trin) - ints_get(c.trif, strs_len(c.trname)));
             ints_push(c.trpf, strs_len(c.trpn));
             ints_push(c.trnp, ints_len(tps));
             let mut k = 0;
@@ -2901,6 +2990,57 @@ fn declare_types(c: Ck, m: Int) -> Int {
         i = i + 1;
     }
     0
+}
+
+// Where `name` is in `all`'s run from `first` to `end`, counted from its start, or -1.
+fn run_find(all: Strs, first: Int, end: Int, name: Str) -> Int {
+    let mut i = first;
+    while i < end {
+        if strs_get(all, i) == name { return i - first; }
+        i = i + 1;
+    }
+    0 - 1
+}
+
+// The trait the type parameter declared at `p` requires, or -1: whatever its arguments are.
+fn trait_required(c: Ck, p: Int) -> Int {
+    if some(c, p, "requires") == false { return 0 - 1; }
+    let at = strs_find(c.tsname, fname_of(c, unwrap(c, p, "requires"), "name"));
+    if at < 0 { return 0 - 1; }
+    ints_get(c.tsid, at)
+}
+
+// The associated types of what the type parameters `tps` of `owner` `id` require, which stand after them (`language-step-9`,
+// D4): each `S.Item`, its name and type on `pn` and `pt`, whose it is on `hp` and which on `hk`.
+fn item_params(c: Ck, tps: Ints, owner: Int, id: Int, pn: Strs, pt: Ints, hp: Ints, hk: Ints) -> Int {
+    let n = ints_len(tps);
+    let mut i = 0;
+    while i < n {
+        let tr = trait_required(c, ints_get(tps, i));
+        let mut k = 0;
+        while tr >= 0 && k < ints_get(c.trnt, tr) {
+            let name = cat3(fname_of(c, ints_get(tps, i), "name"), ".", strs_get(c.trin, ints_get(c.trif, tr) + k));
+            strs_push(pn, name);
+            ints_push(pt, param_ty(c, owner, id, n + ints_len(hp), name));
+            ints_push(hp, i);
+            ints_push(hk, k);
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    0
+}
+
+// The names a requirement of the `i`th of `n` type parameters may use: each of the parameters, and the associated types of those
+// before it, which are known when its own are asked for.
+fn names_before(pn: Strs, hp: Ints, n: Int, i: Int) -> Strs {
+    let out = strs_new();
+    let mut k = 0;
+    while k < strs_len(pn) && k < n + ints_len(hp) {
+        if k < n { strs_push(out, strs_get(pn, k)); } else { if ints_get(hp, k - n) < i { strs_push(out, strs_get(pn, k)); } }
+        k = k + 1;
+    }
+    out
 }
 
 // A trait's type parameters (`language-step-9`, D3): named as any are, none of them `Self`, and requiring nothing.
@@ -2963,7 +3103,7 @@ fn declared_type_params(c: Ck, decl: Int) -> Int {
 // What a declaration's type parameters require (`declared_requirements`): only a function's may
 // (N0101 otherwise), and only `Equality` while no trait is in scope (N0365). A function's are
 // recorded against its parameters' run; `pn` and `pt` are its type parameters, which a trait's arguments may name.
-fn requirements(c: Ck, decl: Int, function: Bool, id: Int, pn: Strs, pt: Ints) -> Int {
+fn requirements(c: Ck, decl: Int, function: Bool, id: Int, pn: Strs, pt: Ints, hp: Ints) -> Int {
     let params = kids(c, decl, "type_params");
     let mut i = 0;
     while i < ints_len(params) {
@@ -2975,7 +3115,7 @@ fn requirements(c: Ck, decl: Int, function: Bool, id: Int, pn: Strs, pt: Ints) -
                 err(c, "N0101", rs, "a requirement on a record's or an enum's type parameter is not supported yet",
                         "require the capability where it is used: a function can say `fn same[T: Equality](a: Box[T], b: Box[T]) -> Bool`");
             } else {
-                let bound = required(c, req, pn, pt, c.d);
+                let bound = required(c, req, names_before(pn, hp, ints_len(params), i), pt, c.d);
                 if bound >= 0 {
                     // A trait (N78): the parameter's methods are the trait's.
                     sm_put(c.mtrm, sps(c, rs), spe(c, rs), tr_def(c, bound));
@@ -3310,6 +3450,33 @@ fn nesting(c: Ck, t: Int) -> Int {
     deepest
 }
 
+// N0305: `S.Item` where `S` has none here.
+fn item_unknown(c: Ck, name: Str, pnames: Strs, ns: Int, d: Diags) -> Int {
+    let dot = str_index_of_dot(name);
+    let of = str_slice(name, 0, dot);
+    let item = str_slice(name, dot + 1, str_len(name));
+    if of == "Self" || strs_find(pnames, of) >= 0 {
+        return dg_error(d, "N0305", sps(c, ns), spe(c, ns), cat5("`", of, "` has no associated type `", item, "` here"), "",
+                cat5("a type parameter has those of the trait it requires, `[S: Source]` where `Source` declares `type ", item, ";`", "; and what a parameter requires may name those of one written before it", ""));
+    }
+    dg_error(d, "N0305", sps(c, ns), spe(c, ns), cat3("`", name, "` is not a type"), "",
+            cat3("an associated type is written of a type parameter or of `Self`; for `", of, "`, write the type its impl gives"))
+}
+
+// What to do where more is asked of an associated type than that it is a type.
+fn item_opaque(shown: Str) -> Str {
+    cat3("an associated type requires nothing, so nothing else is known of it here: take a function that does what is needed, `f: fn(", shown, ") -> Str`")
+}
+
+fn str_index_of_dot(s: Str) -> Int {
+    let mut i = 0;
+    while i < str_len(s) {
+        if str_byte(s, i) == 46 { return i; }
+        i = i + 1;
+    }
+    0 - 1
+}
+
 fn resolve_written_inner(c: Ck, w: Int, pnames: Strs, ptys: Ints, d: Diags) -> Int {
     let name = fname_of(c, w, "name");
     let ns = fld(c, w, "name_span");
@@ -3447,6 +3614,10 @@ fn resolve_written_inner(c: Ck, w: Int, pnames: Strs, ptys: Ints, d: Diags) -> I
         note_written(c, ns, 1);
         return vec_of(c, elem);
     }
+    if str_index_of_dot(name) >= 0 {
+        item_unknown(c, name, pnames, ns, d);
+        return t_int();
+    }
     let t = resolve_name(c, name, ns, d);
     if is_builtin_name(name) {
         if has_args { not_generic(c, d, name, "a built-in type", span); }
@@ -3504,6 +3675,12 @@ fn dyn_refusal(c: Ck, tr: Int, s: Int, e: Int, d: Diags) -> Int {
     let name = strs_get(c.trname, tr);
     if ints_get(c.trmc, tr) == 0 {
         dg_error(d, "N0642", s, e, cat3("`", name, "` cannot be a trait object: it has no methods"), "", "there would be nothing to call on one");
+        dg_secondary(d, ints_get(c.trns, tr), ints_get(c.trne, tr), "the trait");
+        return 1;
+    }
+    if ints_get(c.trnt, tr) > 0 {
+        dg_error(d, "N0642", s, e, cat5("`", name, "` cannot be a trait object: it has the associated type `", strs_get(c.trin, ints_get(c.trif, tr)), "`"), "",
+                "two trait objects may hold values of different types, so what it is for each would not be known. Take a type parameter that requires the trait");
         dg_secondary(d, ints_get(c.trns, tr), ints_get(c.trne, tr), "the trait");
         return 1;
     }
@@ -4717,6 +4894,13 @@ fn trait_methods(c: Ck, t: Int, id: Int) -> Int {
         ints_push(pt, param_ty(c, own_trait(), id, a + 1, an));
         a = a + 1;
     }
+    a = 0;
+    while a < ints_get(c.trnt, id) {
+        let an = str_concat("Self.", strs_get(c.trin, ints_get(c.trif, id) + a));
+        strs_push(pn, an);
+        ints_push(pt, param_ty(c, own_trait(), id, ints_get(c.trnp, id) + 1 + a, an));
+        a = a + 1;
+    }
     let tname = strs_get(c.trname, id);
     let first = strs_len(c.tmname);
     ints_set(c.trmf, id, first);
@@ -4918,7 +5102,9 @@ fn impl_headers(c: Ck, m: Int) -> Int {
         ints_pop(c.htr);
         ints_pop(c.hty);
         strs_pop(c.hnm);
+        ints_pop(c.hitf);
     }
+    while ints_len(c.hit) > 0 { ints_pop(c.hit); }
     let impls = kids(c, ints_get(c.mprog, m), "impls");
     let mut i = 0;
     while i < ints_len(impls) {
@@ -4941,11 +5127,13 @@ fn impl_headers(c: Ck, m: Int) -> Int {
                 ty = 0 - 1;
             }
         }
-        // The trait's own arguments, which may name the type's parameters.
+        // The trait's own arguments and what its associated types are, which may name the type's parameters.
+        ints_push(c.hitf, ints_len(c.hit));
         if tr >= 0 && ty >= 0 {
             let pn = strs_new();
             let pt = ints_new();
-            impl_params(c, im, ty, pn, pt);
+            impl_params(c, im, ty, pn, pt, ints_new(), ints_new());
+            impl_items(c, im, tr, ty, pn, pt);
             tr = trait_applied(c, tr, written_args(c, fld(c, im, "trait_name")), fld(c, fld(c, im, "trait_name"), "name_span"), pn, pt, c.d);
         }
         let is = fld(c, im, "impl_span");
@@ -4966,8 +5154,9 @@ fn impl_headers(c: Ck, m: Int) -> Int {
 }
 
 // The type parameters an impl of the generic type `ty` declares, by name: the type's own, in order, which is what the trait's
-// arguments and the requirements are kept over. None for another type.
-fn impl_params(c: Ck, im: Int, ty: Int, pn: Strs, pt: Ints) -> Int {
+// arguments and the requirements are kept over; then the associated types of what they require (`item_params`). None for another
+// type.
+fn impl_params(c: Ck, im: Int, ty: Int, pn: Strs, pt: Ints, hp: Ints, hk: Ints) -> Int {
     let n = targc_of_def(c, ty);
     if n == 0 { return 0; }
     let mut owner = own_record();
@@ -4979,6 +5168,55 @@ fn impl_params(c: Ck, im: Int, ty: Int, pn: Strs, pt: Ints) -> Int {
         strs_push(pn, name);
         ints_push(pt, param_ty(c, owner, ta(c, ty), k, name));
         k = k + 1;
+    }
+    item_params(c, tps, owner, ta(c, ty), pn, pt, hp, hk)
+}
+
+// What the impl `im` of the trait `tr` for `ty` gives for each of the trait's associated types, onto `hit` (`language-step-9`,
+// D4): each once (N0203), all of them (N0602) and no other (N0603).
+fn impl_items(c: Ck, im: Int, tr: Int, ty: Int, pn: Strs, pt: Ints) -> Int {
+    let n = ints_get(c.trnt, tr);
+    let first = ints_get(c.trif, tr);
+    let tname = strs_get(c.trname, tr);
+    let given = ints_new();
+    let mut k = 0;
+    while k < n {
+        ints_push(given, 0 - 1);
+        k = k + 1;
+    }
+    let items = sx_opt_items(c.t, im, "types");
+    let mut i = 0;
+    while i < ints_len(items) {
+        let item = ints_get(items, i);
+        let name = fname_of(c, item, "name");
+        let ns = fld(c, item, "name_span");
+        let at = run_find(c.trin, first, first + n, name);
+        let t = resolve_written(c, fld(c, item, "ty"), pn, pt, c.d);
+        if at < 0 {
+            err(c, "N0603", ns, cat5("`", name, "` is not an associated type of `", tname, "`"), "an impl gives its trait's associated types and no others");
+            sec_at(c, ints_get(c.trns, tr), ints_get(c.trne, tr), "the trait is declared here");
+        } else {
+            if ints_get(given, at) >= 0 { err(c, "N0203", ns, cat3("`", name, "` is given more than once in this impl"), ""); }
+            ints_set(given, at, t);
+            // An importer may name it, as it may what a method returns.
+            if ints_get(c.trpub, tr) == 1 && public_type(c, ty) {
+                let span = fld(c, fld(c, item, "ty"), "span");
+                report_private_type(c, t, sps(c, span), spe(c, span), ints_get(c.trns, tr), ints_get(c.trne, tr), "impl", tname);
+            }
+        }
+        i = i + 1;
+    }
+    let missing = strs_new();
+    k = 0;
+    while k < n {
+        if ints_get(given, k) < 0 { strs_push(missing, strs_get(c.trin, first + k)); }
+        ints_push(c.hit, or_int(ints_get(given, k)));
+        k = k + 1;
+    }
+    if strs_len(missing) > 0 {
+        err(c, "N0602", fld(c, im, "impl_span"), cat5("this impl of `", tname, "` for `", show(c, ty), cat3("` does not say what ", quoted(missing), " is")),
+                cat3("each impl gives its trait's associated types: `type ", strs_get(missing, 0), " = Int;`"));
+        sec_at(c, ints_get(c.trns, tr), ints_get(c.trne, tr), "the trait is declared here");
     }
     0
 }
@@ -5148,7 +5386,7 @@ fn register_impl(c: Ck, m: Int, im: Int, hdr: Int, functions: Ints) -> Int {
             if sps(c, fld(c, unwrap(c, f, "method_of"), "impl_span")) == sps(c, is) {
                 // By the name it is declared under, as `register_impl` finds it.
                 let id = defined_fn(c, m, cat3(strs_get(c.hnm, hdr), "/", fname_of(c, f, "name")));
-                let tm = impl_method(c, f, id, applied, ty);
+                let tm = impl_method(c, f, id, hdr);
                 own = own + 1;
                 if tm >= 0 { ints_set(methods, tm - mf, id); }
             }
@@ -5171,6 +5409,12 @@ fn register_impl(c: Ck, m: Int, im: Int, hdr: Int, functions: Ints) -> Int {
     ints_push(c.imtrait, tr);
     ints_push(c.imref, applied);
     strs_push(c.imnm, strs_get(c.hnm, hdr));
+    ints_push(c.imif, ints_len(c.imit));
+    k = 0;
+    while k < ints_get(c.trnt, tr) {
+        ints_push(c.imit, ints_get(c.hit, ints_get(c.hitf, hdr) + k));
+        k = k + 1;
+    }
     ints_push(c.imty, ty);
     ints_push(c.immod, m);
     ints_push(c.imis, sps(c, is));
@@ -5186,7 +5430,17 @@ fn register_impl(c: Ck, m: Int, im: Int, hdr: Int, functions: Ints) -> Int {
     ints_push(c.imrc, ints_len(tps));
     let pn = strs_new();
     let pt = ints_new();
-    impl_params(c, im, ty, pn, pt);
+    let hp = ints_new();
+    let hk = ints_new();
+    impl_params(c, im, ty, pn, pt, hp, hk);
+    ints_push(c.imhf, ints_len(c.imhp));
+    ints_push(c.imhc, ints_len(hp));
+    k = 0;
+    while k < ints_len(hp) {
+        ints_push(c.imhp, ints_get(hp, k));
+        ints_push(c.imhk, ints_get(hk, k));
+        k = k + 1;
+    }
     // What is wrong with one is said of each method, which has the impl's parameters for its own; here for an impl of none.
     let mut said = c.d;
     if own > 0 { said = dg_new(); }
@@ -5194,7 +5448,7 @@ fn register_impl(c: Ck, m: Int, im: Int, hdr: Int, functions: Ints) -> Int {
     while k < ints_len(tps) {
         let p = ints_get(tps, k);
         let mut req = 0 - 1;
-        if some(c, p, "requires") { req = required(c, unwrap(c, p, "requires"), pn, pt, said); }
+        if some(c, p, "requires") { req = required(c, unwrap(c, p, "requires"), names_before(pn, hp, ints_len(tps), k), pt, said); }
         ints_push(c.imreq, req);
         k = k + 1;
     }
@@ -5211,8 +5465,10 @@ fn register_impl(c: Ck, m: Int, im: Int, hdr: Int, functions: Ints) -> Int {
 
 // One method of an impl against its trait's: the trait's method it defines, or -1 having said
 // why it defines none.
-fn impl_method(c: Ck, f: Int, id: Int, applied: Int, ty: Int) -> Int {
+fn impl_method(c: Ck, f: Int, id: Int, hdr: Int) -> Int {
     if id < 0 { return 0 - 1; }
+    let applied = ints_get(c.htr, hdr);
+    let ty = ints_get(c.hty, hdr);
     let tr = tr_def(c, applied);
     let tname = show_ref(c, applied);
     let name = fname_of(c, f, "name");
@@ -5226,10 +5482,28 @@ fn impl_method(c: Ck, f: Int, id: Int, applied: Int, ty: Int) -> Int {
     let n = targc_of_def(c, ty);
     let mut me = ty;
     if n > 0 { me = applied_to_own(c, ty, id); }
-    let binding = trait_binding(c, ref_at(c, applied, me), me);
+    // `Self`, the trait's arguments and its associated types, over the function's parameters, which are the impl's.
+    let own = ints_new();
+    let mut k = 0;
+    while k < ints_get(c.fntpc, id) {
+        ints_push(own, fn_param_ty(c, id, k));
+        k = k + 1;
+    }
+    let binding = one(me);
+    let args = ref_args(c, applied);
+    k = 0;
+    while k < ints_len(args) {
+        ints_push(binding, subst(c, ints_get(args, k), own_of(c, ty), ta(c, ty), own));
+        k = k + 1;
+    }
+    k = 0;
+    while k < ints_get(c.trnt, tr) {
+        ints_push(binding, subst(c, ints_get(c.hit, ints_get(c.hitf, hdr) + k), own_of(c, ty), ta(c, ty), own));
+        k = k + 1;
+    }
     let params = ints_new();
     ints_push(params, me);
-    let mut k = 0;
+    k = 0;
     while k < ints_get(c.tmpc, tm) {
         ints_push(params, subst(c, ints_get(c.ptys, ints_get(c.tmpf, tm) + k), own_trait(), tr, binding));
         k = k + 1;
@@ -5250,7 +5524,7 @@ fn impl_method(c: Ck, f: Int, id: Int, applied: Int, ty: Int) -> Int {
     let mut eff = ints_get(c.fneff, id);
     if eff < 0 { eff = 0; }
     if eff != ints_get(c.tmeff, tm) { same = false; }
-    if ints_get(c.fntpc, id) != n { same = false; }
+    if ints_get(c.fntpw, id) != n { same = false; }
     if same { return tm; }
     let wanted = strs_new();
     k = 0;
@@ -5302,6 +5576,8 @@ fn can_be(c: Ck, a: Int, b: Int, owner: Int, id: Int, bound: Ints) -> Bool {
     if x == y { return true; }
     let xp = own_index(c, x, owner, id);
     let yp = own_index(c, y, owner, id);
+    // An associated type of a parameter (D4) may be anything the parameter's impls give.
+    if xp >= ints_len(bound) || yp >= ints_len(bound) { return true; }
     if xp >= 0 && xp == yp { return true; }
     if xp >= 0 {
         if holds_param(c, y, xp, owner, id, bound) { return false; }
@@ -5379,7 +5655,9 @@ fn satisfies_within(c: Ck, tr: Int, ty: Int, depth: Int) -> Bool {
             if derived(c, a, true) != "" { return false; }
         }
         if req >= 0 {
-            if satisfies_within(c, ref_at(c, req, ty), a, depth + 1) == false { return false; }
+            let need = ref_at(c, im, req, ty);
+            if need < 0 { return false; }
+            if satisfies_within(c, need, a, depth + 1) == false { return false; }
         }
         i = i + 1;
     }
@@ -5420,7 +5698,7 @@ fn impl_filed(c: Ck, tr: Int, filed: Int, ty: Int) -> Int {
     let mut i = 0;
     while i < ints_len(c.imtrait) {
         if ints_get(c.imtrait, i) == def && ints_get(c.imty, i) == filed {
-            if tr == def || ref_at(c, ints_get(c.imref, i), ty) == tr { return i; }
+            if tr == def || ref_at(c, i, ints_get(c.imref, i), ty) == tr { return i; }
         }
         i = i + 1;
     }
@@ -5434,8 +5712,8 @@ fn applied_for(c: Ck, def: Int, ty: Int) -> Ints {
     let mut i = 0;
     while i < ints_len(c.imtrait) {
         if ints_get(c.imtrait, i) == def && (ints_get(c.imty, i) == ty || (template >= 0 && ints_get(c.imty, i) == template)) {
-            let r = ref_at(c, ints_get(c.imref, i), ty);
-            if index_of(out, r) < 0 { ints_push(out, r); }
+            let r = ref_at(c, i, ints_get(c.imref, i), ty);
+            if r >= 0 && index_of(out, r) < 0 { ints_push(out, r); }
         }
         i = i + 1;
     }
@@ -5500,6 +5778,10 @@ fn declare_function(c: Ck, m: Int, f: Int, hdr: Int) -> Int {
         ints_push(pt, param_ty(c, own_fn(), id, k, n));
         k = k + 1;
     }
+    let hp = ints_new();
+    let hk = ints_new();
+    item_params(c, tps, own_fn(), id, pn, pt, hp, hk);
+    let mut own_items = 0;
     if method {
         let mut me = ints_get(c.hty, hdr);
         if targc_of_def(c, me) > 0 {
@@ -5510,6 +5792,15 @@ fn declare_function(c: Ck, m: Int, f: Int, hdr: Int) -> Int {
                 k = k + 1;
             }
             if is_record(c, me) { me = record_ty(c, ta(c, me), own); } else { me = enum_ty(c, ta(c, me), own); }
+        }
+        // Its trait's associated types are what the impl says.
+        let tr = tr_def(c, ints_get(c.htr, hdr));
+        k = 0;
+        while k < ints_get(c.trnt, tr) {
+            strs_push(pn, str_concat("Self.", strs_get(c.trin, ints_get(c.trif, tr) + k)));
+            ints_push(pt, subst(c, ints_get(c.hit, ints_get(c.hitf, hdr) + k), own_of(c, me), ta(c, me), pt));
+            own_items = own_items + 1;
+            k = k + 1;
         }
         strs_push(pn, "Self");
         ints_push(pt, me);
@@ -5619,16 +5910,35 @@ fn declare_function(c: Ck, m: Int, f: Int, hdr: Int) -> Int {
             let rts = fld(c, rt, "span");
             if sx_s(c.t, rts) == sx_e(c.t, rts) && flag(c, f, "inferred_result") == false { ints_push(c.fnnores, 1); } else { ints_push(c.fnnores, 0); }
             ints_push(c.fntpf, strs_len(c.tpname));
-            ints_push(c.fntpc, ints_len(tps));
+            ints_push(c.fntpc, ints_len(tps) + ints_len(hp));
+            ints_push(c.fntpw, ints_len(tps));
             k = 0;
             while k < ints_len(tps) {
                 strs_push(c.tpname, strs_get(pn, k));
                 ints_push(c.tpeq, 0);
                 ints_push(c.tpbound, 0 - 1);
+                ints_push(c.tphp, 0 - 1);
+                ints_push(c.tphk, 0 - 1);
                 note_written(c, fld(c, ints_get(tps, k), "span"), 3);
                 k = k + 1;
             }
-            requirements(c, f, true, id, pn, pt);
+            k = 0;
+            while k < own_items {
+                ints_push(c.fisf, id);
+                strs_push(c.fisn, strs_get(pn, ints_len(tps) + ints_len(hp) + k));
+                ints_push(c.fist, ints_get(pt, ints_len(tps) + ints_len(hp) + k));
+                k = k + 1;
+            }
+            k = 0;
+            while k < ints_len(hp) {
+                strs_push(c.tpname, strs_get(pn, ints_len(tps) + k));
+                ints_push(c.tpeq, 0);
+                ints_push(c.tpbound, 0 - 1);
+                ints_push(c.tphp, ints_get(hp, k));
+                ints_push(c.tphk, ints_get(hk, k));
+                k = k + 1;
+            }
+            requirements(c, f, true, id, pn, pt, hp);
             if public {
                 // A public signature naming a private type (`report_private_type`).
                 k = 0;
@@ -6156,6 +6466,20 @@ fn check_function(c: Ck, f: Int) -> Int {
         if id >= 0 {
             strs_push(c.tsn, fname_of(c, ints_get(tps, k), "name"));
             ints_push(c.tst, fn_param_ty(c, id, k));
+        }
+        k = k + 1;
+    }
+    // And the associated types of what they require, and of the trait an impl's method is for.
+    while id >= 0 && k < ints_get(c.fntpc, id) {
+        strs_push(c.tsn, strs_get(c.tpname, ints_get(c.fntpf, id) + k));
+        ints_push(c.tst, fn_param_ty(c, id, k));
+        k = k + 1;
+    }
+    k = 0;
+    while k < ints_len(c.fisf) {
+        if ints_get(c.fisf, k) == id {
+            strs_push(c.tsn, strs_get(c.fisn, k));
+            ints_push(c.tst, ints_get(c.fist, k));
         }
         k = k + 1;
     }
@@ -6825,7 +7149,7 @@ fn check_assign(c: Ck, a: Int) -> Int {
 }
 
 // `for x in e { … }` and `for i in a..b { … }` (`check_for`): an `Ints`, a `Strs` or a `Vec[T]`
-// iterated, or `Int` bounds; the binding is the element, in the body's own scope.
+// iterated, a value of a type with `@std/iter`'s `Source`, or `Int` bounds; the binding is the element, in the body's own scope.
 fn check_for(c: Ck, f: Int) -> Int {
     let iter = fld(c, f, "iter");
     let mut element = t_int();
@@ -6847,13 +7171,25 @@ fn check_for(c: Ck, f: Int) -> Int {
         let t = value_type(c, e, none());
         // A `Bytes` gives its bytes, each a `UInt8`.
         let bytes = bname_of(c, t) == "Bytes";
+        let fsp = fld(c, f, "name_span");
         if bytes || tag(c, t) == tag_vec() || tag(c, t) == tag_chain() {
             if bytes { element = builtin_ty(c, "UInt8"); } else { element = targ(c, t, 0); }
-            let fsp = fld(c, f, "name_span");
             sm_put(c.mfor, sps(c, fsp), spe(c, fsp), t);
         } else {
-            err(c, "N0628", espan(c, e), cat3("a `for` loop cannot iterate `", show(c, t), "`"),
-                    "a `for` loop iterates an `Ints`, a `Strs`, a `Vec[T]` or a `Bytes`, or integers written `a..b`");
+            let tr = gs(c, s_iter());
+            let mut iterates = false;
+            if tr >= 0 { iterates = satisfies(c, tr, t); }
+            if iterates {
+                // A call of its `next` each time round, recorded at the loop's name.
+                let tm = trait_method(c, tr, "next");
+                let binding = trait_binding(c, tr, t);
+                element = item_type(c, tr, t, 0);
+                sm_put(c.mfor, sps(c, fsp), spe(c, fsp), t);
+                method_site(c, tr, tm, t, binding, ints_new(), subst(c, ints_get(c.tmret, tm), own_trait(), tr, binding), fsp);
+            } else {
+                err(c, "N0628", espan(c, e), cat3("a `for` loop cannot iterate `", show(c, t), "`"),
+                        "a `for` loop iterates an `Ints`, a `Strs`, a `Vec[T]` or a `Bytes`, integers written `a..b`, or a value whose type implements `@std/iter`'s `Source` here");
+            }
         }
     }
     enter_loop(c, f);
@@ -7470,6 +7806,7 @@ fn check_closure(c: Ck, e: Int, expected: Int) -> Int {
     ints_push(c.fnwe, we);
     ints_push(c.fntpf, strs_len(c.tpname));
     ints_push(c.fntpc, 0);
+    ints_push(c.fntpw, 0);
     // The closure's body is a function of its own: its own returns, loops and scopes.
     let saved_fn = gs(c, s_fn());
     let saved_ret = gs(c, s_ret());
@@ -8368,6 +8705,7 @@ fn check_binary(c: Ck, e: Int, expected: Int) -> Int {
         let p = show(c, derived_type(c, blocked));
         help = cat5("`", p, "` is not known to have equality, because its declaration does not require it; a definition that compares one declares `",
                 p, ": Equality`");
+        if str_index_of_dot(p) >= 0 { help = item_opaque(p); }
     }
     if help == "" { help = operand_help(c, op, lt, rt, lhs, rhs); }
     err(c, "N0304", op_span, detail, help);
@@ -9586,6 +9924,76 @@ fn names_a_receiver(c: Ck, e: Int) -> Bool {
     ints_get(c.tsid, at) >= 0
 }
 
+// The call at `at` of the method `tm` of the trait `tr` on a `recv_ty`, recorded: `params` and `ret` are its signature there, and
+// `binding` what the trait's own parameters are. False, having said so (N0605), where the type has no impl of it here.
+fn method_site(c: Ck, tr: Int, tm: Int, recv_ty: Int, binding: Ints, params: Ints, ret: Int, at: Int) -> Bool {
+    let def = tr_def(c, tr);
+    let tname = show_ref(c, tr);
+    let method = strs_get(c.tmname, tm);
+    if tag(c, recv_ty) == tag_param() || derives(c, tr, recv_ty) || (is_dyn(c, recv_ty) && dyn_ref(c, recv_ty) == tr) {
+        // Through a bound, a derived `Hash` (L6) or a trait object (D5): the method's signature, called as a
+        // value of its type is.
+        let all = ints_new();
+        ints_push(all, recv_ty);
+        let mut k = 0;
+        while k < ints_len(params) {
+            ints_push(all, ints_get(params, k));
+            k = k + 1;
+        }
+        let sites = ints_len(c.sfn);
+        record_indirect_site(c, at, fn_ty(c, all, ret, ints_get(c.tmeff, tm), 0 - 1));
+        if ints_len(c.sfn) > sites {
+            ints_set(c.stm, sites, tm);
+            ints_set(c.stref, sites, tr);
+        }
+    } else {
+        let mut target = 0 - 1;
+        let mut by_default = false;
+        if satisfies(c, tr, recv_ty) {
+            let im = applying(c, tr, recv_ty);
+            target = ints_get(c.imfn, ints_get(c.imff, im) + tm - ints_get(c.trmf, def));
+            // Where the impl leaves the method to its default, the default (L11a).
+            if target < 0 && ints_get(c.tmdef, tm) == 1 {
+                target = defined_fn(c, ints_get(c.trmod, def), cat4(strs_get(c.trname, def), "/default/", method, ""));
+                by_default = true;
+            }
+        }
+        if target < 0 {
+            err(c, "N0605", at, cat5("`", show(c, recv_ty), "` does not implement `", tname, "` in this module's scope"),
+                    "an impl is used where its module is this one or one this module imports");
+            return false;
+        }
+        let sites = ints_len(c.sfn);
+        record_site(c, at, target);
+        // A default body is called with the receiver's type as its type argument, and the trait's own after it; an impl of a
+        // generic type with that type's arguments (L11).
+        if ints_len(c.sfn) > sites {
+            ints_set(c.sret, sites, ret);
+            if by_default {
+                let mut a = 0;
+                while a < ints_len(binding) {
+                    ints_push(c.sargs, ints_get(binding, a));
+                    a = a + 1;
+                }
+                ints_set(c.sargc, sites, ints_len(binding));
+            } else {
+                if ints_get(c.fntpc, target) > 0 {
+                    let own = impl_args(c, applying(c, tr, recv_ty), recv_ty);
+                    if ints_len(own) == ints_get(c.fntpc, target) {
+                        let mut a = 0;
+                        while a < ints_len(own) {
+                            ints_push(c.sargs, ints_get(own, a));
+                            a = a + 1;
+                        }
+                        ints_set(c.sargc, sites, ints_len(own));
+                    }
+                }
+            }
+        }
+    }
+    true
+}
+
 // `recv.m(args)`, or `Trait.m(recv, args)` where the receiver as written is a trait's name. `e`
 // holds the qualifier; `recv` is the receiver, or -1 for the name `e` writes as a variant's type;
 // `known` is the receiver's type where it was already checked (an interpolation's hole).
@@ -9703,64 +10111,9 @@ fn check_method_call(c: Ck, e: Int, recv: Int, known: Int, method: Str, at: Int,
         check_args_from(c, args, first);
         return ret;
     }
-    if tag(c, recv_ty) == tag_param() || derives(c, tr, recv_ty) || (is_dyn(c, recv_ty) && dyn_ref(c, recv_ty) == tr) {
-        // Through a bound, a derived `Hash` (L6) or a trait object (D5): the method's signature, called as a
-        // value of its type is.
-        let all = ints_new();
-        ints_push(all, recv_ty);
-        k = 0;
-        while k < ints_len(params) {
-            ints_push(all, ints_get(params, k));
-            k = k + 1;
-        }
-        let sites = ints_len(c.sfn);
-        record_indirect_site(c, at, fn_ty(c, all, ret, ints_get(c.tmeff, tm), 0 - 1));
-        if ints_len(c.sfn) > sites {
-            ints_set(c.stm, sites, tm);
-            ints_set(c.stref, sites, tr);
-        }
-    } else {
-        let mut target = 0 - 1;
-        let mut by_default = false;
-        if satisfies(c, tr, recv_ty) {
-            let im = applying(c, tr, recv_ty);
-            target = ints_get(c.imfn, ints_get(c.imff, im) + tm - ints_get(c.trmf, def));
-            // Where the impl leaves the method to its default, the default (L11a).
-            if target < 0 && ints_get(c.tmdef, tm) == 1 {
-                target = defined_fn(c, ints_get(c.trmod, def), cat4(strs_get(c.trname, def), "/default/", method, ""));
-                by_default = true;
-            }
-        }
-        if target < 0 {
-            err(c, "N0605", at, cat5("`", show(c, recv_ty), "` does not implement `", tname, "` in this module's scope"),
-                    "an impl is used where its module is this one or one this module imports");
-            check_args_from(c, args, first);
-            return ret;
-        }
-        let sites = ints_len(c.sfn);
-        record_site(c, at, target);
-        // A default body is called with the receiver's type as its type argument, and the trait's own after it; an impl of a
-        // generic type with that type's arguments (L11).
-        if ints_len(c.sfn) > sites {
-            ints_set(c.sret, sites, ret);
-            if by_default {
-                let mut a = 0;
-                while a < ints_len(binding) {
-                    ints_push(c.sargs, ints_get(binding, a));
-                    a = a + 1;
-                }
-                ints_set(c.sargc, sites, ints_len(binding));
-            } else {
-                if ints_get(c.fntpc, target) > 0 && targc(c, recv_ty) == ints_get(c.fntpc, target) {
-                    let mut a = 0;
-                    while a < targc(c, recv_ty) {
-                        ints_push(c.sargs, targ(c, recv_ty, a));
-                        a = a + 1;
-                    }
-                    ints_set(c.sargc, sites, targc(c, recv_ty));
-                }
-            }
-        }
+    if method_site(c, tr, tm, recv_ty, binding, params, ret, at) == false {
+        check_args_from(c, args, first);
+        return ret;
     }
     let given = ints_len(args) - first;
     let n = ints_len(params);
@@ -10028,6 +10381,44 @@ fn partial_args(c: Ck, call: Call, g: Solved) -> Ints {
     out
 }
 
+// How many type parameters the callee's declaration writes.
+fn written_params(c: Ck, call: Call) -> Int {
+    if call.owner != own_fn() { return call.n; }
+    ints_get(c.fntpw, call.oid)
+}
+
+// The associated types (`language-step-9`, D4) of the callee's parameters that are settled, each from its parameter's impl.
+// A requirement names only those of parameters before its own, so one round in order settles all that can be.
+fn settle_items(c: Ck, call: Call, g: Solved) -> Int {
+    let mut h = written_params(c, call);
+    while h < call.n {
+        let at = ints_get(c.fntpf, call.oid) + h;
+        let p = ints_get(c.tphp, at);
+        if ints_get(g.ty, h) < 0 && ints_get(g.ty, p) >= 0 {
+            let b = param_bound(c, owner_param(c, call, p));
+            if b >= 0 && ref_settled(c, call, g, b) {
+                let t = item_type(c, subst_ref(c, b, call.owner, call.oid, partial_args(c, call, g)), ints_get(g.ty, p), ints_get(c.tphk, at));
+                if t >= 0 {
+                    ints_set(g.ty, h, t);
+                    ints_set(g.from, h, ints_get(g.from, p));
+                }
+            }
+        }
+        h = h + 1;
+    }
+    0
+}
+
+// Whether `t` names an associated type of the callee's that is not settled.
+fn item_waits(c: Ck, call: Call, g: Solved, t: Int) -> Bool {
+    let mut h = written_params(c, call);
+    while h < call.n {
+        if ints_get(g.ty, h) < 0 && names_param(c, t, owner_param(c, call, h)) { return true; }
+        h = h + 1;
+    }
+    false
+}
+
 // Whether every parameter of the callee that the trait `r`'s arguments name is settled.
 fn ref_settled(c: Ck, call: Call, g: Solved, r: Int) -> Bool {
     let args = ref_args(c, r);
@@ -10121,6 +10512,8 @@ fn unify(c: Ck, call: Call, formal: Int, actual: Int, g: Solved, arg: Int) -> In
         let i = ints_get(c.tyc, formal);
         if i >= ints_len(g.ty) { return 2; }
         let s = ints_get(g.ty, i);
+        // An associated type is never read from an argument: it follows from its parameter's, and the argument must be it.
+        if s < 0 && i >= written_params(c, call) { return 0; }
         if s < 0 {
             ints_set(g.ty, i, actual);
             ints_set(g.from, i, arg);
@@ -10203,26 +10596,32 @@ fn check_generic_call(c: Ck, call: Call, targs: Int, expected: Int) -> Int {
     ints_push(g.eff, 0 - 1);
     ints_push(g.eff, 0);
     let mut explicit = false;
+    // What the declaration writes; the associated types after those follow from them.
+    let written = written_params(c, call);
     if targs >= 0 {
-        let written = sx_items(c.t, targs);
+        let given = sx_items(c.t, targs);
         let resolved = ints_new();
         i = 0;
-        while i < ints_len(written) {
-            ints_push(resolved, resolve_written(c, ints_get(written, i), c.tsn, c.tst, c.d));
+        while i < ints_len(given) {
+            ints_push(resolved, resolve_written(c, ints_get(given, i), c.tsn, c.tst, c.d));
             i = i + 1;
         }
-        if ints_len(resolved) == call.n {
+        if ints_len(resolved) == written {
             i = 0;
-            while i < call.n {
+            while i < written {
                 ints_set(g.ty, i, ints_get(resolved, i));
                 ints_set(g.from, i, written_from());
                 i = i + 1;
             }
             explicit = true;
         } else {
-            wrong_arity(c, c.d, name, call.n, ints_len(resolved), call.at);
+            wrong_arity(c, c.d, name, written, ints_len(resolved), call.at);
         }
     }
+    settle_items(c, call, g);
+    // The arguments checked before an associated type in their parameter's was known, and what each is.
+    let early = ints_new();
+    let early_ty = ints_new();
     i = 0;
     while i < ints_len(call.args) {
         let a = ints_get(call.args, i);
@@ -10231,7 +10630,8 @@ fn check_generic_call(c: Ck, call: Call, targs: Int, expected: Int) -> Int {
         } else {
             let formal = ints_get(call.formals, i);
             let open = mentions(c, formal, call.owner, call.oid) || (call.poly && call_names_effect(c, call, formal));
-            if (explicit && call.poly == false) || open == false {
+            let waits = item_waits(c, call, g, formal);
+            if (explicit && call.poly == false && waits == false) || open == false {
                 // Fully known: checked as a monomorphic call's argument is.
                 let want = subst(c, formal, call.owner, call.oid, partial_args(c, call, g));
                 let got = value_type(c, a, want);
@@ -10242,6 +10642,10 @@ fn check_generic_call(c: Ck, call: Call, targs: Int, expected: Int) -> Int {
                 if all_solved(g) { hint = subst(c, formal, call.owner, call.oid, partial_args(c, call, g)); }
                 let got = check_expr(c, a, hint);
                 if got >= 0 {
+                    if waits {
+                        ints_push(early, i);
+                        ints_push(early_ty, got);
+                    }
                     let r = unify(c, call, formal, got, g, i);
                     if r == 1 {
                         let p = ints_get(g.conflict, 0);
@@ -10278,15 +10682,30 @@ fn check_generic_call(c: Ck, call: Call, targs: Int, expected: Int) -> Int {
                     err(c, "N0300", espan(c, a), "this produces no value",
                             "an `if` used as a value needs an `else`, and a block used as one needs a final expression with no `;` after it");
                 }
+                settle_items(c, call, g);
             }
         }
         i = i + 1;
     }
     // A parameter the arguments leave unsettled is settled by the type the result is wanted as.
     if expected >= 0 && all_solved(g) == false { unify(c, call, call.ret, expected, g, ints_len(call.args)); }
+    settle_items(c, call, g);
+    i = 0;
+    while i < ints_len(early) {
+        let formal = ints_get(call.formals, ints_get(early, i));
+        // One nothing settles is refused below: the type it is of has no impl, or is not known.
+        if item_waits(c, call, g, formal) == false {
+            let want = subst(c, formal, call.owner, call.oid, partial_args(c, call, g));
+            let got = ints_get(early_ty, i);
+            if mentions(c, want, call.owner, call.oid) == false || got != want {
+                if assignable(c, got, want) == false { argument_mismatch(c, name, ints_get(early, i), want, got, ints_get(call.args, ints_get(early, i))); }
+            }
+        }
+        i = i + 1;
+    }
     let missing = strs_new();
     i = 0;
-    while i < call.n {
+    while i < written {
         if ints_get(g.ty, i) < 0 && ints_get(excused, i) == 0 { strs_push(missing, show(c, owner_param(c, call, i))); }
         i = i + 1;
     }
@@ -10424,7 +10843,10 @@ fn require_trait(c: Ck, call: Call, i: Int, t: Int, from: Int, tr: Int) -> Int {
     let message = cat5(cat5("`", call.name, "` requires `", p, ": "), tname, cat3("`, and `", p, "` is `"), shown,
             cat5("` here, which has no impl of `", tname, "` in this module's scope", underived, ""));
     let mut help = cat5(cat5("implement it, `impl ", tname, " for ", shown, "`, in the module of `"), tname, "` or of `", shown, "`, and import that module here");
-    if tag(c, t) == tag_param() { help = cat5("declare `", shown, ": ", tname, "` on this definition"); }
+    if tag(c, t) == tag_param() {
+        help = cat5("declare `", shown, ": ", tname, "` on this definition");
+        if str_index_of_dot(shown) >= 0 { help = item_opaque(shown); }
+    }
     if is_dyn(c, t) { help = cat3("a trait object has no impl of its own trait or any other: take a `", shown, "` instead of a type parameter"); }
     dg_error(c.d, "N0364", place_s, place_e, message, "", help);
     sec_at(c, call.ds, call.de, "declared here");
@@ -15018,7 +15440,12 @@ fn w_stmt(c: Ck, pf: Pf, w: Wk, bloc: Ints, s: Int) -> Int {
                 if tag(c, t) == tag_vec() && concrete(c, targ(c, t, 0)) { cell = vec_cell(show(c, targ(c, t, 0))); }
                 if bname_of(c, t) == "Bytes" { cell = "Bytes"; }
             }
-            if t >= 0 && tag(c, t) == tag_chain() { v = sh_whole(w, handle); } else { v = sh_whole(w, fl_joined(fl_cell(cell, s0, e0), handle)); }
+            if site_at(c, s0, e0) >= 0 {
+                // What its `next` returns, as a call of it does.
+                let flows = vec_new[Fl]();
+                vec_push(flows, handle);
+                v = sh_whole(w, w_method(c, pf, w, s0, e0, flows));
+            } else { if t >= 0 && tag(c, t) == tag_chain() { v = sh_whole(w, handle); } else { v = sh_whole(w, fl_joined(fl_cell(cell, s0, e0), handle)); } }
         }
         w_assign(c, pf, w, bloc, s0, e0, v);
         w_block(c, pf, w, bloc, fld(c, n, "body"));
@@ -17404,7 +17831,9 @@ pub fn ck_site_label(c: Ck, site: Int) -> Strs {
     if n > 0 {
         let shown = strs_new();
         let mut k = 0;
-        while k < n {
+        let mut declared = n;
+        if f >= 0 { declared = ints_get(c.fntpw, f); }
+        while k < declared {
             let t = if first >= 0 { ints_get(c.sip, first + k) } else { 0 - 1 };
             if t >= 0 { strs_push(shown, show(c, t)); } else {
                 if ints_get(tpe, k) == 1 { strs_push(shown, cat3(strs_get(tpn, k), ": ", "Equality")); } else { strs_push(shown, strs_get(tpn, k)); }
@@ -17724,6 +18153,34 @@ pub fn ck_impl_count(c: Ck) -> Int { ints_len(c.imtrait) }
 // first filed for its trait and type).
 pub fn ck_impl_trait(c: Ck, i: Int) -> Int { ints_get(c.imtrait, i) }
 pub fn ck_impl_type(c: Ck, i: Int) -> Int { ints_get(c.imty, i) }
+// What impl `i` gives for its trait's associated types, and the associated types among its own parameters: how many, whose the
+// `h`th is, of which trait with which arguments, and which of that trait's.
+pub fn ck_impl_items(c: Ck, i: Int) -> Ints {
+    let out = ints_new();
+    let mut k = 0;
+    while k < ints_get(c.trnt, ints_get(c.imtrait, i)) {
+        ints_push(out, ints_get(c.imit, ints_get(c.imif, i) + k));
+        k = k + 1;
+    }
+    out
+}
+pub fn ck_impl_hidden(c: Ck, i: Int) -> Int { ints_get(c.imhc, i) }
+pub fn ck_impl_hidden_of(c: Ck, i: Int, h: Int) -> Int { ints_get(c.imhp, ints_get(c.imhf, i) + h) }
+pub fn ck_impl_hidden_item(c: Ck, i: Int, h: Int) -> Int { ints_get(c.imhk, ints_get(c.imhf, i) + h) }
+fn hidden_ref(c: Ck, i: Int, h: Int) -> Int { ints_get(c.imreq, ints_get(c.imrf, i) + ck_impl_hidden_of(c, i, h)) }
+pub fn ck_impl_hidden_trait(c: Ck, i: Int, h: Int) -> Int { tr_def(c, hidden_ref(c, i, h)) }
+pub fn ck_impl_hidden_args(c: Ck, i: Int, h: Int) -> Ints { ref_args(c, hidden_ref(c, i, h)) }
+// Every parameter of a generic type's impl, those after the type's own included.
+pub fn ck_impl_params(c: Ck, i: Int) -> Ints {
+    let ty = ints_get(c.imty, i);
+    let out = ints_new();
+    let mut k = 0;
+    while k < targc_of_def(c, ty) + ints_get(c.imhc, i) {
+        ints_push(out, param_ty(c, own_of(c, ty), ta(c, ty), k, "T"));
+        k = k + 1;
+    }
+    out
+}
 pub fn ck_impl_answers(c: Ck, i: Int) -> Bool { impl_meeting(c, ints_get(c.imref, i), ints_get(c.imty, i), i) < 0 }
 // The function impl `i` defines for its trait's `k`th method, or -1 where it leaves it out.
 pub fn ck_impl_fn(c: Ck, i: Int, k: Int) -> Int { ints_get(c.imfn, ints_get(c.imff, i) + k) }
@@ -18309,7 +18766,7 @@ fn pi_export(c: Ck, f: Int, name: Str, re: Bool, keys: Strs) -> Str {
     strs_push(o, cat3("{\"def\":", json_str(def), ""));
     if re { strs_push(o, ",\"reexport\":true"); }
     strs_push(o, cat3(",\"name\":", json_str(name), ",\"kind\":\"fn\""));
-    let n = ints_get(c.fntpc, f);
+    let n = ints_get(c.fntpw, f);
     strs_push(o, cat3(",\"generics\":", int_to_str(n), ""));
     let eq = strs_new();
     let tr = strs_new();
@@ -18640,6 +19097,15 @@ pub fn ck_interface_json(c: Ck, m: Int, keys: Strs) -> Str {
         }
         let mut generic = "";
         if ints_get(c.trnp, t) > 0 { generic = str_concat(",\"generics\":", int_to_str(ints_get(c.trnp, t))); }
+        if ints_get(c.trnt, t) > 0 {
+            let its = strs_new();
+            let mut q = 0;
+            while q < ints_get(c.trnt, t) {
+                strs_push(its, json_str(strs_get(c.trin, ints_get(c.trif, t) + q)));
+                q = q + 1;
+            }
+            generic = cat4(generic, ",\"types\":[", str_join(its, ","), "]");
+        }
         strs_push(tkeys, def);
         strs_push(titems, cat5("{\"def\":", json_str(def), ",\"name\":", json_str(strs_get(c.trname, t)), cat4(generic, ",\"methods\":[", str_join(ms, ","), "]}")));
         i = i + 1;
@@ -18658,6 +19124,11 @@ pub fn ck_interface_json(c: Ck, m: Int, keys: Strs) -> Str {
             applied = pi_types(c, ref_args(c, ints_get(c.imref, im)), keys);
             if applied == "" { return ""; }
             applied = str_concat(",\"args\":", applied);
+        }
+        if ints_get(c.trnt, tr) > 0 {
+            let its = pi_types(c, ck_impl_items(c, im), keys);
+            if its == "" { return ""; }
+            applied = cat3(applied, ",\"types\":", its);
         }
         let ms = strs_new();
         let mut q = 0;
@@ -19089,6 +19560,11 @@ fn ix_build(c: Ck) -> Int {
     i = 0;
     while i < ints_len(sites.ks) {
         let site = ints_get(sites.kv, i);
+        // The call a `for` makes is written nowhere: its place is the loop's name.
+        if sm_get(c.mfor, ints_get(sites.ks, i), ints_get(sites.ke, i)) >= 0 {
+            i = i + 1;
+            continue;
+        }
         if ints_get(c.stm, site) >= 0 {
             ix_use(at, live, btm + ints_get(c.stm, site), ints_get(sites.ks, i), ints_get(sites.ke, i));
         } else {

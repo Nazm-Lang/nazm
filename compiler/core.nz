@@ -635,6 +635,9 @@ fn co_impls(f: Facts, idents: Strs) -> Str {
             let self_ty = json_str(ck_durable(c, ck_impl_type(c, i), idents));
             // A generic trait's arguments (`language-step-9`, D3), over the type's own parameters where it is generic too.
             let applied = co_types(c, ck_impl_trait_args(c, i), idents);
+            // What it gives for the trait's associated types (D4), and those of what its own parameters require.
+            let items = co_types(c, ck_impl_items(c, i), idents);
+            let hidden = co_hidden(f, i, idents);
             let methods = strs_new();
             let mut whole = true;
             let mut k = 0;
@@ -642,11 +645,13 @@ fn co_impls(f: Facts, idents: Strs) -> Str {
                 let mut fun = ck_impl_fn(c, i, k);
                 let mut args = "[]";
                 let mut default = false;
+                if strs_len(hidden) > 0 && fun >= 0 { args = co_list(co_types(c, ck_impl_params(c, i), idents)); }
                 if fun < 0 {
                     fun = ck_trait_method_default(c, tr, k);
                     let of = strs_new();
                     strs_push(of, self_ty);
                     co_push_all(of, applied);
+                    co_push_all(of, items);
                     args = co_list(of);
                     default = true;
                 }
@@ -666,6 +671,8 @@ fn co_impls(f: Facts, idents: Strs) -> Str {
                 strs_push(o, co_field_first("trait", json_str(key)));
                 if strs_len(applied) > 0 { strs_push(o, co_field("trait_args", co_list(applied))); }
                 strs_push(o, co_field("self", self_ty));
+                if strs_len(items) > 0 { strs_push(o, co_field("types", co_list(items))); }
+                if strs_len(hidden) > 0 { strs_push(o, co_field("param_types", co_list(hidden))); }
                 strs_push(o, co_field("methods", co_list(methods)));
                 strs_push(rows, co_object(o));
             }
@@ -673,6 +680,24 @@ fn co_impls(f: Facts, idents: Strs) -> Str {
         i = i + 1;
     }
     co_list(rows)
+}
+
+// The associated types impl `i` has for parameters, after its type's own: each the `item`th of `trait`, at `trait_args`, for
+// parameter `of`.
+fn co_hidden(f: Facts, i: Int, idents: Strs) -> Strs {
+    let c = fx_checker(f);
+    let out = strs_new();
+    let mut h = 0;
+    while h < ck_impl_hidden(c, i) {
+        let o = strs_new();
+        strs_push(o, co_field_first("of", int_to_str(ck_impl_hidden_of(c, i, h))));
+        strs_push(o, co_field("trait", json_str(fx_trait_identity(f, ck_impl_hidden_trait(c, i, h)))));
+        strs_push(o, co_field("trait_args", co_list(co_types(c, ck_impl_hidden_args(c, i, h), idents))));
+        strs_push(o, co_field("item", int_to_str(ck_impl_hidden_item(c, i, h))));
+        strs_push(out, co_object(o));
+        h = h + 1;
+    }
+    out
 }
 
 // Types, each as Core IR writes it.
@@ -1966,6 +1991,8 @@ fn co_for(lo: Lo, n: Int, id: Int) -> Strs {
             targs = co_list_one(json_str(co_durable(lo, elem)));
         }
         if len == "" {
+            let next = ck_site_at(c, co_abs_s(lo, at), co_abs_e(lo, at));
+            if next >= 0 { return co_source_loop(lo, n, id, next, value, sty, stmts); }
             co_halt(lo, "a `for` over a type the checker refuses");
             return stmts;
         }
@@ -2010,6 +2037,70 @@ fn co_loop(lo: Lo, id: Int, cond: Str, n: Int, name: Int, step: Strs) -> Str {
     strs_push(o, co_field("ends", co_ends(false)));
     strs_push(o, co_field("at", json_str(co_tree_span(lo, sx_field(t, n, "span")))));
     co_object(o)
+}
+
+// `for x in e` over a value with `@std/iter`'s `Source` (`source_loop`): `let seq = e; while true { match next(seq) {
+// Some(x) => body, None => break } }`, the call of `next` the one recorded at the loop's name.
+fn co_source_loop(lo: Lo, n: Int, id: Int, site: Int, value: Str, sty: Int, stmts: Strs) -> Strs {
+    let t = lo.t;
+    let c = lo.c;
+    let at = sx_field(t, n, "name_span");
+    let seq = co_temp(lo, "seq", sty, at);
+    strs_push(stmts, co_let(seq, value));
+    co_bind(lo, seq);
+    let cond = co_boolean(lo, "true", at);
+    let args = strs_new();
+    strs_push(args, co_read(lo, seq, at));
+    let target = ck_site_fn(c, site);
+    let mut call = "";
+    if target < 0 { call = co_trait_call(lo, site, args, ints_new(), at, at); } else { call = co_method_to(lo, site, target, args, at, at); }
+    let et = co_last_ty(lo);
+    if co_halted(lo) { return stmts; }
+    let some = ck_variant_named(c, et, "Some");
+    let none = ck_variant_named(c, et, "None");
+    if some < 0 || none < 0 {
+        co_halt(lo, "a `for` whose `next` makes no `Option`");
+        return stmts;
+    }
+    let name = co_local_at(lo, at);
+    let seed = ints_new();
+    ints_push(seed, name);
+    ints_push(lo.targets, id);
+    let body = co_statement_block_pre(lo, sx_field(t, n, "body"), seed, strs_new());
+    let transfers = co_last_transfers(lo);
+    ints_pop(lo.targets);
+    let bound = strs_new();
+    strs_push(bound, co_binding(lo, et, some, 0, name, at));
+    let leave = strs_new();
+    strs_push(leave, co_op_first("break"));
+    strs_push(leave, co_field("loop", int_to_str(id)));
+    strs_push(leave, co_field("ends", co_ends(true)));
+    strs_push(leave, co_field("at", json_str(co_tree_span(lo, at))));
+    let ends = strs_new();
+    strs_push(ends, co_object(leave));
+    let arms = strs_new();
+    strs_push(arms, co_arm_json(lo, et, some, bound, body, at));
+    strs_push(arms, co_arm_json(lo, et, none, strs_new(), co_block_json(lo, true, "[]", ends, "null", at), at));
+    let m = strs_new();
+    strs_push(m, co_op_first("match"));
+    strs_push(m, co_field("origin", json_str("written")));
+    strs_push(m, co_field("enum", json_str(co_durable(lo, et))));
+    strs_push(m, co_field("scrutinee", call));
+    strs_push(m, co_field("arms", co_list(arms)));
+    strs_push(m, co_field("ends", co_ends(transfers)));
+    strs_push(m, co_field("at", json_str(co_tree_span(lo, at))));
+    let round = strs_new();
+    strs_push(round, co_object(m));
+    let o = strs_new();
+    strs_push(o, co_op_first("loop"));
+    strs_push(o, co_field("loop", int_to_str(id)));
+    strs_push(o, co_field("cond", cond));
+    strs_push(o, co_field("body", co_block_json(lo, transfers, "[]", round, "null", sx_field(t, n, "span"))));
+    strs_push(o, co_field("ends", co_ends(false)));
+    strs_push(o, co_field("at", json_str(co_tree_span(lo, sx_field(t, n, "span")))));
+    strs_push(stmts, co_object(o));
+    co_set_last(lo, 0 - 1, false);
+    stmts
 }
 
 // Whether `e` calls `@std/text`'s `text_split`, and the module has the two functions a `for`
@@ -4159,6 +4250,12 @@ fn co_method(lo: Lo, ms: Int, span: Int, recv: Int, rname: Str, rspan: Int, rest
         i = i + 1;
     }
     if co_halted(lo) { return ""; }
+    co_method_to(lo, site, target, args, ms, span)
+}
+
+// The call recorded at `site` of the method `target`, with the arguments `args`.
+fn co_method_to(lo: Lo, site: Int, target: Int, args: Strs, ms: Int, span: Int) -> Str {
+    let c = lo.c;
     // Its type parameters — a generic impl's (L11b) or, for a trait's default, the receiver's type and the trait's own — and
     // what it makes, as the checker settled them.
     if ck_site_type_arg_count(c, site) != ck_fn_type_params(c, target) { return co_stopped(lo, "a method whose type arguments the checker did not settle"); }

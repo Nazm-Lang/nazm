@@ -65,8 +65,9 @@ historical wording: where a section's own sentence was superseded, the class nam
 | `equality` | STABLE 1.0 | |
 | `equality-requirement` | STABLE 1.0 | traits widened bounds (`traits`) |
 | `v0-2` | STABLE 1.0 | heading of the sections below |
-| `traits` | STABLE 1.0 | nominal and static; generic traits are `generic-traits`, trait objects `trait-objects`; R1b's default bodies and impls of generic types (L11) are stable since R1 closed (0.10.0) |
+| `traits` | STABLE 1.0 | nominal and static; generic traits are `generic-traits`, associated types `associated-types`, trait objects `trait-objects`; R1b's default bodies and impls of generic types (L11) are stable since R1 closed (0.10.0) |
 | `generic-traits` | EXPERIMENTAL | 0.14: `trait Into[T]`, `impl Into[Str] for Point`, `[P: Into[Str]]` |
+| `associated-types` | EXPERIMENTAL | 0.14: `type Item;` in a trait, `S.Item`, and `for` over a type with `@std/iter`'s `Source` |
 | `trait-objects` | EXPERIMENTAL | 0.14: `dyn Trait` and `dyn Trait(value)` |
 | `mutation` | STABLE 1.0 | |
 | `while` | STABLE 1.0 | |
@@ -1360,6 +1361,7 @@ that exists but cannot be read is `N0407`.
 | `@std/binary` | (Gate 2) `Writer` and `Reader` over `Bytes`, the same bytes for the same values everywhere: `binary_writer()`, `binary_put_u8`, `binary_put_u16_le`, `binary_put_u16_be`, `binary_put_u32_le`, `binary_put_u32_be`, `binary_put_u64_le`, `binary_put_u64_be`, `binary_put_i64_le`, `binary_put_i64_be`, `binary_put_f64_le`, `binary_put_f64_be`, `binary_put_varint` (LEB128), `binary_put_zigzag`, `binary_put_raw`, `binary_put_bytes` and `binary_put_str` (a varint length first), `binary_len`, `binary_finish`; `binary_reader(data)`, `binary_get_u8`, `binary_get_u16_le`, `binary_get_u16_be`, `binary_get_u32_le`, `binary_get_u32_be`, `binary_get_u64_le`, `binary_get_u64_be`, `binary_get_i64_le`, `binary_get_i64_be`, `binary_get_f64_le`, `binary_get_f64_be`, `binary_get_varint`, `binary_get_zigzag`, `binary_get_raw(r, n)`, `binary_get_bytes`, `binary_get_str` — each a `Result[_, Str]` naming what was short or wrong and the byte where — `binary_position`, `binary_remaining` |
 | `@std/env` | (Gate 2) `env_get(io, name) -> Option[Str]`, `env_vars(io) -> Strs` (`NAME=value`, the environment's order) — each `! { io }` |
 | `@std/error` | (Gate 2) `Error { message, context: Vec[Str] }`: `error_new(message)`, `error_context(e, doing)`, `error_from_io(e)`, `error_io_result[T](r: Result[T, IoError]) -> Result[T, Error]`, `error_show(e)` (what the program was doing, outermost first, then what went wrong) — each pure |
+| `@std/iter` | (0.14, a preview outside the 1.0 surface) `Source`, the trait `for` iterates a type of the program's own by: `type Item;` and `fn next(self: Self) -> Option[Self.Item]` (*Associated types*) |
 | `@std/supervise` | (0.12.0) supervisors over *Supervision*'s built-ins: `ChildSpec` (`sup_child`, `sup_transient`, `sup_temporary`: an id, a `TaskStart`, a restart policy), `Strategy` (`OneForOne`, `OneForAll`, `RestForOne`), `Intensity` (at most `max_restarts` in `period_ms`; `sup_default_intensity()` 3 in 5,000), `sup_run(tasks, time, s, strategy, limits, children)` (runs in the caller's task until `sup_stop`; past the intensity it stops its children in reverse order and fails with `N0418`, which its own supervisor sees), `sup_new`, `sup_start_child`, `sup_stop`, `sup_reporting` and `SupEvent`, and `TaskExit` with `sup_exit`, `sup_await` and `sup_exit_show` (its words). A preview: outside `library/std/API-1.0`, its API may still change before 1.0 |
 
 **Stability: 1.0 (N84).** `library/std/API-1.0` lists every public item of every standard module
@@ -1510,7 +1512,7 @@ fn twice[T: Show](x: T) -> Str { str_concat(x.show(), Show.show(x)) }
 | **Calling** | `recv.m(args)` finds the traits **in scope** — declared in this module, or exported by a module it imports — that declare `m`, keeps those with an impl for the receiver's type in this module or a module it imports directly, and needs exactly one (`N0605` for none, `N0606` for several). `Trait.m(recv, args)` names the trait (UFCS), and may be qualified, `alias::Trait.m(recv)`. An impl's methods are not in the function namespace: `show(p)` is not a call of one |
 | **Bounds** | `[T: Trait]` lets a generic body call the trait's methods on a `T`, and every call site's argument for `T` must have an impl, as for `Equality`. One requirement per parameter |
 | **What a call means** | The impl's function, called with the receiver first. Through a bound, the impl of the type the generic function was instantiated at |
-| **Not here** | A trait as a type (`N0607`): a value of any type that implements one is a trait object, `dyn Trait` (below). A method as a value, `x.show` (`N0608`). Generic traits are below; generic methods, associated types and constants, supertraits, impls for one instance of a generic type (`impl Show for Pair[Int, Str]`) and inherent impls are refused. Impls with bounds and for generic types arrive with R1b (above) |
+| **Not here** | A trait as a type (`N0607`): a value of any type that implements one is a trait object, `dyn Trait` (below). A method as a value, `x.show` (`N0608`). Generic traits and associated types are below; generic methods, associated constants, supertraits, impls for one instance of a generic type (`impl Show for Pair[Int, Str]`) and inherent impls are refused. Impls with bounds and for generic types arrive with R1b (above) |
 | **Unchanged meanings** | `E.A()` is a variant wherever `E` is an enum. `Name.m(…)` with unlabelled arguments, or with `Name` a value, was refused before N78, so no program that checked changed meaning. `r.f(1)` with `f` a field of function type is still refused: bind it first |
 
 A trait method's effects are a promise: an impl's must equal them, so a call through a bound exercises
@@ -1548,6 +1550,59 @@ fn text[P: Into[Str]](p: P) -> Str { p.into() }
 | **Interfaces** | a public function's bound, and the impl of a public trait for a public type, name no private type in the trait's arguments (`N0337`) |
 | **Provenance** | a call through a bound may return what any impl of the method in the program does, whatever its arguments (`N0372`) |
 | **What it costs** | a call is a call of the one function, chosen when the program is built. In the interpreter, a generic function that makes such a call is copied for each list of types it is used at, before the program starts, within the bounds a build has (`N0358`) |
+
+#### Associated types
+<!-- id: associated-types -->
+
+A trait may declare types that each impl gives. Where a trait's *parameter* is chosen by whoever names the trait, an
+associated type follows from the type that implements it: there is one for each impl, and it is never written at a call.
+
+```nazm
+use "@std/iter"    // pub trait Source { type Item; fn next(self: Self) -> Option[Self.Item]; }
+
+struct Count { at: Cell[Int], end: Int }
+
+impl Source for Count {
+    type Item = Int;
+    fn next(self: Self) -> Option[Int] {
+        let n = cell_get(self.at)
+        if n >= self.end { return None }
+        cell_set(self.at, n + 1)
+        Some(n)
+    }
+}
+
+fn all[S: Source](s: S) -> Vec[S.Item] {
+    let out: Vec[S.Item] = []
+    for x in s { vec_push(out, x) }
+    out
+}
+```
+
+| | |
+| --- | --- |
+| **Declaring** | `type Item;` in the trait, beside its methods, each name once (`N0203`). It has no default and requires nothing (`N0101`). `type` is a word only there and in an impl, before a name |
+| **Giving** | `type Item = Int;` in the impl: each of the trait's once, and no others (`N0602`, `N0203`, `N0603`). The impl of a generic type may use its parameters, `type Item = T;`, and the associated types of what they require: `impl[S: Source] Source for Every[S] { type Item = S.Item; … }`. A public impl gives no private type (`N0337`) |
+| **Naming one** | `S.Item` where `S` is a type parameter of the function or impl that requires a trait with it, and `Self.Item` in the trait and its impls. Of any other type it is `N0305`: for a `Count`, write `Int`. What a parameter requires may name those of a parameter written before it, `[S: Source, C: Conv[S.Item]]`. A record's or enum's parameter requires nothing, so its fields name none |
+| **In a generic function** | `S.Item` is a type of its own: equal to itself, to no other, and not to another parameter's. Nothing is known of it, as of a `T` with no bound: no `==`, no method, no text. Take a function that does what is needed: `f: fn(S.Item) -> Str` |
+| **At a call** | it is what the impl for `S` gives. An argument never settles it: once `S` is known the argument must agree (`N0355`, `N0300`), whichever comes first. Written type arguments are those the function declares, without it (`N0353`) |
+| **Coherence** | as before, by the trait, its arguments and the type: two impls that give different types are two impls (`N0600`). `Conv[S.Item]` and `Conv[Int]` for one generic type are refused, since some source gives `Int` |
+| **Trait objects** | a trait with an associated type cannot be one (`N0642`): what it is would differ from object to object |
+| **What it costs** | nothing when the program runs: a build knows each, as it knows each `S` |
+
+**`for` over a source.** `for x in e { body }` takes an `e` of any type with an impl of `@std/iter`'s `Source` that the module may
+use, as for a method call, or of a type parameter that requires it. It means
+
+```nazm
+let s = e
+while true {
+    match s.next() { Some(x) => { body }, None => { break } }
+}
+```
+
+with `break` and `continue` in `body` those of the `for`. `next` is given the value, not a place to change it, so a source that
+remembers where it is keeps that behind a handle, as `Count` does; a second loop over the same one goes on from there. `x` comes
+from whatever `next` may return, with what the source was made of (`N0372`). `next` performs no effect.
 
 #### Trait objects
 <!-- id: trait-objects -->
@@ -5314,7 +5369,8 @@ reclamation or control is new:
 
 - **What may be iterated.** `e` is an `Ints`, a `Strs`, a `Vec[T]`, a `Chain[T]` or a `Bytes`; `len`
   and `get` are then `ints_len`/`ints_get`, `strs_len`/`strs_get`, `vec_len`/`vec_get`,
-  `chain_len`/`chain_get` and `bytes_len`/`bytes_get`, so `x` is an `Int`, a `Str`, a `T` or a `UInt8`. Anything else is
+  `chain_len`/`chain_get` and `bytes_len`/`bytes_get`, so `x` is an `Int`, a `Str`, a `T` or a `UInt8`. Since 0.14 `e` may also be
+  of a type that implements `@std/iter`'s `Source` (*Associated types*, which says what that loop means). Anything else is
   refused (`N0628`). In the range form `a` and `b` are `Int`s; `a..b` is written only there — it is
   not an expression.
 - **Evaluated once, read every step.** `e`, or `a` and `b`, is evaluated once, before the first

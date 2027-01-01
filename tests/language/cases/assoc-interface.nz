@@ -1,0 +1,24 @@
+// What an importer is checked again for: a trait's associated types, what an impl gives for them, and where one is used.
+use "@std/iter"
+
+pub struct Stack[T] { items: Vec[T] }
+
+pub struct Every[S] { of: S }
+
+impl [T] Source for Stack[T] {
+    type Item = T;
+    fn next(self: Self) -> Option[T] { None }
+}
+
+impl [S: Source] Source for Every[S] {
+    type Item = Vec[S.Item];
+    fn next(self: Self) -> Option[Vec[S.Item]] { None }
+}
+
+pub trait Conv[T] {
+    type Out;
+    type More;
+    fn conv(self: Self, x: T) -> (Self.Out, Self.More);
+}
+
+pub fn first[S: Source, C: Conv[S.Item]](s: S, c: C) -> Option[(C.Out, C.More)] { None }

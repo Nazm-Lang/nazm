@@ -3,7 +3,8 @@
 // definition), and that row's function for the method. A generic impl's method takes the type
 // arguments its `Self` parameter binds against the concrete type; a trait's default body takes
 // the row's `type_args` with the impl's `self` read as the concrete type. A generic trait has a row for each application of it
-// (`trait_args`, over the type's own parameters `$?J`), and the call says which it is through. A trait with no row
+// (`trait_args`, over the type's own parameters `$?J`), and the call says which it is through. An impl whose own parameter requires
+// a trait with an associated type has that type for a parameter too, after the type's own (`param_types`). A trait with no row
 // for the type may be the derived `Hash` (`derived_hash`).
 
 use "cir.nz"
@@ -77,32 +78,71 @@ fn applies(c: Cir, row: Int, applied: Strs, own: Strs) -> Bool {
     true
 }
 
-/// The function a call of `method` (`MODULE::trait NAME.method`), of the trait at the arguments `applied`, reaches at `concrete`.
-pub fn method_target(c: Cir, method: Str, concrete: Str, applied: Strs) -> Target ! {} {
-    let tr = strs_get(trait_parts(method), 0)
+/// What the parameters of the impl `row` are where it is for a type whose arguments are `given`: those, then the associated types
+/// its own parameters have (`param_types`), each what the impl of that trait for that argument gives. Shorter where one has none.
+fn own_args(c: Cir, row: Int, given: Strs) -> Strs {
+    let hidden = kid(c, row, "param_types")
+    if count(c, hidden) == 0 { return given }
+    let own = strs_new()
+    for a in given { strs_push(own, a) }
+    for h in 0..count(c, hidden) {
+        let d = at(c, hidden, h)
+        let of = ival(c, d, "of")
+        if of >= strs_len(own) { return own }
+        let applied = strs_new()
+        let written = kid(c, d, "trait_args")
+        for i in 0..count(c, written) { strs_push(applied, instantiate(tof(c, at(c, written, i)), own)) }
+        let concrete = strs_get(own, of)
+        let found = impl_row(c, sval(c, d, "trait"), concrete, applied)
+        if found.row < 0 { return own }
+        strs_push(own, instantiate(tof(c, at(c, kid(c, found.row, "types"), ival(c, d, "item"))), found.own))
+    }
+    own
+}
+
+/// The impl of the trait `tr` at `applied` for `concrete`, or -1, and what its parameters are there.
+struct Found {
+    row: Int,
+    own: Strs,
+}
+
+fn impl_row(c: Cir, tr: Str, concrete: Str, applied: Strs) -> Found {
     let spelled = spell(concrete)
-    let head = spelled.head
     let rows = kid(c, json_root(c.doc), "impls")
     for i in 0..count(c, rows) {
         let row = at(c, rows, i)
         let self_ty = tval(c, row, "self")
-        if sval(c, row, "trait") == tr && (self_ty == concrete || self_ty == head) && applies(c, row, applied, spelled.args) {
-            let ms = kid(c, row, "methods")
-            for j in 0..count(c, ms) {
-                let m = at(c, ms, j)
-                if sval(c, m, "method") == method {
-                    let fi = fn_index(c, sval(c, m, "function"))
-                    if fi < 0 { return Target(index: 0 - 1, args: strs_new()) }
-                    let f = vec_get(c.fns, fi)
-                    let args = strs_new()
-                    let ta = kid(c, m, "type_args")
-                    if count(c, ta) > 0 {
-                        for k in 0..count(c, ta) { strs_push(args, instantiate(replace_ty(tof(c, at(c, ta, k)), self_ty, concrete), spelled.args)) }
-                    } else if f.type_params > 0 && f.params > 0 {
-                        if !unify(vec_get(f.locals, 0).ty, concrete, args) || strs_len(args) != f.type_params { return Target(index: 0 - 1, args: strs_new()) }
-                    }
-                    return Target(index: fi, args: args)
+        if sval(c, row, "trait") == tr && (self_ty == concrete || self_ty == spelled.head) {
+            let own = own_args(c, row, spelled.args)
+            if strs_len(own) == strs_len(spelled.args) + count(c, kid(c, row, "param_types")) && applies(c, row, applied, own) {
+                return Found(row: row, own: own)
+            }
+        }
+    }
+    Found(row: 0 - 1, own: strs_new())
+}
+
+/// The function a call of `method` (`MODULE::trait NAME.method`), of the trait at the arguments `applied`, reaches at `concrete`.
+pub fn method_target(c: Cir, method: Str, concrete: Str, applied: Strs) -> Target ! {} {
+    let tr = strs_get(trait_parts(method), 0)
+    let found = impl_row(c, tr, concrete, applied)
+    if found.row >= 0 {
+        let self_ty = tval(c, found.row, "self")
+        let ms = kid(c, found.row, "methods")
+        for j in 0..count(c, ms) {
+            let m = at(c, ms, j)
+            if sval(c, m, "method") == method {
+                let fi = fn_index(c, sval(c, m, "function"))
+                if fi < 0 { return Target(index: 0 - 1, args: strs_new()) }
+                let f = vec_get(c.fns, fi)
+                let args = strs_new()
+                let ta = kid(c, m, "type_args")
+                if count(c, ta) > 0 {
+                    for k in 0..count(c, ta) { strs_push(args, instantiate(replace_ty(tof(c, at(c, ta, k)), self_ty, concrete), found.own)) }
+                } else if f.type_params > 0 && f.params > 0 {
+                    if !unify(vec_get(f.locals, 0).ty, concrete, args) || strs_len(args) != f.type_params { return Target(index: 0 - 1, args: strs_new()) }
                 }
+                return Target(index: fi, args: args)
             }
         }
     }

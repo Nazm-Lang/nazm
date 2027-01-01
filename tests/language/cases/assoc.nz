@@ -1,0 +1,112 @@
+// An associated type: given by each impl, written `S.Item` in a function, and `for` over any type with `@std/iter`'s `Source`.
+use "@std/iter"
+
+struct Count { at: Cell[Int], end: Int }
+
+impl Source for Count {
+    type Item = Int;
+    fn next(self: Count) -> Option[Int] {
+        let n = cell_get(self.at)
+        if n >= self.end { return None }
+        cell_set(self.at, n + 1)
+        Some(n)
+    }
+}
+
+fn upto(n: Int) -> Count { Count(at: cell_new(0), end: n) }
+
+struct Stack[T] { items: Vec[T] }
+
+impl [T] Source for Stack[T] {
+    type Item = T;
+    fn next(self: Self) -> Option[Self.Item] {
+        if vec_len(self.items) == 0 { return None }
+        let x = vec_get(self.items, vec_len(self.items) - 1)
+        vec_pop(self.items)
+        Some(x)
+    }
+}
+
+// An adapter: what it gives is what the one inside gives.
+struct Every[S] { of: S, step: Int }
+
+impl [S: Source] Source for Every[S] {
+    type Item = S.Item;
+    fn next(self: Every[S]) -> Option[S.Item] {
+        let first = self.of.next()
+        for i in 1..self.step { self.of.next() }
+        first
+    }
+}
+
+struct Zip[A, B] { a: A, b: B }
+
+impl [A: Source, B: Source] Source for Zip[A, B] {
+    type Item = (A.Item, B.Item);
+    fn next(self: Zip[A, B]) -> Option[(A.Item, B.Item)] {
+        match self.a.next() {
+            Some(x) => match self.b.next() { Some(y) => Some((x, y)), None => None },
+            None => None,
+        }
+    }
+}
+
+// A trait's argument may be one: for each `S`, an `Into` of what it gives.
+trait Into[T] { fn into(self: Self) -> T; }
+
+impl [S: Source] Into[Vec[S.Item]] for Every[S] {
+    fn into(self: Every[S]) -> Vec[S.Item] { all(self) }
+}
+
+fn made[S: Into[Vec[Int]]](s: S) -> Int { s.into().len() }
+
+fn all[S: Source](s: S) -> Vec[S.Item] {
+    let out: Vec[S.Item] = []
+    for x in s { vec_push(out, x) }
+    out
+}
+
+fn first_or[S: Source](s: S, other: S.Item) -> S.Item {
+    match s.next() { Some(x) => x, None => other }
+}
+
+fn map[S: Source, R](s: S, f: fn(S.Item) -> R) -> Vec[R] {
+    let out: Vec[R] = []
+    for x in s { vec_push(out, f(x)) }
+    out
+}
+
+fn fold[S: Source, R](start: R, f: fn(R, S.Item) -> R, s: S) -> R {
+    let mut r = start
+    for x in s { r = f(r, x) }
+    r
+}
+
+fn main() -> Int {
+    for i in upto(3) { println(i) }
+    for s in Stack[Str](items: ["a", "b", "c" + "d"]) { println(s) }
+    for i in Every[Count](of: upto(10), step: 3) { println(i) }
+    for s in all(Every[Stack[Str]](of: Stack[Str](items: ["x" + "1", "y" + "2", "z" + "3"]), step: 2)) { println(s) }
+    for p in Zip[Every[Count], Stack[Str]](a: Every[Count](of: upto(10), step: 4), b: Stack[Str](items: ["p", "q"])) { println(f"{p.0} {p.1}") }
+    println(first_or(upto(0), 9))
+    println(first_or(Stack[Str](items: []), "none" + "!"))
+    for s in map(upto(3), fn(x: Int) -> Str { f"<{x}>" }) { println(s) }
+    println(fold(100, fn(a: Int, b: Int) -> Int { a + b }, upto(5)))
+    println(fold("", fn(a: Str, b: Str) -> Str { a + b }, Stack[Str](items: ["l", "m"])))
+    println(made(Every[Count](of: upto(9), step: 2)))
+    println(Into[Vec[Str]].into(Every[Stack[Str]](of: Stack[Str](items: ["k"]), step: 1)).len())
+    let n = all[Count](upto(4)).len()
+    println(n)
+    outer: for i in upto(5) {
+        if i == 1 { continue }
+        for s in Stack[Str](items: ["u", "v", "w"]) {
+            if s == "v" { continue outer }
+            if i == 3 { break outer }
+            println(f"{i}{s}")
+        }
+    }
+    let c = upto(4)
+    for i in c { if i == 1 { break } }
+    for i in c { println(f"then {i}") }
+    0
+}

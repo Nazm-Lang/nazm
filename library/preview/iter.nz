@@ -1,0 +1,15 @@
+// `@std/iter`: what `for` takes its values from, for a type of the program's own (0.14, a preview).
+//
+// Ordinary source, imported with `use "@std/iter";`. It is in `library/preview/` and not in `library/std/` because the frozen
+// seed, whose tests read every file there, has no associated types; it is a standard module like the others otherwise.
+
+/// Values one after another. `for x in s` calls `next` on `s` until it returns `None`, and `x` is each value in turn.
+///
+/// `next` is given `s` itself each time, not a place to change it: a type that remembers where it is keeps that behind a
+/// handle, a `Cell[Int]` for instance, so iterating it twice goes on where the first loop stopped.
+pub trait Source {
+    /// What one gives.
+    type Item;
+    /// The next value, or `None` when there are no more.
+    fn next(self: Self) -> Option[Self.Item];
+}

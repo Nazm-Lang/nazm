@@ -600,8 +600,8 @@ given a different meaning. Codes are never reused (*What compatibility means*).
 | `N0514` | `PACKAGE_UNSAFE` | A registry package holding a symbolic link or anything but files and directories |
 | `N0600` | `IMPL_CONFLICT` | Two impls of one trait for one type in one compilation; of a generic trait, two that can be for the same arguments (0.14, *Generic traits*) |
 | `N0601` | `IMPL_ORPHAN` | An impl in a module that declares neither the trait nor the type |
-| `N0602` | `IMPL_MISSING_METHOD` | An impl that does not define every method of its trait that has no default body (narrowed by R1b) |
-| `N0603` | `IMPL_METHOD_MISMATCH` | An impl method its trait does not declare, or one whose signature is not the trait's with `Self` replaced by the impl's type, effects included |
+| `N0602` | `IMPL_MISSING_METHOD` | An impl that does not define every method of its trait that has no default body (narrowed by R1b), or does not give each of its associated types (0.14) |
+| `N0603` | `IMPL_METHOD_MISMATCH` | An impl method its trait does not declare, or one whose signature is not the trait's with `Self` replaced by the impl's type, effects included; or an associated type its trait does not declare (0.14) |
 | `N0604` | `IMPL_TYPE_REFUSED` | An impl for a type that cannot have one, or one with type parameters not written for a generic record or enum applied to exactly them (R1b) |
 | `N0605` | `NO_METHOD` | A method call no trait in scope provides for the receiver's type, or a trait named for a type that does not implement it |
 | `N0606` | `AMBIGUOUS_METHOD` | A method call more than one trait in scope provides, or one generic trait with more than one list of arguments |
@@ -626,7 +626,7 @@ given a different meaning. Codes are never reused (*What compatibility means*).
 | `N0625` | `STATIC_ASSIGNED` | An assignment to a static, which is read-only — changed, if an `Atomic`, only by the atomic operations (Gate 3, `docs/user/spec.md`, *Statics*) |
 | `N0626` | `BOARD_MANIFEST` | A board's manifest the build cannot honour |
 | `N0627` | `INTERRUPT_HANDLER` | An interrupt handler of a shape the board cannot call, two handlers for one interrupt, or one for an interrupt the board does not have (Gate 3, `docs/user/spec.md`, *Boards*) |
-| `N0628` | `NOT_ITERABLE` | A `for` loop over something that is not an `Ints`, `Strs`, `Vec[T]` or `Bytes` (R1a, `docs/user/spec.md`, *`for` loops*) |
+| `N0628` | `NOT_ITERABLE` | A `for` loop over something that is not an `Ints`, `Strs`, `Vec[T]` or `Bytes` (R1a, `docs/user/spec.md`, *`for` loops*), nor of a type with `@std/iter`'s `Source` (0.14) |
 | `N0629` | `OR_PATTERN_BINDINGS` | An or-pattern's alternatives that bind different names, or one name with different types (R1a, `docs/user/spec.md`, *Patterns*) |
 | `N0630` | `LET_ELSE_COMPLETES` | A `let … else` whose `else` can finish (R1a, `docs/user/spec.md`, *Patterns*) |
 | `N0631` | `DEFER_LEAVES` | A `defer` body that would leave it: `return`, `?`, or `break`/`continue` out of it (R1b, `docs/user/spec.md`, *`defer`*) |
@@ -662,7 +662,7 @@ given another meaning.
 | `N0638` | `TASK_START_CALLEE` | `task_start`'s first argument is not a named function written by name — a binding, a closure, an expression, a built-in, a foreign, generic or effect-polymorphic function (supervision, 0.12.0, *Supervision*) |
 | `N0640` | `GIVE_REFUSED` | What is given is not a local's name, or is not the local's to give: a parameter, what a pattern or a `for` bound, a local that a closure captured, that a `defer` before it names, or that the `for` or `match` around it reads (0.14, *Moving into a task*) |
 | `N0641` | `USED_AFTER_GIVE` | A local named after it was given away, on any path, a later round of a loop among them (0.14, *Moving into a task*) |
-| `N0642` | `TRAIT_OBJECT_REFUSED` | A `dyn` of a trait that cannot be a trait object: a method names `Self` outside `self`, or there are no methods (0.14, *Trait objects*) |
+| `N0642` | `TRAIT_OBJECT_REFUSED` | A `dyn` of a trait that cannot be a trait object: a method names `Self` outside `self`, there are no methods, or it has an associated type (0.14, *Trait objects*) |
 | `N0643` | `TRAIT_OBJECT_VALUE` | A trait object made of a value whose type has no impl of the trait here, has a type parameter in it, or is that trait object already (0.14, *Trait objects*) |
 
 **Applied to supervision (0.12.0).** Three codes appeared, all compatible: `N0638`, a checker refusal

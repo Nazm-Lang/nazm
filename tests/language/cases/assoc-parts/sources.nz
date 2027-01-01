@@ -1,0 +1,37 @@
+// Sources, and a trait with an associated type and default bodies.
+use "@std/iter"
+pub trait Conv[T] {
+    type Out;
+    fn conv(self: Self, x: T) -> Self.Out;
+    fn two(self: Self, x: T) -> (Self.Out, Self.Out) { (self.conv(x), self.conv(x)) }
+    fn held(self: Self, x: T) -> Vec[Self.Out] {
+        let out: Vec[Self.Out] = []
+        vec_push(out, self.conv(x))
+        out
+    }
+}
+pub struct Wrap[S] { of: S }
+impl [S: Source] Source for Wrap[S] {
+    type Item = S.Item;
+    fn next(self: Self) -> Option[Self.Item] { self.of.next() }
+}
+pub struct Tag { t: Str }
+impl Conv[Int] for Tag { type Out = Str; fn conv(self: Tag, x: Int) -> Str { f"{self.t}{x}" } }
+impl Conv[Str] for Tag { type Out = Int; fn conv(self: Tag, x: Str) -> Self.Out { x.len() } }
+pub struct Conved[S, C] { s: S, c: C }
+impl [S: Source, C: Conv[S.Item]] Source for Conved[S, C] {
+    type Item = C.Out;
+    fn next(self: Self) -> Option[C.Out] { match self.s.next() { Some(x) => Some(self.c.conv(x)), None => None } }
+}
+pub struct Nums { at: Cell[Int] }
+impl Source for Nums {
+    type Item = Int;
+    fn next(self: Nums) -> Option[Int] {
+        let n = cell_get(self.at)
+        cell_set(self.at, n - 1)
+        if n > 0 { Some(n) } else { None }
+    }
+}
+pub fn nums(n: Int) -> Nums { Nums(at: cell_new(n)) }
+pub fn gather[S: Source](s: S) -> Vec[S.Item] { let o: Vec[S.Item] = []; for x in s { vec_push(o, x) } o }
+pub fn grow[S: Source, T](s: S, t: T, n: Int) -> Int { if n == 0 { 0 } else { 1 + grow(s, s.next(), n - 1) } }

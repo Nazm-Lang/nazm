@@ -43,5 +43,7 @@ pub fn source(io: IoCap, key: Str, root_key: Str, root: Str, std: Str, over: Str
     } else {
         display(key, root_key, root)
     }
-    if file_exists(path) { read_file(path) } else { "" }
+    if file_exists(path) { return read_file(path) }
+    // One the library has elsewhere (`std_folder`, compiler/load.nz).
+    if str_len(key) > 5 && str_slice(key, 0, 5) == "@std/" { sd_std(str_slice(key, 5, str_len(key))) } else { "" }
 }

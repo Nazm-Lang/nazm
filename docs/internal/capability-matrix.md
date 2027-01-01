@@ -1514,7 +1514,7 @@ signature is a return type, and area 5 is unchanged.
 requirement, `Equality`, on a function's type parameters, and that is not a trait system.
 *Narrowed in N78:* until then there were no user-defined traits, no `impl` and no methods. What
 remains is deliberate, and each is refused by name: no trait objects or dynamic dispatch, no
-default methods, no associated types or constants, no generic traits (*since 0.14 there are*) or methods, no supertraits,
+default methods, no associated types or constants, no generic traits (*since 0.14 there are associated types and generic traits*) or methods, no supertraits,
 no impls with bounds or for generic types, no inherent impls without a trait, no methods as values,
 one requirement per type parameter. Calling a field of function type as `r.f(1)` stays refused.
 Generic function values (`N0387`) are outside the supported model: each would need a thunk per

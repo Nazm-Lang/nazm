@@ -1,6 +1,6 @@
 # Design
 
-D1, D2, D3 and D5 are built. D4 is a proposal: its syntax may change when it is built, and each change is recorded here.
+All five are built. Where what was built differs from what was proposed, *As built* says so.
 
 ## D1. Loop labels (built)
 `rows: for …`, `break rows`, `continue rows` (`docs/user/spec.md`, *Loop labels*). No `'`, which the lexer has no other use
@@ -87,11 +87,30 @@ a call that fits both is `N0606`, and `Into[Str].into(p)` chooses.
 - **Refused now, accepted before by mistake:** `impl Show[Int] for P` where `Show` is not generic; an unknown requirement in an
   impl with no methods; `Show.show(x)` for an `x: T` with no bound, which failed when it ran.
 
-## D4. Associated types
+## D4. Associated types (built)
 `trait Source { type Item; fn next(self: Self) -> Option[Self.Item]; }`, with `type Item = Int;` in the impl, and `S.Item`
 in a function with `[S: Source]`. One per impl, so it follows from the type and is never inferred. Known once the function
 is instantiated, as `S` itself is; before that it is a type of its own, equal only to itself. `for x in e` over any
 type with `Source` is the use that justifies it, and comes with it.
+
+### As built
+- **`S.Item` is a type parameter nobody writes.** After a function's own parameters stands one for each associated type of each
+  trait they require (`compiler/sema.nz`, `item_params`), and a call settles it from the impl for `S` as soon as `S` is known
+  (`settle_items`). So everything that handles a type parameter handles it: Core IR, both backends, the interpreter, and each rule
+  that refuses an unknown type. Counts of written arguments, and the interface's `generics`, leave them out.
+- **An argument never settles one.** `early(x: S.Item, s: S)` checks `x` again once `s` has said what `S` is.
+- **Order.** What a parameter requires may name the associated types of parameters before it, `[S: Source, C: Conv[S.Item]]`. So one
+  round in order settles them all, and `[S: Conv[S.Out]]`, which nothing could settle, is `N0305`.
+- **An impl's own parameters** have them too: `impl[S: Source] Source for Every[S] { type Item = S.Item; }`. Its row in Core IR has
+  `types`, what it gives, and `param_types`, which argument's impl each of its further parameters comes from; a build follows those
+  (`toolchain/pipeline/traits.nz`, `own_args`). Both are written only where there are some. Coherence takes one for any type.
+- **Codes:** `N0305` for a name that is none, `N0602`, `N0603` and `N0203` for what an impl gives, `N0337`, `N0642`; no new code.
+- **`for`:** the trait is `Source` of `@std/iter`, which the checker knows by its module, as it knows `@std/hash`'s `Hash`. The call of
+  `next` is recorded at the loop's name, and lowered as the `match` in a `while true` the specification shows: no new form in Core IR.
+- **Where the trait is:** `library/preview/iter.nz`. The frozen seed's tests parse every file of `library/std` and hold its list to the
+  1.0 manifest; `load.nz` (`std_folder`) finds the module as any standard one.
+- **Not built:** anything required of an associated type (`[S: Source]` where `S.Item: Show`), defaults, `S.Item` in a record's field,
+  and adapters. None is prevented.
 
 ## D5. Trait objects (built)
 `dyn Show` is a type; `dyn Show(p)` makes one from a value whose type has the impl. Explicit, since Nazm converts nothing
