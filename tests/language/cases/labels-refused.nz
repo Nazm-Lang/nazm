@@ -1,0 +1,25 @@
+fn main() -> Int {
+    let mut i = 0
+    a: while i < 3 {
+        i += 1
+        a: loop { break a }
+        break b
+    }
+    c: loop {
+        defer { loop { break c } }
+        let f = fn() -> Int { loop { break c } 1 }
+        break
+    }
+    break c
+    0
+}
+
+// The name on the line after `break` begins a statement, which can never run.
+fn next_line() -> Int {
+    let mut i = 0
+    i: loop {
+        break
+        i = 4
+    }
+    i
+}

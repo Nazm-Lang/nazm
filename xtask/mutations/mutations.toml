@@ -21699,6 +21699,55 @@ no_killer = "observed by `toolchain/commands/tests/cross-build.sh`, which CI run
 judged_by = "toolchain/commands/tests/cross-build.sh"
 
 [[mutation]]
+name = "label-nearest-loop"
+why = "a labelled `break` leaves the innermost loop, whatever it names"
+file = "compiler/core.nz"
+find = '''inside = inside - out;'''
+replace = '''inside = inside;'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM labels labels-refused"
+
+[[mutation]]
+name = "label-past-a-defer"
+why = "a labelled `break` may leave the `defer` body it is in"
+file = "compiler/sema.nz"
+find = '''gs(c, s_loop()) - out < gs(c, s_defer())'''
+replace = '''gs(c, s_loop()) < gs(c, s_defer())'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM labels labels-refused"
+
+[[mutation]]
+name = "label-seen-from-a-closure"
+why = "a closure's `break` finds the labels of the function around it"
+file = "compiler/sema.nz"
+find = '''    while i < gs(c, s_loop()) {
+        if strs_get(c.llabel'''
+replace = '''    while i < n {
+        if strs_get(c.llabel'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM labels labels-refused"
+
+[[mutation]]
+name = "label-twice"
+why = "two loops, one inside the other, may share a label"
+file = "compiler/sema.nz"
+find = '''if loops_out(c, lname) >= 0 {'''
+replace = '''if false {'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM labels labels-refused"
+
+[[mutation]]
+name = "label-on-the-next-line"
+why = "a name on the line after `break` is taken for its label"
+file = "compiler/syntax.nz"
+find = '''if at(p, k_ident()) && line_break_before(p) == false {
+        lname'''
+replace = '''if at(p, k_ident()) {
+        lname'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM labels labels-refused"
+
+[[mutation]]
 name = "workspace-member-outside-root"
 why = "A member whose link leads outside the workspace must be refused: building the workspace would take in a directory the repository does not hold."
 file = "toolchain/commands/workspace.nz"

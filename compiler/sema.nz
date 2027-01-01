@@ -340,6 +340,10 @@ pub struct Ck {
     // The type a list or array literal, or a `[v; n]`, was made as, by its span.
     marr: Smap,
     mfor: Smap,
+    // The labels of the loops around the point being checked, innermost last, "" where there is none; and, by a
+    // `break`'s or `continue`'s label, how many loops out the one it names is.
+    llabel: Strs,
+    mout: Smap,
     mcons: Smap,
     msite: Smap,
     // Per call site: the trait method a call through a bound is (or -1), and the first type
@@ -1788,7 +1792,7 @@ fn new_ck(t: Tree) -> Ck {
             imtrait: ints_new(), imty: ints_new(), immod: ints_new(), imis: ints_new(), imie: ints_new(), imff: ints_new(), imfn: ints_new(), imrf: ints_new(), imrc: ints_new(), imreq: ints_new(),
             hds: ints_new(), hde: ints_new(), htr: ints_new(), hty: ints_new(), fnmeth: ints_new(), tpbound: ints_new(),
             tsname: strs_new(), tsid: ints_new(), bfn: ints_new(), bty: ints_new(), bnm: strs_new(), bshr: ints_new(), sbid: ints_new(),
-            fnpb: ints_new(), capcl: ints_new(), capbd: ints_new(), capat: ints_new(), fbf: ints_new(), fbc: ints_new(), fbl: ints_new(), fcf: ints_new(), fcc: ints_new(), fcl: ints_new(), clid: ints_new(), clty: ints_new(), mvar: sm_new(), mclo: sm_new(), crfn: ints_new(), crb: ints_new(), mzero: sm_new(), mtyn: sm_new(), mwty: sm_new(), marr: sm_new(), mfor: sm_new(), mcons: sm_new(), msite: sm_new(),
+            fnpb: ints_new(), capcl: ints_new(), capbd: ints_new(), capat: ints_new(), fbf: ints_new(), fbc: ints_new(), fbl: ints_new(), fcf: ints_new(), fcc: ints_new(), fcl: ints_new(), clid: ints_new(), clty: ints_new(), mvar: sm_new(), mclo: sm_new(), crfn: ints_new(), crb: ints_new(), mzero: sm_new(), mtyn: sm_new(), mwty: sm_new(), marr: sm_new(), mfor: sm_new(), llabel: strs_new(), mout: sm_new(), mcons: sm_new(), msite: sm_new(),
             stm: ints_new(), starg: ints_new(), pan: strs_new(), pas: ints_new(), pae: ints_new(), epown: ints_new(), epnm: strs_new(),
             sbind: ints_new(), awty: ints_new(), aws: ints_new(), awe: ints_new(), rrepr: ints_new(), fnfor: ints_new(), fnexp: ints_new(), rx: rx_new(), fnreq: ints_new(), fnrs: Reasons(fnid: ints_new(), effect: ints_new(), start: ints_new(), end: ints_new(), source: ints_new(), which: ints_new()), bds: ints_new(), bde: ints_new(),
             bmut: ints_new(), mlit: sm_new(), mfld: sm_new(), mfldty: sm_new(), ipend: ints_new(), rlog: ints_new(), elog: ints_new(), mvty: sm_new(), mvix: sm_new(),
@@ -6020,8 +6024,8 @@ fn check_block_inner(c: Ck, b: Int, expected: Int) -> Int {
 fn check_stmt(c: Ck, s: Int) -> Bool {
     let k = kind_of(c, s);
     if sx_kind(c.t, s) != tk_tuple() {
-        if k == "Break" { check_loop_control(c, "break", fld(c, s, "span")); }
-        if k == "Continue" { check_loop_control(c, "continue", fld(c, s, "span")); }
+        if k == "Break" { check_loop_control(c, "break", s); }
+        if k == "Continue" { check_loop_control(c, "continue", s); }
         if k == "Break" || k == "Continue" { return true; }
         stop(c, cat3("the statement `", k, "`"));
         return false;
@@ -6272,7 +6276,7 @@ fn check_for(c: Ck, f: Int) -> Int {
                     "a `for` loop iterates an `Ints`, a `Strs`, a `Vec[T]` or a `Bytes`, or integers written `a..b`");
         }
     }
-    ss(c, s_loop(), gs(c, s_loop()) + 1);
+    enter_loop(c, f);
     let body = fld(c, f, "body");
     open_scope(c);
     trace_span(c, fld(c, body, "span"));
@@ -6285,9 +6289,42 @@ fn check_for(c: Ck, f: Int) -> Int {
     ss(c, s_discard(), 1);
     check_block_inner(c, body, none());
     close_scope(c);
-    ss(c, s_loop(), gs(c, s_loop()) - 1);
+    leave_loop(c);
     0
 }
+
+// Into the body of loop `n`, its label with it; and out.
+fn enter_loop(c: Ck, n: Int) -> Int {
+    let mut lname = "";
+    if fld(c, n, "label") >= 0 {
+        lname = fname_of(c, n, "label");
+        if loops_out(c, lname) >= 0 {
+            err(c, "N0202", fld(c, n, "label_span"), cat3("`", lname, "` is already the label of a loop around this one"),
+                    "a `break` or `continue` that names it would have two loops to choose from: give this loop another label");
+        }
+    }
+    strs_push(c.llabel, lname);
+    ss(c, s_loop(), gs(c, s_loop()) + 1)
+}
+
+fn leave_loop(c: Ck) -> Int {
+    strs_pop(c.llabel);
+    ss(c, s_loop(), gs(c, s_loop()) - 1)
+}
+
+// How many loops out of the innermost the one labelled `label` is, among this function's; -1 for none.
+fn loops_out(c: Ck, lname: Str) -> Int {
+    let n = strs_len(c.llabel);
+    let mut i = 0;
+    while i < gs(c, s_loop()) {
+        if strs_get(c.llabel, n - 1 - i) == lname { return i; }
+        i = i + 1;
+    }
+    0 - 1
+}
+
+// The same of the `break` or `continue` whose label is at `s..e`, as `check_loop_control` found it.
+pub fn ck_loops_out(c: Ck, s: Int, e: Int) -> Int { sm_get(c.mout, s, e) }
 
 fn check_while(c: Ck, w: Int) -> Int {
     let cond = fld(c, w, "cond");
@@ -6296,10 +6333,10 @@ fn check_while(c: Ck, w: Int) -> Int {
         err(c, "N0301", espan(c, cond), cat3("a `while` condition must be `Bool`, but this is `", show(c, ct), "`"),
                 "Nazm has no truthiness: use a comparison such as `i < n`");
     }
-    ss(c, s_loop(), gs(c, s_loop()) + 1);
+    enter_loop(c, w);
     ss(c, s_discard(), 1);
     check_block(c, fld(c, w, "body"), none());
-    ss(c, s_loop(), gs(c, s_loop()) - 1);
+    leave_loop(c);
     0
 }
 
@@ -6328,8 +6365,22 @@ fn refuse_leaving_defer(c: Ck, what: Str, at: Int) -> Int {
             "a `defer` body runs while its block is being left, by its end or by a `return`, `?`, `break` or `continue`; it finishes, and the leaving goes on")
 }
 
-fn check_loop_control(c: Ck, word: Str, span: Int) -> Int {
-    if gs(c, s_defer()) == gs(c, s_loop()) + 1 {
+fn check_loop_control(c: Ck, word: Str, n: Int) -> Int {
+    let span = fld(c, n, "span");
+    let mut out = 0;
+    if fld(c, n, "label") >= 0 {
+        let ls = fld(c, n, "label_span");
+        let lname = fname_of(c, n, "label");
+        out = loops_out(c, lname);
+        if out < 0 {
+            err(c, "N0312", ls, cat3("no loop around this `", word, cat3("` is labelled `", lname, "`")),
+                    cat3("a label is written before the loop it names: `", lname, ": while … { … }`"));
+            return 0;
+        }
+        sm_put(c.mout, sps(c, ls), spe(c, ls), out);
+    }
+    // The loops a `defer` body is itself in are not its to leave.
+    if gs(c, s_defer()) > 0 && gs(c, s_loop()) - out < gs(c, s_defer()) {
         refuse_leaving_defer(c, cat3("`", word, "`"), span);
         return 0;
     }

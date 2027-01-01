@@ -17,8 +17,8 @@ found only by reading all of it.
   handlers; pass the vector as an argument instead (area 4). *Narrowed from a defect:* Gate 1
   found that such a closure, stored into the `Vec` it captured, was never reclaimed; the refusal
   closes that route and no collector was added.
-- Loop labels (`N0001`) and mutable parameters (`N0311`) are not in 1.0, each refused. `loop` and
-  a `return` without a value exist. *Narrowed in Gate 2:* floating point and integers other than
+- Mutable parameters (`N0311`) are not in 1.0, and are refused; loop labels exist since 0.14 (`spec.md`, *Loop
+  labels*). `loop` and a `return` without a value exist. *Narrowed in Gate 2:* floating point and integers other than
   the 64-bit `Int` exist (`spec.md`, *Numbers*). *Narrowed in R1a:* `for x in e` and `for x in a..b`
   exist (`spec.md`, *`for` loops*); a `for` of any other shape is still refused by name.
 - Patterns (R1a, stable since 0.10.0; guards since R1, 5b.17): no range, record or `@` patterns, no `..`

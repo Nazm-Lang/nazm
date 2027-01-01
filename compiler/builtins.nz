@@ -266,10 +266,11 @@ pub fn bi_rows() -> Strs {
     s
 }
 
-// The checker's identity's fields (`CheckerIdentity::at_epoch`), framed in order.
+// The checker's identity's fields (`CheckerIdentity::at_epoch`), framed in order. Epoch 93: step 9's language
+// (`openspec/changes/language-step-9`), of which loop labels are the first.
 pub fn bi_identity() -> Strs {
     let s = strs_new();
-    strs_push(s, "92");
+    strs_push(s, "93");
     strs_push(s, "0.13.2");
     strs_push(s, "nazm.interface/13");
     strs_push(s, "nazm.check/5");

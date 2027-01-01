@@ -77,6 +77,7 @@ historical wording: where a section's own sentence was superseded, the class nam
 | `no-result` | STABLE 1.0 | R1, 5b.2: a function with no result type; a 1.x addition, stable since R1 closed (0.10.0) |
 | `main-ends` | STABLE 1.0 | R1, 5b.1 and 5b.3: `main` holds an `OutCap` unwritten; its result is the exit status; a 1.x addition, stable since R1 closed (0.10.0) |
 | `break-continue` | STABLE 1.0 | |
+| `loop-labels` | EXPERIMENTAL | 0.14: `name:` before a loop, `break name`, `continue name` |
 | `return` | STABLE 1.0 | |
 | `unreachable-code` | STABLE 1.0 | |
 | `http` | EXPERIMENTAL | track C of the 1.0 domains (`openspec/changes/v1-every-domain`): `@std/http`, HTTP/1.1 over TCP; stable at track C's gate |
@@ -1778,8 +1779,31 @@ while i < n {
 }
 ```
 
-Both are **statements**, they affect the **innermost** enclosing loop, and there are no
-labels. `continue` re-evaluates the condition.
+Both are **statements**, and they affect the **innermost** enclosing loop unless they name
+another (*Loop labels*, below). `continue` re-evaluates the condition.
+
+#### Loop labels
+<!-- id: loop-labels -->
+
+A name and a `:` before a `while`, `while let`, `for` or `loop` labels that loop. `break name` and
+`continue name`, inside it, are for that loop instead of the innermost:
+
+```nazm
+rows: for a in 1..limit {
+    for b in a..limit {
+        if a * b == wanted { found = a; break rows }
+        if a * b > wanted { continue rows }
+    }
+}
+```
+
+| | |
+| --- | --- |
+| **Leaving** | as leaving each loop between in turn: what those bodies own is released, their `defer`s run, the innermost first, and a `scope` between is joined |
+| **Which names** | a label is not a variable: it hides none and may have the name of one. Two loops, one inside the other, may not share one (`N0202`); loops side by side may |
+| **Reach** | the loops of the same function: a closure's body does not see the labels around it (`N0312`, as for a name no loop around has), and a `defer` body may name only its own (`N0631`) |
+| **On one line** | the name follows `break` on its line. On the next it begins a statement, as it always did |
+| **No value** | a `break` gives no value, labelled or not |
 
 #### Where a loop target binds
 
@@ -5667,9 +5691,11 @@ and a built-in to do it is left for when the harness needs one.
 ### Not in Nazm 1.0, and unsupported rather than half-present
 <!-- id: not-in-v0-3 -->
 
-Labelled `break` and `continue`, mutable parameters, trait objects and dynamic dispatch, effect
+Mutable parameters, trait objects and dynamic dispatch, effect
 handlers, user-defined effects, and effect variables beyond one effect parameter per function. A
 program using any of them is refused rather than misparsed into something else.
+
+**Corrected 2027-01-01.** Labelled `break` and `continue` left this list (*Loop labels*, above).
 
 **Corrected 2026-12-31.** `loop` and a `return` without a value left this list, which had not said so:
 both exist, in the interpreter and compiled.
