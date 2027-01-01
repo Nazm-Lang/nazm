@@ -2,13 +2,16 @@
 
 ## A. `nazm profile`
 - **The counts** the seed prints (`nazm.profile/2`), by the Nazm toolchain, held to the seed's.
-- **Sampling is the program's own.** A build for profiling has one more runtime unit, which stops each running thread 99 times a second of its
-  processor time and keeps the addresses of its calls: by `SIGPROF` and a timer on macOS and Linux, by a thread that suspends the others on Windows.
-  Not chosen: `perf`, `sample` and ETW, three formats, each needing rights or an installation that many machines lack.
-- **Walking calls** is by frame pointers, which a build for profiling keeps (`"frame-pointer"="all"`). Each step stays inside the stack the thread is
-  on, a task's own in the pool, and goes only upwards, so a walk through C built without them ends early and never faults.
-- **In the handler** nothing is allocated or locked: a sample is written to a ring made at the start. One that finds it full is counted as lost, and the report says so.
-- **Names** come from the executable's own debug information, read by the command after the run, not by the program.
+- **Sampling is the program's own.** A build for profiling has one more runtime unit. On macOS and Windows a thread of its own wakes 99 times a second,
+  stops each thread that is running, reads its registers and lets it go; on Linux a timer of the process's processor time sends `SIGPROF` to the thread that used it.
+  Not chosen: `perf`, `sample` and ETW, three formats, each needing rights or an installation that many machines lack; `SIGPROF` on macOS, which need not reach the thread that ran.
+- **Walking calls** is by frame pointers, which a build for profiling keeps (`"frame-pointer"="all"`). Each is read by the system on the program's behalf
+  (`mach_vm_read_overwrite`, `process_vm_readv`, `ReadProcessMemory`), which answers with an error for an address that is not there: a walk through C
+  built without frame pointers, or on a task's own stack, ends early and cannot fault. It goes upwards only, 126 calls at most.
+- **Where samples go:** a file mapped into memory, made by `nazm profile` and named in the environment. Nothing is allocated, locked or written out at the end, so what was
+  sampled is there however the program ends. It holds 65,536 samples; those after are counted as lost, and the report says so.
+- **Names** come from the executable's symbol table, read by the command after the run (Mach-O, ELF, COFF): C's functions have theirs too, and no other tool is needed. A call
+  that was inlined counts as its caller's. What lies outside the executable is `[system]`.
 - **What it prints:** `nazm.profile/3` with each stack and its count; `--folded FILE`, the lines other tools read; `--flame FILE`, one SVG with its text in it and no script or link.
 - **Blocked time** is not in it: a parked task uses no processor. The list of tasks (C) says what waits.
 
