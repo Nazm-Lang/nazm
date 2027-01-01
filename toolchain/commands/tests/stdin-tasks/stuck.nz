@@ -1,0 +1,9 @@
+use "@std/io"
+// A task waits for ever on a channel, another for input: not stuck while input may come, stuck after its end.
+fn waits(c: Chan) -> Int { let b = ints_new(); while chan_recv(c, b) {} 0 }
+fn reader(io: IoCap) -> Int ! { io } { let b = bytes_new(8); match io_stdin_read(io, b) { Ok(n) => n, Err(_) => 0 } }
+fn main(io: IoCap, sp: SpawnCap) -> Int ! { io, spawn } {
+    let c = chan_new(1);
+    scope { spawn waits(c); spawn waits(c); spawn reader(io); }
+    0
+}

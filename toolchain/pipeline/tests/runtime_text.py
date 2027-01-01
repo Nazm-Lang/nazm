@@ -270,6 +270,14 @@ OWN = [
     # enforced-capabilities: a certificate judged with no host name or no policy for it is refused, where the
     # crate's text released a null and, had it not, would have judged the chain without the name.
     "rt_tls_SECTRUST",
+    # stuck-tasks (runtime ABI 70): a task's read of standard input does not hold its worker; the lock and the
+    # read are in a text of their own, one for programs with tasks and one for the rest, and the systems' `os`
+    # units say whether a read would wait.
+    "rt_files_FILES_RUNTIME",
+    "rt_files_STDIN_PLAIN",
+    "rt_files_STDIN_TASKS",
+    "rt_platform_POSIX_STDIN",
+    "rt_platform_WINDOWS_STDIN",
 ]
 
 fresh = [(re.match(r"pub fn ([A-Za-z0-9_]+)\(", f).group(1), f) for f in fns]

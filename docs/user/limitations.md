@@ -326,8 +326,8 @@ can, since R1.5 D11, from the system's libraries); one Nazm library per C progra
   sequences or closures (area 14). *Narrowed in N53:* until then, `Int` only.
   *Narrowed in N54:* `select` exists for `Chan[T]` (lowest ready index; receives only).
 - Files and handles (Gate 2): an `OsHandle` is closed by `os_close` or when the process ends,
-  not when its last copy goes; reading a file or standard input holds the task's worker on the
-  pool until the system answers (only the network will not, §10); listing one directory handle
+  not when its last copy goes; reading a file holds the task's worker on the pool until the system
+  answers, which a named pipe or a device may never do (the network and, since 0.14, standard input do not, §10); listing one directory handle
   from two tasks at once is serialised by the handle table's lock. The native side is verified on
   macOS (aarch64) on the host and on Linux in the contained run; x86-64 macOS's `$INODE64` symbols
   are written but unverified. No memory mapping, symbolic-link creation or file times other than
@@ -362,8 +362,8 @@ can, since R1.5 D11, from the system's libraries); one Nazm library per C progra
   - **A kill is cooperative.** `task_kill` takes effect at the task's next wait or `task_cancelled()`;
     a task that computes without waiting is not stopped, and a supervisor's shutdown waits for it
     (`sv.cancel_at_every_wait` holds the waits that are observed). Not observed: a child process's
-    exit (`os_wait`), a read of standard input or of a file, and a wait in C. A pool task holding its
-    worker in one of those stays there until the system answers.
+    exit (`os_wait`), a read of standard input or of a file, and a wait in C. A pool task in one of
+    those stays there until the system answers.
   - **Only a whole-program deadlock is detected** (0.13.0). `N0417` ends a program whose every task
     and `main` wait with nothing to wake them. Some tasks waiting on each other while others run, or
     while a timer, a socket, a child process or C code is pending, still wait forever.

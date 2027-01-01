@@ -568,6 +568,100 @@ fn the_shipped_compiler_builds_a_large_function_and_a_run_ends_with_its_reader()
     panic!("the run did not end when its reader had gone");
 }
 
+/// A task that waits for standard input holds up no other (`toolchain/commands/tests/stdin-tasks`): until
+/// 2027-01-01 it held its worker in the system's read, and the tasks that had started there waited for the input too.
+/// Three tasks that share the input get every byte once; and a program is not called stuck while input may still come.
+#[test]
+fn a_task_that_waits_for_standard_input_holds_up_no_other() {
+    use std::io::BufRead as _;
+    use std::time::Duration;
+    let work = tempfile::tempdir().unwrap();
+    let dir = work.path();
+    let built = std::thread::scope(|s| {
+        ["nazm", "pl", "cg"]
+            .map(|name| s.spawn(move || shipped(dir, name)))
+            .map(|t| t.join().unwrap())
+    });
+    let program = |name: &str| {
+        let exe = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        let out = Command::new(&built[0])
+            .arg("build")
+            .arg(root().join(format!("toolchain/commands/tests/stdin-tasks/{name}.nz")))
+            .arg("--out")
+            .arg(&exe)
+            .env("NAZM_LIBRARY", root().join("library"))
+            .env("NAZM_PIPELINE", &built[1])
+            .env("NAZM_NZCG", &built[2])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        exe
+    };
+    let start = |exe: &Path, scheduler: &str, workers: &str| {
+        Command::new(exe)
+            .env("NAZM_SCHEDULER", scheduler)
+            .env("NAZM_WORKERS", workers)
+            .env_remove("NAZM_RESULT_REPORT")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let (beside, shared, stuck) = (program("beside"), program("shared"), program("stuck"));
+    let bytes: Vec<u8> = (0..=255).cycle().take(256 * 400).collect();
+    let sum: u64 = bytes.iter().map(|b| u64::from(*b)).sum();
+    for (scheduler, workers) in [("pool", "1"), ("pool", "4"), ("threads", "4")] {
+        let case = format!("{scheduler}, {workers} workers");
+
+        // The line comes while the input is open and silent.
+        let mut child = start(&beside, scheduler, workers);
+        let input = child.stdin.take().unwrap();
+        let mut output = std::io::BufReader::new(child.stdout.take().unwrap());
+        let (tell, told) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            output.read_line(&mut line).unwrap();
+            let _ = tell.send(line);
+        });
+        let line = told.recv_timeout(Duration::from_secs(20));
+        drop(input);
+        assert!(child.wait().unwrap().success(), "{case}");
+        assert_eq!(line.unwrap().trim_end(), "others finished 1000", "{case}");
+
+        // Input in pieces, the readers waiting between them.
+        let mut child = start(&shared, scheduler, workers);
+        let mut input = child.stdin.take().unwrap();
+        for (i, piece) in bytes.chunks(4099).enumerate() {
+            input.write_all(piece).unwrap();
+            if i < 10 {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        drop(input);
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).trim_end(),
+            format!("{sum} {}", bytes.len()),
+            "{case}"
+        );
+
+        // Two tasks wait for ever: said once the input has ended, and not before.
+        let mut child = start(&stuck, scheduler, workers);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(child.try_wait().unwrap().is_none(), "{case}");
+        drop(child.stdin.take());
+        let out = child.wait_with_output().unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{case}: {said}");
+        assert!(said.contains("N0417"), "{case}: {said}");
+    }
+}
+
 /// `--sandbox`: each attack gets through without it and is stopped with it, from Nazm, from C and from a
 /// child program (`toolchain/commands/tests/sandbox.sh`).
 #[cfg(any(target_os = "macos", target_os = "linux"))]
