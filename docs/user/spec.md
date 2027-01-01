@@ -3273,8 +3273,10 @@ Every one of the following is *not* claimed, because none of it is implemented:
   again: when every task and `main` wait, and nothing — no timer, socket, child process or C code —
   could wake one, the program fails with `N0417`, naming where each waits, and exit status 2, under
   every scheduler and in the interpreter. That is a report of a hang, not freedom from one: a cycle
-  among some tasks while others run, or while something outside the tasks is pending, is not
-  detected, and those tasks wait forever. In 0.12.0 nothing was detected.
+  among some tasks while others run leaves those tasks waiting forever. Where every reference to the
+  channels they wait on is held by tasks that wait forever themselves, the task pool says so with
+  `N0420`, once, naming where each waits, and the program goes on; it is never said of a task that could
+  still be woken, and a group may go unnamed (`docs/user/limitations.md`). In 0.12.0 nothing was detected.
 - **Cancellation is cooperative.** Closing a channel, and *(0.12.0)* `task_kill` on a task's
   handle (*Supervision*). A cancelled task stops at its next wait or when it asks
   `task_cancelled()`; a task that computes without waiting is not interrupted. There is no

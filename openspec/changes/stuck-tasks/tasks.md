@@ -9,8 +9,9 @@
 - [ ] A.6 Named pipes and devices opened by path
 
 ## B. A stuck group
-- [ ] B.1 The table of a spawn site's channels; the channels a frame owns at a join
-- [ ] B.2 The search, in the monitor; `N0420`; its texts
-- [ ] B.3 Tests: groups named; slow programs, timers, sockets, children and channels sent through channels not named
+- [x] B.1 The table of a spawn site's channels; the channels a frame owns at a join
+- [x] B.2 The search, in the monitor; `N0420`; its texts
+- [x] B.3 Tests: groups named; slow programs, timers, sockets, children and channels sent through channels not named
 - [ ] B.4 The A/B against main, 1% at most
-- [ ] B.5 Specification, diagnostics, limitations, guide
+- [x] B.5 Specification, diagnostics, limitations
+- [ ] B.6 Windows and Linux; mutation entries; a pool of one worker; the interpreter

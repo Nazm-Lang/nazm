@@ -568,6 +568,76 @@ fn the_shipped_compiler_builds_a_large_function_and_a_run_ends_with_its_reader()
     panic!("the run did not end when its reader had gone");
 }
 
+/// Tasks that only each other could wake are named once while another task runs, and no other waiting task is
+/// (`toolchain/commands/tests/stuck-groups`). Each program runs for about 2.5 s, so that the search, once a second,
+/// looks while its tasks wait. A `named-` one then has nothing left running and ends with `N0417`; a `quiet-` one's
+/// waiting tasks are woken late: by a slow sender, or through a channel in a message, a struct or another scope.
+#[test]
+fn a_group_of_tasks_only_each_other_could_wake_is_named() {
+    let work = tempfile::tempdir().unwrap();
+    let dir = work.path();
+    let built = std::thread::scope(|s| {
+        ["nazm", "pl", "cg"]
+            .map(|name| s.spawn(move || shipped(dir, name)))
+            .map(|t| t.join().unwrap())
+    });
+    let check = |name: &str| {
+        let exe = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        let out = Command::new(&built[0])
+            .arg("build")
+            .arg(root().join(format!("toolchain/commands/tests/stuck-groups/{name}.nz")))
+            .arg("--out")
+            .arg(&exe)
+            .env("NAZM_LIBRARY", root().join("library"))
+            .env("NAZM_PIPELINE", &built[1])
+            .env("NAZM_NZCG", &built[2])
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{name}: {said}");
+        for workers in ["2", "4"] {
+            let out = Command::new(&exe)
+                .env("NAZM_SCHEDULER", "pool")
+                .env("NAZM_WORKERS", workers)
+                .env_remove("NAZM_RESULT_REPORT")
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&out.stderr);
+            let case = format!("{name}, {workers} workers: {said}");
+            let named = said.matches("error[N0420]").count();
+            if name.starts_with("named-") {
+                assert_eq!((named, out.status.code()), (1, Some(2)), "{case}");
+                let group = said.split("error[N0417]").next().unwrap();
+                assert!(
+                    group.contains("a task receives from a channel at"),
+                    "{case}"
+                );
+                assert!(
+                    group.contains("main waits for its scope's tasks at"),
+                    "{case}"
+                );
+            } else {
+                assert_eq!((named, out.status.code()), (0, Some(0)), "{case}");
+            }
+        }
+    };
+    std::thread::scope(|s| {
+        for name in [
+            "named-cross",
+            "named-unclosed",
+            "named-deep",
+            "quiet-slow",
+            "quiet-through",
+            "quiet-held",
+            "quiet-borrowed",
+            "quiet-join",
+        ] {
+            let check = &check;
+            s.spawn(move || check(name));
+        }
+    });
+}
+
 /// A task that waits for standard input holds up no other (`toolchain/commands/tests/stdin-tasks`): until
 /// 2027-01-01 it held its worker in the system's read, and the tasks that had started there waited for the input too.
 /// Three tasks that share the input get every byte once; and a program is not called stuck while input may still come.
