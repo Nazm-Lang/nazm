@@ -11,3 +11,30 @@ bench/compare/nazm/bintrees.nz ops 1a37d371541ea1ed487a7d661e6adda1a5cc4becc3d80
 bench/compare/nazm/bintrees.nz runtime 721e4807ccb4d2e799bf4c4735ed4f6212ea7c843cee90917e7e650f41b5d70d
 bench/compare/nazm/bintrees.nz runtime-limited b553fd9176a6e7589abe06415f91253765e882b2dda06b2b6dc7552729abff21
 bench/compare/nazm/bintrees.nz runtime-wasi 6f0d5bf6a39378cdaf33e7218db2eba78d30625fd555f62136f749be7302e559
+toolchain/codegen/tests/programs/borrows.nz reads size: payload n borrowed, payload l borrowed, payload r borrowed, box_get _ borrowed, box_get _ borrowed
+toolchain/codegen/tests/programs/borrows.nz reads inner: payload l borrowed, box_get _ borrowed, payload n borrowed, payload r borrowed, box_get _ borrowed, payload m borrowed
+toolchain/codegen/tests/programs/borrows.nz reads turns: payload l borrowed, payload r borrowed, box_get _ borrowed, box_get _ borrowed
+toolchain/codegen/tests/programs/borrows.nz reads same: box_get _ borrowed, box_get _ borrowed
+toolchain/codegen/tests/programs/borrows.nz reads leftmost: payload n borrowed, payload l borrowed, box_get _ borrowed
+toolchain/codegen/tests/programs/borrows.nz reads left: payload l borrowed, box_get _ owned
+toolchain/codegen/tests/programs/borrows.nz reads name_of: payload n owned
+toolchain/codegen/tests/programs/borrows.nz reads find: payload n owned, payload r borrowed, box_get _ owned
+toolchain/codegen/tests/programs/borrows.nz reads halves: payload l owned, payload r owned
+toolchain/codegen/tests/programs/borrows.nz reads collect: payload n owned, payload l borrowed, payload r borrowed, box_get _ owned, box_get _ owned
+toolchain/codegen/tests/programs/borrows.nz reads captured: payload n owned, payload l owned
+toolchain/codegen/tests/programs/borrows.nz reads overwritten: box_get old owned, box_get _ borrowed
+toolchain/codegen/tests/programs/borrows.nz reads walked: box_get now owned
+toolchain/codegen/tests/programs/borrows.nz reads replaced: box_get was owned, box_get _ borrowed
+toolchain/codegen/tests/programs/borrows.nz reads either: payload l borrowed, box_get x owned
+toolchain/codegen/tests/programs/borrows.nz reads outlives: box_get kept owned
+toolchain/codegen/tests/programs/borrows.nz reads edited: box_get q owned, box_get _ borrowed, box_get _ borrowed, box_get _ owned
+toolchain/codegen/tests/programs/borrows.nz reads sent: payload n owned
+toolchain/codegen/tests/programs/borrows.nz reads main: payload n owned, payload r borrowed, box_get _ borrowed, box_get _ borrowed
+toolchain/codegen/tests/programs/borrows.nz reads captured#1: box_get _ borrowed
+toolchain/codegen/tests/programs/fail_borrows.nz reads name_of: payload n owned
+toolchain/codegen/tests/programs/fail_borrows.nz reads down: payload n borrowed, payload l borrowed, payload r borrowed, box_get _ borrowed, box_get _ borrowed
+toolchain/codegen/tests/programs/fail_borrows.nz reads swapped: box_get old owned, box_get _ borrowed
+toolchain/codegen/tests/programs/fail_borrows_task.nz reads down: payload n owned, payload x borrowed, box_get _ borrowed
+bench/compare/nazm/bintrees.nz reads check: payload l borrowed, payload r borrowed, box_get _ borrowed, box_get _ borrowed
+bench/compare/nazm/bintrees.nz reads main: payload n owned, payload e borrowed
+bench/compare/nazm/bintrees.nz reads text_contains: payload at owned

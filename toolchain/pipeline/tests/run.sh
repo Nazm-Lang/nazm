@@ -14,7 +14,10 @@
 # to it is reviewed as a change to the runtime). `rtext.nz` is held to the crate's texts but for the
 # functions `runtime_text.py`'s `OWN` names, which are the toolchain's since the freeze. The moves
 # pass (design *M*) is off in the printing modes the seed is compared with; each input's moved MIR is
-# held to the validator (`--moves verify`), and the mutants run on it.
+# held to the validator (`--moves verify`), and the mutants run on it. So is the borrow pass
+# (region-allocation, design *P1*): `--moves --borrows verify`, the mutants on what it makes, and, in
+# `tests/expected.txt`, the reads of its own programs that are borrows and those that are not. A kind
+# of mutant made nowhere over the inputs is said, since none caught of none made shows nothing.
 #
 #     NAZM=PATH/TO/main/nazm [TARGET=TRIPLE] toolchain/pipeline/tests/run.sh [-v] [-j N] [FILE.nz ...]
 #
@@ -144,6 +147,10 @@ one() {
     # must pass the validator (the mutants above run on it too).
     if sr 300 "$OUT/pipeline" $TFLAG --moves verify "$o.cir" > "$o.mv" 2>&1; then echo "moves valid" >> "$r"
     else echo "moves invalid $(grep -v '^[0-9]* functions, valid$' "$o.mv" | head -1 | cut -c1-240)" >> "$r"; fi
+    # The borrow pass after it, as a build makes both.
+    if sr 300 "$OUT/pipeline" $TFLAG --moves --borrows verify "$o.cir" > "$o.bv" 2>&1; then echo "borrows valid" >> "$r"
+    else echo "borrows invalid $(grep -v '^[0-9]* functions, valid$' "$o.bv" | head -1 | cut -c1-240)" >> "$r"; fi
+    sed -nE 's/^kind ([0-9]+): ([0-9]+) made, ([0-9]+) caught: (.*)$/kind \1 \2 \3 \4/p' "$o.mut" >> "$r"
     if s=$(grep -E "^[0-9]+ mutants, [0-9]+ caught$" "$o.mut"); then
         m=${s%% mutants*}; k=${s##*, }; k=${k%% caught}
         echo "mut $m $k" >> "$r"
@@ -205,7 +212,7 @@ one() {
         # runtime's units (W2); without the unroll hints (`unroll.nz`), which the seed has not got.
         if [ "$TARGET" = wasm32-wasip1 ]; then
             rm -rf "$o.ll"; mkdir -p "$o.ll/rt"
-            if sr 300 "$OUT/pipeline" $TFLAG --llvm --no-moves --no-unroll-hints --no-range-hoist $SEED build "$o.cir" "$o.ll" - - > /dev/null 2> "$o.llerr"; then
+            if sr 300 "$OUT/pipeline" $TFLAG --llvm --no-moves --no-borrows --no-unroll-hints --no-range-hoist $SEED build "$o.cir" "$o.ll" - - > /dev/null 2> "$o.llerr"; then
                 v=agree; n=0
                 for u in "$o.ll"/*.ll; do
                     n=$((n + 1))
@@ -271,6 +278,8 @@ summary() {
         k == "noir" { lskipped++ }
         k == "note" { if (details) print $2 }
         k == "mut" { made += w[2]; caught += w[3] }
+        k == "kind" { n = w[2] + 0; if (n + 1 > kinds) kinds = n + 1; kmade[n] += w[3]; kcaught[n] += w[4]; t = $2; sub(/^kind [0-9]+ [0-9]+ [0-9]+ /, "", t); kname[n] = t }
+        k == "borrows" { if (v == "valid") bvalid++; else { binvalid++; if (details) print "borrowed MIR invalid: " $1 ": " rest } }
         k == "moves" { if (v == "valid") mvalid++; else { minvalid++; if (details) print "moved MIR invalid: " $1 ": " rest } }
         k == "mir" { if (v == "agree") magree++; else { mdiffer++; if (details) print "differ: " $1 ": " rest } }
         k == "tables" { if (v == "agree") lagree++; else { ldiffer++; if (details) print "lir differ: " $1 ": " rest } }
@@ -290,7 +299,9 @@ summary() {
         }
         END {
             printf "[%s] validator: %d mutants, %d caught, %d missed\n", label, made, caught, made - caught
+            if (details) for (i = 0; i < kinds; i++) printf "[%s]   kind %d, %s: %d made, %d caught%s\n", label, i, kname[i], kmade[i], kcaught[i], kmade[i] ? "" : " (made NOWHERE: unexecuted)"
             printf "[%s] moves: %d inputs whose moved MIR is valid, %d invalid\n", label, mvalid, minvalid
+            printf "[%s] borrows: %d inputs whose borrowed MIR is valid, %d invalid\n", label, bvalid, binvalid
             printf "[%s] mir: %d agree, %d differ (%d inputs without Core IR or MIR)\n", label, magree, mdiffer, skipped
             printf "[%s] lir tables: %d agree, %d differ (%d inputs with MIR but no LIR)\n", label, lagree, ldiffer, lskipped
             printf "[%s] lir ops: %d agree, %d differ (%d stops naming an unported construct, %d different text; the whole document: %d agree, %d differ)\n", label, oagree, ostop + owrong, ostop, owrong, fagree, fdiffer
@@ -358,6 +369,13 @@ for f in toolchain/codegen/tests/programs/boxes.nz toolchain/codegen/tests/progr
         echo "$f $kind $v" >> "$OUT/expected.got"
     done
 done
+# The borrow pass's own programs: for each function, which reads of a payload or a box are borrows.
+for f in toolchain/codegen/tests/programs/borrows.nz toolchain/codegen/tests/programs/fail_borrows.nz toolchain/codegen/tests/programs/fail_borrows_task.nz bench/compare/nazm/bintrees.nz; do
+    o="$OUT/cmp/own_$(basename "$f" .nz)"
+    "$NAZM" core-ir --json --with-sources "$f" > "$o.cir" 2> /dev/null
+    sr 300 "$OUT/pipeline" --moves --borrows mir "$o.cir" > "$o.bmir" 2>&1
+    python3 toolchain/pipeline/tests/borrowed.py < "$o.bmir" | sed "s|^|$f reads |" >> "$OUT/expected.got"
+done
 if [ -n "$TARGET" ]; then
     echo "the toolchain's own (tests/expected.txt): unexecuted for TARGET=$TARGET (held for the host's default target)"
 elif [ "${EXPECT:-}" = write ]; then
@@ -367,7 +385,7 @@ else
     n=$(wc -l < "$OUT/expected.got" | tr -d ' ')
     d=$(diff "$EXPECTED" "$OUT/expected.got" | grep -c '^>')
     if cmp -s "$EXPECTED" "$OUT/expected.got"; then
-        echo "the toolchain's own (tests/expected.txt): $n of $n agree (the runtime identity, and each box program's text and runtime units)"
+        echo "the toolchain's own (tests/expected.txt): $n of $n agree (the runtime identity, each box program's text and runtime units, and the borrowed reads)"
     else
         echo "the toolchain's own (tests/expected.txt): $d of $n differ"
         diff "$EXPECTED" "$OUT/expected.got" | grep '^>' | sed 's/^> /  now: /'
