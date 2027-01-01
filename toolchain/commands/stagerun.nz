@@ -171,7 +171,9 @@ pub fn sr_own_path(io: IoCap, proc: ProcessCap, sp: SpawnCap) -> Str ! { io, spa
     let args = strs_new()
     let mut asked = "ps"
     if os_family() == 2 {
-        asked = "powershell.exe"
+        // By its place where that is known: a `PATH` of `System32` alone does not have it.
+        let at = os_env_get("SystemRoot") + "/System32/WindowsPowerShell/v1.0/powershell.exe"
+        asked = if ut_kind(io, at) == 0 { at } else { "powershell.exe" }
         strs_push(args, "-NoProfile")
         strs_push(args, "-NonInteractive")
         strs_push(args, "-Command")
