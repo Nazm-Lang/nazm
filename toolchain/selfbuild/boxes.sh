@@ -1,6 +1,6 @@
 #!/bin/bash
 # The box programs without a heap limit, and the memory report (small-object-allocator, task 2.2), the
-# borrowed reads' programs among them (region-allocation, design *P1*).
+# borrowed reads' programs and the regions' among them (region-allocation, designs *P1* and *R1*).
 #
 #     toolchain/selfbuild/boxes.sh ROOT SEED STAGE OUT -- FLAG...   (inside the contained runner)
 #
@@ -21,7 +21,9 @@ mkdir -p "$out"
 agree=0; disagree=0
 for rel in toolchain/codegen/tests/programs/boxes.nz toolchain/codegen/tests/programs/boxes_tasks.nz \
     toolchain/codegen/tests/programs/borrows.nz toolchain/codegen/tests/programs/fail_borrows.nz \
-    toolchain/codegen/tests/programs/fail_borrows_task.nz bench/compare/nazm/bintrees.nz; do
+    toolchain/codegen/tests/programs/fail_borrows_task.nz toolchain/codegen/tests/programs/regions.nz \
+    toolchain/codegen/tests/programs/regions_tasks.nz toolchain/codegen/tests/programs/fail_regions.nz \
+    toolchain/codegen/tests/programs/fail_regions_task.nz bench/compare/nazm/bintrees.nz; do
     n=$(basename "$rel" .nz)
     for lim in limit free; do
         hl=(); [ "$lim" = limit ] && hl=(--heap-limit 256M)

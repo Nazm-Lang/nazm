@@ -1,4 +1,4 @@
-runtime-abi 71 499c2e67b66d2e04d50a99fdfd8bf1e971a20cb2a2bc7dd0c1bcebe6f05574c6
+runtime-abi 72 dabf6d177b82220f69472b25d1f933b5b432781f65162c8707a7570c5d66289c
 toolchain/codegen/tests/programs/boxes.nz ops 42a9c510b0aac92ad6e43b148ac47b53c1a5573ef7f4ce9ea8cc339b08eca58d
 toolchain/codegen/tests/programs/boxes.nz runtime ce4939eb46a3de0e990df00a5a902a13cb039c29122059977570ae052287eab5
 toolchain/codegen/tests/programs/boxes.nz runtime-limited 61a0e5df32b925cc68abb7dcb11a961086273b1ad7a702b56461964fccb29bfd
@@ -38,3 +38,101 @@ toolchain/codegen/tests/programs/fail_borrows_task.nz reads down: payload n owne
 bench/compare/nazm/bintrees.nz reads check: payload l borrowed, payload r borrowed, box_get _ borrowed, box_get _ borrowed
 bench/compare/nazm/bintrees.nz reads main: payload n owned, payload e borrowed
 bench/compare/nazm/bintrees.nz reads text_contains: payload at owned
+toolchain/codegen/tests/programs/regions.nz regions: function regions.nz::fn make: a producer
+toolchain/codegen/tests/programs/regions.nz regions: function regions.nz::fn upto: a producer
+toolchain/codegen/tests/programs/regions.nz regions: function regions.nz::fn pair: a producer
+toolchain/codegen/tests/programs/regions.nz regions: function regions.nz::fn expr: a producer
+toolchain/codegen/tests/programs/regions.nz regions: function regions.nz::fn terms: a producer
+toolchain/codegen/tests/programs/regions.nz regions: function regions.nz::fn rows: a producer
+toolchain/codegen/tests/programs/regions.nz regions: function regions.nz::fn single: a producer of a few boxes
+toolchain/codegen/tests/programs/regions.nz regions: function regions.nz::fn measured: a producer
+toolchain/codegen/tests/programs/regions.nz regions: function regions.nz::fn chosen: a producer
+toolchain/codegen/tests/programs/regions.nz regions: function regions.nz::fn wasteful: no producer: a box of its result may be dropped before it returns
+toolchain/codegen/tests/programs/regions.nz regions: function regions.nz::fn either: no producer: a box of its result may be dropped before it returns
+toolchain/codegen/tests/programs/regions.nz regions: function regions.nz::fn twice: a producer
+toolchain/codegen/tests/programs/regions.nz regions: function regions.nz::fn names: no producer: its result owns more than boxes and plain data
+toolchain/codegen/tests/programs/regions.nz regions: function regions.nz::fn id: no producer: parameter `t` can hold a box of its result
+toolchain/codegen/tests/programs/regions.nz regions: function regions.nz::fn above: no producer: parameter `t` can hold a box of its result
+toolchain/codegen/tests/programs/regions.nz regions: function regions.nz::fn inside: no producer: its result comes out of `box_get`
+toolchain/codegen/tests/programs/regions.nz regions: function regions.nz::fn kept: no producer: parameter `into` can hold a box of its result
+toolchain/codegen/tests/programs/regions.nz regions: function regions.nz::fn left_box: no producer: parameter `t` can hold a box of its result
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn make of `make`: no region: it goes to `box_fill`
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn make of `make`: no region: it goes to `box_fill`
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn pair of `make`: no region: it is stored in a record
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn pair of `make`: no region: it is stored in a record
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn expr of `expr`: no region: it goes to `box_fill`
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn expr of `terms`: no region: it is stored in a variant
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn terms of `expr`: no region: it goes to `box_fill`
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn terms of `terms`: no region: it goes to `box_fill`
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn rows of `rows`: no region: it goes to `box_fill`
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn measured of `make`: no region: it goes to `box_fill`
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn measured of `make`: no region: it goes to `box_fill`
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn chosen of `make`: a region, freed at 1 place(s)
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn chosen of `make`: no region: `result#1` also holds another value
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn wasteful of `make`: no region: `t` also holds another value
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn wasteful of `make`: no region: `t` also holds another value
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn either of `make`: no region: `result#3` also holds another value
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn either of `make`: no region: `result#3` also holds another value
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn twice of `make`: no region: it goes to `box_fill`
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn inside of `make`: no region: it goes to `box_fill`
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn kept of `make`: no region: it goes to `vec_push`
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn rounds of `make`: a region, freed at 1 place(s)
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn rounds of `make`: a region, freed at 1 place(s)
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn ways of `make`: a region, freed at 4 place(s)
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn names_of of `make`: a region, freed at 1 place(s)
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn nested of `make`: a region, freed at 1 place(s)
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn same of `make`: a region, freed at 1 place(s)
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn same of `make`: a region, freed at 1 place(s)
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn tried of `make`: a region, freed at 2 place(s)
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn given_back of `make`: no region: it goes to `id`, whose result can keep it
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn part_out of `make`: no region: it goes to `left_box`, whose result can keep it
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn in_vector of `make`: no region: it goes to `vec_push`
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn in_vector of `make`: no region: it goes to `vec_push`
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn in_record of `make`: no region: it is stored in a record
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn captured of `make`: no region: it is captured by a closure
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn part_lives of `make`: no region: it goes to `left_box`, whose result can keep it
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn part_kept of `make`: no region: `assign#9` also holds another value
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn sometimes of `make`: no region: `t` also holds another value
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn deferred of `make`: a region, freed at 1 place(s)
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn main of `upto`: a region, freed at 1 place(s)
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn main of `upto`: a region, freed at 1 place(s)
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn main of `pair`: a region, freed at 1 place(s)
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn main of `expr`: a region, freed at 1 place(s)
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn main of `expr`: a region, freed at 1 place(s)
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn main of `rows`: a region, freed at 1 place(s)
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn main of `single`: no region: it makes only a few boxes
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn main of `measured`: a region, freed at 1 place(s)
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn main of `measured`: a region, freed at 1 place(s)
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn main of `chosen`: a region, freed at 1 place(s)
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn main of `chosen`: a region, freed at 1 place(s)
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn main of `twice`: a region, freed at 1 place(s)
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn main of `make`: no region: it goes to `above`, whose result can keep it
+toolchain/codegen/tests/programs/regions_tasks.nz regions: function regions_tasks.nz::fn make: a producer
+toolchain/codegen/tests/programs/regions_tasks.nz regions: function regions_tasks.nz::fn same: no producer: parameter `t` can hold a box of its result
+toolchain/codegen/tests/programs/regions_tasks.nz regions: call in regions_tasks.nz::fn make of `make`: no region: it goes to `box_fill`
+toolchain/codegen/tests/programs/regions_tasks.nz regions: call in regions_tasks.nz::fn make of `make`: no region: it goes to `box_fill`
+toolchain/codegen/tests/programs/regions_tasks.nz regions: call in regions_tasks.nz::fn leaf of `make`: a region, freed at 1 place(s)
+toolchain/codegen/tests/programs/regions_tasks.nz regions: call in regions_tasks.nz::fn work of `make`: a region, freed at 1 place(s)
+toolchain/codegen/tests/programs/regions_tasks.nz regions: call in regions_tasks.nz::fn work of `make`: no region: it goes to `same`, whose result can keep it
+toolchain/codegen/tests/programs/regions_tasks.nz regions: call in regions_tasks.nz::fn work of `make`: a region, freed at 1 place(s)
+toolchain/codegen/tests/programs/fail_regions.nz regions: function fail_regions.nz::fn make: a producer
+toolchain/codegen/tests/programs/fail_regions.nz regions: call in fail_regions.nz::fn make of `make`: no region: it goes to `box_fill`
+toolchain/codegen/tests/programs/fail_regions.nz regions: call in fail_regions.nz::fn make of `make`: no region: it goes to `box_fill`
+toolchain/codegen/tests/programs/fail_regions.nz regions: call in fail_regions.nz::fn down of `make`: a region, freed at 1 place(s)
+toolchain/codegen/tests/programs/fail_regions.nz regions: call in fail_regions.nz::fn main of `make`: a region, freed at 1 place(s)
+toolchain/codegen/tests/programs/fail_regions_task.nz regions: function fail_regions_task.nz::fn make: a producer
+toolchain/codegen/tests/programs/fail_regions_task.nz regions: call in fail_regions_task.nz::fn make of `make`: no region: it goes to `box_fill`
+toolchain/codegen/tests/programs/fail_regions_task.nz regions: call in fail_regions_task.nz::fn make of `make`: no region: it goes to `box_fill`
+toolchain/codegen/tests/programs/fail_regions_task.nz regions: call in fail_regions_task.nz::fn worker of `make`: a region, freed at 2 place(s)
+toolchain/codegen/tests/programs/fail_regions_task.nz regions: call in fail_regions_task.nz::fn worker of `make`: a region, freed at 1 place(s)
+toolchain/codegen/tests/programs/fail_regions_task.nz regions: call in fail_regions_task.nz::fn main of `make`: a region, freed at 1 place(s)
+bench/compare/nazm/bintrees.nz regions: function bintrees.nz::fn make: a producer
+bench/compare/nazm/bintrees.nz regions: call in bintrees.nz::fn make of `make`: no region: it goes to `box_fill`
+bench/compare/nazm/bintrees.nz regions: call in bintrees.nz::fn make of `make`: no region: it goes to `box_fill`
+bench/compare/nazm/bintrees.nz regions: call in bintrees.nz::fn main of `make`: a region, freed at 1 place(s)
+bench/compare/nazm/bintrees.nz regions: call in bintrees.nz::fn main of `make`: a region, freed at 1 place(s)
+bench/compare/nazm/bintrees.nz regions: call in bintrees.nz::fn main of `make`: a region, freed at 1 place(s)
+toolchain/codegen/tests/programs/regions.nz ops d74965764e0090393d786b40d5fa52b16cd15fbab489395e1b11cabb5a4a44ba
+toolchain/codegen/tests/programs/regions.nz runtime 9d4d9b5359b69a357e6ea9bf7003f633f8ef85aeef94bcbfcffce94237c6365b
+toolchain/codegen/tests/programs/regions.nz runtime-limited 4ebd42d973567f035aa7c2849da31b5c85afa876cfdca1117d6bbcffe057b783
+toolchain/codegen/tests/programs/regions.nz runtime-wasi 544e1695ac5d3df13955d226e4792dc8e46259f5f2cb2883beab5acd0c87fefd
