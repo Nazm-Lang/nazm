@@ -303,6 +303,60 @@ The same consumer and producer analyses in `crates/nazm-mir`, the `Region` lower
 `box_fresh_in` in `crates/nazm-lir`, and the `region` unit and `nz.region_*` symbols in
 `crates/nazm-runtime`. None of this is done (frozen). Seed comparisons use `--no-regions`.
 
+**As built (tasks 2.1–2.9, `toolchain/pipeline/regions.nz`).** Where the code differs from the text
+above, and what the text left out:
+
+- **When a region is freed.** "Where no local in `A` is live" and "where the result is dropped" are two
+  places. The code frees right after the drop that gives up the last name of the *whole* value, which is
+  where its boxes were freed before. Not earlier, though that would save memory, and not later.
+- **A part that outlives the whole.** The text bounds a region by its tree but says nothing of
+  `let l = left(t); t = Leaf; ...`: the one part would keep every box of the tree, which the old code had
+  freed. The conservative rule was taken: a site is refused when any part still has an owner where the
+  whole has none. Borrowed parts own nothing, so `match` on a tree is not refused. So a region never holds a
+  box the old code would have freed, but for the room at the end of its chunks.
+- **On some paths only.** A site is refused when at a drop it cannot be said whether the local holds the
+  value (`let mut t = Leaf; if c { t = make(d) }`), or when one of its locals also holds something else. A
+  path that leaves the function without a drop refuses it too.
+- **A producer's loop.** "A producer with a loop that overwrites a result-bound local" is refused only when
+  the value overwritten may be lost. `l = Cons(i, box_new(l))` puts each turn's list in the next one's box,
+  so every box reaches the result, and it is accepted.
+- **Only makers of many boxes.** A region costs a chunk. A producer that can make only a few boxes (it
+  neither calls itself for its result nor makes boxes in a loop, nor calls one that does) is left alone.
+- **Chunks start at 256 bytes, not 16 KiB.** A recursive function with a site has a region open in every
+  frame, so 16 KiB each would take far more than the boxes did. A chunk is the largest power of two that is
+  no more than all before it, from 256 bytes to 1 MiB; the header has a fifth word for their sum (40 bytes).
+  What a region holds beyond its boxes is at most about what they take. `N0406` may come early by that much
+  (decision (a)).
+- **The cache is 8 MiB only in a program of one thread.** What a thread keeps is lost when it ends, and a
+  program may start many, so with more than one thread each keeps at most 256 KiB.
+- **MIR.** The hidden parameter is the *last*, so an argument's place is the same in `f` and `f@r`.
+  `region_open` takes nothing and its destination is the region; it emits no code, since the header is zero
+  at a function's start and after each free. There is no `region_free`: a region is freed by `drop _r`, and
+  the value's own drop stays before it, so the ownership check of the other locals needs no exception. In a
+  failure block the region's drop is the last, after every drop that may reach into it.
+- **`box_put`.** In a clone, a `box_fill` followed by the drop of its value is made one `box_put`, which
+  moves the value in. Region boxes are never counted to zero, so the reference taken and given back for
+  each child was work for nothing. The validator treats it as a move.
+- **Deferred blocks.** A function whose failure blocks do anything but drop and join (a `defer` that runs on
+  the way out) is neither a producer nor has a site: the block could end the program between a failure and
+  the free, where the memory report would differ.
+- **The bump** is `nz.region_box`, a runtime function. An LLVM unit gets a copy of it to inline
+  (`available_externally`), as the counting functions are (`rb_inline_region_box`); with `--backend nazm` it
+  is called.
+- **Off** under `--seed-boxes` and `--layout soa`, where a box is not one block.
+- **The validator** follows, forwards and through every failure edge, the set of places each local's boxes
+  may have been made in: outside, in each region, or in one freed since. `regions.nz` works from types and
+  owners instead. Beyond the four checks above it refuses a region freed later than its value, and, backwards
+  from the `return`, a clone's box that may not reach the result.
+- **Mutants** 18 to 23 were added: a free moved past the next statement, a region's box thrown away, a
+  region's box of a string, a box of no region in a clone's result, a region not freed on failure, and a
+  value dropped after `box_put` took it. Kind 14 cannot be made from a real `spawn`, since no task takes a
+  box: the mutant starts a function that takes the tree.
+- **What is left per node.** `match t` on a parameter still copies the scrutinee first (*P1*, as built), so
+  `check` takes and gives back a reference to each child. That is the largest remaining cost in `check`.
+- The runtime ABI is 72 (65 to 71 were taken), and the law is `architecture.md` §7.124 (§7.123 is the range
+  analysis's).
+
 ## H: smaller nodes
 
 - **The niche layout.** An enum is laid out without a tag when:
