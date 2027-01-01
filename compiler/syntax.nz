@@ -818,6 +818,13 @@ fn type_plain(t: Tree, name: Str, span: Int) -> Int {
     mk_struct(t, "TypeName", f)
 }
 
+// The items of a field written only where there are some (`type_params` and `types` of a trait, an impl's `types`).
+pub fn sx_opt_items(t: Tree, n: Int, name: Str) -> Ints {
+    let at = sx_field(t, n, name);
+    if at < 0 { return ints_new(); }
+    sx_items(t, at)
+}
+
 // Put one item where the program keeps its kind (the reference's `Item::push_into`).
 fn push_item(p: Px, pr: Prog, kind: Int, item: Int, extra: Int) -> Int {
     let t = p.t;
@@ -850,6 +857,17 @@ fn push_item(p: Px, pr: Prog, kind: Int, item: Int, extra: Int) -> Int {
                 let req = fs();
                 fa(req, "name", sx_str(t, trait_name));
                 fa(req, "span", sx_field(t, item, "name_span"));
+                // A generic trait's default is generic over its parameters too, after `Self`.
+                let tps = sx_opt_items(t, item, "type_params");
+                if ints_len(tps) > 0 {
+                    let same = ints_new();
+                    let mut a = 0;
+                    while a < ints_len(tps) {
+                        ints_push(same, type_plain(t, sx_name(t, ints_get(tps, a), "name"), point(t, sx_s(t, name_span))));
+                        a = a + 1;
+                    }
+                    fa(req, "args", mk_list(t, same));
+                }
                 let tp = fs();
                 fa(tp, "name", sx_str(t, "Self"));
                 fa(tp, "span", name_span);
@@ -862,12 +880,18 @@ fn push_item(p: Px, pr: Prog, kind: Int, item: Int, extra: Int) -> Int {
                     fa(ed, "names", empty_list(t));
                     effects = mk_some(t, mk_struct(t, "EffectDecl", ed));
                 }
+                let all_params = one(mk_struct(t, "TypeParam", tp));
+                let mut b = 0;
+                while b < ints_len(tps) {
+                    ints_push(all_params, ints_get(tps, b));
+                    b = b + 1;
+                }
                 let f = fs();
                 fa(f, "attrs", empty_list(t));
                 fa(f, "name", sx_str(t, str_concat(str_concat(trait_name, "/default/"), sx_name(t, m, "name"))));
                 fa(f, "name_span", name_span);
                 fa(f, "pub_span", sx_none(t));
-                fa(f, "type_params", mk_list(t, one(mk_struct(t, "TypeParam", tp))));
+                fa(f, "type_params", mk_list(t, all_params));
                 fa(f, "effect_params", empty_list(t));
                 fa(f, "params", sx_field(t, m, "params"));
                 fa(f, "return_type", sx_field(t, m, "return_type"));
@@ -1352,9 +1376,18 @@ fn trait_decl(p: Px) -> Int {
     let ni = decl_name(p, "a trait name", "a trait is declared `trait Show { fn show(self: Self) -> Str; }`");
     if ni < 0 { return 0 - 1; }
     let name_span = g(p, s_r1());
+    let type_params = only_type_params(p);
+    if type_params < 0 { return 0 - 1; }
     if expect(p, k_lbrace(), "to start the trait's methods") < 0 { return 0 - 1; }
     let methods = ints_new();
+    let types = ints_new();
     while at(p, k_rbrace()) == false && at(p, k_eof()) == false {
+        if at_assoc(p) {
+            let a = assoc_type(p, false);
+            if a < 0 { return 0 - 1; }
+            ints_push(types, a);
+            continue;
+        }
         let m = trait_method(p);
         if m < 0 { return 0 - 1; }
         ints_push(methods, m);
@@ -1368,7 +1401,43 @@ fn trait_decl(p: Px) -> Int {
     fa(f, "pub_span", pub_span);
     fa(f, "methods", mk_list(t, methods));
     fa(f, "span", join(t, start, close));
+    // Written only where there are some, so a tree without them is what it was.
+    if sx_count(t, type_params) > 0 { fa(f, "type_params", type_params); }
+    if ints_len(types) > 0 { fa(f, "types", mk_list(t, types)); }
     mk_struct(t, "Trait", f)
+}
+
+// Whether an associated type begins here, `type Item;` or `type Item = Int;` (`language-step-9`, D4): `type` is a word only
+// there.
+fn at_assoc(p: Px) -> Bool { at_word(p, "type") && kat(p, pos(p) + 1) == k_ident() }
+
+// One: in a trait its name alone, in an impl (`given`) with the type it is.
+fn assoc_type(p: Px, given: Bool) -> Int {
+    let t = p.t;
+    let start = peek_span(p);
+    bump(p);
+    let name_span = peek_span(p);
+    let ni = advance(p);
+    let mut ty = 0 - 1;
+    if given {
+        if expect(p, k_eq(), "before the type an associated type is") < 0 { return 0 - 1; }
+        ty = type_name(p);
+        if ty < 0 { return 0 - 1; }
+    } else {
+        if at(p, k_colon()) || at(p, k_eq()) {
+            report(p, "N0101", peek_span(p), "an associated type is declared by its name alone", "",
+                    "each impl says what it is: `type Item;` in the trait, `type Item = Int;` in an impl. It has no default and requires nothing yet");
+            return 0 - 1;
+        }
+    }
+    let semi = expect(p, k_semi(), "after an associated type");
+    if semi < 0 { return 0 - 1; }
+    let f = fs();
+    fa(f, "name", sx_str(t, tat(p, ni)));
+    fa(f, "name_span", name_span);
+    if given { fa(f, "ty", ty); }
+    fa(f, "span", join(t, start, semi));
+    mk_struct(t, "AssocType", f)
 }
 
 fn trait_method(p: Px) -> Int {
@@ -1439,8 +1508,15 @@ fn impl_decl(p: Px) -> Int {
     if self_ty < 0 { return 0 - 1; }
     if expect(p, k_lbrace(), "to start the impl's methods") < 0 { return 0 - 1; }
     let methods = ints_new();
+    let types = ints_new();
     let mut recovered = false;
     while at(p, k_rbrace()) == false && at(p, k_eof()) == false {
+        if at_assoc(p) {
+            let a = assoc_type(p, true);
+            if a < 0 { return 0 - 1; }
+            ints_push(types, a);
+            continue;
+        }
         if at_item_fn(p) == false {
             report(p, "N0100", peek_span(p), found_msg(p, "expected a method, `fn NAME(…)`", pos(p)), "", "an impl holds the trait's methods and nothing else");
             return 0 - 1;
@@ -1468,6 +1544,7 @@ fn impl_decl(p: Px) -> Int {
     fa(d, "self_ty", self_ty);
     fa(d, "impl_span", impl_span);
     fa(d, "span", join(t, impl_span, close));
+    if ints_len(types) > 0 { fa(d, "types", mk_list(t, types)); }
     let decl = mk_struct(t, "ImplDecl", d);
     sv(p, s_r1(), mk_list(t, methods));
     decl
@@ -1962,6 +2039,12 @@ fn type_params(p: Px) -> Int {
                     let r = fs();
                     fa(r, "name", sx_str(t, tat(p, ri)));
                     fa(r, "span", rspan);
+                    // `[P: Into[Str]]`: written only for a generic trait.
+                    if at(p, k_lbracket()) {
+                        let a = type_args(p);
+                        if a < 0 { return 0 - 1; }
+                        fa(r, "args", a);
+                    }
                     requires = mk_some(t, mk_struct(t, "Requirement", r));
                 }
                 let f = fs();
@@ -2239,6 +2322,14 @@ fn type_name_inner(p: Px) -> Int {
     }
     let mut args = sx_none(t);
     let mut end = name_span;
+    let mut name = tat(p, i);
+    // `S.Item` (`language-step-9`, D4): a type of its own, named so, where `S` is a type parameter or `Self`.
+    if qualifier < 0 && at(p, k_dot()) && kat(p, pos(p) + 1) == k_ident() {
+        advance(p);
+        end = peek_span(p);
+        name = str_concat(str_concat(name, "."), tat(p, advance(p)));
+        name_span = join(t, name_span, end);
+    }
     if at(p, k_lbracket()) {
         let a = type_args(p);
         if a < 0 { return 0 - 1; }
@@ -2248,7 +2339,7 @@ fn type_name_inner(p: Px) -> Int {
     let f = fs();
     fa(f, "qualifier", opt(t, qualifier));
     fa(f, "function", sx_none(t));
-    fa(f, "name", sx_str(t, tat(p, i)));
+    fa(f, "name", sx_str(t, name));
     fa(f, "name_span", name_span);
     fa(f, "span", join(t, name_span, end));
     fa(f, "args", args);
@@ -2356,6 +2447,7 @@ fn constant_item(p: Px) -> Int {
 fn bracket_is_type_args(p: Px, open: Int) -> Bool {
     let mut depth = 0;
     let mut i = open;
+    let mut projected = false;
     while true {
         let k = kat(p, i);
         if k == k_none() { return false; }
@@ -2367,6 +2459,11 @@ fn bracket_is_type_args(p: Px, open: Int) -> Bool {
             other = false;
         }
         if k == k_ident() || k == k_comma() || k == k_coloncolon() || k == k_fn() || k == k_arrow() || k == k_bang() || k == k_colon() { other = false; }
+        // `S.Item`; but `m[Color.Red].show()` reads a map.
+        if k == k_dot() && capital_at(p, i - 1) && capital_at(p, i + 1) {
+            other = false;
+            projected = true;
+        }
         if other { return bracket_closes(p, open) == false; }
         i = i + 1;
     }
@@ -2375,10 +2472,13 @@ fn bracket_is_type_args(p: Px, open: Int) -> Bool {
     if next == k_dot() {
         // At a completion hole, `Maybe[Int].` and `Maybe[Int].So` are an applied enum's variant being written.
         if ends_at_hole(p, i + 1) || (ident_at(p, i + 2) && ends_at_hole(p, i + 2)) { return true; }
+        if projected && capital_at(p, open - 1) == false { return false; }
         return kat(p, i + 2) == k_ident() && kat(p, i + 3) == k_lparen();
     }
     false
 }
+
+fn capital_at(p: Px, i: Int) -> Bool { kat(p, i) == k_ident() && capitalised(tat(p, i)) }
 
 fn bracket_closes(p: Px, open: Int) -> Bool {
     let mut depth = 0;
@@ -3366,7 +3466,7 @@ fn field_inits(p: Px) -> Int {
     l
 }
 
-fn method_call(p: Px, qualifier: Int, receiver: Int, method: Str, method_span: Int) -> Int {
+fn method_call(p: Px, qualifier: Int, receiver: Int, type_args: Int, method: Str, method_span: Int) -> Int {
     let t = p.t;
     let mut deepest = child(p);
     if expect(p, k_lparen(), "to start the arguments") < 0 { return 0 - 1; }
@@ -3392,6 +3492,8 @@ fn method_call(p: Px, qualifier: Int, receiver: Int, method: Str, method_span: I
     fa(f, "method_span", method_span);
     fa(f, "args", mk_list(t, args));
     fa(f, "span", join(t, expr_span(t, receiver), close));
+    // Of the trait a call names, `Into[Str].into(p)`: written only there.
+    if type_args >= 0 { fa(f, "type_args", type_args); }
     mk_struct(t, "MethodCall", f)
 }
 
@@ -3883,7 +3985,7 @@ fn projections(p: Px, base: Int) -> Int {
             return 0 - 1;
         }
         if at(p, k_lparen()) && line_break_before(p) == false {
-            out = method_call(p, 0 - 1, out, name, name_span);
+            out = method_call(p, 0 - 1, out, 0 - 1, name, name_span);
             if out < 0 { return 0 - 1; }
             depth = child(p);
             continue;
@@ -3992,7 +4094,8 @@ fn ident_primary(p: Px, name0: Str, span0: Int) -> Int {
             && (capitalised(name) && capitalised(tat(p, i + 1))) == false
             && (hole_on(p) && ends_at_hole(p, i + 2)) == false;
     if unlabelled {
-        if targs >= 0 {
+        // `Into[Str].into(p)` names a trait, which the checker sees to; no value begins with a capital but a constant.
+        if targs >= 0 && capitalised(name) == false {
             report(p, "N0100", span, str_concat(str_concat("type arguments cannot be written on `", name), "` before a method call"), "",
                     "a method's types come from its receiver: `x.show()`");
             return 0 - 1;
@@ -4003,7 +4106,7 @@ fn ident_primary(p: Px, name0: Str, span0: Int) -> Int {
         let method_span = peek_span(p);
         let mi = advance(p);
         if kat(p, mi) != k_ident() { return 0 - 1; }
-        return method_call(p, qualifier, receiver, tat(p, mi), method_span);
+        return method_call(p, qualifier, receiver, targs, tat(p, mi), method_span);
     }
     if variant { return variant_construction(p, qualifier, name, span, targs); }
     let constructing = at(p, k_lparen()) && kat(p, i + 1) == k_ident() && kat(p, i + 2) == k_colon();

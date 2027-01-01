@@ -1,0 +1,41 @@
+// Impls of one trait for two types of one name are two impls, and a method of a generic type may make one of the same.
+use "trait-parts/one.nz" as one
+use "trait-parts/two.nz" as two
+
+trait Name { fn name(self: Self) -> Str; }
+
+trait Into[T] { fn into(self: Self) -> T; }
+
+impl Name for one::Same { fn name(self: one::Same) -> Str { f"one {self.v}" } }
+
+impl Name for two::Same { fn name(self: two::Same) -> Str { f"two {self.v}" } }
+
+impl Into[one::Same] for two::Same { fn into(self: two::Same) -> one::Same { one::Same(v: self.v + 1) } }
+
+impl Into[two::Same] for two::Same { fn into(self: two::Same) -> two::Same { self } }
+
+struct Pair[T] { a: T, b: T }
+
+trait Swap {
+    fn swap(self: Self) -> Self;
+    fn back(self: Self) -> Option[Self] { Some(self.swap()) }
+}
+
+impl [T] Swap for Pair[T] { fn swap(self: Pair[T]) -> Pair[T] { Pair[T](a: self.b, b: self.a) } }
+
+fn name_of[T: Name](x: T) -> Str { x.name() }
+
+fn main() -> Int {
+    let t = two::Same(v: 2)
+    println(one::Same(v: 1).name())
+    println(name_of(t))
+    println(name_of(Into[one::Same].into(t)))
+    println(name_of(Into[two::Same].into(t)))
+    let p = Pair[Str](a: "a", b: "b").swap()
+    println(p.a + p.b)
+    match p.back() {
+        Some(q) => println(q.a + q.b),
+        None => println("none"),
+    }
+    0
+}

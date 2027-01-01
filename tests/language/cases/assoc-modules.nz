@@ -1,0 +1,40 @@
+// Associated types across modules: in a requirement, in default bodies, and of a generic trait; and what leaves a `for` over a
+// source, with what its body deferred.
+use "assoc-parts/sources.nz"
+use "@std/iter"
+fn each[S: Source](s: S, f: fn(S.Item) -> Int) -> Result[Int, Str] {
+    let mut n = 0
+    for x in s {
+        defer { println("left") }
+        let k = f(x)
+        if k > 5 { return Err("big") }
+        if k == 2 { continue }
+        let g = fn() -> S.Item { x }
+        n += f(g())
+    }
+    Ok(n)
+}
+fn part[S: Source, C: Conv[S.Item]](s: S, c: C) -> Vec[C.Out] {
+    let o: Vec[C.Out] = []
+    for x in s { vec_push(o, c.two(x).1); for y in c.held(x) { vec_push(o, y) } }
+    o
+}
+fn maybe[S: Source](s: S) -> Option[S.Item] {
+    let a = s.next()?
+    let b = s.next()?
+    Some(b)
+}
+fn main() -> Int {
+    for s in Conved[Wrap[Nums], Tag](s: Wrap[Nums](of: nums(3)), c: Tag(t: "n" + "")) { println(s) }
+    for s in part(nums(2), Tag(t: "p")) { println(s) }
+    for k in part(Conved[Nums, Tag](s: nums(2), c: Tag(t: "long")), Tag(t: "p")) { println(k) }
+    match each(nums(3), fn(x: Int) -> Int { x }) { Ok(n) => println(n), Err(e) => println(e) }
+    match each(nums(9), fn(x: Int) -> Int { x }) { Ok(n) => println(n), Err(e) => println(e) }
+    match maybe(nums(3)) { Some(x) => println(x), None => println("none") }
+    match maybe(nums(1)) { Some(x) => println(x), None => println("none") }
+    for v in gather(Wrap[Wrap[Nums]](of: Wrap[Nums](of: nums(2)))) { println(v) }
+    println(grow(nums(3), 0, 5))
+    println(Conv[Int].two(Tag(t: "z"), 4).0)
+    println(Conv[Int].conv(Tag(t: "z"), 4))
+    0
+}

@@ -703,6 +703,12 @@ fn cn_expr(c: Canon, e: Int) -> Int {
         cn_tag(c, "call-trait");
         cn_bytes(c, js_str(j, e, "method"));
         cn_ty(c, js_str(j, e, "self"));
+        // A generic trait's arguments: only such a call has the field.
+        let applied = js_get(j, e, "trait_args");
+        if applied >= 0 {
+            cn_tag(c, "trait-args");
+            cn_types(c, applied);
+        }
         return cn_exprs(c, js_get(j, e, "args"));
     }
     cn_halt(c, str_concat("the expression ", op))

@@ -314,6 +314,11 @@ pub fn cir_read(text: Str) -> Result[Cir, Str] ! {} {
             return Err("not JSON: " + e)
         },
     }
+    cir_of(doc)
+}
+
+/// A parsed document as Core IR, or why it is not.
+pub fn cir_of(doc: JsonDoc) -> Result[Cir, Str] ! {} {
     let c0 = Cir(doc: doc, entry: "", fns: vec_new(), by_def: hashmap_new())
     let root = json_root(doc)
     let schema = sval(c0, root, "schema")

@@ -26,7 +26,19 @@
 - [ ] 3.6 Time of a call and of making one, measured; the same under Linux and Windows; the tree-sitter grammar
 
 ## 4. Generic traits
-- [ ] 4.1 Declarations, impls, lookup; 4.2 bounds; 4.3 persisted interfaces
+- [x] 4.1 Declarations, impls, lookup, in the interpreter and both backends
+- [x] 4.2 Bounds, trait objects, provenance
+- [x] 4.3 Persisted interfaces
+- [x] 4.4 `tests/language` (`trait-generic`, `trait-modules`, `trait-names`, `trait-flow`, `trait-refused`, `trait-interface`),
+  nothing left allocated, 2027-01-01
+- [x] 4.5 Seventeen mutation entries, each applied by hand and caught, 2027-01-01
+- [ ] 4.6 The same under Linux and Windows; the tree-sitter grammar
 
 ## 5. Associated types
-- [ ] 5.1 Declarations and impls; 5.2 `S.Item`; 5.3 `for` over a type with an impl
+- [x] 5.1 Declarations and impls, those of generic types included; `N0642` for `dyn`
+- [x] 5.2 `S.Item` and `Self.Item`, in functions, impls and default bodies, in the interpreter and both backends
+- [x] 5.3 `for` over a type with `@std/iter`'s `Source`
+- [x] 5.4 `tests/language` (`assoc`, `assoc-modules`, `assoc-flow`, `assoc-memory`, `assoc-refused`, `assoc-interface`), nothing left allocated,
+  2027-01-01
+- [x] 5.5 Fifteen mutation entries, each applied by hand and caught, 2027-01-02
+- [ ] 5.6 The same under Linux and Windows; the tree-sitter grammar; adapters and what an associated type may require

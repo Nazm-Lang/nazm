@@ -1,0 +1,21 @@
+// A generic trait, a type with two impls of it, and functions that take any.
+pub trait Into[T] {
+    fn into(self: Self) -> T;
+    fn pair(self: Self) -> Option[T] { Some(self.into()) }
+}
+
+pub struct Cm { v: Int }
+
+pub fn text[P: Into[Str]](p: P) -> Str { p.into() }
+
+pub fn all[T, P: Into[T]](ps: Vec[P]) -> Vec[T] {
+    let out: Vec[T] = []
+    for p in ps { vec_push(out, p.into()) }
+    out
+}
+
+impl Into[Str] for Cm { fn into(self: Cm) -> Str { f"{self.v}cm" } }
+
+impl Into[Int] for Cm { fn into(self: Cm) -> Int { self.v } }
+
+pub fn boxed[T](x: dyn Into[T]) -> Vec[dyn Into[T]] { [x, x] }

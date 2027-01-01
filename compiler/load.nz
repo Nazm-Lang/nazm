@@ -46,8 +46,16 @@ pub struct Loaded {
     implicit: Strs,
 }
 
+// Where a standard module is in the library: one written in what the frozen seed cannot read is not in `std/`, whose every file
+// the seed's tests parse.
+fn std_folder(name: Str) -> Str {
+    if name == "iter" { return "/preview/"; }
+    "/std/"
+}
+
 // The standard modules, by name (`nazm-sema/src/stdlib.rs`, `MODULES`, in its order), and 0.12.0's
-// `supervise`, which the frozen seed does not carry (its checker refuses supervision's built-ins).
+// `supervise`, which the frozen seed does not carry (its checker refuses supervision's built-ins), and 0.14's `iter`, which its
+// parser does not read (`std_folder`).
 fn std_names() -> Strs {
     let s = strs_new();
     strs_push(s, "args");
@@ -72,6 +80,7 @@ fn std_names() -> Strs {
     strs_push(s, "http");
     strs_push(s, "io");
     strs_push(s, "ioerror");
+    strs_push(s, "iter");
     strs_push(s, "json");
     strs_push(s, "linalg");
     strs_push(s, "log");
@@ -315,7 +324,7 @@ pub fn ld_load_over(root: Str, library: Str, source_root: Str, packages: Package
         if contains(identities, identity) { continue; }
         let id = strs_len(names);
         let mut file = path;
-        if is_std { file = str_concat(str_concat(str_concat(library, "/std/"), path), ".nz"); }
+        if is_std { file = str_concat(str_concat(str_concat(library, std_folder(path)), path), ".nz"); }
         // A file that cannot be read as text is a module that cannot be read: `read_to_string`
         // fails on one that is not UTF-8, and the loader says why.
         let mut unreadable = "";

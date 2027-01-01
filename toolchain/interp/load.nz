@@ -13,6 +13,7 @@ use "builtins.nz"
 use "shapes.nz"
 use "num.nz"
 use "numkinds.nz"
+use "settle.nz"
 
 /// What the lowering keeps while it walks: the document, the program being built, and the static
 /// shape of the code — how deep the operand stack is, which regions are open, which loops.
@@ -983,9 +984,13 @@ fn function(l: L, f: Int, index: Int) {
 
 /// The program `text` spells, or what kept it from loading.
 pub fn load(text: Str) -> Result[Prog, Str] {
-    let doc = match json_parse_within(text, 10000) {
+    let parsed = match json_parse_within(text, 10000) {
         Ok(d) => d,
         Err(e) => { return Err(f"the Core IR is not JSON: {e}") },
+    }
+    let doc = match settle(parsed) {
+        Ok(d) => d,
+        Err(e) => { return Err(e) },
     }
     let p = Prog(op: ints_new(), a: ints_new(), b: ints_new(), c: ints_new(), d: ints_new(),
             smod: ints_new(), slo: ints_new(), shi: ints_new(), aux: ints_new(),

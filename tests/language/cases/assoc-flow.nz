@@ -1,0 +1,22 @@
+// What a `for` over a source takes is what its `next` returns, with what the source was made of (`N0372`); and an associated type
+// is a type nothing is known of.
+use "@std/iter"
+struct One { s: Str, done: Cell[Bool] }
+impl Source for One {
+    type Item = Str;
+    fn next(self: One) -> Option[Str] { if cell_get(self.done) { return None } cell_set(self.done, true); Some(self.s) }
+}
+struct Con { n: Cell[Int] }
+impl Source for Con { type Item = Str; fn next(self: Con) -> Option[Str] { cell_set(self.n, cell_get(self.n) - 1); if cell_get(self.n) > 0 { Some("fixed") } else { None } } }
+fn a(io: IoCap) ! { io } { for p in One(s: read_file("x"), done: cell_new(false)) { write_file(p, "d") } }
+fn b(io: IoCap) ! { io } { for p in Con(n: cell_new(2)) { write_file(p, "d") } }
+fn g[S: Source](s: S, f: fn(S.Item) -> Int ! { io }) ! { io } { for p in s { f(p) } }
+fn h(io: IoCap) ! { io } { g(One(s: read_file("x"), done: cell_new(false)), fn(p: Str) -> Int ! { io } { write_file(p, "d"); 0 }) }
+fn k[S: Source](s: S) -> Option[S.Item] { for p in s { return Some(p) } None }
+fn m(io: IoCap) ! { io } { match k(One(s: read_file("x"), done: cell_new(false))) { Some(p) => { write_file(p, "d") }, None => { } } }
+fn arr[S: Source](s: S, x: S.Item) { let a: [S.Item; 2] = [x, x]; let c = chan_new_of[S.Item](); let b: Chan[S.Item] = c }
+fn sp[S: Source](s: S, x: S.Item) { scope { spawn k(s) } }
+fn cmp[S: Source](s: S) { let z = s.next() == None }
+fn hsh[S: Source](s: S, x: S.Item) { let m: Map[S.Item, Int] = { } }
+fn all[S: Source](s: S, x: S.Item) { let f = fn(a: S.Item) -> S.Item { a }; let y: Int = f(x) }
+fn main() -> Int { 0 }

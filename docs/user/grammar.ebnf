@@ -68,7 +68,13 @@ constant = [ visibility ] , ( "const" | "static" ) , IDENT , ":" , type , "=" , 
  * `[T: Show]`, or after `dyn`. See `docs/user/spec.md`, *Traits and methods*.
  *)
 (* @example pub trait Show { fn show(self: Self) -> Str; fn shout(self: Self, n: Int) -> Str ! {}; } fn main() -> Int { 0 } *)
-trait_item = [ visibility ] , "trait" , IDENT , "{" , { trait_method } , "}" ;
+(* 0.14: a trait may have type parameters, `trait Into[T] { fn into(self: Self) -> T; }`, and is then written with their
+ * arguments wherever it is named: `impl Into[Str] for Point`, `[P: Into[Str]]`, `dyn Into[Str]`, `Into[Str].into(p)`.
+ * It may have associated types too, `trait Source { type Item; … }`, which each impl gives and a function with
+ * `[S: Source]` names `S.Item`. The seed's parser, which reads these examples, has neither. See `docs/user/spec.md`,
+ * *Generic traits* and *Associated types*. *)
+trait_item = [ visibility ] , "trait" , IDENT , [ type_parameters ] , "{" , { "type" , IDENT , ";" | trait_method } , "}" ;
+
 
 (* @example trait Size { fn size(self: Self) -> Int; } fn main() -> Int { 0 } *)
 (* @example trait Size { fn size(self: Self) -> Int; fn big(self: Self) -> Bool { self.size() > 9 } } fn main() -> Int { 0 } *)
@@ -80,7 +86,10 @@ trait_method = "fn" , IDENT , "(" , [ parameters ] , ")" , result , [ effect_set
  * D[T…]` implements it for every instance of a generic record or enum. *)
 (* @example trait Size { fn size(self: Self) -> Int; } struct P { x: Int, } impl Size for P { fn size(self: P) -> Int { 1 } } fn main() -> Int { 0 } *)
 (* @example trait Size { fn size(self: Self) -> Int; } struct W[T] { v: T, } impl[T] Size for W[T] { fn size(self: W[T]) -> Int { 1 } } fn main() -> Int { 0 } *)
-impl_item = "impl" , [ type_parameters ] , type , IDENT , type , "{" , { function } , "}" ;
+(* 0.14: an impl gives each of its trait's associated types, `type Item = Int;`. `type` is a word only here
+ * and in a trait, before a name. *)
+impl_item = "impl" , [ type_parameters ] , type , IDENT , type , "{" , { "type" , IDENT , "=" , type , ";" | function } , "}" ;
+
 
 (* @example use "lib/helpers.nz"; fn main() -> Int { 0 } *)
 (* `as NAME` imports the module under a name (N49): its exports are written `NAME::item`
@@ -195,7 +204,7 @@ type_parameters = "[" , type_parameter , { "," , type_parameter } , "]" ;
  *)
 (* @example fn same[T: Equality](a: T, b: T) -> Bool { a == b } fn main() -> Int { if same(1, 1) { 1 } else { 0 } } *)
 (* @example fn apply[effects E](f: fn() -> Int ! { E }) -> Int ! { E } { f() } fn main() -> Int { apply(fn() -> Int { 1 }) } *)
-type_parameter = IDENT , [ ":" , IDENT ] | "effects" , IDENT ;
+type_parameter = IDENT , [ ":" , IDENT , [ type_arguments ] ] | "effects" , IDENT ;
 
 (* One bit, and one spelling for it. Absent means private to this module; `pub` exports
  * it to the modules that directly import this one. There is no `private` keyword,
@@ -282,7 +291,9 @@ parameter = IDENT , ":" , type ;
 (* @example fn f(xs: [Int; 4]) -> Int { xs[0] } fn main() -> Int { f([1, 2, 3, 4]) } *)
 (* 0.14: `dyn Show` is the type of a value of any type that implements the trait; the seed's parser, which reads
  * these examples, has none. See `docs/user/spec.md`, *Trait objects*. *)
-type = function_type | array_type | tuple_type | [ "dyn" ] , [ qualifier ] , IDENT , [ type_arguments ] ;
+(* `S.Item` is the associated type `Item` of the trait the type parameter `S` requires, and `Self.Item` that of the trait or
+ * impl it is written in (0.14; `docs/user/spec.md`, *Associated types*). *)
+type = function_type | array_type | tuple_type | IDENT , "." , IDENT | [ "dyn" ] , [ qualifier ] , IDENT , [ type_arguments ] ;
 
 (* R1a: a tuple type, two to eight elements; `(T)` is `T`, parenthesised, and `(T,)` or a ninth
  * element is refused (`N0101`). See `docs/user/spec.md`, *Tuples*.

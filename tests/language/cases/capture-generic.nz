@@ -56,3 +56,46 @@ fn main() -> Int {
     vec_push(fs, by_default(Held[Str](xs: ["a"])));
     vec_len(fs)
 }
+
+// Through a generic trait, each impl of it there is for the type; through an associated type; and through a trait object.
+trait Into[T] { fn into(self: Self) -> T; }
+
+impl[T] Into[Str] for Held[T] {
+    fn into(self: Held[T]) -> Str { "held" }
+}
+
+impl[T] Into[fn() -> Int] for Held[T] {
+    fn into(self: Held[T]) -> fn() -> Int { keep(self.xs) }
+}
+
+fn into[I: Into[fn() -> Int]](x: I) -> fn() -> Int { x.into() }
+
+trait Has {
+    type Item;
+    fn item(self: Self) -> Self.Item;
+}
+
+impl[T] Has for Held[T] {
+    type Item = Vec[T];
+    fn item(self: Held[T]) -> Vec[T] { self.xs }
+}
+
+fn item_of[H: Has](h: H) -> fn() -> Int { keep(h.item()) }
+
+struct One[T] { x: T }
+
+impl[T] Later for One[T] {
+    fn later(self: One[T]) -> fn() -> Int { shared(self.x) }
+}
+
+fn more(fs: Vec[fn() -> Int]) -> Int {
+    vec_push(fs, into(Held[fn() -> Int](xs: fs)));
+    vec_push(fs, item_of(Held[fn() -> Int](xs: fs)));
+    let object = dyn Later(One[fn() -> Int](x: fs[0]));
+    vec_push(fs, object.later());
+    // None of these can.
+    vec_push(fs, into(Held[Int](xs: [1])));
+    vec_push(fs, item_of(Held[Int](xs: [1])));
+    vec_push(fs, (dyn Later(One[Int](x: 1))).later());
+    vec_len(fs)
+}

@@ -1,0 +1,22 @@
+// What an importer is checked again for: a trait's parameters, the arguments in an impl, a bound and a trait object, and the
+// names the impls' functions have.
+pub trait Into[T] {
+    fn into(self: Self) -> T;
+    fn pair(self: Self) -> Option[T] { Some(self.into()) }
+}
+
+pub trait Takes { fn take(self: Self, d: dyn Into[Vec[Int]]) -> Int; }
+
+pub struct Point { x: Int }
+
+pub struct Pair[T] { a: T, b: T }
+
+impl Into[Str] for Point { fn into(self: Point) -> Str { "p" } }
+
+impl Into[Int] for Point { fn into(self: Point) -> Int { 1 } }
+
+impl [T] Into[Vec[T]] for Pair[T] { fn into(self: Pair[T]) -> Vec[T] { [self.a, self.b] } }
+
+pub fn made[T, P: Into[T]](p: P) -> T { p.into() }
+
+pub fn kept[T](d: dyn Into[T]) -> dyn Into[T] { d }

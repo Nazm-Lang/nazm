@@ -1,0 +1,70 @@
+// A generic trait: one impl for each list of arguments, and a bound, a default, a generic type's impl, a trait object.
+trait Into[T] {
+    fn into(self: Self) -> T;
+    fn twice(self: Self) -> (T, T) { (self.into(), self.into()) }
+}
+
+struct Point { x: Int, y: Int }
+
+impl Into[Str] for Point {
+    fn into(self: Point) -> Str { f"({self.x}, {self.y})" }
+}
+
+impl Into[Int] for Point {
+    fn into(self: Point) -> Int { self.x * 100 + self.y }
+    fn twice(self: Self) -> (Int, Int) { (1, 2) }
+}
+
+struct Pair[A] { a: A, b: A }
+
+impl [A] Into[Vec[A]] for Pair[A] {
+    fn into(self: Pair[A]) -> Vec[A] { [self.a, self.b] }
+}
+
+impl [A: Into[Str]] Into[Str] for Pair[A] {
+    fn into(self: Pair[A]) -> Str { self.a.into() + "/" + self.b.into() }
+}
+
+impl Into[Str] for Int { fn into(self: Int) -> Str { f"#{self}" } }
+
+fn text[P: Into[Str]](p: P) -> Str { p.into() + "!" }
+
+fn conv[T, P: Into[T]](p: P, other: T) -> (T, T) { (p.into(), other) }
+
+fn both[T, P: Into[T]](p: P) -> (T, T) { p.twice() }
+
+fn nested[T, P: Into[T]](p: P) -> Vec[T] {
+    let out: Vec[T] = []
+    let f = fn() -> T { p.into() }
+    vec_push(out, f())
+    vec_push(out, Into[T].into(p))
+    out
+}
+
+fn obj(d: dyn Into[Str]) -> Str { d.into() + d.twice().0 }
+fn objs[T](d: dyn Into[T]) -> T { d.into() }
+
+fn main() -> Int {
+    let p = Point(x: 1, y: 2)
+    println(Into[Str].into(p))
+    println(Into[Int].into(p))
+    println(text(p))
+    println(conv(p, 7).0)
+    println(conv(p, "z").0)
+    println(both[Str, Point](p).1)
+    println(both[Int, Point](p).1)
+    let q = Pair[Point](a: p, b: Point(x: 3, y: 4))
+    println(text(q))
+    println(text(Pair[Pair[Point]](a: q, b: q)))
+    println(vec_len(Into[Vec[Point]].into(q)))
+    println(text(5))
+    println(5.into())
+    println(strs_get(nested[Str, Point](p), 1))
+    println(ints_get(nested[Int, Point](p), 0))
+    println(obj(dyn Into[Str](p)))
+    println(objs(dyn Into[Int](p)))
+    println(objs(dyn Into[Str](q)))
+    let ds: Vec[dyn Into[Str]] = [dyn Into[Str](p), dyn Into[Str](4), dyn Into[Str](q)]
+    for d in ds { println(d.into()) }
+    0
+}

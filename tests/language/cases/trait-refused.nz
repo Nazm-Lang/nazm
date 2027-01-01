@@ -1,0 +1,80 @@
+// Generic traits: how one is written, which impls may stand together, and what a call may reach.
+use "trait-parts/into.nz" as lib
+
+pub trait Into[T] { fn into(self: Self) -> T; }
+
+trait Plain { fn plain(self: Self) -> Str; }
+
+trait Names[T, T, Self, Int] { fn m(self: Self) -> T; }
+
+trait Requires[T: Plain] { fn m(self: Self) -> T; }
+
+trait Takes[T] { fn m(self: Self, other: Self) -> T; }
+
+struct Point { x: Int }
+
+struct Secret { x: Int }
+
+pub struct Box2[T] { v: T }
+
+pub struct Open { v: Int }
+
+impl Into[Str] for Point { fn into(self: Point) -> Str { "p" } }
+
+impl Into[Int] for Point { fn into(self: Point) -> Int { 1 } }
+
+impl Into[Int] for Point { fn into(self: Point) -> Int { 2 } }
+
+impl [T] Into[T] for Box2[T] { fn into(self: Box2[T]) -> T { self.v } }
+
+impl [T] Into[Vec[T]] for Box2[T] { fn into(self: Box2[T]) -> Vec[T] { [self.v] } }
+
+impl [U] Into[Int] for Box2[U] { fn into(self: Box2[U]) -> Int { 1 } }
+
+impl Into for Int { fn into(self: Int) -> Int { 1 } }
+
+impl Into[Int, Str] for Bool { fn into(self: Bool) -> Int { 1 } }
+
+impl Plain[Int] for Point { fn plain(self: Point) -> Str { "p" } }
+
+impl Into[Str] for Bool { fn into(self: Bool) -> Int { 1 } }
+
+impl Into[Secret] for Open { fn into(self: Open) -> Secret { Secret(x: 1) } }
+
+impl Into[Secret] for Secret { fn into(self: Secret) -> Secret { self } }
+
+impl lib::Into[Point] for Int { fn into(self: Int) -> Point { Point(x: self) } }
+
+impl [T: Missing] Plain for Box2[T] { }
+
+pub fn shows[P: Into[Secret]](p: P) -> Int { 1 }
+
+fn bare[P: Into](p: P) -> Int { 1 }
+
+fn named[P: Plain[Int]](p: P) -> Int { 1 }
+
+fn takes(a: dyn Takes[Int], b: dyn Into) -> Int { 1 }
+
+fn text[P: Into[Str]](p: P) -> Str { p.into() }
+
+fn made[T, P: Into[T]](p: P) -> T { p.into() }
+
+fn other[T, P: Into[T]](p: P) -> Str { Into[Str].into(p) }
+
+fn without[P](p: P) -> Str { Plain.plain(p) }
+
+fn calls(p: Point) -> Int {
+    let a = p.into()
+    let b = Into.into(p)
+    let c = Into[Bool].into(p)
+    let d = Into[Str].missing(p)
+    let e = Point[Str].into(p)
+    let f = text("s")
+    let g = made(p)
+    let h: Str = p.into()
+    let i = dyn Into[Bool](p)
+    let j: dyn Into[Str] = dyn Into[Int](p)
+    0
+}
+
+fn main() -> Int { 0 }

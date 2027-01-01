@@ -1,0 +1,77 @@
+// Associated types: how one is declared and given, where one may be written, and what a call must agree with.
+use "@std/iter"
+
+pub trait Conv[T] { type Out; fn conv(self: Self, x: T) -> Self.Out; }
+
+trait Two { type Item; type Item; type Other; fn a(self: Self) -> Self.Item; }
+
+trait Bad { type Item; fn a(self: Self) -> Self.Missing; fn b(self: Self) -> Item; }
+
+struct P { x: Int }
+
+struct Secret { x: Int }
+
+pub struct Open { x: Int }
+
+pub struct W[T] { v: T }
+
+impl Two for P { type Item = Int; type Item = Str; type Extra = Int; fn a(self: P) -> Int { 1 } }
+
+impl Source for P { type Item = Int; fn next(self: P) -> Option[Str] { None } }
+
+impl Conv[Int] for Open { type Out = Secret; fn conv(self: Open, x: Int) -> Secret { Secret(x: x) } }
+
+impl Conv[Str] for Open { type Out = Str; fn conv(self: Open, x: Str) -> Self.Out { x } }
+
+impl [S: Source] Conv[S.Item] for W[S] { type Out = S.Item; fn conv(self: W[S], x: S.Item) -> S.Item { x } }
+
+impl [S: Source] Conv[Int] for W[S] { type Out = Int; fn conv(self: W[S], x: Int) -> Int { x } }
+
+fn obj(d: dyn Source) { }
+
+fn conc(x: P.Item, y: Open.Out) { }
+
+fn none[T](x: T.Item) { }
+
+fn self_bound[S: Conv[S.Out]](s: S) { }
+
+fn right[A: Conv[B.Item], B: Source](a: A, b: B) { }
+
+fn left[B: Source, A: Conv[B.Item]](a: A, b: B) -> A.Out { a.conv(b) }
+
+fn opaque[S: Source](s: S, x: S.Item) -> Bool {
+    let a = f"{x}"
+    let b = x + 1
+    let y: Int = x
+    x == x
+}
+
+fn same[S: Source, R: Source](s: S, r: R) -> Option[S.Item] { r.next() }
+
+fn given[S: Source](s: S, x: S.Item) -> S.Item { x }
+
+fn early[S: Source](x: S.Item, s: S) -> S.Item { x }
+
+fn only[S: Source](x: S.Item) -> Int { 1 }
+
+fn show[T: Conv[Int]](x: T) -> Int { 1 }
+
+struct Q[S] { s: S, x: S.Item }
+
+fn into[S: Source](s: S) -> Int { show(s.next()) }
+
+fn main() -> Int {
+    let c = P(x: 1)
+    let a: Str = given(c, 1)
+    let b = given(c, "s")
+    let d = early("s", c)
+    let e = given(5, 1)
+    let f = early(1, 5)
+    let g = given[P, Int](c, 1)
+    let h = given[P](c, "s")
+    let i = given[Int](1, 1)
+    let j = only(1)
+    for x in Open(x: 1) { }
+    for x in 5 { }
+    0
+}
