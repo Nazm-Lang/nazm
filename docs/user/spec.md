@@ -3856,6 +3856,30 @@ derive one into), resource-specific authority, revocation, linear or affine capa
 capability polymorphism, user-defined capabilities, restriction profiles, and authority for a
 foreign function or unsafe code (*Open*, *Capabilities*).
 
+### What a run cost: `nazm profile`
+
+`nazm profile FILE [-- ARGS]` (0.14, unstable) builds a program, runs it once and prints one line of JSON, `nazm.profile/3`:
+
+| Field | What it is |
+| --- | --- |
+| `backend`, `exit`, `wall_ms`, `stdout_bytes` | how it was built, its exit status, its time by the clock, and how much it wrote. Its output is not shown; its errors are |
+| `memory` | of `sequences`, `strings`, `channels` and `closures`: `allocated`, `reclaimed` and `live`, in numbers of them |
+| `scheduler` | tasks `spawned` and `joined`, `selects`, `timeouts`, and the pool's `workers` where it has one |
+| `samples` | `null` without `--sample`; else `interval_us`, `kept`, `lost`, `functions` (each with its samples in `self`, and in `total` with what it calls) and `stacks` (each chain of calls, outermost first, with its `count`) |
+
+`--sample` notes, about 99 times a second, where each running thread is and who called it. `--flame FILE` draws the same as a flame graph, one SVG with no
+script or link, and `--folded FILE` writes it as the lines `flamegraph.pl` and speedscope read; each asks for samples by itself.
+
+- **Time here is a processor's.** A task that waits has none, however long it waits.
+- **Names.** `FILE::NAME` is the program's own function, a bare name one of another module or of C, `[runtime]` Nazm's runtime, `[task]` the start of a
+  task, `[system]` whatever is outside the program's file.
+- **What is inlined counts as its caller's.** The build is at `--opt-level 2` unless told; at `0` every function shows, in a slower program.
+- **Who called a C function** is known as far as that C keeps frame pointers (`-fno-omit-frame-pointer`); from there outwards the chain ends.
+- There is room for 65,536 samples, eleven minutes of one thread; those after are counted in `lost`. What was noted is there however the program ends.
+
+Samples are taken on macOS and Linux, from the LLVM backend's builds. They are estimates: a function with 100 samples of 1,000 had
+ten per cent of the time, give or take two. A program built by `nazm build` has none of this in it.
+
 ### Checks while a program runs
 
 `nazm build --sanitize KIND` (0.14, unstable) builds a program that LLVM's sanitizer of that kind checks while it runs: the

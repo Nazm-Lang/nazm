@@ -305,8 +305,8 @@ found only by reading all of it.
 - Debug information: functions, lines, lexical scopes and `Int`, `Bool` and `Str` variables under
   LLVM; functions and lines under Cranelift, which describes no variables; a live session verified
   with gdb in the Linux container, not under lldb on macOS, whose developer mode a non-interactive
-  run cannot enable; no debug adapter (DAP). Sampling (`nazm profile --sample`) uses macOS's
-  `sample` and is refused on a host without it; no Linux sampler, timeline or event trace (area 27).
+  run cannot enable; no debug adapter (DAP). `nazm profile --sample` (0.14) takes samples on
+  macOS and Linux and not on Windows; there is no profile of memory by place, no timeline and no event trace (area 27).
   *Narrowed in N58 and N91.*
 - A failure on a hosted target under LLVM unwinds (performance leadership 4.2, §7.115), and the
   unwind lands once in every frame that owns something, each landing starting a new forced unwind:

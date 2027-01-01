@@ -1,9 +1,9 @@
 # Tasks
 
 ## A. `nazm profile`
-- [ ] 1.1 The counts, as the seed's
+- [x] 1.1 The counts, as the seed's
 - [ ] 1.2 The sampling unit: macOS, Linux, Windows
-- [ ] 1.3 Names from debug information; stacks, folded lines, the SVG
+- [x] 1.3 Names from debug information; stacks, folded lines, the SVG
 - [ ] 1.4 Checks: a program whose time is known by its making, mutants, user documents
 
 ## B. Heap

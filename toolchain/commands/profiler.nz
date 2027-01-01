@@ -10,6 +10,7 @@ use "proc.nz"
 use "test.nz"
 use "../pipeline/sampler.nz"
 use "@std/file"
+use "@std/fs"
 use "@std/hashmap"
 use "@std/json"
 use "@std/sort"
@@ -29,8 +30,9 @@ pub fn profile_cli() -> Cli {
     let level = cli_option(c, "", "opt-level", "LEVEL", false, "2", true, "As `nazm build --opt-level`. What is inlined counts as its caller's; `0` inlines nothing", "")
     cli_vkind(c, level, 3)
     cli_flag(c, "", "sample", "Note about 99 times a second of a thread's time where it is, and who called it. macOS and Linux", "")
-    let flame = cli_option(c, "", "flame", "FILE", false, "", false, "With the samples: a flame graph, one SVG file", "")
-    let folded = cli_option(c, "", "folded", "FILE", false, "", false, "With the samples: one line for each chain of calls and its count, as `flamegraph.pl` and speedscope read", "")
+    cli_option(c, "", "flame", "FILE", false, "", false, "With the samples: a flame graph, one SVG file", "")
+    cli_option(c, "", "folded", "FILE", false, "", false, "With the samples: one line for each chain of calls and its count, as `flamegraph.pl` and speedscope read", "")
+    cli_list(c, "", "link", "OBJECT", "", "As `nazm build --link`: an object or library that defines the C functions the program calls", "")
     c
 }
 
@@ -506,6 +508,13 @@ fn filled(f: File, b: Bytes) -> Bool ! { io } {
     true
 }
 
+fn written(io: IoCap, path: Str, text: Str) -> Bool ! { io } {
+    match fs_write(io, path, text) {
+        Ok(_) => true
+        Err(_) => false
+    }
+}
+
 pub fn profile_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, tm: TimeCap, c: Cli) -> Int ! { io, spawn } {
     cli_parse(io, c)
     let file = cli_value(c, 0)
@@ -524,6 +533,10 @@ pub fn profile_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, t
     let exe = dir + "/profiled"
     let build = ["build", "--backend", backend, "--opt-level", cli_value(c, 3), file, "-o", exe]
     if sample { strs_push(build, "--sample") }
+    for l in cli_values(c, 7) {
+        strs_push(build, "--link")
+        strs_push(build, l)
+    }
     let built = pr_run(io, proc, sp, driver, build, strs_new(), false, "")
     if !built.started { return stop(io, dir, "cannot build: " + built.err, 4) }
     if built.status != 0 {
@@ -558,9 +571,9 @@ pub fn profile_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, t
         if folded != "" {
             let lines = strs_new()
             for chain in chains { strs_push(lines, chain + " " + int_to_str(hashmap_at(t.chains, chain)) + nl()) }
-            if write_file(str_vouch(folded), str_join(lines, "")) < 0 { return stop(io, dir, "cannot write " + folded, 3) }
+            if !written(io, str_vouch(folded), str_join(lines, "")) { return stop(io, dir, "cannot write " + folded, 3) }
         }
-        if flame != "" && write_file(str_vouch(flame), flame_svg(t, chains, ut_file_name(file))) < 0 { return stop(io, dir, "cannot write " + flame, 3) }
+        if flame != "" && !written(io, str_vouch(flame), flame_svg(t, chains, ut_file_name(file))) { return stop(io, dir, "cannot write " + flame, 3) }
         if t.kept == 0 { eprint("nazm: no samples: the program used less than about 10 ms of a processor" + nl()) }
         if t.lost > 0 { eprint("nazm: " + int_to_str(t.lost) + " samples were lost: there is room for " + int_to_str(smp_slots()) + nl()) }
     }

@@ -893,6 +893,35 @@ fn a_sanitized_program_reports_the_faults_of_its_c_and_no_others() {
     );
 }
 
+/// `nazm profile`: the counts of a run, and samples of programs whose time is known by how they are made
+/// (`toolchain/commands/tests/profile.sh`).
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn a_profile_says_where_a_known_programs_time_went() {
+    let work = tempfile::tempdir().unwrap();
+    let dir = work.path();
+    let built = std::thread::scope(|s| {
+        ["nazm", "pl", "cg"]
+            .map(|name| s.spawn(move || shipped(dir, name)))
+            .map(|t| t.join().unwrap())
+    });
+    let ran = Command::new("bash")
+        .arg(root().join("toolchain/commands/tests/profile.sh"))
+        .arg(&built[0])
+        .arg(dir.join("out"))
+        .env("NAZM_LIBRARY", root().join("library"))
+        .env("NAZM_PIPELINE", &built[1])
+        .env("NAZM_NZCG", &built[2])
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
+}
+
 /// `--sandbox`: each attack gets through without it and is stopped with it, from Nazm, from C and from a
 /// child program (`toolchain/commands/tests/sandbox.sh`).
 #[cfg(any(target_os = "macos", target_os = "linux"))]

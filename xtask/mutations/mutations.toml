@@ -23104,3 +23104,50 @@ find = '''} else if t != host || bd_os(t) == "windows" {'''
 replace = '''} else if false {'''
 no_killer = "observed by `toolchain/commands/tests/sanitize.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
 judged_by = "toolchain/commands/tests/sanitize.sh NAZM OUT refused"
+
+[[mutation]]
+name = "profile-no-callers"
+why = "a walk stops at the first frame, so nobody is anybody's caller"
+file = "toolchain/pipeline/sampler.nz"
+find = '''  %up = icmp ugt i64 %next, %f'''
+replace = '''  %up = icmp ult i64 %next, %f'''
+no_killer = "observed by `toolchain/commands/tests/profile.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/profile.sh NAZM OUT shares"
+
+[[mutation]]
+name = "profile-waiting-threads-too"
+why = "threads that wait are sampled as if they ran"
+file = "toolchain/pipeline/sampler.nz"
+find = '''  %running = and i1 %a, %b
+'''
+replace = '''  %running = or i1 %a, %b
+'''
+no_killer = "observed by `toolchain/commands/tests/profile.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/profile.sh NAZM OUT shares"
+
+[[mutation]]
+name = "profile-frames-dropped"
+why = "the functions keep no frame pointer, so chains are cut"
+file = "toolchain/pipeline/main.nz"
+find = '''if fl.sample { x = lp_framed(x) }'''
+replace = '''if fl.sample { x = x }'''
+no_killer = "observed by `toolchain/commands/tests/profile.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/profile.sh NAZM OUT shares"
+
+[[mutation]]
+name = "profile-return-place"
+why = "a caller is looked for where a call returns to, which can be the next function"
+file = "toolchain/commands/profiler.nz"
+find = '''word(file, r + k * 8, 8) - base - 1)'''
+replace = '''word(file, r + k * 8, 8) - base + 4096)'''
+no_killer = "observed by `toolchain/commands/tests/profile.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/profile.sh NAZM OUT shares"
+
+[[mutation]]
+name = "profile-recursion-twice"
+why = "a function in a chain twice is counted twice in its total"
+file = "toolchain/commands/profiler.nz"
+find = '''if !hashmap_has(seen, f) {'''
+replace = '''if true {'''
+no_killer = "observed by `toolchain/commands/tests/profile.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/profile.sh NAZM OUT recursion"
