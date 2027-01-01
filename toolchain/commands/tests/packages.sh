@@ -494,7 +494,8 @@ PY
         cp forged/keys.toml* forged/registry.toml* site/; mv object site/objects/$digest
         cp forged/index/units.toml site/objects/$(sed -n '/"units"/,$s/^digest = "blake3:\(.*\)"/\1/p' site/registry.toml | head -1)
         rm -rf copy; rm -f app/nazm.lock
-        if [ $kind = good ]; then want 0 'and 4 packages' "$nazm" registry fetch app; want 0 'wrote' "$nazm" lock app; else want 1 'N0514' "$nazm" registry fetch app; fi
+        if [ $kind = good ]; then want 0 'and 4 packages' "$nazm" registry fetch app; want 0 'wrote' "$nazm" lock app; elif [ $kind = twice ] || [ $kind = order ]; then want 1 'paths are not in order, each once' "$nazm" registry fetch app
+        else want 1 'N0514' "$nazm" registry fetch app; fi
     done
     want 1 '' test -e out.nz
     [ -z "$(find . -name out.nz)" ] || want 0 'no file outside the package' find . -name out.nz

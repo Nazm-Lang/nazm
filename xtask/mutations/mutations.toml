@@ -21362,3 +21362,247 @@ find = '''store atomic i32 0, ptr @nz.os_in_lock release, align 4
 replace = '''store atomic i32 0, ptr @nz.os_in_lock release, align 4'''
 no_killer = "observed by `xtask/tests/nazm_tools.rs` (a_task_that_waits_for_standard_input_holds_up_no_other), which builds the programs of `toolchain/commands/tests/stdin-tasks` with the tools it builds; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/stuck-tasks/tasks.md)"
 judged_by = "cargo test -p xtask --test nazm_tools a_task_that_waits_for_standard_input_holds_up_no_other"
+
+[[mutation]]
+name = "workspace-member-outside-root"
+why = "A member whose link leads outside the workspace must be refused: building the workspace would take in a directory the repository does not hold."
+file = "toolchain/commands/workspace.nz"
+find = '''if !ws_inside(real, dir) {'''
+replace = '''if false && !ws_inside(real, dir) {'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (workspace); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "workspace-member-listed-twice"
+why = "One directory under two paths must not be two members."
+file = "toolchain/commands/workspace.nz"
+find = '''if strs_get(w.dirs, k) == real { return'''
+replace = '''if false && strs_get(w.dirs, k) == real { return'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (workspace); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "workspace-member-uses-own-lockfile"
+why = "A member built by its own path must be held to its workspace's lockfile; with `--locked` it would otherwise be held to none of the others' packages."
+file = "toolchain/commands/workspace.nz"
+find = '''if pkg_canonical(io, ut_join(up, strs_get(written, i))) == own { return'''
+replace = '''if false && pkg_canonical(io, ut_join(up, strs_get(written, i))) == own { return'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (workspace); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "audit-accepts-stale-database"
+why = "An audit against an old database must fail: a finding published since would be passed over as `no finding`."
+file = "toolchain/commands/audit.nz"
+find = '''if age > pkg_count(cli_value(c, 3)) {'''
+replace = '''if false && age > pkg_count(cli_value(c, 3)) {'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (audit); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "audit-accepts-cut-database"
+why = "A database that lost its end must not be read as one with fewer advisories."
+file = "toolchain/commands/audit.nz"
+find = '''if pkg_count(tm_text(t, ints_get(o, 2))) != strs_len(db.id) {'''
+replace = '''if pkg_count(tm_text(t, ints_get(o, 2))) < 0 {'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (audit); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "audit-skips-the-lockfile"
+why = "An audit must be of the packages the lockfile records, not of whatever resolves now."
+file = "toolchain/commands/audit.nz"
+find = '''if dgs_why(d) == "" && dgs_len(d) == 0 { graph_verify_locked'''
+replace = '''if false && dgs_why(d) == "" && dgs_len(d) == 0 { graph_verify_locked'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (audit); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-index-digest-unchecked"
+why = "An index that is not the one the signed state records must be refused: it says which version has which digest, and which is yanked."
+file = "toolchain/commands/pkg.nz"
+find = '''if tr_ok(tr) && tr_digest(tr, name) != pkg_bytes_digest(index_text) {'''
+replace = '''if false && tr_digest(tr, name) != pkg_bytes_digest(index_text) {'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (signed); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-state-signature-ignored"
+why = "A state signed by another key, or changed after it was signed, must be refused."
+file = "toolchain/commands/trust.nz"
+find = '''    if good == 0 {
+        let revoked'''
+replace = '''    if false && good == 0 {
+        let revoked'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (signed); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-keys-signature-ignored"
+why = "A list of keys that no trusted root key signed must be refused: it could name any key."
+file = "toolchain/commands/trust.nz"
+find = '''    if good != 1 {
+        signed_bad(d, if good < 0 { "the signature of'''
+replace = '''    if good < 0 {
+        signed_bad(d, if good < 0 { "the signature of'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (signed); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-revoked-key-accepted"
+why = "A revoked key must sign nothing: revoking is how a stolen key is ended."
+file = "toolchain/commands/trust.nz"
+find = '''keys_with(k, 0), state_space(), text'''
+replace = '''k.public, state_space(), text'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (signed); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-keys-version-unmatched"
+why = "A state signed under an earlier list of keys must not be taken with a later one."
+file = "toolchain/commands/trust.nz"
+find = '''if ints_get(tr.keys, 0) != ints_get(k.version, 0) {'''
+replace = '''if false && ints_get(tr.keys, 0) != ints_get(k.version, 0) {'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (signed); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-rollback-accepted"
+why = "A registry older than the one the lockfile was made from must be refused: it hides what was withdrawn since."
+file = "toolchain/commands/trust.nz"
+find = '''if k < ints_get(at, 0) || (k == ints_get(at, 0) && s < ints_get(at, 1)) {'''
+replace = '''if false && (k < ints_get(at, 0) || (k == ints_get(at, 0) && s < ints_get(at, 1))) {'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (signed); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-expired-accepted"
+why = "Versions must not be chosen from a state past its last day: newer ones may be held back."
+file = "toolchain/commands/trust.nz"
+find = '''if today >= 0 && today > day_of('''
+replace = '''if false && today > day_of('''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (signed); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-signed-read-unchecked"
+why = "A signed registry must not be read by a project that does not say whose it is, as though it had been checked."
+file = "toolchain/commands/trust.nz"
+find = '''} else if is_signed(io, registry) {'''
+replace = '''} else if false && is_signed(io, registry) {'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (signed); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-trust-file-removed"
+why = "A lockfile made from a signed registry must not be satisfied by an unsigned one when `nazm-trust.toml` is gone."
+file = "toolchain/commands/trust.nz"
+find = '''        if record == 1 {
+            dgs_add'''
+replace = '''        if false && record == 1 {
+            dgs_add'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (signed); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-root-key-unread"
+why = "What `nazm-trust.toml` calls a key must be one: a line break in it would add a signer of its own."
+file = "toolchain/commands/trust.nz"
+find = '''if public_key(tm_text(t, k)) != tm_text(t, k) {'''
+replace = '''if false && public_key(tm_text(t, k)) != tm_text(t, k) {'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (signed); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-locked-version-changed"
+why = "A published version whose contents changed must be refused against the lockfile, even where the registry signed the change."
+file = "toolchain/commands/held.nz"
+find = '''strs_get(ld, k) != strs_get(g.digest, p)'''
+replace = '''strs_get(ld, k) == ""'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (signed); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-limits-unchecked"
+why = "A package of a signed registry over the limits, or with a path another system reads otherwise, must be refused."
+file = "toolchain/commands/pkg.nz"
+find = '''if tr_ok(tr) && !within_limits(io, dir, d) {'''
+replace = '''if false && !within_limits(io, dir, d) {'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (signed); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-publish-signs-tampering"
+why = "Publishing must not sign for an index somebody else changed."
+file = "toolchain/commands/regcmd.nz"
+find = '''        let changed = index_changes(io, registry, tr)
+        for i in'''
+replace = '''        let changed = strs_new()
+        for i in'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (signed); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-package-link-followed"
+why = "A registry package must hold no link: it could lead out of the package."
+file = "toolchain/commands/pkg.nz"
+find = '''    if !only_files(io, dir, d) { return bad }
+    if tr_ok(tr)'''
+replace = '''    only_files(io, dir, dgs_new())
+    if tr_ok(tr)'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (signed); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-fetch-object-unchecked"
+why = "What a server hands out must be held to its digest before it is read."
+file = "toolchain/commands/fetch.nz"
+find = '''if pkg_bytes_digest(text) != digest {'''
+replace = '''if false && pkg_bytes_digest(text) != digest {'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (online); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-fetch-path-escape"
+why = "A path in a fetched package must not lead out of it: the file would be written anywhere."
+file = "toolchain/commands/fetch.nz"
+find = '''if end >= str_len(text) || !path_fits(rel) {'''
+replace = '''if end >= str_len(text) {'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (online); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-fetch-path-twice"
+why = "A fetched package must name each path once, in order, as its digest was taken."
+file = "toolchain/commands/fetch.nz"
+find = '''if last != "" && !ut_less(last, rel) {'''
+replace = '''if false && !ut_less(last, rel) {'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (online); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-fetch-rollback-accepted"
+why = "A copy must not go back to an older state, also where no lockfile records one."
+file = "toolchain/commands/fetch.nz"
+find = '''if tr_ok(was) && (k <'''
+replace = '''if false && (k <'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (online); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-fetch-writes-over"
+why = "Fetching must not write over a registry it did not make."
+file = "toolchain/commands/fetch.nz"
+find = '''if ut_kind(io, ut_join(registry, ft_mark())) != 0 {'''
+replace = '''if false && ut_kind(io, ut_join(registry, ft_mark())) != 0 {'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (online); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-fetch-plain-http"
+why = "Only this machine may be asked in the clear."
+file = "toolchain/commands/trust.nz"
+find = '''if !loopback(url) && ('''
+replace = '''if false && ('''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (online); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
