@@ -609,7 +609,9 @@ fn a_sandboxed_program_keeps_to_what_main_takes_on_windows() {
             .map(|t| t.join().unwrap())
     });
     let out = dir.join("out");
-    let made = Command::new("bash")
+    // Git's: the one a bare name finds first is the Linux subsystem's.
+    let bash = Path::new(r"C:\Program Files\Git\bin\bash.exe");
+    let made = Command::new(bash)
         .arg(root().join("toolchain/commands/tests/sandbox-windows.sh"))
         .args([&built[0], &out])
         .env("CC", "gcc")

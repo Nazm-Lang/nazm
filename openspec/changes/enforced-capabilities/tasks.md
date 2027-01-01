@@ -1,7 +1,7 @@
 ## 1. macOS
 - [x] 1.1 The `sandbox` unit, the entry's call, `main`'s capability set; `--sandbox` in `build` and `run`; `N0419`
 - [x] 1.2 Attack tests from Nazm and from C, each also run without the option (`toolchain/commands/tests/sandbox.sh`, 35 of 35, 2027-01-01)
-- [ ] 1.3 Every std module's tests under `--sandbox` with the capabilities it documents; name lookup and TLS among them. Name lookup and an `https` fetch done by hand, 2027-01-01; TLS has no offline case yet
+- [ ] 1.3 Every std module's tests under `--sandbox` with the capabilities it documents; name lookup and TLS among them. Name lookup, and TLS against a server of the test's own (the right name, another name, nobody trusted; and a system that makes no policy, on which 0.13.2 crashes), are in `sandbox.sh`; the rest of the modules are not run yet
 - [ ] 1.4 The option shown in `--help` (hidden while the help is held to the seed's text)
 
 ## 2. Linux (aarch64, x86_64)
@@ -19,5 +19,5 @@
 
 ## 5. Closing
 - [ ] 5.1 Specification, guide page (a safe command runner), diagnostics, limitations, stability, support, capability matrix
-- [ ] 5.2 Mutation entries for every clause and refused call; the corpus unchanged without the option
+- [ ] 5.2 Mutation entries for every clause and refused call (Windows: 11 of 11 caught; macOS and Linux: 34 tried, 31 caught and entered, 3 doubled by the system's own refusal: `TIOCSTI` on macOS, `ptrace` and the revision check on Linux); the corpus unchanged without the option
 - [ ] 5.3 Start-up cost in a quiet window; both code generators; the full gate

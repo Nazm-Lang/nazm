@@ -20767,3 +20767,383 @@ file = "crates/nazm-span/src/lib.rs"
 find = '''vec![mark]'''
 replace = '''vec![0u32]'''
 killers = [{ package = "nazm-span", lib = true, name = "tests::a_byte_order_mark_is_no_character_of_the_first_line" }]
+
+[[mutation]]
+name = "sandbox-macos-deny-default"
+why = "on macOS, everything not named is allowed"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''(deny default)'''
+replace = '''(allow default)'''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on macOS, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-macos-local-socket"
+why = "on macOS, a program with `NetCap` reaches local sockets, and the services behind them"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''(literal \"/private/var/run/mDNSResponder\"))(allow network-bind'''
+replace = '''(literal \"/private/var/run/mDNSResponder\")(remote unix-socket))(allow network-bind'''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on macOS, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-macos-port-any"
+why = "on macOS, `--allow-port` connects to every port"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''if some_ports(g) { str_join(far, "") } else { "(remote ip)" }'''
+replace = '''"(remote ip)"'''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on macOS, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-macos-port-listen-any"
+why = "on macOS, `--allow-port` listens on every port"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''if some_ports(g) { str_join(near, "") } else { "(local ip)" }'''
+replace = '''"(local ip)"'''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on macOS, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-macos-port-udp"
+why = "on macOS, a port granted is granted to UDP too"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''(remote tcp \"*:'''
+replace = '''(remote ip \"*:'''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on macOS, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-macos-read-grants-write"
+why = "on macOS, `--allow-read` writes"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''"(allow file-read* (subpath \"%s\"))(allow file-read-metadata (path'''
+replace = '''"(allow file-read* file-write* (subpath \"%s\"))(allow file-read-metadata (path'''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on macOS, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-macos-write-grants-read"
+why = "on macOS, `--allow-write` reads"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''"(allow file-write* (subpath'''
+replace = '''"(allow file-read* file-write* (subpath'''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on macOS, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-macos-no-refusal"
+why = "on macOS, a program whose limits were not applied runs"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''br i1 %ok, label %held, label %refused'''
+replace = '''br i1 true, label %held, label %refused'''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on macOS, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-macos-missing-folder"
+why = "on macOS, a granted folder that is not there is passed over"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''label %refused, label %real" + n + "\nreal"'''
+replace = '''label %real" + n + ", label %real" + n + "\nreal"'''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on macOS, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-macos-grant-without-cap"
+why = "on macOS, a folder granted to a `main` with no `IoCap` is taken for a grant"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''if some_folders(g) && !holds(caps, "IoCap") {'''
+replace = '''if false && some_folders(g) {'''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on macOS, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-macos-port-range"
+why = "on macOS, a port that is no port is accepted"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''if p < 1 || p > 65535 {'''
+replace = '''if p < 0 - 1 || p > 65536 {'''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on macOS, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-macos-quote-in-path"
+why = "on macOS, a quote in a folder's path ends the profile's string"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''d == "" || text_contains(d, "\"")'''
+replace = '''d == "" || text_contains(d, "\u{1}")'''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on macOS, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-macos-child-leaves"
+why = "on macOS, a child reads every file"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''(allow file-read* (literal \"/\")(subpath \"/usr\")'''
+replace = '''(allow file-read*)(allow file-read* (literal \"/\")(subpath \"/usr\")'''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on macOS, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-linux-uring"
+why = "on Linux, `io_uring` opens files and sockets past the filter"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''"425 426 427 117'''
+replace = '''"117'''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on Linux, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-linux-namespace"
+why = "on Linux, a program makes a namespace of its own"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''97 51 265'''
+replace = '''51 265'''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on Linux, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-linux-tiocsti"
+why = "on Linux, a program types into its terminal"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''bpf_refuse_arg(out, ioctl, 24, 21522, false)
+'''
+replace = ''''''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on Linux, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-linux-clone-namespace"
+why = "on Linux, a child is made in a namespace of its own"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''bpf_refuse_arg(out, clone, 16, 2114060288, true)'''
+replace = '''bpf_load(out, 0)'''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on Linux, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-linux-fork"
+why = "on Linux, a program without `ProcessCap` forks"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''bpf(out, 69, 1, 0, 65536)'''
+replace = '''bpf(out, 69, 1, 1, 65536)'''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on Linux, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-linux-exec"
+why = "on Linux, a program without `ProcessCap` becomes another"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''"221 281"'''
+replace = '''"281"'''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on Linux, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-linux-attributes"
+why = "on Linux, a file's mode, times and owner change without `IoCap`"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''"53 452 54 88 5 6 14 15 463 466 469"'''
+replace = '''"5 6 14 15"'''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on Linux, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-linux-families"
+why = "on Linux, `NetCap` opens sockets that are not the internet's"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''bpf(out, 21, 2, 0, 2)'''
+replace = '''bpf(out, 21, 2, 2, 2)'''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on Linux, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-linux-port-udp"
+why = "on Linux, a port granted is granted to UDP too"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''bpf(out, 21, 0, 4, 1)'''
+replace = '''bpf(out, 21, 0, 0, 1)'''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on Linux, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-linux-send-first"
+why = "on Linux, a connection made by sending passes the ports"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''bpf_refuse_arg(out, if x86 { 44 } else { 206 }, 40, 536870912, true)
+'''
+replace = ''''''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on Linux, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-linux-scopes"
+why = "on Linux, a signal reaches a process outside"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''store i64 3, ptr %a2'''
+replace = '''store i64 0, ptr %a2'''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on Linux, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-linux-tcp-rights"
+why = "on Linux, Landlock does not handle TCP"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''{ "0" } else { "3" }'''
+replace = '''{ "0" } else { "0" }'''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on Linux, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-linux-fail-open"
+why = "on Linux, a program whose limits were not applied runs"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''%ok = icmp sge i64 %e3, 0'''
+replace = '''%ok = icmp sge i64 0, 0'''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on Linux, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-linux-missing-folder"
+why = "on Linux, a granted folder that is not there is passed over"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''(if i < fixed { "0" } else { "-1" })'''
+replace = '''"0"'''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on Linux, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-linux-read-grants-write"
+why = "on Linux, `--allow-read` writes"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''if holds(caps, "ProcessCap") { 13 } else { 12 }'''
+replace = '''65535'''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on Linux, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-linux-write-grants-read"
+why = "on Linux, `--allow-write` reads"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''ints_push(rights, 30130)'''
+replace = '''ints_push(rights, 30134)'''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on Linux, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-linux-landlock-off"
+why = "on Linux, the file rules are made and not applied"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''strs_push(out, "  %held = call i64 (i64, ...) @syscall(i64 446, i64 %set, i64 0)\n")'''
+replace = '''strs_push(out, "  %held = add i64 0, 0\n")'''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on Linux, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-linux-socket-open"
+why = "on Linux, a program without `NetCap` opens a socket"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''bpf_refuse(out, numbers(int_to_str(socket) +'''
+replace = '''bpf_refuse(out, numbers("9999" +'''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on Linux, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-windows-child-policy"
+why = "on Windows, a program without `ProcessCap` starts others"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''call i32 @UpdateProcThreadAttribute(ptr @nz.sandbox_list, i32 0, i64 131086, ptr %one, i64 4, ptr null, ptr null)'''
+replace = '''add i32 0, 1'''
+no_killer = "observed by `toolchain/commands/tests/sandbox-windows.sh` and its `run.ps1` on Windows, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox-windows.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-windows-net-always"
+why = "on Windows, the container is given the network whatever `main` takes"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''let net = if holds(caps, "NetCap") { "3" } else { "0" }'''
+replace = '''let net = "3"'''
+no_killer = "observed by `toolchain/commands/tests/sandbox-windows.sh` and its `run.ps1` on Windows, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox-windows.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-windows-entry-left"
+why = "on Windows, a folder's entry for the container is not taken back"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''ptr %sid, i32 0, i32 4)'''
+replace = '''ptr %sid, i32 0, i32 1)'''
+no_killer = "observed by `toolchain/commands/tests/sandbox-windows.sh` and its `run.ps1` on Windows, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox-windows.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-windows-container-left"
+why = "on Windows, the container made for a run is not deleted"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''%d = call i32 @DeleteAppContainerProfile(ptr @nz.sandbox_name)'''
+replace = '''%d = add i32 0, 0'''
+no_killer = "observed by `toolchain/commands/tests/sandbox-windows.sh` and its `run.ps1` on Windows, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox-windows.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-windows-believes-the-name"
+why = "on Windows, a program told that it is in the container does not look"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''%ok = icmp ne i32 %held, 0'''
+replace = '''%ok = icmp ne i32 1, 0'''
+no_killer = "observed by `toolchain/commands/tests/sandbox-windows.sh` and its `run.ps1` on Windows, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox-windows.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-windows-missing-folder"
+why = "on Windows, a granted folder that is not there is passed over"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''%granted = icmp eq i32 " + all + ", 0'''
+replace = '''%granted = icmp eq i32 0, 0'''
+no_killer = "observed by `toolchain/commands/tests/sandbox-windows.sh` and its `run.ps1` on Windows, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox-windows.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-windows-read-grants-write"
+why = "on Windows, `--allow-read` writes"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''fn windows_reads() -> Int { 1179817 }'''
+replace = '''fn windows_reads() -> Int { 2032127 }'''
+no_killer = "observed by `toolchain/commands/tests/sandbox-windows.sh` and its `run.ps1` on Windows, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox-windows.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-windows-write-grants-read"
+why = "on Windows, `--allow-write` reads"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''fn windows_writes() -> Int { 1245654 }'''
+replace = '''fn windows_writes() -> Int { 2032127 }'''
+no_killer = "observed by `toolchain/commands/tests/sandbox-windows.sh` and its `run.ps1` on Windows, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox-windows.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-windows-status-lost"
+why = "on Windows, the program's status is not its own"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''%code = trunc i64 %status to i32'''
+replace = '''%code = add i32 0, 0'''
+no_killer = "observed by `toolchain/commands/tests/sandbox-windows.sh` and its `run.ps1` on Windows, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox-windows.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-windows-files-unnamed"
+why = "on Windows, an `IoCap` with no folder named is accepted, and opens nothing"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''if holds(caps, "IoCap") && !some_folders(g) {'''
+replace = '''if false && !some_folders(g) {'''
+no_killer = "observed by `toolchain/commands/tests/sandbox-windows.sh` and its `run.ps1` on Windows, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox-windows.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-windows-port-accepted"
+why = "on Windows, `--allow-port` is accepted and not enforced"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''if some_ports(g) { return "`--allow-port` is not'''
+replace = '''if false && some_ports(g) { return "`--allow-port` is not'''
+no_killer = "observed by `toolchain/commands/tests/sandbox-windows.sh` and its `run.ps1` on Windows, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox-windows.sh NAZM OUT"

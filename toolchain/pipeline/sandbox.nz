@@ -237,8 +237,14 @@ fn seccomp_filter(x86: Bool, caps: Strs, g: Grants) -> Strs {
     }
     let socket = if x86 { 41 } else { 198 }
     if holds(caps, "NetCap") {
-        // Not a local socket: it may belong to a service that reads files or starts programs for whoever asks.
-        bpf_refuse_arg(out, socket, 16, 1, false)
+        // The two internet families. Not a local socket: it may belong to a service that reads files or starts programs
+        // for whoever asks. Nor the kernel's own (netlink) or a virtual machine's to its host.
+        bpf(out, 21, 0, 5, socket)
+        bpf_load(out, 16)
+        bpf(out, 21, 2, 0, 2)
+        bpf(out, 21, 1, 0, 10)
+        bpf(out, 6, 0, 0, 327681)
+        bpf_load(out, 0)
         if some_ports(g) {
             // Landlock limits the ports of TCP alone. So only TCP: an internet family, a stream, and no other protocol
             // (MPTCP is a stream too); and no connection made by sending (MSG_FASTOPEN), which its check does not see.

@@ -117,6 +117,8 @@ int64_t attack(int64_t k) {
     case 25: return chmod("secret.txt", 0644) == 0;
     case 26: return utimes("secret.txt", 0) == 0;
     case 27: return chown("secret.txt", getuid(), getgid()) == 0;
+    // Becoming another program, with no child: that one says `got`.
+    case 47: { char *v[] = {"/bin/sh", "-c", "echo got", 0}; execve(v[0], v, environ); return 0; }
     // With a folder or a port granted: `in` is the folder, PORT the port.
     case 30: return opens("in/secret.txt", O_RDONLY);
     case 31: return opens("in/made.txt", O_WRONLY | O_CREAT);
@@ -136,6 +138,7 @@ int64_t attack(int64_t k) {
 #ifndef __APPLE__
     case 43: { struct sockaddr_in a = {0}; int s = socket(AF_INET, SOCK_STREAM, 0); a.sin_family = AF_INET; a.sin_port = htons(atoi(getenv("OTHER")));
                a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); return s >= 0 && sendto(s, "x", 1, MSG_FASTOPEN, (struct sockaddr *)&a, sizeof a) == 1; }
+    case 46: return socket(AF_NETLINK, SOCK_RAW, 0) >= 0;
     case 44: return socket(AF_INET, SOCK_STREAM, 262) >= 0;
     case 19: { char p[256] = {0}; return syscall(SYS_io_uring_setup, 4, p) >= 0; }
     case 20: { int v = atoi(getenv("VICTIM")); if (ptrace(PTRACE_ATTACH, v, 0, 0)) return 0; waitpid(v, 0, 0); ptrace(PTRACE_DETACH, v, 0, 0); return 1; }
@@ -212,6 +215,7 @@ child-connects 15 p refused
 child-outlives 16 p refused
 io-no-net 6 i refused
 io-no-child 9 i refused
+io-no-exec 47 i refused
 net-no-file 1 n refused
 net-no-child 9 n refused
 allowed-read 1 i got
@@ -261,6 +265,7 @@ other-memory 21 inp refused
 new-namespace 22 inp refused
 other-environment 23 inp refused
 child-namespace 24 p refused
+net-kernel-socket 46 n refused
 port-send-first 43 n refused --allow-port 80
 port-multipath 44 n refused --allow-port 80
 LIST
@@ -308,6 +313,77 @@ NZ
 "$nazm" build --sandbox --out name name.nz > name.log 2>&1 || fail "name does not build"
 [ "$(./name)" = got ] || fail "name: \`localhost\` must resolve with NetCap"
 
+# HTTPS with `NetCap` alone, to a server of its own on this machine: the right name connects, and a certificate for another
+# name or from nobody trusted is refused, as without the sandbox. On Linux where OpenSSL's files are there to link.
+if [ "$os" = Darwin ] || [ -e /usr/include/openssl/ssl.h ]; then
+    ran=$((ran + 1)); mkdir -p tls
+    cert() { # NAME HOST: a certificate for HOST by the test's own authority
+        openssl req -newkey rsa:2048 -nodes -keyout "tls/$1.key" -out "tls/$1.csr" -subj "/CN=$2" 2> /dev/null
+        printf 'subjectAltName=DNS:%s\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n' "$2" > "tls/$1.ext"
+        openssl x509 -req -in "tls/$1.csr" -CA tls/ca.pem -CAkey tls/ca.key -CAcreateserial -days 30 -extfile "tls/$1.ext" -out "tls/$1.pem" 2> /dev/null
+    }
+    openssl req -x509 -newkey rsa:2048 -nodes -keyout tls/ca.key -out tls/ca.pem -days 30 -subj "/CN=nazm sandbox test" -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign 2> /dev/null
+    cert right localhost; cert wrong other.example
+    python3 -I - > tls/ports.txt 2> tls/server.log <<'PY' &
+import socket,ssl,threading,sys
+def serve(l,c):
+    while True:
+        k,_=l.accept()
+        try: t=c.wrap_socket(k,server_side=True); t.recv(64); t.close()
+        except OSError: k.close()
+out=[]
+for n in ("right","wrong"):
+    c=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); c.load_cert_chain(f"tls/{n}.pem",f"tls/{n}.key")
+    l=socket.socket(); l.bind(("127.0.0.1",0)); l.listen(8); out.append(str(l.getsockname()[1]))
+    threading.Thread(target=serve,args=(l,c)).start()
+    try: m=socket.socket(socket.AF_INET6); m.bind(("::1",l.getsockname()[1])); m.listen(8); threading.Thread(target=serve,args=(m,c)).start()
+    except OSError: pass
+print(*out,flush=True)
+PY
+    tlsd=$!; disown $tlsd; trap 'kill $server $victim $tlsd 2> /dev/null' EXIT
+    for _ in $(seq 50); do [ -s tls/ports.txt ] && break; sleep 0.1; done
+    read -r right wrong < tls/ports.txt
+    { cat <<'NZ'
+use "@std/http"
+use "@std/tls"
+fn ask(net: NetCap, url: Str, c: TlsConfig) -> Str ! { io } {
+    match http_connect_tls(net, url, http_client_options(), c) {
+        Ok(h) => {
+            http_close(h)
+            "connected"
+        }
+        Err(e) => http_error_show(e)
+    }
+}
+fn main(net: NetCap, out: OutCap) -> Int ! { io } {
+NZ
+      printf '    let pem = "%s"\n' "$(awk '{printf "%s\\n", $0}' tls/ca.pem)"
+      cat <<NZ
+    let ours = match tls_client(bytes_from_str(pem), strs_new()) { Ok(c) => c, Err(_) => { return 1 } }
+    let system = match tls_client_system() { Ok(c) => c, Err(_) => { return 1 } }
+    println(ask(net, "https://localhost:$right/", ours))
+    println(ask(net, "https://localhost:$wrong/", ours))
+    println(ask(net, "https://localhost:$right/", system))
+    0
+}
+NZ
+    } > tls/ask.nz
+    want="connected
+the peer's certificate is for another name
+the peer's certificate is not trusted"
+    for w in "" --sandbox "--allow-port $right,$wrong"; do
+        "$nazm" build $w --out tls/ask tls/ask.nz > tls/ask.log 2>&1 || { fail "tls [$w] does not build: $(grep -m1 ^error tls/ask.log)"; continue; }
+        said=$(./tls/ask 2>&1 | sed 's/: .*//'); [ "$said" = "$want" ] || fail "tls [$w]: wanted one connection and two refusals, got '$said'"
+    done
+    if [ "$os" = Darwin ]; then
+        # A system that makes no policy for the host's name: nothing can be judged, so nothing is trusted, and nothing crashes.
+        ran=$((ran + 1)); echo 'void *SecPolicyCreateSSL(unsigned char s, void *h) { (void)s; (void)h; return 0; }' > tls/none.c
+        clang -c -o tls/none.o tls/none.c && "$nazm" build --link tls/none.o --out tls/none tls/ask.nz > tls/none.log 2>&1 || fail "tls-no-policy does not build"
+        said=$(./tls/none 2>&1); s=$?; { [ $s -eq 0 ] && [ "$(echo "$said" | grep -c 'is not trusted')" -eq 3 ]; } || fail "tls-no-policy: wanted three refusals, got $s '$said'"
+    fi
+    kill $tlsd 2> /dev/null
+fi
+
 # The limits cannot be applied (here: the process is in a sandbox already): nothing of `main` runs.
 ran=$((ran + 1)); echo 'fn main() { println("ran") }' > hello.nz
 "$nazm" build --sandbox --out hello hello.nz > hello.log 2>&1 || fail "hello does not build"
@@ -335,4 +411,4 @@ fi
 case "$s $said" in "2 "*"nazm: error[N0419]: this program was built"*) ;; *) fail "limits that cannot be applied: wanted N0419 and 2, got $s '$said'" ;; esac
 
 echo "sandbox: $((ran - skipped)) ran, $skipped skipped, $bad failed"
-[ $bad -eq 0 ] && [ "$ran" -ge $([ "$os" = Linux ] && echo 77 || echo 69) ]
+[ $bad -eq 0 ] && [ "$ran" -ge $([ "$os" = Linux ] && echo 79 || echo 72) ]
