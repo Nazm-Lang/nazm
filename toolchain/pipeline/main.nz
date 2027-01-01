@@ -173,10 +173,11 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
         } else if a == "--sandbox" {
             fl.sandbox = true
             from += 1
-        } else if (a == "--allow-read" || a == "--allow-write" || a == "--allow-port") && from + 1 < strs_len(given) {
+        } else if (a == "--allow-read" || a == "--allow-write" || a == "--allow-port" || a == "--allow-run") && from + 1 < strs_len(given) {
             let v = strs_get(given, from + 1)
             if a == "--allow-read" { strs_push(fl.grants.reads, v) }
             if a == "--allow-write" { strs_push(fl.grants.writes, v) }
+            if a == "--allow-run" { strs_push(fl.grants.runs, v) }
             if a == "--allow-port" { ints_push(fl.grants.ports, bytes_arg(v)) }
             from += 2
         } else if a == "--no-small" {
@@ -492,7 +493,7 @@ struct Flags {
     range: Bool,
     /// `--sandbox`: the process is held to `main`'s capabilities by the system (`sandbox.nz`).
     sandbox: Bool,
-    /// `--allow-read`, `--allow-write`, `--allow-port`, each once for a folder or a port.
+    /// `--allow-read`, `--allow-write`, `--allow-port`, `--allow-run`, each once for a folder, a port or a program.
     grants: Grants,
 }
 

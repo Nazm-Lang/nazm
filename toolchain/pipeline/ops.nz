@@ -3813,7 +3813,14 @@ fn spawn_task(fx: Fx, list: Int, callee: Int, args: Vec[Operand]) {
     let zp = null(fx)
     store(fx, blk, 8, zp);
     let zl = iconst(fx, 0)
-    store(fx, blk, 16, zl);
+    // Its failure's length, read only once it has failed: until then, where its channels are, for the
+    // search for stuck tasks (`nz.sg_look`).
+    let chans = if sv || !sited(fx) { 0 - 1 } else { channel_list(fx, tys, offs) }
+    if chans >= 0 {
+        store(fx, blk, 16, chans);
+    } else {
+        store(fx, blk, 16, zl);
+    }
     if sv {
         let id = rt_v(fx, "nz.sv_next_id", ints_new(), "i64")
         store(fx, blk, 24, id);
@@ -3872,6 +3879,79 @@ fn spawn_task(fx: Fx, list: Int, callee: Int, args: Vec[Operand]) {
     guard(fx, bad, "N0404", "this task could not be started");
     // Started (N54).
     rt(fx, "nz.sched_note_spawn", ints_new())
+}
+
+/// Whether a value of type `t` is one reference to a channel.
+fn is_channel(t: Str) -> Bool { t == "Chan" || spell(t).head == "Chan" }
+
+/// The channels among a spawn's arguments: how many, then each one's offset in the block, a constant's
+/// address; -1 for none.
+fn channel_list(fx: Fx, tys: Strs, offs: Ints) -> Int {
+    let mut n = 0
+    let mut rows = ""
+    for i in 0..strs_len(tys) {
+        if is_channel(strs_get(tys, i)) {
+            n += 1
+            rows = rows + word_hex(ints_get(offs, i))
+        }
+    }
+    if n == 0 { return 0 - 1 }
+    let hex = word_hex(n) + rows
+    let key = "\tchannels " + hex
+    let d = match hashmap_get(fx.lo.messages, key) {
+        Some(d) => d,
+        None => {
+            let d = define_data(fx.lo, anonymous(fx.lo, "c"), hex, 8, "")
+            hashmap_set(fx.lo.messages, key, d)
+            d
+        },
+    }
+    addr_of(fx, d)
+}
+
+/// A small count as the eight bytes of an `i64`, lowest first.
+fn word_hex(n: Int) -> Str {
+    let digits = "0123456789abcdef"
+    let mut v = n
+    let mut out = ""
+    for i in 0..8 {
+        let b = v % 256
+        out = out + str_slice(digits, b / 16, b / 16 + 1) + str_slice(digits, b % 16, b % 16 + 1)
+        v = v / 256
+    }
+    out
+}
+
+/// What a join shows while it waits (`nz.sg_look`): `{how many, the scope's list, the block waited for,
+/// each channel}`, the channels this frame owns. A local owns its value where the function drops it; one
+/// moved or dropped already is null.
+fn join_frame(fx: Fx, list: Int) -> Int {
+    let owned = ints_new()
+    for i in 0..vec_len(fx.f.locals) { ints_push(owned, 0) }
+    for b in fx.f.blocks {
+        for s in b.stmts {
+            match s {
+                Stmt.Drop(l: l) => { if l >= fx.f.params && is_channel(ty(fx, l)) { ints_set(owned, l, 1) } },
+                _ => {},
+            }
+        }
+    }
+    for c in fx.f.captures { if c >= 0 && c < ints_len(owned) { ints_set(owned, c, 0) } }
+    let mut n = 0
+    for o in owned { n += o }
+    let frame = scratch(fx, 24 + 8 * n)
+    let count = iconst(fx, n)
+    store(fx, frame, 0, count);
+    store(fx, frame, 8, list);
+    let mut at_ = 24
+    for i in 0..ints_len(owned) {
+        if ints_get(owned, i) == 1 {
+            let c = get(fx, i)
+            store(fx, frame, at_, c);
+            at_ += 8
+        }
+    }
+    frame
 }
 
 /// A spawn site's trampoline (`helpers::trampoline`): unpack the block, call, publish, release.
@@ -4536,7 +4616,9 @@ fn statement(fx: Fx, s: Stmt) {
             if supervises(fx.lo) {
                 rt(fx, "nz.sv_scope_join_to", ints_of3(t, o, site(fx, "waits for its scope's tasks")))
             } else if sited(fx) {
-                rt(fx, "nz.scope_join_to_at", ints_of3(t, o, site(fx, "waits for its scope's tasks")))
+                let at = site(fx, "waits for its scope's tasks")
+                let frame = join_frame(fx, t)
+                rt(fx, "nz.scope_join_to_at", ints_of4(t, o, at, frame))
             } else {
                 rt(fx, "nz.scope_join_to", ints_of2(t, o))
             }

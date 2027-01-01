@@ -2592,7 +2592,8 @@ for one without — which was then a **compatibility bridge**, bounded so that c
 contract never reaches authority it does not hold by calling code without one. *N104 retired
 the bridge*: no function exercises its caller's authority (*No inherited authority*). The
 limitation that remains is stated there, not hidden here: the checking is static, v1
-capabilities are coarse, and nothing at runtime sandboxes a Nazm program.
+capabilities are coarse, and nothing at runtime sandboxes a Nazm program built without `--sandbox` (*What the
+system enforces*).
 
 *Corrected 2026-09-29, N36.* This said there was no effect annotation. There is one now
 (*Effects: what a function may do*): a function may declare `! { io }`, and one declaring
@@ -3273,8 +3274,10 @@ Every one of the following is *not* claimed, because none of it is implemented:
   again: when every task and `main` wait, and nothing — no timer, socket, child process or C code —
   could wake one, the program fails with `N0417`, naming where each waits, and exit status 2, under
   every scheduler and in the interpreter. That is a report of a hang, not freedom from one: a cycle
-  among some tasks while others run, or while something outside the tasks is pending, is not
-  detected, and those tasks wait forever. In 0.12.0 nothing was detected.
+  among some tasks while others run leaves those tasks waiting forever. Where every reference to the
+  channels they wait on is held by tasks that wait forever themselves, the task pool says so with
+  `N0420`, once, naming where each waits, and the program goes on; it is never said of a task that could
+  still be woken, and a group may go unnamed (`docs/user/limitations.md`). In 0.12.0 nothing was detected.
 - **Cancellation is cooperative.** Closing a channel, and *(0.12.0)* `task_kill` on a task's
   handle (*Supervision*). A cancelled task stops at its next wait or when it asks
   `task_cancelled()`; a task that computes without waiting is not interrupted. There is no
@@ -3503,19 +3506,30 @@ gives up, for itself, its C code and its children, what `main`'s capability para
 - A `ForeignCap` gives C nothing more. The streams the program was started with stay open, and it cannot type into the
   terminal it was started from.
 
-Three options narrow this further; each implies `--sandbox`, and may be given again or take a comma-separated list:
+Four options narrow this further; each implies `--sandbox`, and may be given again or take a comma-separated list:
 
 | Option | What is left |
 | --- | --- |
 | `--allow-read DIR` | Of `IoCap`: reading what is in `DIR`. |
 | `--allow-write DIR` | Of `IoCap`: writing, making and removing what is in `DIR`, and not reading it. |
 | `--allow-port PORT` | Of `NetCap`: TCP, connecting to `PORT` and listening on it, and resolving names. |
+| `--allow-run PROGRAM` | Of `ProcessCap`: starting the file `PROGRAM`, a path. |
 
 Once a folder is named, no other file is open to the program, directly, through `..` or through a link. A folder is
-looked up when the program starts, a relative one from where it was started. An option for a capability `main` does not
+looked up when the program starts, a relative one from where it was started.
+
+Once a program is named, no other starts, for the program or for what it starts: a script needs its interpreter named
+too, and so does a system program that only starts another (macOS's `/bin/sh` and `/usr/bin/git`). On Linux the system's
+loader has to be let run, and it starts any program it can read. So there the folders of programs are closed to children,
+and an `IoCap` must have its folders named too; a program kept in a folder named to `--allow-read` or under `/usr/lib` can
+still be started through the loader. And there it is the file that is allowed, by every name it has: where many commands
+are one file (`echo`, `cat` and over a hundred more on Ubuntu 26.04), naming one allows them all, each within the other limits. C code can always do in its own process what another program would have done: the
+other limits hold it.
+
+An option for a capability `main` does not
 take is a mistake, and the build is refused.
 
-Where the limits cannot be applied, or a named folder is not there, the program fails with `N0419` and nothing of `main`
+Where the limits cannot be applied, or a named folder or program is not there, the program fails with `N0419` and nothing of `main`
 runs.
 
 What it does not do: it does not limit which host is reached, nor time, memory or processor use, and a C library's
@@ -3529,7 +3543,8 @@ inside one, with the same arguments and streams, and answers with its status. So
   open them. Each folder lets the container in while the program runs. Ended by force (not by Ctrl-C or a closed
   window), the program leaves that entry and an empty container behind: they let nobody in, since no later one has its
   name.
-- `--allow-port` is refused, since only an administrator can limit ports.
+- `--allow-port` is refused, since only an administrator can limit ports; and `--allow-run`, since a container starts any
+  program or none.
 - A `NetCap` reaches other machines, and nothing on its own.
 - Files that Windows opens to every app, its own and most of `Program Files`, can be read without `IoCap`, and the
   container has an empty folder of its own, deleted at the end.
@@ -3642,9 +3657,9 @@ interpreted and compiled, with its capabilities or with `Int`s in their place. E
 no forgery, because forgery is a question the checker answers before anything runs: no
 expression produces a capability, so there is nothing at runtime to fake.
 
-There is **no sandbox**. A Nazm program can affect its machine exactly as much as the process
-running it can; an operating-system boundary, a broker or a resource quota is not part of the
-language. What N37 establishes is narrower and exact: **Nazm v1 statically represents and
+There is **no sandbox unless the build asks for one** (`--sandbox`, 0.14: *What the system enforces*). Without it, a
+Nazm program can affect its machine exactly as much as the process
+running it can; a broker or a resource quota is not part of the language. What N37 establishes is narrower and exact: **Nazm v1 statically represents and
 checks explicit compiler-owned authority** — for every function that declares its effects —
 and labels everywhere else as the ambient bridge it is. *Since N104* there is no bridge: every
 function's authority is checked.

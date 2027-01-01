@@ -176,7 +176,7 @@ for k in 0 1 2 3; do lane $k & lanes[$k]=$!; done > lanes.log 2>&1; wait "${lane
 bad=$(grep -c FAILED lanes.log)
 build status.nz status-held.exe --sandbox && build files.nz nowhere-held.exe --allow-read nowhere || { echo "FAILED status"; bad=$((bad + 1)); }
 # What cannot be held there is refused when it is built.
-for w in "files.nz --sandbox" "nets.nz --allow-port 443" "status.nz --allow-read in"; do
+for w in "files.nz --sandbox" "nets.nz --allow-port 443" "status.nz --allow-read in" "status.nz --allow-run C:/Windows/System32/where.exe"; do
     build ${w%% *} bad.exe ${w#* }; grep -q 'nazm: `--allow-' bad.exe.log || { echo "FAILED $w: built, or refused otherwise: $(head -1 bad.exe.log)"; bad=$((bad + 1)); }
 done
 cat cases.more >> cases.txt; rm cases.more

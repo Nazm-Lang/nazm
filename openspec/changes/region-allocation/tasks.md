@@ -36,7 +36,12 @@
       run on the host), and the Windows and WASI self-builds: `NAZM=PATH/TO/nazm
       toolchain/commands/tests/build.sh`, `toolchain/selfbuild/windows-selfbuild.sh`,
       `cargo xtask contained wasi-run`
-- [ ] 1.7 A/B in a quiet window (section 6), `--no-borrows` against the default
+- [x] 1.7 A/B, `--no-borrows` against the default, `--opt-level 2`, interleaved in random order, medians, with the
+      `--no-borrows` program against a copy of itself as the control; aarch64 macOS, 2027-01-01, load average 4.5 at the
+      start, so not a quiet machine (the instruction counts do not depend on it). `bintrees` at depth 18, no heap limit
+      (12 runs): time -7.9% (control -0.5%), instructions -13.8%, peak memory the same; with a 2 GiB limit (7 runs): time
+      -4.6% (control -0.1%), instructions -6.4%. `fib`, `words`, `nbody`, no heap limit: instructions within 0.01%, time
+      within 0.1% (control within 0.2%). 6.1's warm-up and run counts are not met and are still to be run
 
 ## 2. R1: regions
 

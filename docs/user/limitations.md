@@ -212,7 +212,12 @@ found only by reading all of it.
 
 - Capabilities are coarse: an `IoCap` authorises every file alike, and the one narrower kind is
   `OutCap`, the standard streams. No per-file or per-directory kind exists, and revocation is
-  outside the model by design (area 6). *Narrowed in N79.*
+  outside the model by design (area 6). *Narrowed in N79.* *Narrowed in 0.14:* `--sandbox` has the operating system
+  hold the whole program to `main`'s capabilities, and `--allow-read`, `--allow-write`, `--allow-port` and `--allow-run`
+  narrow them to folders, ports and programs (`spec.md`, *What the system enforces*). Off unless asked for, and new.
+  Not held: which host is reached (the systems limit ports, not names), time, memory and processor use; on Windows
+  neither ports nor single programs; on Linux, a file's being there and its size can still be asked, and a program is
+  allowed by every name its file has (many system commands can be one file).
 - An undeclared function in another module is assumed to have every effect, `{ io, spawn }`: its
   interface publishes no set. That is an effect assumption and grants nothing — since N104 no
   function inherits authority — but it makes such a call count against a caller's declared set
@@ -364,9 +369,12 @@ can, since R1.5 D11, from the system's libraries); one Nazm library per C progra
     (`sv.cancel_at_every_wait` holds the waits that are observed). Not observed: a child process's
     exit (`os_wait`), a read of standard input or of a file, and a wait in C. A pool task in one of
     those stays there until the system answers.
-  - **Only a whole-program deadlock is detected** (0.13.0). `N0417` ends a program whose every task
-    and `main` wait with nothing to wake them. Some tasks waiting on each other while others run, or
-    while a timer, a socket, a child process or C code is pending, still wait forever.
+  - **A deadlock among some of the tasks is named, not ended, and not always.** `N0417` ends a program
+    whose every task and `main` wait with nothing to wake them. Tasks that wait on each other while others
+    run still wait forever; the pool names them with `N0420` within about a second. It names only what is certain. Not
+    named: a group whose channel is also held in a struct, a collection or a message, or by a frame that is not
+    joining a scope; a wait in a select; a program that supervises or calls C; one worker, a thread per task
+    (`NAZM_SCHEDULER=threads`), the interpreter; and a program with more than 4,096 tasks waiting at once.
   - **A failure cancels no plain task.** A scope whose body fails still waits for the tasks `spawn`
     started, which may hang forever (`sv.failure_joins_plain_children`); only linked and trapped
     children are killed, by a scope left by a failure, a cancellation or a kill. Holder's answer to

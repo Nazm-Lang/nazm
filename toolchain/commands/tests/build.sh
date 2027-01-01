@@ -168,9 +168,11 @@ run_gen() {
 
 # `NAZM_BACKEND=llvm` above: the seed has one backend by default (LLVM), and the toolchain's, at `-O0`, is `nzcg` (0.13 M2,
 # decision H2). A command line that names no backend is compared on LLVM; `default-backend.sh` holds the default itself.
-# `norm_backend_help FILE`: FILE without the `--backend` option's help, which says so (the one place a `--help` differs).
+# `norm_backend_help FILE`: FILE without the help of `--backend`, which says so, and of `--sandbox` and its `--allow-` options
+# (0.14), which the seed does not have: the places a `--help` differs.
 norm_backend_help() {
-    perl -0pi -e 's/^ +--backend <BACKEND>\n.*?\n\n//ms; s/^ +--backend <BACKEND> .*\n//m' "$1"
+    perl -0pi -e 's/^ +--backend <BACKEND>\n.*?\n\n//ms; s/^ +--backend <BACKEND> .*\n//m;
+        s/^ +--(?:sandbox|allow-[a-z]+ <[A-Z]+>)\n.*?\n\n//msg; s/^ +--(?:sandbox|allow-[a-z]+ <[A-Z]+>) .*\n//mg' "$1"
 }
 
 # `run_ref DIR OUTFILE ERRFILE STATUSFILE ARGS...`: the Rust `nazm` in DIR.
