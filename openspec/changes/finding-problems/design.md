@@ -26,6 +26,11 @@
 - The handler only notes the request. The monitor prints, under the locks it tries for the stuck report; a lock that is held leaves that task's line as "busy".
 - Without the option, the signal ends the program as it always has.
 
+**As built** (`toolchain/pipeline/tasklist.nz`). No handler, and not the monitor, which a program of one worker does not have: a thread of the list's own waits for the
+signal, which is blocked everywhere else, so no call is cut short. Each started task keeps an entry on a list (its function's name, what it waits for, since when) under a
+lock of the list's, in such builds only. The line names the task's function and where it waits, not where it was spawned. Tasks alike are one line.
+It showed at once that a sleeper behind a computing task did not wake when due; the monitor now queues those that are due before it looks for what to interrupt.
+
 ## D. Debuggers
 - `--debug` describes every type of variable a program can have: numbers, text, records, enums with their variant, handles and arrays.
 - Tried live, by a script that stops at a line and prints variables: `gdb` on Linux, `lldb` on macOS, `gdb` on Windows, each in CI.

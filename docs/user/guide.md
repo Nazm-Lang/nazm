@@ -64,7 +64,7 @@ rather than failing; in your own program `@std/text`, `@std/hashmap`, `@std/hash
 beside `src/`, dependencies as `use "NAME:path.nz";`, and `nazm lock` before a `--locked` build.
 `nazm build --debug` makes a program a debugger can stop in, `nazm build --release` a hardened macOS
 executable (stack-protected, PIE, stripped, signed with the hardened runtime), `nazm build --timings` says where a
-build's time went, `nazm profile --flame FILE` where a program's went, and `nazm inspect` prints everything the compiler knows about a program.
+build's time went, `nazm profile --flame FILE` where a program's went, `nazm build --tasks-on-signal` makes a program that says what its tasks wait for when you press `Ctrl-\`, and `nazm inspect` prints everything the compiler knows about a program.
 `docs/user/limitations.md` lists what v1 does not do.
 
 ## The shape of the language, in six sentences

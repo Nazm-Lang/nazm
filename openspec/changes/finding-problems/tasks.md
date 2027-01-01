@@ -11,7 +11,7 @@
 - [x] 2.2 Checks against programs that allocate a known amount; mutants, documents
 
 ## C. Tasks of a running program
-- [ ] 3.1 The signal and the list
+- [x] 3.1 The signal and the list
 - [ ] 3.2 Checks on three systems; mutants, documents
 
 ## D. Debuggers

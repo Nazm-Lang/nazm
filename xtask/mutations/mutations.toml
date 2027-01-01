@@ -23203,3 +23203,55 @@ find = '''if !hashmap_has(seen, f) {'''
 replace = '''if true {'''
 no_killer = "observed by `toolchain/commands/tests/profile.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
 judged_by = "toolchain/commands/tests/profile.sh NAZM OUT recursion"
+
+[[mutation]]
+name = "tasks-since-not-set"
+why = "a wait has no start of its own"
+file = "toolchain/pipeline/tasklist.nz"
+find = '''  store atomic i64 %now, ptr %sp monotonic, align 8
+'''
+replace = ''''''
+no_killer = "observed by `toolchain/commands/tests/tasks.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/tasks.sh NAZM OUT list"
+
+[[mutation]]
+name = "tasks-never-go-on"
+why = "a task that waited once is shown waiting for good"
+file = "toolchain/pipeline/tasklist.nz"
+find = '''  store atomic i64 0, ptr %wp release, align 8
+'''
+replace = ''''''
+no_killer = "observed by `toolchain/commands/tests/tasks.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/tasks.sh NAZM OUT list"
+
+[[mutation]]
+name = "tasks-ended-stay"
+why = "a task that ended stays on the list"
+file = "toolchain/pipeline/tasklist.nz"
+find = '''{ strs_push(out, "  call void @nz.tl_end(ptr %tl)") }'''
+replace = '''{}'''
+no_killer = "observed by `toolchain/commands/tests/tasks.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/tasks.sh NAZM OUT list"
+
+[[mutation]]
+name = "tasks-ignored-signal"
+why = "the signal stays ignored where a shell has it so"
+file = "toolchain/pipeline/tasklist.nz"
+find = '''  %f = call ptr @signal(i32 3, ptr null)
+'''
+replace = ''''''
+no_killer = "observed by `toolchain/commands/tests/tasks.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/tasks.sh NAZM OUT ignored"
+
+[[mutation]]
+name = "tasks-sleepers-wait"
+why = "a sleeper that is due waits for as long as its worker computes"
+file = "toolchain/pipeline/rtext.nz"
+find = '''  %timed = icmp ne ptr %tm, null
+  br i1 %timed, label %try, label %look
+'''
+replace = '''  %timed = icmp ne ptr %tm, null
+  br i1 false, label %try, label %look
+'''
+no_killer = "observed by `toolchain/commands/tests/tasks.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/tasks.sh NAZM OUT late"

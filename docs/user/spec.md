@@ -3448,7 +3448,9 @@ Every one of the following is *not* claimed, because none of it is implemented:
   behind it on its worker is asked to yield by an interrupt, as the runtime's monitor sees it every
   10 ms (macOS and Windows; Linux and Android preempt nothing yet, and nor does a program of one
   worker, which is why `NAZM_WORKERS=1` always runs in the same order). Where nothing preempts, a task
-  that computes without waiting holds its worker. `NAZM_SCHEDULER` is `pool` or `threads`; any other
+  that computes without waiting holds its worker. A task whose sleep is over counts as waiting behind it (until 0.14 it did not, and
+  slept for as long as the other computed). The interrupt is taken in the program's own code: a task that spends its time in calls to
+  the runtime, a loop that only reads the clock, is seldom asked. `NAZM_SCHEDULER` is `pool` or `threads`; any other
   value starts no task (`N0404`). A program that calls C runs a thread per task unless the pool is
   asked for, because a task blocked in C would hold its worker and every task on it. The scheduler
   changes how tasks are carried, never what a program means: the same output, ending and memory report.
@@ -3888,6 +3890,22 @@ at the moment most was, and all that was allocated; the word says which of them 
 
 Samples are taken on macOS and Linux, from the LLVM backend's builds. They are estimates: a function with 100 samples of 1,000 had
 ten per cent of the time, give or take two. A program built by `nazm build` has none of this in it.
+
+### What a running program's tasks do
+
+A program built with `nazm build --tasks-on-signal` (0.14, unstable; macOS and Linux) lists its tasks on standard error when it is sent
+`SIGQUIT` — `Ctrl-\` in a terminal, `kill -QUIT PID` from elsewhere — and goes on:
+
+```text
+nazm: 8 tasks have started and not ended
+  main: waits for its scope's tasks at shop.nz:12:5, for 4.1 s
+  6 of shop.nz::take: receives from a channel at shop.nz:3:49, the longest for 4.1 s
+  shop.nz::refresh: waits until a set time, for 0.2 s
+  shop.nz::total: runs, is about to, or is in a call to the system
+```
+
+Tasks of one function that wait at one place are one line, those that wait longest first, 128 lines at most. `a closure` is a task started from a closure. Under
+`NAZM_SCHEDULER=threads` a task that sleeps is shown as one in a call to the system. Without the option `SIGQUIT` ends the program, and nothing of this is in it.
 
 ### Checks while a program runs
 

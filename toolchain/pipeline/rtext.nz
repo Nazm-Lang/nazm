@@ -2633,6 +2633,7 @@ tick:
 ; is in generated code.
 define hidden void @nz.pool_watch() noinline {
 entry:
+  %ts = alloca [2 x i64], align 8
   %count = load i64, ptr @nz.pool_count
   %arr = load ptr, ptr @nz.pool_workers
   br label %loop
@@ -2655,6 +2656,21 @@ body:
   %stuck = and i1 %same, %running
   br i1 %stuck, label %check, label %keep
 check:
+  ; Its timed tasks whose time has come are queued first: the worker looks at them only between tasks,
+  ; so they would wait for as long as this one runs. Where the lock is taken, the next look does it.
+  %tmp = getelementptr i8, ptr %w, i64 280
+  %tm = load atomic ptr, ptr %tmp monotonic, align 8
+  %timed = icmp ne ptr %tm, null
+  br i1 %timed, label %try, label %look
+try:
+  %tl = call i32 @pthread_mutex_trylock(ptr %w)
+  %got = icmp eq i32 %tl, 0
+  br i1 %got, label %due, label %look
+due:
+  %soon = call i1 @nz.pool_timers(ptr %w, ptr %ts)
+  %tu = call i32 @pthread_mutex_unlock(ptr %w)
+  br label %look
+look:
   %rp = getelementptr i8, ptr %w, i64 256
   %r = load atomic ptr, ptr %rp monotonic, align 8
   %fp = getelementptr i8, ptr %w, i64 352

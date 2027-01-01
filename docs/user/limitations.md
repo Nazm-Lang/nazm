@@ -307,6 +307,7 @@ found only by reading all of it.
   with gdb in the Linux container, not under lldb on macOS, whose developer mode a non-interactive
   run cannot enable; no debug adapter (DAP). `nazm profile --sample` and `--heap` (0.14) take samples on
   macOS and Linux and not on Windows, and not what C allocates for itself; there is no timeline and no event trace (area 27).
+  `nazm build --tasks-on-signal` (0.14) lists a running program's tasks on macOS and Linux, not on Windows.
   *Narrowed in N58 and N91.*
 - A failure on a hosted target under LLVM unwinds (performance leadership 4.2, §7.115), and the
   unwind lands once in every frame that owns something, each landing starting a new forced unwind:
@@ -335,7 +336,8 @@ can, since R1.5 D11, from the system's libraries); one Nazm library per C progra
 - A native program's tasks run on a bounded pool of workers by default (N83, the default since
   N106), a started task on one worker for life; an idle worker steals tasks that have never run, and
   where a monitor preempts (macOS and Windows, with more than one worker) a task that computes while
-  others wait is interrupted — elsewhere a task that computes without waiting holds its
+  others wait, or are due to wake, is interrupted in its own code, seldom when it spends its time in the runtime's (a loop that only
+  reads the clock) — elsewhere a task that computes without waiting holds its
   worker, and a task's stack is fixed (`NAZM_TASK_STACK`, 256 KiB). A program that calls C runs a
   thread per task unless `NAZM_SCHEDULER=pool`, because nothing hands a blocking foreign call off
   its worker. The interpreter keeps a thread per task. *Narrowed in

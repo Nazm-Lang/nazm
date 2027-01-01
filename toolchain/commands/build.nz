@@ -337,6 +337,9 @@ fn bd_preflight(io: IoCap, proc: ProcessCap, sp: SpawnCap, o: Opts) -> Str {
         }
         if why != "" { bd_early(io, o, "nazm: `--sanitize` is " + why, 5) }
     }
+    if o.listed && (o.backend != "llvm" || (bd_os(t) != "macos" && !ut_ends(t, "-unknown-linux-gnu"))) {
+        bd_early(io, o, "nazm: `--tasks-on-signal` is `--backend llvm`'s, for macOS and Linux", 5)
+    }
     // A sandbox is the running system's: macOS's, Linux's and Windows' (`enforced-capabilities`).
     if o.sandbox && bd_os(t) != "macos" && !ut_ends(t, "-unknown-linux-gnu") && t != "x86_64-pc-windows-gnu" {
         bd_early(io, o, "nazm: `--sandbox` has no limits to apply on `" + t + "` yet: macOS, Linux and Windows only so far", 5)
@@ -1893,7 +1896,7 @@ fn bd_default_backend(io: IoCap, proc: ProcessCap, sp: SpawnCap, o: Opts) -> Str
         eprint("nazm: `NAZM_BACKEND=" + asked + "`: the backends are `llvm` and `nazm`" + nl())
         exit_with(5)
     }
-    if o.opt != 0 || o.debug || o.release || o.emit_ir || o.has_runtime || o.has_board || o.watermark || o.sanitize != "" || o.sample != "" || strs_len(o.links) > 0 { return "llvm" }
+    if o.opt != 0 || o.debug || o.release || o.emit_ir || o.has_runtime || o.has_board || o.watermark || o.sanitize != "" || o.sample != "" || o.listed || strs_len(o.links) > 0 { return "llvm" }
     let t = if o.has_target { o.target } else { bd_host() }
     if !bd_carried(io, t) || bd_is_board(t) { return "llvm" }
     if !bd_nzcg_found(io, proc, sp) { return "llvm" }
@@ -2095,6 +2098,7 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
     if o.seed_boxes { strs_push(pargs, "--seed-boxes") }
     if llvm && o.debug { strs_push(pargs, "--debug") }
     if llvm && o.release { strs_push(pargs, "--release") }
+    if llvm && o.listed { strs_push(pargs, "--tasks-on-signal") }
     if llvm && o.sample != "" {
         strs_push(pargs, "--sample")
         strs_push(pargs, o.sample)

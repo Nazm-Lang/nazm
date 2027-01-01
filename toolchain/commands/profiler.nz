@@ -165,53 +165,6 @@ fn holding(s: Symbols, off: Int) -> Int {
 
 // --- names ----------------------------------------------------------------------------------------
 
-// What `encode` (`toolchain/pipeline/types.nz`) wrote, read back.
-fn decoded(s: Str) -> Str {
-    let out = strs_new()
-    let mut i = 0
-    while i < str_len(s) {
-        let b = str_byte(s, i)
-        if b == 95 && i + 2 < str_len(s) + 0 {
-            let v = match text_parse_hex(str_slice(s, i + 1, i + 3)) { Some(n) => n, None => 0 - 1 }
-            if v >= 0 {
-                strs_push(out, str_from_byte(v))
-                i += 3
-                continue
-            }
-        }
-        strs_push(out, str_from_byte(b))
-        i += 1
-    }
-    str_join(out, "")
-}
-
-fn text_parse_hex(s: Str) -> Option[Int] {
-    let mut v = 0
-    for i in 0..str_len(s) {
-        match text_find("0123456789ABCDEF", str_slice(s, i, i + 1)) {
-            Some(n) => { v = v * 16 + n }
-            None => { return None }
-        }
-    }
-    Some(v)
-}
-
-// A function as a person knows it. `FILE::NAME` for the program's own, `NAME` for one of a module from elsewhere; `[runtime] NAME`,
-// and a C function by its own name.
-fn shown(symbol: Str) -> Str {
-    if text_starts_with(symbol, "nz.m.") || text_starts_with(symbol, "nz.u.") {
-        let parts = text_split(str_slice(symbol, 5, str_len(symbol)), ".")
-        let name = decoded(strs_get(parts, smaller(1, strs_len(parts) - 1)))
-        if text_starts_with(symbol, "nz.m.") { return decoded(strs_get(parts, 0)) + "::" + name }
-        return name
-    }
-    if text_starts_with(symbol, "nz.l.task.") { return "[task]" }
-    if text_starts_with(symbol, "nz.h.") { return "[runtime] " + strs_get(text_split(symbol, "."), 2) }
-    if text_starts_with(symbol, "nz.") || text_starts_with(symbol, "nz_") { return "[runtime] " + str_slice(symbol, 3, str_len(symbol)) }
-    if symbol == "main" { return "[start]" }
-    symbol
-}
-
 // --- the samples ----------------------------------------------------------------------------------
 
 // Each chain of calls, outermost first, its frames between `;`, and how many samples it had.
@@ -245,7 +198,7 @@ fn taken_of(file: Bytes, s: Symbols) -> Taken {
 
 fn names_of(s: Symbols) -> Vec[Str] {
     let names = vec_new[Str]()
-    for n in s.names { vec_push(names, shown(n)) }
+    for n in s.names { vec_push(names, smp_shown(n)) }
     names
 }
 
