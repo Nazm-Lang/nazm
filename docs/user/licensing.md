@@ -77,6 +77,12 @@ link for `aarch64-apple-darwin`, each with its licence expression, authors and e
 notice file it ships — and `cargo xtask check` fails when it falls behind the lockfile. The SBOM
 stays in the separate evidence bundle.
 
+From the release after 0.13.2, the Windows archive also carries a C compiler driver and a linker in `libexec/nazm/cc/`:
+70 files of llvm-mingw's release 20261006, unchanged — clang, LLD and LLVM's runtime libraries (`Apache-2.0 WITH
+LLVM-exception`), MinGW-w64's C runtime and winpthreads (`ZPL-2.1`, `MIT`, `BSD-3-Clause` and smaller notices) and
+llvm-mingw's own starter (`ISC`). `LICENSES.txt` beside them has every text. `nazm` starts them as programs; nothing of them is in
+`bin/nazm`.
+
 ## What a human must decide
 
 **Decided (2026-10-11, the copyright holder):**
@@ -119,6 +125,9 @@ stays in the separate evidence bundle.
    trademark rights. A search for existing marks, the route to registration in many countries,
    and a short usage policy are open.
 9. **Legal review** of `docs/internal/CLA.md`, after which the bot is switched on.
+10. **The compiler in the Windows archive** — whether `LICENSES.txt` is enough, and what a program built with it owes: it
+    links parts of MinGW-w64's runtime and winpthreads, whose notices ask to go with a binary
+    (`openspec/changes/windows-linker/design.md`, D4).
 
 **Bearing on a toolchain rewritten in Nazm** (decided 2026-10-11 as the project's direction): the
 licences above apply to `.nz` source as to Rust; the third-party crates of *What the toolchain

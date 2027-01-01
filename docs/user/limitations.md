@@ -390,6 +390,12 @@ can, since R1.5 D11, from the system's libraries); one Nazm library per C progra
   open: a Nazm program cannot ask for its own path, so on macOS and Windows a `nazm` started by a full path from
   something other than a shell (another program's `exec`, an IDE) with its `bin/` not on `PATH` still needs
   `NAZM_LIBEXEC`; the archive's `INSTALL.txt` keeps saying to put `bin/` on `PATH`.
+- The Windows archive's own clang and linker (`libexec\nazm\cc`, the release after 0.13.2) are for programs Nazm builds for
+  Windows: no C or C++ headers, no C++ library, no debugger, no other target, and only the usual Windows import
+  libraries (`scripts/windows-cc/FILES.txt`). `NAZM_CLANG` names a fuller one. `nazm build --shared` builds no DLL.
+- On Windows a program opens no file whose path has a letter outside ASCII through `read_file`, `write_file` or
+  `file_exists` (C's `fopen`, which reads the system's code page; the `@std/fs` and `os_` calls open it). `nazm` itself is
+  such a program, so neither it nor what it builds may stand in such a path, a user's folder named so included.
 - A local registry and four requirement forms (N56); no remote registry or network source, no
   signatures, no features or pre-releases, one version per package, no multi-root workspaces
   (area 26). *Narrowed in N56:* until then, path dependencies only. *Narrowed in N90:* resolution
