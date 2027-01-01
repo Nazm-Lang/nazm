@@ -55,7 +55,7 @@ pub fn run_cli() -> Cli {
             + "on `PATH`, else under `node` with the reference host (`wasm-toolchain` W5). Any other target is refused", "")
     let sandbox = cli_flag(c, "", "sandbox", "Hold the running program to what `main` takes, by the system's own limits: without `IoCap` no file, without `NetCap` no "
             + "socket, without `ProcessCap` no other program, for its C code and its child programs too. It does not start where the "
-            + "limits cannot be applied (`N0419`). macOS only so far; unstable", "")
+            + "limits cannot be applied (`N0419`). macOS and Linux only so far; unstable", "")
     cli_conflicts(c, sandbox, interpret)
     // Hidden, as `nazm build`'s is: the help is held to the Rust reference's text.
     cli_hidden(c, sandbox)

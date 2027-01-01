@@ -213,7 +213,7 @@ pub fn build_cli() -> Cli {
             + "the same checks itself: when optimising only. For its tests and an A/B; the program means the same", "")
     let sandbox = cli_flag(c, "", "sandbox", "Hold the running program to what `main` takes, by the system's own limits: without `IoCap` no file, without `NetCap` no "
             + "socket, without `ProcessCap` no other program, for its C code and its child programs too. It does not start where the "
-            + "limits cannot be applied (`N0419`). macOS only so far; unstable", "")
+            + "limits cannot be applied (`N0419`). macOS and Linux only so far; unstable", "")
     cli_vkind(c, opt_level, 3)
     cli_possible(c, backend, "llvm,cranelift,nazm")
     cli_vkind(c, stack_size, 4)

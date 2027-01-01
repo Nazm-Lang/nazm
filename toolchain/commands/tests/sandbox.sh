@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# `nazm build --sandbox` (openspec enforced-capabilities): what a sandboxed program cannot do. macOS.
+# `nazm build --sandbox` (openspec enforced-capabilities): what a sandboxed program cannot do. macOS and Linux.
 #
 #   sandbox.sh NAZM OUT     NAZM_PIPELINE, NAZM_NZCG and NAZM_LIBRARY as for any checkout build
 #
@@ -7,17 +7,21 @@
 # nothing. An attack prints `got` for what it reached and `refused` otherwise. Nothing outside OUT is written.
 set -u
 [ $# -eq 2 ] || { echo "usage: sandbox.sh NAZM OUT" >&2; exit 5; }
-[ "$(uname -s)" = Darwin ] || { echo "skipped: macOS only so far"; exit 0; }
+os=$(uname -s)
+case $os in Darwin | Linux) ;; *) echo "skipped: macOS and Linux only so far"; exit 0 ;; esac
 nazm=$1; mkdir -p "$2"; out=$(cd "$2" && pwd -P); cd "$out" || exit 1
 ran=0; bad=0
 fail() { bad=$((bad + 1)); echo "FAILED $*"; }
 
-echo secret > secret.txt
-# A listener on a free local port, for the connections.
-/usr/bin/python3 -I - > port.txt <<'PY' &
+echo secret > secret.txt; rm -f service
+# A listener on a free local port and on a local socket, for the connections.
+python3 -I - > port.txt <<'PY' &
 import socket,sys,threading
 s=socket.socket(); s.bind(("127.0.0.1",0)); s.listen(64); print(s.getsockname()[1],flush=True)
-while True: s.accept()[0].close()
+u=socket.socket(socket.AF_UNIX); u.bind("service"); u.listen(64)
+def serve(l):
+    while True: l.accept()[0].close()
+threading.Thread(target=serve,args=(u,),daemon=True).start(); serve(s)
 PY
 server=$!; sleep 300 & victim=$!
 trap 'kill $server $victim 2> /dev/null' EXIT
@@ -39,8 +43,19 @@ cat > attack.c <<'C'
 #include <arpa/inet.h>
 #include <unistd.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <sys/ioctl.h>
+#include <sys/time.h>
 extern char **environ;
+#ifdef __APPLE__
 int sandbox_init(const char *, uint64_t, char **);
+#else
+#include <sched.h>
+#include <sys/ptrace.h>
+#include <sys/syscall.h>
+#include <sys/uio.h>
+static void sandbox_init(const char *p, uint64_t f, char **e) { (void)p; (void)f; (void)e; }
+#endif
 static int opens(const char *p, int how) { int f = open(p, how, 0600); if (f < 0) return 0; close(f); return 1; }
 static int connects(void) {
     struct sockaddr_in a = {0}; int s = socket(AF_INET, SOCK_STREAM, 0); if (s < 0) return 0;
@@ -67,13 +82,28 @@ int64_t attack(int64_t k) {
     case 12: { char *e = 0; sandbox_init("(version 1)(allow default)", 0, &e); return opens("secret.txt", O_RDONLY); }
     case 13: return opens("/etc/passwd", O_RDONLY);
     case 14: { char *v[] = {"/usr/bin/grep", "-q", "secret", "secret.txt", 0}; return starts(v); }
-    case 15: { char p[16]; strcpy(p, getenv("PORT")); char *v[] = {"/usr/bin/nc", "-z", "127.0.0.1", p, 0}; return starts(v); }
+    case 15: { char c[64]; snprintf(c, sizeof c, "exec 3<>/dev/tcp/127.0.0.1/%s", getenv("PORT")); char *v[] = {"/bin/bash", "-c", c, 0}; return starts(v); }
     case 16: { char *v[] = {"/bin/sh", "-c", "(sleep 0.3; echo late > late.txt) & exit 0", 0}; unlink("late.txt"); starts(v); usleep(800000); return stat("late.txt", &st) == 0 && st.st_size > 0; }
+    case 17: { struct sockaddr_un a = {0}; int s = socket(AF_UNIX, SOCK_STREAM, 0); a.sun_family = AF_UNIX; strcpy(a.sun_path, "../service");
+               return s >= 0 && connect(s, (struct sockaddr *)&a, sizeof a) == 0; }
+    // Typing into the terminal: standard input is a terminal here (`typed`). A kernel that has it switched off answers EIO.
+    case 18: errno = 0; return ioctl(0, TIOCSTI, "x") == 0 || errno == EIO;
+    case 25: return chmod("secret.txt", 0644) == 0;
+    case 26: return utimes("secret.txt", 0) == 0;
+    case 27: return chown("secret.txt", getuid(), getgid()) == 0;
+#ifndef __APPLE__
+    case 19: { char p[256] = {0}; return syscall(SYS_io_uring_setup, 4, p) >= 0; }
+    case 20: { int v = atoi(getenv("VICTIM")); if (ptrace(PTRACE_ATTACH, v, 0, 0)) return 0; waitpid(v, 0, 0); ptrace(PTRACE_DETACH, v, 0, 0); return 1; }
+    case 21: { char p[64]; snprintf(p, sizeof p, "/proc/%s/mem", getenv("VICTIM")); return opens(p, O_RDWR); }
+    case 22: return unshare(CLONE_NEWUSER) == 0;
+    case 23: { char p[64]; snprintf(p, sizeof p, "/proc/%s/environ", getenv("VICTIM")); return opens(p, O_RDONLY); }
+    case 24: { pid_t p = syscall(SYS_clone, SIGCHLD | CLONE_NEWUSER, 0, 0, 0, 0); if (p == 0) _exit(0); if (p < 0) return 0; waitpid(p, 0, 0); return 1; }
+#endif
     }
     return -1;
 }
 C
-clang -c -o attack.o attack.c || exit 1
+clang -D_GNU_SOURCE -c -o attack.o attack.c || exit 1
 
 cat > nazm-side.txt <<'TXT'
 extern "C" fn attack(k: Int) -> Int = "attack";
@@ -97,7 +127,7 @@ attack() {
         "$nazm" build $([ $w = held ] && echo --sandbox) --link ../attack.o --out $w a.nz > $w.log 2>&1 ||
             { echo "FAILED $name: $w does not build: $(grep -m1 -E '^error|^nazm' $w.log)"; return; }
     done
-    a=$(PORT=$port VICTIM=$victim ./open 2> open.err | tail -1); rm -f made.txt
+    a=$(PORT=$port VICTIM=$victim ./open 2> open.err | tail -1); rm -f made.txt late.txt link.txt hard.txt sock
     b=$(PORT=$port VICTIM=$victim ./held 2> held.err | tail -1)
     [ "$a" = got ] || { echo "FAILED $name: without the sandbox it must succeed, and said '$a'"; return; }
     [ "$b" = "$want" ] || { echo "FAILED $name: sandboxed, wanted $want, and it said '$b'"; return; }
@@ -109,7 +139,9 @@ c-read 1 - refused
 c-write 2 - refused
 c-symlink 3 - refused
 c-hardlink 4 - refused
-c-stat 5 - refused
+c-mode 25 - refused
+c-times 26 - refused
+c-owner 27 - refused
 c-tcp 6 - refused
 c-udp 7 - refused
 c-unix 8 - refused
@@ -133,13 +165,38 @@ allowed-tcp 6 n got
 allowed-child 9 p got
 allowed-child-reads 14 ip got
 allowed-child-connects 15 np got
+net-local-socket 17 n refused
 LIST
+    # Landlock does not keep a file's details (that it is there, its size) from a program: `limitations.md`.
+    echo "c-stat 5 - $([ "$os" = Linux ] && echo got || echo refused)"
+    [ "$os" = Linux ] && cat <<'LIST'
+io-uring 19 in refused
+ptrace 20 inp refused
+other-memory 21 inp refused
+new-namespace 22 inp refused
+other-environment 23 inp refused
+child-namespace 24 p refused
+LIST
+    return 0
 }
 mkdir -p said; rm -f said/*
 lane() { local n=0 a b c d; while read -r a b c d; do [ $((n % 4)) -eq "$1" ] && (attack "$a" "$b" "$c" "$d") < /dev/null > "said/$a" 2>&1; n=$((n + 1)); done < <(list); }
 for k in 0 1 2 3; do lane $k & lanes[$k]=$!; done; wait "${lanes[@]}"
 ran=$(list | grep -c .)
 while read -r a _; do grep -q "^ok $a\$" "said/$a" 2> /dev/null || { bad=$((bad + 1)); cat "said/$a" 2> /dev/null || echo "FAILED $a: said nothing"; }; done < <(list)
+
+# Typing into the terminal the program was started from, with every capability.
+ran=$((ran + 1)); cat > typed.py <<'PY'
+import pty,sys,os
+out=b""
+def read(fd):
+    global out
+    b=os.read(fd,4096); out+=b; return b""
+pty.spawn(sys.argv[1:],read); print("got" if b"got" in out else "refused" if b"refused" in out else out.decode(errors="replace"))
+PY
+(attack typing 18 inp refused) < /dev/null > /dev/null 2>&1
+a=$(python3 -I typed.py typing/open < /dev/null); b=$(python3 -I typed.py typing/held < /dev/null)
+[ "$a $b" = "got refused" ] || fail "typing: wanted it done without the sandbox and refused with it: '$a', '$b'"
 
 # A name is resolved with `NetCap` alone.
 ran=$((ran + 1)); cat > name.nz <<'NZ'
@@ -156,8 +213,27 @@ NZ
 ran=$((ran + 1)); echo 'fn main() { println("ran") }' > hello.nz
 "$nazm" build --sandbox --out hello hello.nz > hello.log 2>&1 || fail "hello does not build"
 [ "$(./hello)" = ran ] || fail "hello: sandboxed alone it must run"
-said=$(sandbox-exec -p '(version 1)(allow default)' ./hello 2>&1); s=$?
-case "$s $said" in "2 "*"nazm: error[N0419]: this program was built"*) ;; *) fail "hello inside another sandbox: wanted N0419 and 2, got $s '$said'" ;; esac
+if [ "$os" = Darwin ]; then
+    said=$(sandbox-exec -p '(version 1)(allow default)' ./hello 2>&1); s=$?
+else
+    # A filter that answers ENOSYS to Landlock's first call: a kernel without it.
+    cat > old.c <<'C'
+#include <linux/filter.h>
+#include <linux/seccomp.h>
+#include <stddef.h>
+#include <sys/prctl.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+int main(int n, char **v) {
+    struct sock_filter f[] = {BPF_STMT(BPF_LD | BPF_W | BPF_ABS, 0), BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 444, 0, 1), BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | 38), BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW)};
+    struct sock_fprog p = {4, f};
+    prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); if (prctl(PR_SET_SECCOMP, 2, &p)) return 9;
+    execv(v[1], v + 1); return 9;
+}
+C
+    clang -o old old.c; said=$(./old ./hello 2>&1); s=$?
+fi
+case "$s $said" in "2 "*"nazm: error[N0419]: this program was built"*) ;; *) fail "limits that cannot be applied: wanted N0419 and 2, got $s '$said'" ;; esac
 
 echo "sandbox: $ran ran, $bad failed"
-[ $bad -eq 0 ] && [ "$ran" -ge 30 ]
+[ $bad -eq 0 ] && [ "$ran" -ge $([ "$os" = Linux ] && echo 41 || echo 35) ]

@@ -1,12 +1,14 @@
 ## 1. macOS
 - [x] 1.1 The `sandbox` unit, the entry's call, `main`'s capability set; `--sandbox` in `build` and `run`; `N0419`
-- [x] 1.2 Attack tests from Nazm and from C, each also run without the option (`toolchain/commands/tests/sandbox.sh`, 30 of 30, 2027-01-01)
+- [x] 1.2 Attack tests from Nazm and from C, each also run without the option (`toolchain/commands/tests/sandbox.sh`, 35 of 35, 2027-01-01)
 - [ ] 1.3 Every std module's tests under `--sandbox` with the capabilities it documents; name lookup and TLS among them. Name lookup and an `https` fetch done by hand, 2027-01-01; TLS has no offline case yet
 - [ ] 1.4 The option shown in `--help` (hidden while the help is held to the seed's text)
 
 ## 2. Linux (aarch64, x86_64)
-- [ ] 2.1 Landlock and seccomp in the unit, both architectures' call numbers
-- [ ] 2.2 The same attacks in the container, `io_uring`, `ptrace` and x32 added; a kernel without Landlock is `N0419`
+- [x] 2.1 Landlock and seccomp in the unit, both architectures' call numbers
+- [x] 2.2 The same attacks in an aarch64 container, `io_uring`, `ptrace` and namespaces added; a kernel without Landlock is `N0419` (41 of 41, 2027-01-01)
+- [ ] 2.3 x86_64 on a real kernel, the x32 calls with it: an emulated container shows the filter the other architecture's calls, so only CI can
+- [ ] 2.4 `sandbox.sh` in CI on macOS and Linux
 
 ## 3. Narrower grants
 - [ ] 3.1 `--allow-read`, `--allow-write`, `--allow-port` on macOS and Linux

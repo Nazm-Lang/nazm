@@ -7,7 +7,7 @@ use "@std/text"
 
 /// The systems with a unit: the others are refused by `nazm build` (`sandbox_target`).
 pub fn sandbox_target(triple: Str) -> Bool ! {} {
-    text_ends_with(triple, "-apple-darwin")
+    text_ends_with(triple, "-apple-darwin") || text_ends_with(triple, "-unknown-linux-gnu")
 }
 
 fn holds(caps: Strs, name: Str) -> Bool {
@@ -20,10 +20,11 @@ fn seatbelt_profile(caps: Strs, tls: Bool) -> Str {
     // What any program needs: the count of processors (the task pool's size) and ending itself by a signal.
     let out = strs_new()
     strs_push(out, "(version 1)(deny default)(allow sysctl-read)(allow signal (target self))")
-    if holds(caps, "IoCap") { strs_push(out, "(allow file-read*)(allow file-write*)(allow file-ioctl)") }
+    if holds(caps, "IoCap") { strs_push(out, "(allow file-read*)(allow file-write*)(allow file-ioctl)(deny file-ioctl (ioctl-command TIOCSTI))") }
     if holds(caps, "NetCap") {
-        // Sockets, and what resolving a name asks: the links its files and its socket are reached through, and the files.
-        strs_push(out, "(allow network*)(allow system-socket)(allow file-read-metadata (literal \"/var\")(literal \"/etc\"))")
+        // Internet sockets only: a local one may belong to a service that reads files or starts programs for whoever asks.
+        // And what resolving a name asks: the links its files and its socket are reached through, and the files.
+        strs_push(out, "(allow network-outbound (remote ip)(literal \"/private/var/run/mDNSResponder\"))(allow network-bind (local ip))(allow network-inbound (local ip))(allow system-socket)(allow file-read-metadata (literal \"/var\")(literal \"/etc\"))")
         strs_push(out, "(allow file-read* (literal \"/private/etc/hosts\")(literal \"/private/etc/resolv.conf\")(literal \"/private/var/run/resolv.conf\"))")
         // A TLS session asks the system's trust service whether a certificate is good.
         if tls { strs_push(out, "(allow mach-lookup (global-name \"com.apple.trustd\")(global-name \"com.apple.trustd.agent\"))") }
@@ -45,7 +46,8 @@ fn sandbox_failure() -> Str {
 fn quoted(s: Str) -> Str { text_replace(s, "\"", "\\22") }
 
 /// The unit for `caps`, the capability types `main` takes; `tls` when the program reaches a TLS session.
-pub fn sandbox_unit(caps: Strs, tls: Bool) -> Str ! {} {
+pub fn sandbox_unit(triple: Str, caps: Strs, tls: Bool) -> Str ! {} {
+    if text_ends_with(triple, "-unknown-linux-gnu") { return linux_unit(text_starts_with(triple, "x86_64"), caps, tls) }
     let profile = seatbelt_profile(caps, tls)
     let why = sandbox_failure()
     let size = int_to_str(str_len(why) + 1)
@@ -70,6 +72,178 @@ pub fn sandbox_unit(caps: Strs, tls: Bool) -> Str ! {} {
         "  %w = call i64 @write(i32 2, ptr @nz.sandbox_why, i64 " + size + ")\n",
         "  call void @_exit(i32 2)\n  unreachable\n}\n",
     ], "")
+}
+
+// --- Linux: Landlock for files, signals and other processes' memory, then seccomp for the calls it does not cover ------
+
+// One instruction of a seccomp filter.
+fn bpf(out: Strs, code: Int, jt: Int, jf: Int, k: Int) {
+    let word = if k >= 2147483648 { k - 4294967296 } else { k }
+    strs_push(out, "{ i16, i8, i8, i32 } { i16 " + int_to_str(code) + ", i8 " + int_to_str(jt) + ", i8 " + int_to_str(jf) + ", i32 " + int_to_str(word) + " }")
+}
+
+fn bpf_load(out: Strs, offset: Int) { bpf(out, 32, 0, 0, offset) }
+
+// Answer `errno` to the calls numbered in `calls`, the call's number being loaded.
+fn bpf_refuse(out: Strs, calls: Ints, errno: Int) {
+    for i in 0..ints_len(calls) {
+        bpf(out, 21, 0, 1, ints_get(calls, i))
+        bpf(out, 6, 0, 0, 327680 + errno)
+    }
+}
+
+// The call numbered `nr` refused (`EPERM`) where its argument at `offset` is `value`, or has (`any`) a bit of it.
+fn bpf_refuse_arg(out: Strs, nr: Int, offset: Int, value: Int, any: Bool) {
+    bpf(out, 21, 0, 4, nr)
+    bpf_load(out, offset)
+    bpf(out, if any { 69 } else { 21 }, 0, 1, value)
+    bpf(out, 6, 0, 0, 327681)
+    bpf_load(out, 0)
+}
+
+fn numbers(text: Str) -> Ints {
+    let out = ints_new()
+    for w in text_split(text, " ") { ints_push(out, match text_parse_int(w) { Ok(n) => n, Err(_) => 0 }) }
+    out
+}
+
+// The filter: another architecture's calls end the process; then what is always refused; then what a capability gives.
+fn seccomp_filter(x86: Bool, caps: Strs) -> Strs {
+    let out = strs_new()
+    bpf_load(out, 4)
+    bpf(out, 21, 1, 0, if x86 { 3221225534 } else { 3221225655 })
+    bpf(out, 6, 0, 0, 2147483648)
+    bpf_load(out, 0)
+    if x86 {
+        // The x32 numbering of the same calls.
+        bpf(out, 53, 0, 1, 1073741824)
+        bpf(out, 6, 0, 0, 327718)
+    }
+    // io_uring_setup, _enter and _register (they open files and sockets with no call of their own); ptrace,
+    // process_vm_readv and _writev, pidfd_getfd; bpf, userfaultfd, perf_event_open; the key calls; mounts, namespaces,
+    // chroot, open_by_handle_at; the newer mount calls.
+    let always = if x86 { "425 426 427 101 310 311 438 321 323 298 248 249 250 165 166 155 308 272 161 304 428 429 430 431 432 442" }
+        else { "425 426 427 117 270 271 438 280 282 241 217 218 219 40 39 41 268 97 51 265 428 429 430 431 432 442" }
+    bpf_refuse(out, numbers(always), 1)
+    // Typing into the terminal (TIOCSTI, TIOCLINUX).
+    let ioctl = if x86 { 16 } else { 29 }
+    bpf_refuse_arg(out, ioctl, 24, 21522, false)
+    bpf_refuse_arg(out, ioctl, 24, 21532, false)
+    // clone3's flags are in memory a filter cannot read: `ENOSYS`, on which the C library uses clone.
+    bpf_refuse(out, numbers("435"), 38)
+    let clone = if x86 { 56 } else { 220 }
+    if holds(caps, "ProcessCap") {
+        // No new namespace.
+        bpf_refuse_arg(out, clone, 16, 2114060288, true)
+    } else {
+        // A thread (CLONE_THREAD), never a process.
+        bpf(out, 21, 0, 4, clone)
+        bpf_load(out, 16)
+        bpf(out, 69, 1, 0, 65536)
+        bpf(out, 6, 0, 0, 327681)
+        bpf_load(out, 0)
+        // execve, execveat, and x86's fork and vfork.
+        bpf_refuse(out, numbers(if x86 { "59 322 57 58" } else { "221 281" }), 1)
+    }
+    if !holds(caps, "IoCap") {
+        // What Landlock leaves alone: a file's mode, owner, times and attributes, by its path.
+        bpf_refuse(out, numbers(if x86 { "90 268 452 92 94 260 132 235 280 261 188 189 197 198 463 466 469" } else { "53 452 54 88 5 6 14 15 463 466 469" }), 1)
+    }
+    let socket = if x86 { 41 } else { 198 }
+    if holds(caps, "NetCap") {
+        // Not a local socket: it may belong to a service that reads files or starts programs for whoever asks.
+        bpf_refuse_arg(out, socket, 16, 1, false)
+    } else {
+        bpf_refuse(out, numbers(int_to_str(socket) + (if x86 { " 53" } else { " 199" })), 1)
+    }
+    bpf(out, 6, 0, 0, 2147418112)
+    out
+}
+
+// What each capability opens: a path, and its Landlock rights (Landlock's `access_fs`: 1 execute, 2 write, 4 read a file,
+// 8 read a directory, 16384 truncate; 65535 all of them). A path that is not there gives nothing.
+fn landlock_paths(caps: Strs, tls: Bool, paths: Strs, rights: Ints) {
+    if holds(caps, "IoCap") {
+        strs_push(paths, "/")
+        ints_push(rights, 65535)
+        return
+    }
+    if holds(caps, "NetCap") {
+        // Resolving a name: its files, and the C library's resolver modules.
+        for p in text_split("/etc/hosts /etc/resolv.conf /etc/nsswitch.conf /etc/host.conf /etc/gai.conf /etc/services /etc/ld.so.cache", " ") {
+            strs_push(paths, p)
+            ints_push(rights, 4)
+        }
+        for p in text_split("/lib /lib64 /usr/lib /usr/lib64" + (if tls { " /etc/ssl /etc/pki /usr/share/ca-certificates" } else { "" }), " ") {
+            strs_push(paths, p)
+            ints_push(rights, 13)
+        }
+    }
+    if holds(caps, "ProcessCap") {
+        // A child keeps every limit. Without `IoCap` it can read the system's own programs and libraries, to start.
+        for p in text_split("/bin /sbin /lib /lib64 /usr", " ") {
+            strs_push(paths, p)
+            ints_push(rights, 13)
+        }
+        strs_push(paths, "/etc/ld.so.cache")
+        ints_push(rights, 4)
+        strs_push(paths, "/dev/null")
+        ints_push(rights, 6)
+    }
+}
+
+fn linux_unit(x86: Bool, caps: Strs, tls: Bool) -> Str {
+    let filter = seccomp_filter(x86, caps)
+    let paths = strs_new()
+    let rights = ints_new()
+    landlock_paths(caps, tls, paths, rights)
+    let why = sandbox_failure()
+    let size = int_to_str(str_len(why) + 1)
+    let count = int_to_str(strs_len(filter))
+    let prctl = if x86 { "157" } else { "167" }
+    let out = strs_new()
+    strs_push(out, "; The process's limits (`enforced-capabilities`): applied by the entry before anything else runs.\n")
+    strs_push(out, "@nz.sandbox_why = private unnamed_addr constant [" + size + " x i8] c\"" + why + "\\0A\"\n")
+    strs_push(out, "@nz.sandbox_filter = private unnamed_addr constant [" + count + " x { i16, i8, i8, i32 }] [" + str_join(filter, ", ") + "]\n")
+    for i in 0..strs_len(paths) {
+        let p = strs_get(paths, i)
+        strs_push(out, "@nz.sandbox_path" + int_to_str(i) + " = private unnamed_addr constant [" + int_to_str(str_len(p) + 1) + " x i8] c\"" + p + "\\00\"\n")
+    }
+    strs_push(out, "\ndeclare i64 @syscall(i64, ...)\ndeclare i32 @open(ptr, i32, ...)\ndeclare i32 @close(i32)\ndeclare i64 @write(i32, ptr, i64)\ndeclare void @_exit(i32) noreturn\n\n")
+    // One path's rule (`landlock_add_rule`, LANDLOCK_RULE_PATH_BENEATH; the record is packed: 8 bytes, then 4): 0 when added or
+    // when there is no such path.
+    strs_push(out, "define internal i64 @nz.sandbox_path(i64 %set, ptr %path, i64 %rights) {\nentry:\n")
+    strs_push(out, "  %fd = call i32 (ptr, i32, ...) @open(ptr %path, i32 2621440)\n")
+    strs_push(out, "  %none = icmp slt i32 %fd, 0\n  br i1 %none, label %absent, label %there\nabsent:\n  ret i64 0\nthere:\n")
+    strs_push(out, "  %rule = alloca [2 x i64], align 8\n  store i64 %rights, ptr %rule\n  %at = getelementptr i8, ptr %rule, i64 8\n  store i32 %fd, ptr %at\n")
+    strs_push(out, "  %r = call i64 (i64, ...) @syscall(i64 445, i64 %set, i64 1, ptr %rule, i64 0)\n")
+    strs_push(out, "  %c = call i32 @close(i32 %fd)\n  ret i64 %r\n}\n\n")
+    strs_push(out, "define hidden void @nz.sandbox_enter() {\nentry:\n")
+    // Landlock's revision 6 or later: the scopes that keep signals and abstract sockets inside.
+    strs_push(out, "  %abi = call i64 (i64, ...) @syscall(i64 444, ptr null, i64 0, i64 1)\n")
+    strs_push(out, "  %new = icmp sge i64 %abi, 6\n  br i1 %new, label %rules, label %refused\nrules:\n")
+    // Every file right, every TCP right unless `NetCap`, both scopes.
+    strs_push(out, "  %attr = alloca [3 x i64], align 8\n  store i64 65535, ptr %attr\n  %a1 = getelementptr i8, ptr %attr, i64 8\n")
+    strs_push(out, "  store i64 " + (if holds(caps, "NetCap") { "0" } else { "3" }) + ", ptr %a1\n  %a2 = getelementptr i8, ptr %attr, i64 16\n  store i64 3, ptr %a2\n")
+    strs_push(out, "  %set = call i64 (i64, ...) @syscall(i64 444, ptr %attr, i64 24, i64 0)\n")
+    let mut all = "%set"
+    for i in 0..strs_len(paths) {
+        let n = int_to_str(i)
+        strs_push(out, "  %p" + n + " = call i64 @nz.sandbox_path(i64 %set, ptr @nz.sandbox_path" + n + ", i64 " + int_to_str(ints_get(rights, i)) + ")\n")
+        strs_push(out, "  %o" + n + " = or i64 " + all + ", %p" + n + "\n")
+        all = "%o" + n
+    }
+    // Every step answers 0 or a small number, and a failure -1: the sign of them all together says whether one failed.
+    strs_push(out, "  %nnp = call i64 (i64, ...) @syscall(i64 " + prctl + ", i64 38, i64 1, i64 0, i64 0, i64 0)\n")
+    strs_push(out, "  %held = call i64 (i64, ...) @syscall(i64 446, i64 %set, i64 0)\n")
+    strs_push(out, "  %set32 = trunc i64 %set to i32\n  %closed = call i32 @close(i32 %set32)\n")
+    strs_push(out, "  %prog = alloca [2 x i64], align 8\n  store i64 0, ptr %prog\n  store i16 " + count + ", ptr %prog\n")
+    strs_push(out, "  %pf = getelementptr i8, ptr %prog, i64 8\n  store ptr @nz.sandbox_filter, ptr %pf\n")
+    strs_push(out, "  %sec = call i64 (i64, ...) @syscall(i64 " + prctl + ", i64 22, i64 2, ptr %prog, i64 0, i64 0)\n")
+    strs_push(out, "  %e1 = or i64 " + all + ", %nnp\n  %e2 = or i64 %e1, %held\n  %e3 = or i64 %e2, %sec\n")
+    strs_push(out, "  %ok = icmp sge i64 %e3, 0\n  br i1 %ok, label %done, label %refused\ndone:\n  ret void\nrefused:\n")
+    strs_push(out, "  %w = call i64 @write(i32 2, ptr @nz.sandbox_why, i64 " + size + ")\n  call void @_exit(i32 2)\n  unreachable\n}\n")
+    str_join(out, "")
 }
 
 /// The entry, entering the sandbox first: no thread exists yet and nothing of the program has run.

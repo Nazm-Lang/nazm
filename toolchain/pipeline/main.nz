@@ -701,7 +701,7 @@ fn build(io: IoCap, v: VouchCap, c: Cir, tt: TypeTable, p: MirProgram, target: S
             if strs_get(rt_names, i) == "entry" { strs_set(rt_texts, i, sandbox_entry(strs_get(rt_texts, i))) }
         }
         strs_push(rt_names, "sandbox")
-        strs_push(rt_texts, sandbox_unit(main_params, tls))
+        strs_push(rt_texts, sandbox_unit(target, main_params, tls))
     }
     // A library has no process entry: C's `main` is the caller's.
     if fl.lib {

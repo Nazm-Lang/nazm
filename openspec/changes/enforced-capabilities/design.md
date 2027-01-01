@@ -23,9 +23,12 @@
    Files are `file-read*` and `file-write*`, with `subpath` under SB3, the path canonicalised at start.
 4. **Linux.** `PR_SET_NO_NEW_PRIVS`; Landlock on every program, `IoCap` included, because a Landlock domain also
    stops `ptrace` and `/proc/PID/mem` on processes outside it, and its scopes stop signals and abstract sockets
-   leaving it; then seccomp. The filter checks the architecture first and refuses x32 calls. It refuses `io_uring_*`
-   always (it opens sockets without `socket`), and `socket` and `socketpair`, `execve` and `execveat`, and a `clone`
-   without `CLONE_THREAD`, each unless granted; `clone3` answers `ENOSYS`, on which the C library uses `clone`.
+   leaving it; then seccomp. The filter checks the architecture first and refuses x32 calls. Always refused: `io_uring_*`
+   (it opens sockets without `socket`), `ptrace` and its kin, mounts and namespaces, and typing into the terminal
+   (`TIOCSTI`). Refused unless granted: `socket`; `execve` and a `clone` that is not a thread; and a file's mode, owner,
+   times and attributes, which Landlock leaves alone. `clone3` answers `ENOSYS`, on which the C library uses `clone`.
+   A local socket is refused even with `NetCap`, on macOS too: Docker's is every file on the machine.
+   Landlock leaves `stat` alone as well, and so do we: a child cannot start without it.
    Least Landlock ABI: 6 (scopes). Below it: `N0419`.
 5. **Windows.** A process cannot enter an AppContainer, so the entry starts its own executable again inside one,
    with the same arguments and streams, in a job object, and returns its status. The container has no file access

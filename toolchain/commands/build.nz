@@ -308,9 +308,9 @@ fn bd_preflight(io: IoCap, proc: ProcessCap, sp: SpawnCap, o: Opts) -> Str {
         }
         if why != "" { bd_early(io, o, "nazm: `--release` hardens " + why, 5) }
     }
-    // A sandbox is the running system's: only macOS's so far (`enforced-capabilities`).
-    if o.sandbox && bd_os(t) != "macos" {
-        bd_early(io, o, "nazm: `--sandbox` has no limits to apply on `" + t + "` yet: macOS only so far", 5)
+    // A sandbox is the running system's: macOS's and Linux's so far (`enforced-capabilities`).
+    if o.sandbox && bd_os(t) != "macos" && !ut_ends(t, "-unknown-linux-gnu") {
+        bd_early(io, o, "nazm: `--sandbox` has no limits to apply on `" + t + "` yet: macOS and Linux only so far", 5)
     }
     // The watermark is the board's.
     if o.watermark && !bd_is_board(t) {
