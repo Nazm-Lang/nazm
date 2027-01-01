@@ -182,7 +182,7 @@ fn bd_timings(tm: TimeCap, c: Clock) -> Str {
 // --- the target -------------------------------------------------------------------------------
 
 // The host's triple, as `Target::host` names it.
-fn bd_host() -> Str {
+pub fn bd_host() -> Str {
     let os = fe_host_os()
     let arch = fe_host_arch()
     if os == "macos" { return arch + "-apple-darwin" }

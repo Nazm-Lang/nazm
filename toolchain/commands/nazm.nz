@@ -45,6 +45,7 @@ use "obligations.nz"
 use "trace.nz"
 use "inspect.nz"
 use "explain.nz"
+use "profiler.nz"
 use "run.nz"
 use "live.nz"
 use "bench.nz"
@@ -145,7 +146,7 @@ fn commands() -> Strs {
     strs_push(s, "inspect")
     strs_push(s, "Print one program's facts as `nazm.inspect/2` (N48; `/2` since N104): every definition's identity, signature, effects, capabilities, provenance, Core IR and MIR digests, and the toolchain, package and lock identities — one deterministic line of JSON")
     strs_push(s, "profile")
-    strs_push(s, "Not in this release: refused. Build the program and run it once with its memory and scheduler counters on (N58), and print `nazm.profile/2`: its exit status, wall time and the counts; with `--sample`, also where its samples fell (N91)")
+    strs_push(s, "Build a program, run it once and print what the run cost as `nazm.profile/3`: its status, time, memory and tasks; with `--sample`, also where its time went, with `--flame FILE` as a flame graph")
     strs_push(s, "explain-cost")
     strs_push(s, "Print where each function allocates, retains, blocks, talks to a channel, calls C or starts a task (N52), read off MIR, each with its count per call — `at-most-once` or `unknown`, never a guess. `--json` prints `nazm.cost/2`, which since N106 also says which scheduler a native build runs the program's tasks on, and why")
     strs_push(s, "explain-flow")
@@ -424,7 +425,7 @@ fn nazm_main(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, tm: TimeCap
     if s == "inspect" { return inspect_command(io, proc, sp, c) }
     if s == "explain-cost" { return explain_cost_command(io, proc, sp, c) }
     if s == "explain-flow" { return explain_flow_command(io, c) }
-    if s == "profile" { return profile_command(io, c) }
+    if s == "profile" { return profile_command(io, proc, sp, v, tm, c) }
     if s == "run" { return run_command(io, out, tm, net, proc, sp, v, rnd, c) }
     if s == "comptime" { return comptime_command(io, out, tm, net, proc, rnd, c) }
     if s == "repl" { return repl_command(io, out, tm, net, proc, rnd, c) }
