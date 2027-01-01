@@ -1,0 +1,6 @@
+use "@std/time"
+fn take(a: Chan) -> Int { let b = ints_new(); if chan_recv(a, b) { 1 } else { 0 } }
+fn busy(t: TimeCap) -> Int { time_sleep_ms(2600); 0 }
+fn stop(t: TimeCap, h: TaskHandle) -> Int { time_sleep_ms(2400); task_kill(h); 0 }
+fn main(t: TimeCap, sp: SpawnCap) -> Int ! { spawn } { let a = chan_new(1);
+ scope { let h = task_spawn(sp, task_start(take, a)); spawn stop(t, h); spawn busy(t); } 0 }
