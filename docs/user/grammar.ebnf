@@ -360,22 +360,24 @@ compound_operator = "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=
 place = IDENT , { "." , ( IDENT | INTEGER ) | "[" , expression , "]" } ;
 
 (* @example fn main() -> Int { let mut i = 0; while i < 3 { i = i + 1; } i } *)
-while_statement = "while" , expression , block ;
+(* 0.14: a loop may be labelled, `rows: while …`, `rows: for …`, `rows: loop { … }`, and `break rows`, on one
+ * line, leaves that one; the seed's parser, which reads these examples, has no labels. *)
+while_statement = [ IDENT , ":" ] , "while" , expression , block ;
 
 (* R1a. `in` is a word only here; `..` only between a range's bounds. Each form means the
  * `while` loop `docs/user/spec.md` (*`for` loops*) gives for it. *)
 (* @example fn main() -> Int { let xs = ints_new(); ints_push(xs, 2); let mut t = 0; for x in xs { t = t + x; } for i in 0..3 { t = t + i; } t } *)
 (* @example fn main() -> Int { let ps = vec_new[(Int, Int)](); vec_push(ps, (2, 3)); let mut t = 0; for (a, b) in ps { t = t + a * b; } t } *)
-for_statement = "for" , ( IDENT | tuple_pattern ) , "in" , ( expression , ".." , expression | expression ) , block ;
+for_statement = [ IDENT , ":" ] , "for" , ( IDENT | tuple_pattern ) , "in" , ( expression , ".." , expression | expression ) , block ;
 
 (* @example fn f() -> Int { return 1; } fn main() -> Int { f() } *)
 return_statement = "return" , expression , ";" ;
 
 (* @example fn main() -> Int { let mut i = 0; while true { break; } i } *)
-break_statement = "break" , ";" ;
+break_statement = "break" , [ IDENT ] , ";" ;
 
 (* @example fn main() -> Int { let mut i = 0; while i < 3 { i = i + 1; continue; } i } *)
-continue_statement = "continue" , ";" ;
+continue_statement = "continue" , [ IDENT ] , ";" ;
 
 (* @example fn w(c: Chan) -> Int { 0 } fn main(t: SpawnCap) -> Int { let c = chan_new(1); scope { spawn w(c); } 0 } *)
 scope_statement = "scope" , block ;

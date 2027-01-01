@@ -638,11 +638,11 @@ accepts.
 | `assignment` | `place , ( "=" \| compound_operator ) , expression , ";"` |
 | `compound_operator` | `"+=" \| "-=" \| "*=" \| "/=" \| "%=" \| "&=" \| "\|=" \| "^=" \| "<<=" \| ">>="` |
 | `place` | `IDENT , { "." , ( IDENT \| INTEGER ) \| "[" , expression , "]" }` |
-| `while_statement` | `"while" , expression , block` |
-| `for_statement` | `"for" , ( IDENT \| tuple_pattern ) , "in" , ( expression , ".." , expression \| expression ) , block` |
+| `while_statement` | `[ IDENT , ":" ] , "while" , expression , block` |
+| `for_statement` | `[ IDENT , ":" ] , "for" , ( IDENT \| tuple_pattern ) , "in" , ( expression , ".." , expression \| expression ) , block` |
 | `return_statement` | `"return" , expression , ";"` |
-| `break_statement` | `"break" , ";"` |
-| `continue_statement` | `"continue" , ";"` |
+| `break_statement` | `"break" , [ IDENT ] , ";"` |
+| `continue_statement` | `"continue" , [ IDENT ] , ";"` |
 | `scope_statement` | `"scope" , block` |
 | `defer_statement` | `"defer" , block` |
 | `spawn_statement` | `"spawn" , IDENT , "(" , [ arguments ] , ")" , ";"` |
@@ -1451,8 +1451,11 @@ fn main() -> Int { let mut t = ((1, 2), 3); t.0.1 = 5; t.0.1 }
 ### `while_statement`
 
 ```ebnf
-while_statement = "while" , expression , block ;
+while_statement = [ IDENT , ":" ] , "while" , expression , block ;
 ```
+
+0.14: a loop may be labelled, `rows: while …`, `rows: for …`, `rows: loop { … }`, and `break rows`, on one
+line, leaves that one; the seed's parser, which reads these examples, has no labels.
 
 ```nazm
 fn main() -> Int { let mut i = 0; while i < 3 { i = i + 1; } i }
@@ -1461,7 +1464,7 @@ fn main() -> Int { let mut i = 0; while i < 3 { i = i + 1; } i }
 ### `for_statement`
 
 ```ebnf
-for_statement = "for" , ( IDENT | tuple_pattern ) , "in" , ( expression , ".." , expression | expression ) , block ;
+for_statement = [ IDENT , ":" ] , "for" , ( IDENT | tuple_pattern ) , "in" , ( expression , ".." , expression | expression ) , block ;
 ```
 
 R1a. `in` is a word only here; `..` only between a range's bounds. Each form means the
@@ -1488,7 +1491,7 @@ fn f() -> Int { return 1; } fn main() -> Int { f() }
 ### `break_statement`
 
 ```ebnf
-break_statement = "break" , ";" ;
+break_statement = "break" , [ IDENT ] , ";" ;
 ```
 
 ```nazm
@@ -1498,7 +1501,7 @@ fn main() -> Int { let mut i = 0; while true { break; } i }
 ### `continue_statement`
 
 ```ebnf
-continue_statement = "continue" , ";" ;
+continue_statement = "continue" , [ IDENT ] , ";" ;
 ```
 
 ```nazm

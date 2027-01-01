@@ -1524,13 +1524,21 @@ fn co_stmt(lo: Lo, s: Int) -> Str {
     let k = sx_text(t, s);
     if k == "Break" || k == "Continue" {
         if ints_len(lo.targets) == 0 { return co_stopped_stmt(lo, "a `break` outside a loop body"); }
+        // The loop it leaves: the innermost, or the one its label names.
+        let mut inside = ints_len(lo.targets);
+        let lname = sx_field(t, s, "label_span");
+        if lname >= 0 {
+            let out = ck_loops_out(lo.c, co_abs_s(lo, lname), co_abs_e(lo, lname));
+            if out < 0 || out >= inside { return co_stopped_stmt(lo, "a label the checker did not resolve"); }
+            inside = inside - out;
+        }
         let o = strs_new();
         if k == "Break" { strs_push(o, co_op_first("break")); } else { strs_push(o, co_op_first("continue")); }
-        strs_push(o, co_field("loop", int_to_str(ints_get(lo.targets, ints_len(lo.targets) - 1))));
+        strs_push(o, co_field("loop", int_to_str(ints_get(lo.targets, inside - 1))));
         strs_push(o, co_field("ends", co_ends(true)));
         strs_push(o, co_field("at", json_str(co_tree_span(lo, sx_field(t, s, "span")))));
         co_set_last(lo, 0 - 1, true);
-        return co_through_defers(lo, ints_len(lo.targets), co_object(o), sx_field(t, s, "span"));
+        return co_through_defers(lo, inside, co_object(o), sx_field(t, s, "span"));
     }
     if sx_kind(t, s) != tk_tuple() { return co_stopped_stmt(lo, str_concat("the statement ", k)); }
     let n = sx_kid(t, s, 0);

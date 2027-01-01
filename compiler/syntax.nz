@@ -759,7 +759,6 @@ fn supported() -> Str {
 fn reserved(p: Px, name: Str, span: Int) -> Bool {
     let mut why = "";
     if name == "for" { why = "`for` begins a loop, `for x in xs { … }`, and is not a name"; }
-    if name == "label" { why = "there are no loop labels; `break` leaves the innermost loop"; }
     if name == "mod" { why = "a file is the module; import one with `use \"other.nz\";`"; }
     if why == "" { return false; }
     report(p, "N0101", span, str_concat(ticked(name), " is not supported yet"), str_concat(ticked(name), " is reserved"),
@@ -2576,6 +2575,16 @@ fn block_items(p: Px, deepest: Ints) -> Int {
 // statement, 2 the tail, 3 a `let … else` whose parts are in r1–r4.
 fn statement(p: Px, deepest: Ints) -> Int {
     let t = p.t;
+    // `name: while …`, `name: for …`, `name: loop { … }`: a loop a `break name` inside it may leave.
+    if at(p, k_ident()) && kat(p, pos(p) + 1) == k_colon() && loop_at(p, pos(p) + 2) {
+        let name = peek_text(p);
+        let span = peek_span(p);
+        bump(p);
+        bump(p);
+        let s = statement(p, deepest);
+        if s < 0 { return 0 - 1; }
+        return stmt(p, sx_text(t, s), labelled(t, sx_kid(t, s, 0), name, span));
+    }
     if at(p, k_let()) && plain_let_ahead(p) == false {
         let r = let_else(p);
         if r < 0 { return 0 - 1; }
@@ -2726,6 +2735,26 @@ fn left_open(p: Px, start: Int) -> Int {
     braces
 }
 
+// Whether a loop is written at token `i`.
+fn loop_at(p: Px, i: Int) -> Bool {
+    kat(p, i) == k_while() || word_at(p, i, "for") || (word_at(p, i, "loop") && kat(p, i + 1) == k_lbrace())
+}
+
+// The struct `n` again with its label: a loop's own, or the one a `break` or `continue` names. Written
+// only where there is one, so a tree without labels is what it was.
+fn labelled(t: Tree, n: Int, name: Str, span: Int) -> Int {
+    let f = fs();
+    let first = ints_get(t.first, n);
+    let mut i = 0;
+    while i < ints_get(t.count, n) {
+        fa(f, strs_get(t.names, first + i), ints_get(t.kids, first + i));
+        i = i + 1;
+    }
+    fa(f, "label", sx_str(t, name));
+    fa(f, "label_span", span);
+    mk_struct(t, sx_text(t, n), f)
+}
+
 fn loop_control(p: Px) -> Int {
     let t = p.t;
     let is_break = at(p, k_break());
@@ -2733,12 +2762,23 @@ fn loop_control(p: Px) -> Int {
     advance(p);
     let mut word = "continue";
     if is_break { word = "break"; }
+    // A name on the same line is the loop's label; on the next, it begins a statement.
+    let mut lname = "";
+    let mut label_span = 0 - 1;
+    if at(p, k_ident()) && line_break_before(p) == false {
+        lname = peek_text(p);
+        label_span = peek_span(p);
+        bump(p);
+    }
     let semi = expect(p, k_semi(), str_concat(str_concat("after `", word), "`"));
     if semi < 0 { return 0 - 1; }
     let f = fs();
     fa(f, "span", join(t, span, semi));
-    if is_break { return mk_struct(t, "Break", f); }
-    mk_struct(t, "Continue", f)
+    let mut variant = "Continue";
+    if is_break { variant = "Break"; }
+    let s = mk_struct(t, variant, f);
+    if label_span < 0 { return s; }
+    labelled(t, s, lname, label_span)
 }
 
 fn return_node(t: Tree, value: Int, span: Int) -> Int {

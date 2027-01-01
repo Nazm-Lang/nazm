@@ -823,3 +823,31 @@ fn a_sandboxed_program_keeps_to_what_main_takes_on_windows() {
         .unwrap();
     assert!(ran.status.success(), "{}", text(&ran));
 }
+
+/// What the language gained after the seed was frozen: every case interpreted, built by each backend and compared with
+/// what it must write, or refused with exactly its errors (`tests/language`).
+#[cfg(unix)]
+#[test]
+fn the_language_the_seed_does_not_have() {
+    let work = tempfile::tempdir().unwrap();
+    let dir = work.path();
+    let built = std::thread::scope(|s| {
+        ["nazm", "pl", "cg"]
+            .map(|name| s.spawn(move || shipped(dir, name)))
+            .map(|t| t.join().unwrap())
+    });
+    let ran = Command::new("bash")
+        .arg(root().join("tests/language/run.sh"))
+        .arg(&built[0])
+        .env("NAZM_LIBRARY", root().join("library"))
+        .env("NAZM_PIPELINE", &built[1])
+        .env("NAZM_NZCG", &built[2])
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
+}

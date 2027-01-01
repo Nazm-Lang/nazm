@@ -1,0 +1,74 @@
+// Labels: a `break` or `continue` that names a loop further out.
+fn first_pair(limit: Int, wanted: Int) -> Int {
+    let mut found = 0 - 1;
+    rows: for a in 1..limit {
+        for b in a..limit {
+            if a * b == wanted { found = a * 100 + b; break rows }
+            if a * b > wanted { continue rows }
+        }
+    }
+    found
+}
+
+fn kinds(out: OutCap) ! { io } {
+    let mut i = 0
+    outer: while i < 5 {
+        i += 1
+        let mut j = 0
+        inner: loop {
+            j += 1
+            if j == 2 { continue inner }
+            if j == 4 { break inner }
+            if i == 2 { continue outer }
+            if i == 4 { break outer }
+            println(f"{i}.{j}")
+        }
+        println(f"after {i}")
+    }
+}
+
+fn owned(out: OutCap) ! { io } {
+    let words = ["a b", "stop c", "d e"]
+    lines: for line in words {
+        defer { println(f"left {line}") }
+        for w in text_split(line, " ") {
+            let held = w + "!"
+            defer { println(f"  done {held}") }
+            if w == "stop" { break lines }
+            if w == "a" { continue }
+        }
+    }
+}
+
+fn taken(xs: Vec[Option[Int]]) -> Int {
+    let mut total = 0
+    let mut at = 0
+    all: while let Some(x) = vec_get(xs, at) {
+        at += 1
+        let f = fn(n: Int) -> Int { let mut k = 0; all: loop { k += 1; if k > n { break all } } k }
+        let mut n = 0
+        while n < 10 {
+            n += 1
+            if n == x { continue all }
+            total += f(1)
+        }
+    }
+    total
+}
+
+fn main(out: OutCap) -> Int ! { io } {
+    println(int_to_str(first_pair(20, 91)))
+    println(int_to_str(first_pair(20, 23)))
+    kinds(out)
+    owned(out)
+    println(int_to_str(taken([Some(3), Some(5), None, Some(1)])))
+    let label = 7
+    println(f"label {label}")
+    let mut i = 0
+    while i < 3 {
+        i += 1
+        if i == 2 { break }
+        println(f"plain {i}")
+    }
+    0
+}
