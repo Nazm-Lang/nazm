@@ -92,6 +92,7 @@ pub fn rvalue_text(p: MirProgram, v: Rvalue) -> Str ! {} {
         Rvalue.Field(base: b, f: f) => operand_text(b) + " . " + field_text(f),
         Rvalue.FieldBorrow(base: b, f: f) => "borrow " + operand_text(b) + " . " + field_text(f),
         Rvalue.Payload(base: b, ty: t, variant: _, vname: vn, field: _, fname: fname) => "payload _" + int_to_str(b) + " as " + key(t) + "." + vn + " . " + fname,
+        Rvalue.PayloadBorrow(base: b, ty: t, variant: _, vname: vn, field: _, fname: fname) => "borrow payload _" + int_to_str(b) + " as " + key(t) + "." + vn + " . " + fname,
     }
 }
 

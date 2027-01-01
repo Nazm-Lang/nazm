@@ -5,19 +5,32 @@ use "mir.nz"
 use "types.nz"
 use "verify.nz"
 use "moves.nz"
+use "@std/text"
 
 /// The kinds of breakage, by number: a drop removed (a leak), a failure edge removed, a jump to a
-/// block that does not exist, a return of the wrong local, a move of a parameter, and the two a wrong
+/// block that does not exist, a return of the wrong local, a move of a parameter, the two a wrong
 /// move makes (small-object-allocator, design *M*): a drop after a move, and a move of a local that
-/// is read later.
-fn kinds() -> Int { 7 }
+/// is read later; and the four a wrong borrow makes (region-allocation, design *P1*): a borrow
+/// returned, its root dropped before a use of it, a borrow stored in a variant, and a borrow dropped.
+fn kinds() -> Int { 11 }
 
 fn kind_name(k: Int) -> Str {
-    if k == 0 { "a drop removed" } else if k == 1 { "a failure edge removed" } else if k == 2 { "a jump past the last block" } else if k == 3 { "a return of a local of another type" } else if k == 4 { "a parameter moved" } else if k == 5 { "a drop after a move" } else { "a move of a local read later" }
+    if k == 0 { "a drop removed" } else if k == 1 { "a failure edge removed" } else if k == 2 { "a jump past the last block" } else if k == 3 { "a return of a local of another type" } else if k == 4 { "a parameter moved" } else if k == 5 { "a drop after a move" } else if k == 6 { "a move of a local read later" } else if k == 7 { "a borrow returned" } else if k == 8 { "a root dropped before its borrow's use" } else if k == 9 { "a borrow stored in a variant" } else { "a borrow dropped" }
+}
+
+/// What the validator must say of a mutant of kind `k`, so that the check it is made for is the one that
+/// catches it; `""` where any defect will do.
+fn must_say(k: Int) -> Str {
+    if k == 7 { "returns borrowed" } else if k == 8 { "borrowed from" } else if k == 9 { "stores borrowed" } else if k == 10 { "drops borrowed" } else { "" }
+}
+
+fn caught_by(errors: Strs, k: Int) -> Bool {
+    for e in errors { if text_contains(e, must_say(k)) { return true } }
+    false
 }
 
 /// The locals the validator tracks as owning: not parameters, of a type with a release, not
-/// written by a field borrow.
+/// written by a borrow.
 fn owning(f: MirFn, tt: TypeTable) -> Ints {
     let ok = ints_new()
     for i in 0..vec_len(f.locals) {
@@ -28,11 +41,133 @@ fn owning(f: MirFn, tt: TypeTable) -> Ints {
         for s in b.stmts {
             match s {
                 Stmt.Assign(dst: d, value: Rvalue.FieldBorrow(base: _, f: _), unwind: _) => ints_set(ok, d, 0),
+                Stmt.Assign(dst: d, value: v, unwind: _) => { if borrow_of(v) >= 0 { ints_set(ok, d, 0) } },
                 _ => {},
             }
         }
     }
     ok
+}
+
+/// The local a borrowed payload or `box_get` reads from, or -1.
+fn borrow_of(v: Rvalue) -> Int {
+    match v {
+        Rvalue.PayloadBorrow(base: b, ty: _, variant: _, vname: _, field: _, fname: _) => b,
+        Rvalue.Primitive(op: op, elem: _, args: args) => {
+            if op != op_box_get_borrow() || vec_len(args) != 1 { return 0 - 1 }
+            match vec_get(args, 0) {
+                Operand.Local(l: l) => l,
+                Operand.Const(c: _) => 0 - 1,
+            }
+        },
+        _ => 0 - 1,
+    }
+}
+
+/// Block `bi` of `f` made the statements `stmts` and terminator `term`, the original kept in `undo`.
+fn replace(f: MirFn, bi: Int, stmts: Vec[Stmt], term: Vec[Term], undo: Vec[Block], at: Ints) {
+    let b = vec_get(f.blocks, bi)
+    vec_push(undo, b)
+    ints_push(at, bi)
+    vec_set(f.blocks, bi, Block(stmts: stmts, term: term, origin: b.origin, ats: b.ats, term_at: b.term_at))
+}
+
+/// `b`'s statements with `s` before statement `si`.
+fn with_before(b: Block, si: Int, s: Stmt) -> Vec[Stmt] {
+    let out: Vec[Stmt] = vec_new()
+    for j in 0..vec_len(b.stmts) {
+        if j == si { vec_push(out, s) }
+        vec_push(out, vec_get(b.stmts, j))
+    }
+    if si == vec_len(b.stmts) { vec_push(out, s) }
+    out
+}
+
+/// Mutants 7 to 10, at the first borrowed payload or `box_get` they fit: a `return` of a local of the
+/// borrow's type made one of the borrow; a drop of the owning local the borrow is taken from put just
+/// before a use of the borrow (the root's own drop is left where it was: dropping an empty local is no
+/// fault, so the use is the only one); a field of a variant made the borrow; a drop of the borrow put
+/// after the read.
+fn apply_borrows(f: MirFn, tt: TypeTable, kind: Int, undo: Vec[Block], at: Ints) -> Bool {
+    let ok = owning(f, tt)
+    // Each borrow and what it reads from, as pairs.
+    let pairs = ints_new()
+    for b in f.blocks {
+        for s in b.stmts {
+            match s {
+                Stmt.Assign(dst: d, value: v, unwind: _) => {
+                    if borrow_of(v) >= 0 {
+                        ints_push(pairs, d)
+                        ints_push(pairs, borrow_of(v))
+                    }
+                },
+                _ => {},
+            }
+        }
+    }
+    let mut k = 0
+    while k < ints_len(pairs) {
+        let d = ints_get(pairs, k)
+        let t = vec_get(f.locals, d).ty
+        // The owning local at the head of the chain of borrows, or a parameter.
+        let mut root = ints_get(pairs, k + 1)
+        let mut j = 0
+        while j < ints_len(pairs) {
+            if ints_get(pairs, j) == root {
+                root = ints_get(pairs, j + 1)
+                j = 0
+            } else { j += 2 }
+        }
+        for bi in 0..vec_len(f.blocks) {
+            let b = vec_get(f.blocks, bi)
+            if kind == 7 && t == f.ret && vec_len(b.term) == 1 {
+                match vec_get(b.term, 0) {
+                    Term.Return(l: _) => {
+                        let nt: Vec[Term] = vec_new()
+                        vec_push(nt, Term.Return(l: d))
+                        replace(f, bi, b.stmts, nt, undo, at)
+                        return true
+                    },
+                    _ => {},
+                }
+            }
+            for si in 0..vec_len(b.stmts) {
+                let s = vec_get(b.stmts, si)
+                if kind == 8 && ints_get(ok, root) == 1 && reads(s, d) {
+                    replace(f, bi, with_before(b, si, Stmt.Drop(l: root)), b.term, undo, at)
+                    return true
+                }
+                match s {
+                    Stmt.Assign(dst: x, value: Rvalue.Variant(ty: vt, variant: vi, vname: vn, fields: fs, names: ns, locals: ls), unwind: u) => {
+                        if kind == 9 {
+                            let now = ints_new()
+                            let mut put = false
+                            for l in ls {
+                                let here = !put && vec_get(f.locals, l).ty == t
+                                ints_push(now, if here { d } else { l })
+                                put = put || here
+                            }
+                            if put {
+                                let stmts: Vec[Stmt] = vec_new()
+                                for i in 0..vec_len(b.stmts) { vec_push(stmts, if i == si { Stmt.Assign(dst: x, value: Rvalue.Variant(ty: vt, variant: vi, vname: vn, fields: fs, names: ns, locals: now), unwind: u) } else { vec_get(b.stmts, i) }) }
+                                replace(f, bi, stmts, b.term, undo, at)
+                                return true
+                            }
+                        }
+                    },
+                    Stmt.Assign(dst: x, value: v, unwind: _) => {
+                        if kind == 10 && x == d && borrow_of(v) >= 0 {
+                            replace(f, bi, with_before(b, si + 1, Stmt.Drop(l: d)), b.term, undo, at)
+                            return true
+                        }
+                    },
+                    _ => {},
+                }
+            }
+        }
+        k += 2
+    }
+    false
 }
 
 /// Whether statement `s` reads `l` (names it other than as the destination it overwrites).
@@ -196,25 +331,36 @@ fn mutate_stmt(f: MirFn, s: Stmt, kind: Int) -> Vec[Stmt] {
     out
 }
 
-/// Run every mutant over every function of `p`; one line per mutant the validator missed, then a
-/// summary: how many were made and how many caught.
+/// Run every mutant over every function of `p`; one line per mutant the validator missed, a line for
+/// each kind with the functions it was made in, then a summary: how many were made and how many caught.
 pub fn mutants(p: MirProgram, tt: TypeTable) -> Strs ! {} {
     let out = strs_new()
     let mut made = 0
     let mut caught = 0
+    let sites = ints_new()
+    let found = ints_new()
+    for k in 0..kinds() {
+        ints_push(sites, 0)
+        ints_push(found, 0)
+    }
     for f in p.fns {
         if f.foreign == "" {
             for k in 0..kinds() {
                 let undo: Vec[Block] = vec_new()
                 let at = ints_new()
-                if (k < 5 && apply(f, k, undo, at)) || (k >= 5 && apply_moves(f, tt, k, undo, at)) {
+                if (k < 5 && apply(f, k, undo, at)) || ((k == 5 || k == 6) && apply_moves(f, tt, k, undo, at)) || (k >= 7 && apply_borrows(f, tt, k, undo, at)) {
                     made += 1
-                    if strs_len(verify_fn(p, tt, f)) > 0 { caught += 1 } else { strs_push(out, "missed: " + kind_name(k) + " in `" + f.identity + "`") }
+                    ints_set(sites, k, ints_get(sites, k) + 1)
+                    if caught_by(verify_fn(p, tt, f), k) {
+                        caught += 1
+                        ints_set(found, k, ints_get(found, k) + 1)
+                    } else { strs_push(out, "missed: " + kind_name(k) + " in `" + f.identity + "`") }
                     vec_set(f.blocks, ints_get(at, 0), vec_get(undo, 0))
                 }
             }
         }
     }
+    for k in 0..kinds() { strs_push(out, "kind " + int_to_str(k) + ": " + int_to_str(ints_get(sites, k)) + " made, " + int_to_str(ints_get(found, k)) + " caught: " + kind_name(k)) }
     strs_push(out, int_to_str(made) + " mutants, " + int_to_str(caught) + " caught")
     out
 }

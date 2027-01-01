@@ -60,7 +60,13 @@ pub enum Rvalue {
     Field(base: Operand, f: FieldRef),
     FieldBorrow(base: Operand, f: FieldRef),
     Payload(base: Int, ty: Str, variant: Int, vname: Str, field: Int, fname: Str),
+    /// The same read without a reference of its own: what `base` holds keeps it alive (`borrows.nz`).
+    PayloadBorrow(base: Int, ty: Str, variant: Int, vname: Str, field: Int, fname: Str),
 }
+
+/// `box_get` without a reference of its own, as `PayloadBorrow` is to `Payload`: only `borrows.nz`
+/// writes it.
+pub fn op_box_get_borrow() -> Str ! {} { "box_get_borrow" }
 
 /// A statement. An `unwind` of -1 is none: the operation cannot fail.
 pub enum Stmt {

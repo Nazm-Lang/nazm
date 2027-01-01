@@ -2,8 +2,11 @@
 //
 // Two passes per function: structure and typing over every statement and terminator, then a
 // forward dataflow over the locals that own something — no read of an empty local, no overwrite
-// of an owned one, nothing still owned at a `return` or an `unwind`. It reads MIR and the type
-// table and nothing else, and never changes either.
+// of an owned one, nothing still owned at a `return` or an `unwind`. A borrow (a field borrow, a
+// borrowed payload or `box_get`) is followed in the same dataflow: it stands from its read until what
+// it was borrowed from is dropped, moved, assigned or written into, and is not read after that. This
+// is worked out here forwards from the reads, where `borrows.nz` works backwards from the uses, and
+// asks that pass nothing. It reads MIR and the type table and nothing else, and never changes either.
 //
 // Not yet checked, for want of facts `nazm.core-ir/2` does not carry: a primitive's argument and
 // result types (the built-ins' signature table is the checker's), and the signatures of function
@@ -174,16 +177,19 @@ fn rvalue(v: Vx, value: Rvalue, want: Str, arm: Str) -> Str {
         },
         Rvalue.Field(base: b, f: f) => field_read(v, b, f, want),
         Rvalue.FieldBorrow(base: b, f: f) => field_read(v, b, f, want),
-        Rvalue.Payload(base: b, ty: t, variant: vi, vname: _, field: fi, fname: _) => {
-            if value_ty(v, b) != t { return "a payload read from something that is not its enum" }
-            if arm != int_to_str(b) + "." + int_to_str(vi) {
-                return "a payload of variant " + int_to_str(vi) + " read outside the arm that matched it"
-            }
-            let ft = field_ty(v.tt, t, int_to_str(vi) + "." + int_to_str(fi))
-            if ft != "" && !eq_ty(ft, want) { "a payload read into a local of another type" } else { "" }
-        },
+        Rvalue.Payload(base: b, ty: t, variant: vi, vname: _, field: fi, fname: _) => payload_read(v, b, t, vi, fi, want, arm),
+        Rvalue.PayloadBorrow(base: b, ty: t, variant: vi, vname: _, field: fi, fname: _) => payload_read(v, b, t, vi, fi, want, arm),
         _ => "",
     }
+}
+
+fn payload_read(v: Vx, b: Int, t: Str, vi: Int, fi: Int, want: Str, arm: Str) -> Str {
+    if value_ty(v, b) != t { return "a payload read from something that is not its enum" }
+    if arm != int_to_str(b) + "." + int_to_str(vi) {
+        return "a payload of variant " + int_to_str(vi) + " read outside the arm that matched it"
+    }
+    let ft = field_ty(v.tt, t, int_to_str(vi) + "." + int_to_str(fi))
+    if ft != "" && !eq_ty(ft, want) { "a payload read into a local of another type" } else { "" }
 }
 
 fn field_read(v: Vx, b: Operand, f: FieldRef, want: Str) -> Str {
@@ -319,8 +325,9 @@ fn structure(v: Vx) {
 // --- ownership -----------------------------------------------------------------------------------
 
 /// The state of one tracked local: 0 empty, 1 owned, 2 either (two paths disagreed), 3 empty because
-/// a `move` took its value (on every path; a `drop` of it then is a defect, design *M*). A block's
-/// entry state is a `Bytes` of them, or none yet.
+/// a `move` took its value (on every path; a `drop` of it then is a defect, design *M*). A borrow's
+/// 1 is standing, and 4 is that what it was borrowed from is gone. A block's entry state is a `Bytes`
+/// of them, or none yet.
 fn st_join(into: Bytes, from: Bytes) -> Bool {
     let mut changed = false
     for i in 0..bytes_len(into) {
@@ -335,8 +342,8 @@ fn st_join(into: Bytes, from: Bytes) -> Bool {
     changed
 }
 
-/// Whether a state is empty: never filled or dropped (0), or moved out (3).
-fn empty(s: Int) -> Bool { s == 0 || s == 3 }
+/// Whether a state is empty: never filled or dropped (0), moved out (3), or a borrow of what is gone (4).
+fn empty(s: Int) -> Bool { s == 0 || s == 3 || s == 4 }
 
 fn st_copy(s: Bytes) -> Bytes {
     let out = bytes_new(bytes_len(s))
@@ -349,6 +356,8 @@ struct Ox {
     /// A local's tracked index, or -1.
     index: Ints,
     borrowed: Ints,
+    /// The tracked borrows taken from each local, directly or through other borrows.
+    lent: Vec[Ints],
     bi: Int,
 }
 
@@ -362,7 +371,14 @@ fn read(o: Ox, st: Bytes, l: Int, what: Str) {
     let s = Int(bytes_get(st, i))
     if s == 0 { report(o.v, "bb" + int_to_str(o.bi) + ": " + what + " _" + int_to_str(l) + " when it is empty"); }
     if s == 3 { report(o.v, "bb" + int_to_str(o.bi) + ": " + what + " _" + int_to_str(l) + " after a move took its value"); }
-    if s == 2 { report(o.v, "bb" + int_to_str(o.bi) + ": " + what + " _" + int_to_str(l) + " when it may be empty"); }
+    if s == 2 { report(o.v, "bb" + int_to_str(o.bi) + ": " + what + " _" + int_to_str(l) + (if is_borrowed(o, l) { " when what it is borrowed from may be gone" } else { " when it may be empty" })); }
+    if s == 4 { report(o.v, "bb" + int_to_str(o.bi) + ": " + what + " _" + int_to_str(l) + " after what it is borrowed from is gone"); }
+}
+
+/// What `l` holds is dropped, moved, replaced or written into: no borrow taken from it stands.
+fn gone(o: Ox, st: Bytes, l: Int) {
+    if l < 0 || l >= vec_len(o.lent) { return }
+    for y in vec_get(o.lent, l) { if Int(bytes_get(st, tracked(o, y))) != 0 { set(o, st, y, 4) } }
 }
 
 fn set(o: Ox, st: Bytes, l: Int, s: Int) {
@@ -425,9 +441,154 @@ fn rvalue_reads(value: Rvalue) -> Ints {
         Rvalue.Field(base: b, f: _) => { one(b, out); },
         Rvalue.FieldBorrow(base: b, f: _) => { one(b, out); },
         Rvalue.Payload(base: b, ty: _, variant: _, vname: _, field: _, fname: _) => ints_push(out, b),
+        Rvalue.PayloadBorrow(base: b, ty: _, variant: _, vname: _, field: _, fname: _) => ints_push(out, b),
         _ => {},
     }
     out
+}
+
+/// The local a borrow reads from, -1 for a constant, or -2 when `value` is no borrow.
+fn lender(value: Rvalue) -> Int {
+    let from = ints_new()
+    match value {
+        Rvalue.FieldBorrow(base: b, f: _) => { one(b, from); },
+        Rvalue.PayloadBorrow(base: b, ty: _, variant: _, vname: _, field: _, fname: _) => { ints_push(from, b); },
+        Rvalue.Primitive(op: op, elem: _, args: args) => {
+            if op != op_box_get_borrow() { return 0 - 2 }
+            operand_reads(args, from);
+        },
+        _ => { return 0 - 2 },
+    }
+    if ints_len(from) == 1 { ints_get(from, 0) } else { 0 - 1 }
+}
+
+/// For each local, the borrows in `index` taken from it, directly or through other borrows.
+fn lent_of(f: MirFn, index: Ints) -> Vec[Ints] {
+    let n = vec_len(f.locals)
+    let out: Vec[Ints] = vec_new()
+    let from: Vec[Ints] = vec_new()
+    for i in 0..n {
+        vec_push(out, ints_new())
+        vec_push(from, ints_new())
+    }
+    for b in f.blocks {
+        for s in b.stmts {
+            match s {
+                Stmt.Assign(dst: d, value: value, unwind: _) => {
+                    let l = lender(value)
+                    if l >= 0 && l < n { ints_push(vec_get(from, d), l) }
+                },
+                _ => {},
+            }
+        }
+    }
+    for y in 0..n {
+        if ints_get(index, y) >= 0 && ints_len(vec_get(from, y)) > 0 {
+            let seen = ints_new()
+            let work = ints_new()
+            for x in vec_get(from, y) { ints_push(work, x) }
+            while ints_len(work) > 0 {
+                let x = ints_pop(work)
+                let mut have = false
+                for z in seen { if z == x { have = true } }
+                if !have {
+                    ints_push(seen, x)
+                    if x != y { ints_push(vec_get(out, x), y) }
+                    for z in vec_get(from, x) { ints_push(work, z) }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// What a borrowed payload or `box_get` may be used for (region-allocation, design *P1*): nothing that
+/// keeps it, moves it or gives it up. It is no parameter and no capture, and only borrows assign it.
+fn borrow_uses(v: Vx) {
+    let f = v.f
+    let is = ints_new()
+    for i in 0..vec_len(f.locals) { ints_push(is, 0) }
+    let mut any = false
+    for b in f.blocks {
+        for s in b.stmts {
+            match s {
+                Stmt.Assign(dst: d, value: Rvalue.PayloadBorrow(base: _, ty: _, variant: _, vname: _, field: _, fname: _), unwind: _) => {
+                    ints_set(is, d, 1)
+                    any = true
+                },
+                Stmt.Assign(dst: d, value: Rvalue.Primitive(op: op, elem: _, args: args), unwind: _) => {
+                    if op == op_box_get_borrow() {
+                        if lender(Rvalue.Primitive(op: op, elem: "", args: args)) < 0 { report(v, "borrows from a box that is not a local"); }
+                        ints_set(is, d, 1)
+                        any = true
+                    }
+                },
+                _ => {},
+            }
+        }
+    }
+    if !any { return }
+    for i in 0..f.params { if ints_get(is, i) == 1 { report(v, "borrows into parameter _" + int_to_str(i)); } }
+    for c in f.captures { if c >= 0 && c < ints_len(is) && ints_get(is, c) == 1 { report(v, "borrows into capture _" + int_to_str(c)); } }
+    for bi in 0..vec_len(f.blocks) {
+        let b = vec_get(f.blocks, bi)
+        for s in b.stmts {
+            match s {
+                Stmt.Assign(dst: d, value: value, unwind: _) => {
+                    if ints_get(is, d) == 1 && lender(value) == 0 - 2 { report(v, "bb" + int_to_str(bi) + ": assigns borrowed _" + int_to_str(d) + " a value of its own"); }
+                    match value {
+                        Rvalue.Call(callee: _, args: _) => {},
+                        Rvalue.Field(base: _, f: _) => {},
+                        Rvalue.FieldBorrow(base: _, f: _) => {},
+                        Rvalue.Payload(base: _, ty: _, variant: _, vname: _, field: _, fname: _) => {},
+                        Rvalue.PayloadBorrow(base: _, ty: _, variant: _, vname: _, field: _, fname: _) => {},
+                        Rvalue.Compare(op: _, law: _, operand: _, a: _, b: _) => {},
+                        Rvalue.Hash(operand: _, value: _) => {},
+                        // A copy takes a reference of its own.
+                        Rvalue.Copy(l: _) => {},
+                        // `ownership` says it: a borrow is never moved.
+                        Rvalue.Move(l: _) => {},
+                        Rvalue.Record(ty: _, fields: _, names: _, locals: ls) => { for l in ls { keeps(v, is, bi, l, "stores") } },
+                        Rvalue.Variant(ty: _, variant: _, vname: _, fields: _, names: _, locals: ls) => { for l in ls { keeps(v, is, bi, l, "stores") } },
+                        Rvalue.Primitive(op: op, elem: _, args: args) => {
+                            if op != "box_get" && op != op_box_get_borrow() {
+                                let ls = ints_new()
+                                operand_reads(args, ls);
+                                for l in ls { keeps(v, is, bi, l, "hands `" + op + "`") }
+                            }
+                        },
+                        _ => { for l in rvalue_reads(value) { keeps(v, is, bi, l, "keeps") } },
+                    }
+                },
+                Stmt.SetField(base: base, path: _, value: value) => {
+                    keeps(v, is, bi, base, "writes into");
+                    keeps(v, is, bi, value, "stores");
+                },
+                Stmt.SetElement(base: base, path: _, value: value, unwind: _) => {
+                    keeps(v, is, bi, base, "writes into");
+                    keeps(v, is, bi, value, "stores");
+                },
+                Stmt.Spawn(list: _, callee: _, args: args, unwind: _) => {
+                    let ls = ints_new()
+                    operand_reads(args, ls);
+                    for l in ls { keeps(v, is, bi, l, "gives a task") }
+                },
+                _ => {},
+            }
+        }
+        match term_of(b) {
+            Term.Return(l: l) => { keeps(v, is, bi, l, "returns"); },
+            Term.Exit(o: Operand.Local(l: l)) => { keeps(v, is, bi, l, "exits with"); },
+            Term.Branch(cond: Operand.Local(l: l), then: _, other: _) => { keeps(v, is, bi, l, "branches on"); },
+            _ => {},
+        }
+    }
+}
+
+fn keeps(v: Vx, is: Ints, bi: Int, l: Int, what: Str) {
+    if l >= 0 && l < ints_len(is) && ints_get(is, l) == 1 {
+        report(v, "bb" + int_to_str(bi) + ": " + what + " borrowed _" + int_to_str(l));
+    }
 }
 
 fn is_borrowed(o: Ox, l: Int) -> Bool {
@@ -475,7 +636,7 @@ fn ownership(v: Vx) {
     for b in f.blocks {
         for s in b.stmts {
             match s {
-                Stmt.Assign(dst: d, value: Rvalue.FieldBorrow(base: _, f: _), unwind: _) => ints_set(borrowed, d, 1),
+                Stmt.Assign(dst: d, value: value, unwind: _) => { if lender(value) != 0 - 2 { ints_set(borrowed, d, 1) } },
                 _ => {},
             }
         }
@@ -484,13 +645,14 @@ fn ownership(v: Vx) {
     let of_index = ints_new()
     for i in 0..vec_len(f.locals) {
         let t = vec_get(f.locals, i).ty
-        if i >= f.params && ints_get(borrowed, i) == 0 && (t == "Tasks" || managed(v.tt, t)) {
+        if i >= f.params && (t == "Tasks" || managed(v.tt, t)) {
             ints_push(index, ints_len(of_index))
             ints_push(of_index, i)
         } else {
             ints_push(index, 0 - 1)
         }
     }
+    let lent = lent_of(f, index)
     let n = vec_len(f.blocks)
     let entry: Vec[Bytes] = vec_new()
     let have = ints_new()
@@ -512,7 +674,7 @@ fn ownership(v: Vx) {
         let bi = next_block(f, work)
         let b = vec_get(f.blocks, bi)
         let st = st_copy(vec_get(entry, bi))
-        let o = Ox(v: v, index: index, borrowed: borrowed, bi: bi)
+        let o = Ox(v: v, index: index, borrowed: borrowed, lent: lent, bi: bi)
         for s in b.stmts {
             let u = stmt_unwind(s)
             if u >= 0 { flow(entry, have, work, u, st) }
@@ -525,25 +687,29 @@ fn ownership(v: Vx) {
                             if is_borrowed(o, l) { report(v, "bb" + int_to_str(bi) + ": moves borrowed _" + int_to_str(l)); }
                             read(o, st, l, "moves");
                             set(o, st, l, 3);
+                            gone(o, st, l);
                         },
                         Rvalue.Copy(l: l) => { read(o, st, l, "copies"); },
                         Rvalue.Record(ty: _, fields: _, names: _, locals: ls) => {
                             for l in ls {
                                 read(o, st, l, "moves");
                                 set(o, st, l, 0);
+                                gone(o, st, l);
                             }
                         },
                         Rvalue.Variant(ty: _, variant: _, vname: _, fields: _, names: _, locals: ls) => {
                             for l in ls {
                                 read(o, st, l, "moves");
                                 set(o, st, l, 0);
+                                gone(o, st, l);
                             }
                         },
                         _ => {},
                     }
+                    gone(o, st, d);
                     let i = tracked(o, d)
                     if i >= 0 {
-                        if !empty(Int(bytes_get(st, i))) { report(v, "bb" + int_to_str(bi) + ": overwrites _" + int_to_str(d) + " while it may still own a value"); }
+                        if !is_borrowed(o, d) && !empty(Int(bytes_get(st, i))) { report(v, "bb" + int_to_str(bi) + ": overwrites _" + int_to_str(d) + " while it may still own a value"); }
                         bytes_set(st, i, UInt8(1))
                     }
                 },
@@ -551,11 +717,15 @@ fn ownership(v: Vx) {
                     read(o, st, base, "writes a field of");
                     read(o, st, value, "moves");
                     set(o, st, value, 0);
+                    gone(o, st, base);
+                    gone(o, st, value);
                 },
                 Stmt.SetElement(base: base, path: _, value: value, unwind: _) => {
                     read(o, st, base, "writes an element of");
                     read(o, st, value, "moves");
                     set(o, st, value, 0);
+                    gone(o, st, base);
+                    gone(o, st, value);
                 },
                 Stmt.Drop(l: l) => {
                     if is_borrowed(o, l) { report(v, "bb" + int_to_str(bi) + ": drops borrowed _" + int_to_str(l)); }
@@ -566,6 +736,7 @@ fn ownership(v: Vx) {
                         report(v, "bb" + int_to_str(bi) + ": drops _" + int_to_str(l) + " after a move took its value");
                     }
                     set(o, st, l, 0);
+                    gone(o, st, l);
                 },
                 Stmt.ScopeOpen(list: l, unwind: _) => {
                     let i = tracked(o, l)
@@ -593,14 +764,14 @@ fn ownership(v: Vx) {
                 read(o, st, l, "returns");
                 let returned = tracked(o, l)
                 for i in 0..bytes_len(st) {
-                    if i != returned && !empty(Int(bytes_get(st, i))) {
+                    if i != returned && !is_borrowed(o, ints_get(of_index, i)) && !empty(Int(bytes_get(st, i))) {
                         report(v, "bb" + int_to_str(bi) + ": returns while _" + int_to_str(ints_get(of_index, i)) + " may still own a value (a leak)");
                     }
                 }
             },
             Term.Unwind => {
                 for i in 0..bytes_len(st) {
-                    if !empty(Int(bytes_get(st, i))) {
+                    if !is_borrowed(o, ints_get(of_index, i)) && !empty(Int(bytes_get(st, i))) {
                         report(v, "bb" + int_to_str(bi) + ": unwinds while _" + int_to_str(ints_get(of_index, i)) + " may still own a value (a leak)");
                     }
                 }
@@ -629,7 +800,10 @@ pub fn verify_fn(p: MirProgram, tt: TypeTable, f: MirFn) -> Strs ! {} {
         if vec_len(f.blocks) > 0 || vec_len(f.locals) != f.params { report(v, "a foreign function with a body"); }
     } else {
         structure(v)
-        if strs_len(v.out) == 0 { ownership(v) }
+        if strs_len(v.out) == 0 {
+            ownership(v)
+            borrow_uses(v)
+        }
     }
     let errors = strs_new()
     for e in v.out { strs_push(errors, "`" + f.name + "`: " + e) }

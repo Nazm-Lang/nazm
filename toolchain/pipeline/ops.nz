@@ -1283,6 +1283,13 @@ fn box_get(fx: Fx, dst: Int, args: Vec[Operand], t: Str) {
     read_element(fx, dst, slot, t);
 }
 
+/// `box_get_borrow`: the value's bits with no reference taken; the box keeps them (`borrows.nz`).
+fn box_get_borrow(fx: Fx, dst: Int, args: Vec[Operand], t: Str) {
+    let h = arg_value(fx, args, 0)
+    let slot = ptr_off(fx, h, rb_value_offset())
+    read_borrowed(fx, dst, slot, t);
+}
+
 /// `box_fill`: the one element written into the room `box_fresh` made (`prims::box_fill`).
 // --- the field-by-field layout (`--layout soa`, N68, `op/soa.rs`) ---------------------------------
 
@@ -1415,8 +1422,8 @@ fn primitive_of(fx: Fx, dst: Int, op: Str, elem: Str, args: Vec[Operand]) {
     // their operations is the `Vec` one it means.
     // A box is one block, its count and its value (small-object-allocator, `rtbox.nz`).
     // A box of a record laid out field by field is its `Vec`'s one element (`--layout soa`).
-    let soa_box = (op == "box_fresh" || op == "box_fill" || op == "box_get") && strs_len(soa_elem_fields(fx.lo, element(op, elem))) > 0
-    if soa_box && op != "box_get" {
+    let soa_box = (op == "box_fresh" || op == "box_fill" || op == "box_get" || op == op_box_get_borrow()) && strs_len(soa_elem_fields(fx.lo, element(op, elem))) > 0
+    if soa_box && op != "box_get" && op != op_box_get_borrow() {
         primitive_of(fx, dst, if op == "box_fresh" { "vec_new" } else { "vec_push" }, elem, args)
         return
     }
@@ -1425,6 +1432,11 @@ fn primitive_of(fx: Fx, dst: Int, op: Str, elem: Str, args: Vec[Operand]) {
     if op == "box_fresh" { if seed_box { seed_box_fresh(fx, dst, element(op, elem)) } else { box_fresh(fx, dst, element(op, elem)) }; return }
     if op == "box_fill" { if seed_box { seed_box_fill(fx, dst, args, element(op, elem)) } else { box_fill(fx, dst, args, element(op, elem)) }; return }
     if op == "box_get" && !soa_box && !seed_box { box_get(fx, dst, args, element(op, elem)); return }
+    if op == op_box_get_borrow() {
+        // The pass never runs under `--seed-boxes`, and a box laid out field by field owns nothing.
+        if soa_box || seed_box { defect(fx.lo, "a borrowed read of a box that is not one block") } else { box_get_borrow(fx, dst, args, element(op, elem)) }
+        return
+    }
     if op == "chain_empty" { primitive(fx, dst, "vec_new", elem, args); return }
     if op == "chain_push" { primitive(fx, dst, "vec_push", elem, args); return }
     if op == "chain_len" { primitive(fx, dst, "vec_len", elem, args); return }
@@ -4467,6 +4479,12 @@ fn assign(fx: Fx, dst: Int, v: Rvalue) {
             let a = ptr_off(fx, p, off)
             read_owned(fx, dst, a, field_ty(fx.lo.lx.tt, t, int_to_str(v) + "." + int_to_str(fi)));
         },
+        Rvalue.PayloadBorrow(base: b, ty: t, variant: v, vname: _, field: fi, fname: _) => {
+            let p = addr(fx, b)
+            let off = payload_offset(fx, t, v, fi)
+            let a = ptr_off(fx, p, off)
+            read_borrowed(fx, dst, a, field_ty(fx.lo.lx.tt, t, int_to_str(v) + "." + int_to_str(fi)));
+        },
     }
 }
 
@@ -4653,10 +4671,12 @@ fn rvalue_reads(v: Rvalue, out: Ints) {
         Rvalue.Field(base: o, f: _) => { operand_local(o, out); },
         Rvalue.FieldBorrow(base: o, f: _) => { operand_local(o, out); },
         Rvalue.Payload(base: l, ty: _, variant: _, vname: _, field: _, fname: _) => { ints_push(out, l); },
+        Rvalue.PayloadBorrow(base: l, ty: _, variant: _, vname: _, field: _, fname: _) => { ints_push(out, l); },
     }
 }
 
-fn mentions(s: Stmt) -> Ints {
+/// The locals a statement names but for the one it assigns.
+pub fn mentions(s: Stmt) -> Ints ! {} {
     let out = ints_new()
     match s {
         Stmt.Assign(dst: _, value: v, unwind: _) => { rvalue_reads(v, out); },
@@ -4686,7 +4706,8 @@ fn mentions(s: Stmt) -> Ints {
     out
 }
 
-fn term_reads(t: Term) -> Ints {
+/// The locals a terminator names.
+pub fn term_reads(t: Term) -> Ints ! {} {
     let out = ints_new()
     match t {
         Term.Branch(cond: c, then: _, other: _) => { operand_local(c, out); },

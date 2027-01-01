@@ -441,6 +441,7 @@ fn note_rvalue(v: Rvalue, used: Strs, lx: Lx) {
         Rvalue.Record(ty: t, fields: _, names: _, locals: _) => strs_push(used, t),
         Rvalue.Variant(ty: t, variant: _, vname: _, fields: _, names: _, locals: _) => strs_push(used, t),
         Rvalue.Payload(base: _, ty: t, variant: _, vname: _, field: _, fname: _) => strs_push(used, t),
+        Rvalue.PayloadBorrow(base: _, ty: t, variant: _, vname: _, field: _, fname: _) => strs_push(used, t),
         Rvalue.Field(base: _, f: r) => strs_push(used, r.rec),
         Rvalue.FieldBorrow(base: _, f: r) => strs_push(used, r.rec),
         // Supervision's `elem` is a function or a scope's list, not a type.
