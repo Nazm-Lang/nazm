@@ -1,0 +1,20 @@
+## 1. macOS
+- [ ] 1.1 The `sandbox` unit, the entry's call, `main`'s capability set; `--sandbox` in `build` and `run`; `N0419`
+- [ ] 1.2 Attack tests from Nazm and from C, each also run without the option
+- [ ] 1.3 Every std module's tests under `--sandbox` with the capabilities it documents; name lookup and TLS among them
+
+## 2. Linux (aarch64, x86_64)
+- [ ] 2.1 Landlock and seccomp in the unit, both architectures' call numbers
+- [ ] 2.2 The same attacks in the container, `io_uring`, `ptrace` and x32 added; a kernel without Landlock is `N0419`
+
+## 3. Narrower grants
+- [ ] 3.1 `--allow-read`, `--allow-write`, `--allow-port` on macOS and Linux
+
+## 4. Windows
+- [ ] 4.1 A trial on a real PC: AppContainer with access-list entries against a restricted token; the choice is logged
+- [ ] 4.2 The entry's second start, job object, attacks
+
+## 5. Closing
+- [ ] 5.1 Specification, guide page (a safe command runner), diagnostics, limitations, stability, support, capability matrix
+- [ ] 5.2 Mutation entries for every clause and refused call; the corpus unchanged without the option
+- [ ] 5.3 Start-up cost in a quiet window; both code generators; the full gate
