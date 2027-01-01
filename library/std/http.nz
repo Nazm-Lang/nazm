@@ -1647,6 +1647,21 @@ fn cert_host(host: Str) -> Str ! {} {
     if str_len(host) > 1 && str_byte(host, 0) == 91 { str_slice(host, 1, str_len(host) - 1) } else { host }
 }
 
+// A connection to the first of `addrs` that takes one, or the last one's error. The time is shared out among them, so an
+// address that never answers leaves some for the next.
+fn connect_first(net: NetCap, addrs: Strs, timeout_ms: Int) -> Result[TcpStream, IoError] ! { io } {
+    let n = strs_len(addrs);
+    let each = if timeout_ms > n { timeout_ms / n } else { timeout_ms };
+    let mut i = 0;
+    while i < n - 1 {
+        match tcp_connect(net, strs_get(addrs, i), each) {
+            Result.Ok(value: s) => { return Result[TcpStream, IoError].Ok(value: s); },
+            Result.Err(error: e) => { i = i + 1; },
+        }
+    }
+    tcp_connect(net, strs_get(addrs, n - 1), each)
+}
+
 // A connection to `url`; over TLS for `https`, with configuration `cfg`, or the platform's store
 // when it is `0`.
 fn connect_with(net: NetCap, url: Str, o: ClientOptions, cfg: Int) -> Result[HttpClient, HttpError] ! { io } {
@@ -1654,18 +1669,20 @@ fn connect_with(net: NetCap, url: Str, o: ClientOptions, cfg: Int) -> Result[Htt
         Result.Ok(value: u) => u,
         Result.Err(error: e) => { return Result[HttpClient, HttpError].Err(error: e); },
     };
-    let addr = if str_byte(u.host, 0) == 91 || is_ipv4_literal(u.host) {
-        str_concat(str_concat(u.host, ":"), int_to_str(u.port))
+    let addrs = if str_byte(u.host, 0) == 91 || is_ipv4_literal(u.host) {
+        let one = strs_new();
+        strs_push(one, str_concat(str_concat(u.host, ":"), int_to_str(u.port)));
+        one
     } else {
         match net_resolve(net, u.host, u.port) {
             Result.Ok(value: all) => {
                 if strs_len(all) == 0 { return Result[HttpClient, HttpError].Err(error: HttpError.Io(error: io_context(io_error_new(IoErrorKind.NotFound(), "no address"), u.host))); }
-                strs_get(all, 0)
+                all
             },
             Result.Err(error: e) => { return Result[HttpClient, HttpError].Err(error: HttpError.Io(error: e)); },
         }
     };
-    match tcp_connect(net, addr, o.timeout_ms) {
+    match connect_first(net, addrs, o.timeout_ms) {
         Result.Ok(value: s) => {
             tcp_set_timeout(s, o.timeout_ms);
             let pending = vec_new[Str]();
