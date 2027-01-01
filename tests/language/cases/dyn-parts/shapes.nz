@@ -1,0 +1,22 @@
+// A trait other modules make objects of, and a maker that hides which types there are.
+pub trait Area {
+    fn area(self: Self) -> Int;
+    fn label(self: Self) -> Str { f"area {self.area()}" }
+}
+
+pub struct Point { side: Int }
+
+impl Area for Point {
+    fn area(self: Point) -> Int { self.side * self.side }
+    fn label(self: Point) -> Str { "a point" }
+}
+
+struct Hidden { n: Int }
+
+impl Area for Hidden { fn area(self: Hidden) -> Int { self.n } }
+
+pub fn hidden(n: Int) -> dyn Area { dyn Area(Hidden(n)) }
+
+pub struct Box2 { kept: dyn Area, others: Vec[dyn Area] }
+
+pub fn boxed(a: dyn Area) -> Box2 { Box2(kept: a, others: [a, hidden(5)]) }

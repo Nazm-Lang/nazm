@@ -1599,7 +1599,7 @@ pub fn bi_identity() -> Strs {
     strs_push(s, "Select");
     strs_push(s, "TaskHandle");
     strs_push(s, "TaskStart");
-    strs_push(s, "113");
+    strs_push(s, "115");
     strs_push(s, "ALIAS_COLLIDES");
     strs_push(s, "ALREADY_DEFINED_IN_SCOPE");
     strs_push(s, "AMBIGUOUS_IMPORT");
@@ -1692,6 +1692,8 @@ pub fn bi_identity() -> Strs {
     strs_push(s, "TASK_START_CALLEE");
     strs_push(s, "TRAIT_METHOD_SELF");
     strs_push(s, "TRAIT_NOT_A_TYPE");
+    strs_push(s, "TRAIT_OBJECT_REFUSED");
+    strs_push(s, "TRAIT_OBJECT_VALUE");
     strs_push(s, "TYPE_ARGUMENTS_ON_NON_GENERIC");
     strs_push(s, "TYPE_MISMATCH");
     strs_push(s, "TYPE_NESTING_TOO_DEEP");

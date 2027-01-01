@@ -1,0 +1,4 @@
+// A module that offers an object and not its trait.
+use "shapes.nz"
+
+pub fn made() -> dyn Area { hidden(1) }

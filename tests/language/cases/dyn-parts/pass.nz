@@ -1,0 +1,6 @@
+// A module that passes objects on, and does not name their trait.
+use "shapes.nz" as s
+
+pub fn kept(b: s::Box2) -> Vec[dyn s::Area] { b.others }
+
+pub use "shapes.nz" { Area }

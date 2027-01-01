@@ -1,0 +1,34 @@
+// A file's contents that come out of a trait object's method, as out of a call of it: every impl in the program, and a
+// default one leaves to its trait (`N0372`).
+trait Source {
+    fn whole(self: Self, io: IoCap) -> Str ! { io } { read_file("x") }
+    fn part(self: Self, io: IoCap) -> Str ! { io };
+    fn named(self: Self) -> Str;
+}
+
+struct File { name: Str }
+
+impl Source for File {
+    fn part(self: File, io: IoCap) -> Str ! { io } { read_file(self.name) }
+    fn named(self: File) -> Str { self.name }
+}
+
+fn by_default(x: dyn Source, io: IoCap) ! { io } { write_file(x.whole(io), "d"); }
+
+fn by_impl(x: dyn Source, io: IoCap) ! { io } { write_file(x.part(io), "d"); }
+
+// What the object is made of comes out with it.
+fn by_value(io: IoCap) ! { io } {
+    let xs: Vec[dyn Source] = [dyn Source(File(name: read_file("y")))]
+    for x in xs { write_file(x.named(), "d"); }
+}
+
+fn free(x: dyn Source, io: IoCap) ! { io } { write_file("z", x.named()); }
+
+fn main(io: IoCap) -> Int ! { io } {
+    by_default(dyn Source(File("a")), io);
+    by_impl(dyn Source(File("a")), io);
+    by_value(io);
+    free(dyn Source(File("a")), io);
+    0
+}

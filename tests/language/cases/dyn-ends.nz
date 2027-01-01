@@ -1,0 +1,73 @@
+// What a trait object holds is given back when a task that has one fails, or is killed, wherever it was.
+use "@std/supervise"
+
+trait Step {
+    fn step(self: Self, n: Int) -> Int;
+    fn wait(self: Self, c: Chan[Int]) -> Int { let got: Ints = []; chan_recv_of(c, got); ints_len(got) }
+}
+
+struct Reads { xs: Ints, name: Str }
+
+struct Runs { inner: dyn Step, log: Strs }
+
+impl Step for Reads { fn step(self: Reads, n: Int) -> Int { ints_get(self.xs, n) + str_len(self.name) } }
+
+impl Step for Runs {
+    fn step(self: Runs, n: Int) -> Int {
+        strs_push(self.log, f"step {n}");
+        self.inner.step(n) + strs_len(self.log)
+    }
+}
+
+fn reads(n: Int) -> Reads { Reads(xs: [n, n + 1, n + 2], name: f"reads {n}") }
+
+fn runs(n: Int) -> dyn Step { dyn Step(Runs(inner: dyn Step(reads(n)), log: [])) }
+
+fn lasts(out: Chan[Int]) {
+    let x = runs(1)
+    chan_send_of(out, x.step(0) + x.step(2));
+}
+
+// It fails in the method, two objects deep, with others in a list beside it.
+fn in_method(out: Chan[Int]) {
+    let all: Vec[dyn Step] = [runs(1), dyn Step(reads(4))]
+    let mut n = 0
+    for x in all { n += x.step(1) }
+    for x in all { n += x.step(3) }
+    chan_send_of(out, n);
+}
+
+// It fails in the value an object would have been made of, and in an argument after the receiver.
+fn in_making(out: Chan[Int]) {
+    let xs: Vec[dyn Step] = [runs(1), dyn Step(Runs(inner: runs(2), log: [f"{ints_get([1], 5)}"]))]
+    chan_send_of(out, vec_len(xs));
+}
+
+fn in_argument(out: Chan[Int]) { chan_send_of(out, runs(3).step(ints_get([1], 5))); }
+
+fn waits(ready: Chan[Int], never: Chan[Int]) {
+    let x = runs(1)
+    chan_send_of(ready, 1);
+    chan_send_of(ready, x.wait(never));
+}
+
+fn main(console: OutCap, sp: SpawnCap) ! { io, spawn } {
+    let ends: Chan[Int] = chan_new_of(20)
+    let out: Chan[Int] = chan_new_of(20)
+    scope { let t = task_start(lasts, out); println("lasts: " + sup_exit_show(sup_await(task_spawn_trapped(sp, t, ends)))); }
+    scope { let t = task_start(in_method, out); println("in_method: " + sup_exit_show(sup_await(task_spawn_trapped(sp, t, ends)))); }
+    scope { let t = task_start(in_making, out); println("in_making: " + sup_exit_show(sup_await(task_spawn_trapped(sp, t, ends)))); }
+    scope { let t = task_start(in_argument, out); println("in_argument: " + sup_exit_show(sup_await(task_spawn_trapped(sp, t, ends)))); }
+    scope {
+        let ready: Chan[Int] = chan_new_of(2)
+        let never: Chan[Int] = chan_new_of(1)
+        let t = task_spawn_trapped(sp, task_start(waits, ready, never), ends)
+        let got: Ints = []
+        chan_recv_of(ready, got);
+        task_kill(t);
+        println("waits: " + sup_exit_show(sup_await(t)));
+    }
+    let sent: Ints = []
+    chan_recv_of(out, sent);
+    println(f"{ints_get(sent, 0)}");
+}

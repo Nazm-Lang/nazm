@@ -1,0 +1,20 @@
+// `dyn Trait` across modules: one trait's objects made in three of them, of two types of one name among others.
+use "dyn-parts/other.nz" as o
+use "dyn-parts/pass.nz"
+use "dyn-parts/shapes.nz" as s
+
+fn total(xs: Vec[dyn s::Area]) -> Int {
+    let mut n = 0
+    for x in xs { n += x.area() }
+    n
+}
+
+fn main() -> Int {
+    let xs: Vec[dyn Area] = [dyn s::Area(s::Point(side: 3)), dyn Area(o::Point(w: 2, h: 5)), s::hidden(7)]
+    println(f"{total(xs)}");
+    for x in xs { println(x.label()); }
+    let b = s::boxed(dyn s::Area(o::Point(w: 1, h: 2)))
+    for x in kept(b) { println(x.label()); }
+    println(b.kept.label());
+    0
+}

@@ -66,6 +66,8 @@ fn generic_uses(lx: Lx, f: CirFn, n: Int) {
     if kind != "object" { return }
     let o = op(c, n)
     if o == "call" || o == "spawn" { hashmap_set(lx.from_generic, sval(c, n, "callee"), true) }
+    // A trait object's function, which is no closure of this one's and so no instance with it (`compiler/core.nz`).
+    if o == "closure" { hashmap_set(lx.from_generic, sval(c, n, "function"), true) }
     if o == "fn_value" { hashmap_set(lx.values_from_generic, f.module + "|" + sval(c, n, "function"), true) }
     for i in 0..json_len(c.doc, n) {
         match json_value_at(c.doc, n, i) {
