@@ -115,7 +115,7 @@ pub fn runtime_digest_of(seed: Bool) -> Str ! {} {
         strs_push(parts, emit_os(t))
         strs_push(parts, emit_stack(t))
         strs_push(parts, emit_init(t))
-        strs_push(parts, emit_tls(t))
+        strs_push(parts, emit_tls(t, seed))
     }
     // The seed's inventory is the crate's (`rt_seed_inventory_debug`): none of the toolchain's runtime
     // entries since the freeze (the scheduler's trace, fan-in-and-start-up's functions).

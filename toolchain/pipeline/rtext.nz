@@ -15978,12 +15978,22 @@ policy:
   %hn = load i64, ptr %hnp
   ; kCFStringEncodingUTF8.
   %hs = call ptr @CFStringCreateWithBytes(ptr null, ptr %h, i64 %hn, i32 134217984, i8 zeroext 0)
+  ; A host the framework cannot hold, or no policy for it: refused, since a trust made with no policy judges the
+  ; chain and not whose it is.
+  %nhs = icmp eq ptr %hs, null
+  br i1 %nhs, label %drop, label %named
+named:
   %pol = call ptr @SecPolicyCreateSSL(i8 zeroext 1, ptr %hs)
+  %npol = icmp eq ptr %pol, null
+  br i1 %npol, label %unnamed, label %create
+create:
   %tp = alloca ptr, align 8
   store ptr null, ptr %tp
   %made = call i32 @SecTrustCreateWithCertificates(ptr %certs, ptr %pol, ptr %tp)
   %t = load ptr, ptr %tp
-  %mok = icmp eq i32 %made, 0
+  %mst = icmp eq i32 %made, 0
+  %mnn = icmp ne ptr %t, null
+  %mok = and i1 %mst, %mnn
   br i1 %mok, label %anchored, label %release
 anchored:
   %ap = getelementptr i8, ptr %e, i64 8
@@ -16034,6 +16044,8 @@ freet:
   br label %release
 release:
   call void @CFRelease(ptr %pol)
+  br label %unnamed
+unnamed:
   call void @CFRelease(ptr %hs)
   br label %drop
 drop:
@@ -25897,6 +25909,253 @@ ask:
   %r = call i64 @nz_net_resolve(ptr %c, i64 %port, ptr %out, i64 %cap)
   call void @free(ptr %c)
   ret i64 %r
+}
+"#
+}
+
+pub fn rt_seed_tls_SECTRUST() -> Str ! {} {
+    r#"
+@kCFTypeArrayCallBacks = external global i8
+declare ptr @CFArrayCreateMutable(ptr, i64, ptr)
+declare void @CFArrayAppendValue(ptr, ptr)
+declare i64 @CFArrayGetCount(ptr)
+declare ptr @CFDataCreate(ptr, ptr, i64)
+declare ptr @CFStringCreateWithBytes(ptr, ptr, i64, i32, i8 zeroext)
+declare void @CFRelease(ptr)
+declare ptr @CFRetain(ptr)
+declare i64 @CFErrorGetCode(ptr)
+declare ptr @CFErrorCopyDescription(ptr)
+declare zeroext i8 @CFStringGetCString(ptr, ptr, i64, i32)
+declare ptr @SecCertificateCreateWithData(ptr, ptr)
+declare ptr @SecPolicyCreateSSL(i8 zeroext, ptr)
+declare i32 @SecTrustCreateWithCertificates(ptr, ptr, ptr)
+declare i32 @SecTrustSetAnchorCertificates(ptr, ptr)
+declare i32 @SecTrustSetAnchorCertificatesOnly(ptr, i8 zeroext)
+declare i32 @SecTrustSetNetworkFetchAllowed(ptr, i8 zeroext)
+declare zeroext i1 @SecTrustEvaluateWithError(ptr, ptr)
+declare void @SSL_CTX_set_cert_verify_callback(ptr, ptr, ptr)
+declare i32 @SSL_get_ex_data_X509_STORE_CTX_idx()
+declare ptr @X509_STORE_CTX_get_ex_data(ptr, i32)
+declare ptr @X509_STORE_CTX_get0_untrusted(ptr)
+declare i32 @OPENSSL_sk_num(ptr)
+declare ptr @OPENSSL_sk_value(ptr, i32)
+declare i32 @i2d_X509(ptr, ptr)
+
+; A certificate as the Security framework holds it, from its DER encoding; null if refused.
+define hidden ptr @nz_tls_sec(ptr %x) {
+entry:
+  %n = call i32 @i2d_X509(ptr %x, ptr null)
+  %pos = icmp sgt i32 %n, 0
+  br i1 %pos, label %der, label %none
+der:
+  %n64 = sext i32 %n to i64
+  %b = call ptr @malloc(i64 %n64)
+  %nb = icmp eq ptr %b, null
+  br i1 %nb, label %none, label %encode
+encode:
+  %q = alloca ptr, align 8
+  store ptr %b, ptr %q
+  %w = call i32 @i2d_X509(ptr %x, ptr %q)
+  %d = call ptr @CFDataCreate(ptr null, ptr %b, i64 %n64)
+  call void @free(ptr %b)
+  %nd = icmp eq ptr %d, null
+  br i1 %nd, label %none, label %cert
+cert:
+  %c = call ptr @SecCertificateCreateWithData(ptr null, ptr %d)
+  call void @CFRelease(ptr %d)
+  ret ptr %c
+none:
+  ret ptr null
+}
+
+; The verdict OpenSSL asks for: the chain the server sent, judged by SecTrust for the session's
+; host. A refusal records its kind and the framework's sentence in the session.
+define hidden i32 @nz_tls_verify(ptr %xs, ptr %arg) {
+entry:
+  %idx = call i32 @SSL_get_ex_data_X509_STORE_CTX_idx()
+  %ssl = call ptr @X509_STORE_CTX_get_ex_data(ptr %xs, i32 %idx)
+  %e = call ptr @SSL_get_ex_data(ptr %ssl, i32 0)
+  %fp = getelementptr i8, ptr %e, i64 16
+  store i64 -65601, ptr %fp
+  %chain = call ptr @X509_STORE_CTX_get0_untrusted(ptr %xs)
+  %nch = icmp eq ptr %chain, null
+  br i1 %nch, label %refuse, label %count
+count:
+  %n = call i32 @OPENSSL_sk_num(ptr %chain)
+  %certs = call ptr @CFArrayCreateMutable(ptr null, i64 0, ptr @kCFTypeArrayCallBacks)
+  br label %each
+each:
+  %i = phi i32 [ 0, %count ], [ %i1, %added ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %one, label %judge
+one:
+  %x = call ptr @OPENSSL_sk_value(ptr %chain, i32 %i)
+  %c = call ptr @nz_tls_sec(ptr %x)
+  %nc = icmp eq ptr %c, null
+  br i1 %nc, label %drop, label %add
+add:
+  call void @CFArrayAppendValue(ptr %certs, ptr %c)
+  call void @CFRelease(ptr %c)
+  br label %added
+added:
+  %i1 = add i32 %i, 1
+  br label %each
+judge:
+  %some = icmp sgt i32 %n, 0
+  br i1 %some, label %policy, label %drop
+policy:
+  %hp = getelementptr i8, ptr %e, i64 24
+  %h = load ptr, ptr %hp
+  %hnp = getelementptr i8, ptr %e, i64 32
+  %hn = load i64, ptr %hnp
+  ; kCFStringEncodingUTF8.
+  %hs = call ptr @CFStringCreateWithBytes(ptr null, ptr %h, i64 %hn, i32 134217984, i8 zeroext 0)
+  %pol = call ptr @SecPolicyCreateSSL(i8 zeroext 1, ptr %hs)
+  %tp = alloca ptr, align 8
+  store ptr null, ptr %tp
+  %made = call i32 @SecTrustCreateWithCertificates(ptr %certs, ptr %pol, ptr %tp)
+  %t = load ptr, ptr %tp
+  %mok = icmp eq i32 %made, 0
+  br i1 %mok, label %anchored, label %release
+anchored:
+  %ap = getelementptr i8, ptr %e, i64 8
+  %a = load ptr, ptr %ap
+  %na = icmp eq ptr %a, null
+  br i1 %na, label %evaluate, label %only
+only:
+  %s1 = call i32 @SecTrustSetAnchorCertificates(ptr %t, ptr %a)
+  %s2 = call i32 @SecTrustSetAnchorCertificatesOnly(ptr %t, i8 zeroext 1)
+  br label %evaluate
+evaluate:
+  %s3 = call i32 @SecTrustSetNetworkFetchAllowed(ptr %t, i8 zeroext 0)
+  %ep = alloca ptr, align 8
+  store ptr null, ptr %ep
+  %ok = call i1 @SecTrustEvaluateWithError(ptr %t, ptr %ep)
+  br i1 %ok, label %trusted, label %why
+trusted:
+  store i64 0, ptr %fp
+  br label %freet
+why:
+  %err = load ptr, ptr %ep
+  %nerr = icmp eq ptr %err, null
+  br i1 %nerr, label %freet, label %code
+code:
+  %k = call i64 @CFErrorGetCode(ptr %err)
+  ; errSecCertificateExpired, errSecCertificateNotValidYet: a certificate out of its dates.
+  %exp = icmp eq i64 %k, -67818
+  %young = icmp eq i64 %k, -67819
+  %dated = or i1 %exp, %young
+  ; errSecHostNameMismatch: valid, but for another name.
+  %host = icmp eq i64 %k, -67602
+  %v1 = select i1 %host, i64 -65603, i64 -65601
+  %v = select i1 %dated, i64 -65602, i64 %v1
+  store i64 %v, ptr %fp
+  %desc = call ptr @CFErrorCopyDescription(ptr %err)
+  %nd = icmp eq ptr %desc, null
+  br i1 %nd, label %freee, label %text
+text:
+  %dp = getelementptr i8, ptr %e, i64 56
+  %gs = call i8 @CFStringGetCString(ptr %desc, ptr %dp, i64 200, i32 134217984)
+  call void @CFRelease(ptr %desc)
+  br label %freee
+freee:
+  call void @CFRelease(ptr %err)
+  br label %freet
+freet:
+  call void @CFRelease(ptr %t)
+  br label %release
+release:
+  call void @CFRelease(ptr %pol)
+  call void @CFRelease(ptr %hs)
+  br label %drop
+drop:
+  call void @CFRelease(ptr %certs)
+  br label %refuse
+refuse:
+  %f = load i64, ptr %fp
+  %good = icmp eq i64 %f, 0
+  %r = zext i1 %good to i32
+  ret i32 %r
+}
+
+; A client's trust: SecTrust as the verifier, and the anchors `a[0..n]` names, if any, kept in
+; the configuration. 0, or 1 when `a` holds no certificate.
+define hidden i32 @nz_tls_trust(ptr %c, ptr %x, ptr %a, i64 %n) {
+entry:
+  call void @SSL_CTX_set_cert_verify_callback(ptr %x, ptr @nz_tls_verify, ptr null)
+  %none = icmp slt i64 %n, 1
+  br i1 %none, label %ok, label %read
+read:
+  %arr = call ptr @CFArrayCreateMutable(ptr null, i64 0, ptr @kCFTypeArrayCallBacks)
+  %anp = getelementptr i8, ptr %c, i64 16
+  store ptr %arr, ptr %anp
+  %n32 = trunc i64 %n to i32
+  %b = call ptr @BIO_new_mem_buf(ptr %a, i32 %n32)
+  br label %each
+each:
+  %x509 = call ptr @PEM_read_bio_X509(ptr %b, ptr null, ptr @nz_tls_nopass, ptr null)
+  %end = icmp eq ptr %x509, null
+  br i1 %end, label %counted, label %one
+one:
+  %s = call ptr @nz_tls_sec(ptr %x509)
+  call void @X509_free(ptr %x509)
+  %ns = icmp eq ptr %s, null
+  br i1 %ns, label %each, label %keep
+keep:
+  call void @CFArrayAppendValue(ptr %arr, ptr %s)
+  call void @CFRelease(ptr %s)
+  br label %each
+counted:
+  %f = call i32 @BIO_free(ptr %b)
+  call void @ERR_clear_error()
+  %k = call i64 @CFArrayGetCount(ptr %arr)
+  %empty = icmp eq i64 %k, 0
+  br i1 %empty, label %bad, label %ok
+ok:
+  ret i32 0
+bad:
+  ret i32 1
+}
+
+; The session's own reference to its configuration's anchors (`to` from `from`).
+define hidden void @nz_tls_anchor(ptr %to, ptr %from) {
+entry:
+  %a = load ptr, ptr %from
+  %na = icmp eq ptr %a, null
+  br i1 %na, label %done, label %keep
+keep:
+  %r = call ptr @CFRetain(ptr %a)
+  store ptr %a, ptr %to
+  br label %done
+done:
+  ret void
+}
+
+define hidden void @nz_tls_unanchor(ptr %at) {
+entry:
+  %a = load ptr, ptr %at
+  %na = icmp eq ptr %a, null
+  br i1 %na, label %done, label %drop
+drop:
+  call void @CFRelease(ptr %a)
+  store ptr null, ptr %at
+  br label %done
+done:
+  ret void
+}
+
+; SecTrust names the host itself.
+define hidden void @nz_tls_name(ptr %s, ptr %h) {
+entry:
+  ret void
+}
+
+; The verifier's verdict, recorded in the session: 0 when it refused nothing.
+define hidden i64 @nz_tls_verdict(ptr %e) {
+entry:
+  %fp = getelementptr i8, ptr %e, i64 16
+  %f = load i64, ptr %fp
+  ret i64 %f
 }
 "#
 }

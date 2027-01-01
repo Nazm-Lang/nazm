@@ -53,6 +53,19 @@ pub fn run_cli() -> Cli {
             + "`@cfg(feature = …)` sees its own", "")
     cli_option(c, "", "target", "TRIPLE", false, "", false, "Run the program built for this target: the host's, or `wasm32-wasip1`, linked with `wasm-ld` and run under `wasmtime` when it is "
             + "on `PATH`, else under `node` with the reference host (`wasm-toolchain` W5). Any other target is refused", "")
+    let sandbox = cli_flag(c, "", "sandbox", "Hold the running program to what `main` takes, by the system's own limits: without `IoCap` no file, without `NetCap` no "
+            + "socket, without `ProcessCap` no other program, for its C code and its child programs too. It does not start where the "
+            + "limits cannot be applied (`N0419`). unstable", "")
+    cli_conflicts(c, sandbox, interpret)
+    // Hidden, as `nazm build`'s is: the help is held to the Rust reference's text.
+    cli_hidden(c, sandbox)
+    let allow_read = cli_list(c, "", "allow-read", "DIR", ",", "With `--sandbox`, which it implies: the program reads files in DIR and no others. Comma-separated, or given again. Unstable", "")
+    let allow_write = cli_list(c, "", "allow-write", "DIR", ",", "With `--sandbox`, which it implies: the program writes, makes and removes files in DIR and no others. Unstable", "")
+    let allow_port = cli_list(c, "", "allow-port", "PORT", ",", "With `--sandbox`, which it implies: the program connects to PORT and listens on it, over TCP, and no other. Unstable", "")
+    for a in [allow_read, allow_write, allow_port] {
+        cli_hidden(c, a)
+        cli_conflicts(c, a, interpret)
+    }
     c
 }
 
@@ -97,6 +110,10 @@ pub fn run_command(io: IoCap, out: OutCap, time: TimeCap, net: NetCap, proc: Pro
     // the object cache on, and `run` mode — nothing said of the build. The executable is run from the build's own work directory,
     // in the temporary directory, which is removed on every path out.
     o.run = true
+    o.sandbox = cli_present(c, 11) || cli_present(c, 12) || cli_present(c, 13) || cli_present(c, 14)
+    o.allow_read = cli_values(c, 12)
+    o.allow_write = cli_values(c, 13)
+    o.allow_port = cli_values(c, 14)
     o.backend = "nazm"
     if cli_present(c, 10) {
         let t = cli_value(c, 10)

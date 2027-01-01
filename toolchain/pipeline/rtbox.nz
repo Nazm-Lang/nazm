@@ -123,7 +123,11 @@ use "@std/text"
 /// thief, and `main` at the second spawn of each run of 64 wake one sleeping worker when none spins
 /// (`nz.pool_help`, `nz.pool_rouse`; `@nz.pool_idle` counts the spinning and the sleeping); and the
 /// internal trace counts `wake_near`, `wake_across` and `help`.
-pub fn rb_abi_revision() -> Int ! {} { 68 }
+///
+/// 69 is where a program built with `--sandbox` starts (enforced-capabilities, 2027-01-01): its entry
+/// calls `nz.sandbox_enter`, in a unit of its own, before anything else, and on Windows its socket
+/// handles are reserved through `nz.sandbox_place`. Nothing changes in a program built without it.
+pub fn rb_abi_revision() -> Int ! {} { 69 }
 
 /// The entries the toolchain's runtime added since the freeze that LIR may import, as `runtime.nz`'s
 /// table spells a row: symbol, then signature — the box's, string equality's (ABI 64) and the byte
