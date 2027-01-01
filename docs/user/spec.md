@@ -103,6 +103,7 @@ historical wording: where a section's own sentence was superseded, the class nam
 | `profiles` | STABLE 1.0 / EXPERIMENTAL | the mechanism — a profile only refuses, and never changes what an accepted program does — is stable; each profile's rule set is experimental and may grow |
 | `durable-identity` | STABLE 1.0 / DEBUG | what a module path resolves to is stable; the persisted key format is internal (`nazm.interface/13`) |
 | `concurrency` | STABLE 1.0 | the M:N scheduler is an implementation choice |
+| `moving-into-a-task` | EXPERIMENTAL | 0.14: `give` before a `spawn`'s argument, and `chan_give` |
 | `effects` | STABLE 1.0 | three effects (the section's own "exactly two" is corrected in place) |
 | `capabilities` | STABLE 1.0 | revocation and finer-grained authority would be extensions |
 | `foreign` | STABLE 1.0 | widened by `ffi-v2` and `ffi-v3` |
