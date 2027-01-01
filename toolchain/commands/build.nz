@@ -48,6 +48,7 @@ use "cli.nz"
 use "summary.nz"
 use "stagerun.nz"
 use "cc.nz"
+use "crosslink.nz"
 use "boardonly.nz"
 use "lockcheck.nz"
 use "group.nz"
@@ -196,6 +197,13 @@ fn bd_os(t: Str) -> Str {
     "linux"
 }
 
+// Whether a build of `t` is linked on `host` by LLD and a kit (`crosslink.nz`): it makes a program, and the host's `clang`
+// links none for `t`. Linux links the other Linux architecture where its distribution's cross libraries are, as before.
+fn bd_needs_kit(o: Opts, t: Str, host: Str) -> Bool {
+    let here = t == host || (bd_os(t) == "macos" && bd_os(host) == "macos") || (ut_contains(t, "-unknown-linux-gnu") && bd_os(host) == "linux")
+    !here && !o.has_objects && !o.lib && t != "wasm32-wasip1"
+}
+
 // Whether a release build of `t` is hardened on `host`: macOS on macOS (stripped, signed), Linux on Linux
 // (stripped by the link, a full-RELRO PIE).
 fn bd_hardens(t: Str, host: Str) -> Bool {
@@ -336,9 +344,13 @@ fn bd_preflight(io: IoCap, proc: ProcessCap, sp: SpawnCap, o: Opts) -> Str {
         if why != "" { bd_early(io, o, "nazm: a heap limit bounds a hosted program's heap; " + why, 5) }
     }
     // A target the host cannot link is built as objects, or refused before anything is compiled.
-    let links_here = t == host || (bd_os(t) == "macos" && bd_os(host) == "macos") || (ut_contains(t, "-unknown-linux-gnu") && bd_os(host) == "linux")
-    if !links_here && !o.has_objects && !o.lib && t != "wasm32-wasip1" {
-        bd_early(io, o, "nazm: this host has no linker for `" + t + "`; build it with `--objects DIR`, which writes every object and `DIR/link.txt` for that target's own toolchain to link", 4)
+    if bd_needs_kit(o, t, host) {
+        let kit = xl_find(io, proc, sp, t)
+        if kit.absent {
+            bd_early(io, o, "nazm: this host has no linker for `" + t + "`; build it with `--objects DIR`, which writes every object and `DIR/link.txt` for that target's own toolchain to link", 4)
+        }
+        if kit.why != "" { bd_early(io, o, "nazm: `" + t + "` cannot be linked here: " + kit.why, 4) }
+        if o.debug { bd_early(io, o, "nazm: `--debug` is for a program of this system; `" + t + "` is another's: build it there, or without `--debug`", 5) }
     }
     // From here the Rust build builds; what this driver does not carry, it says so.
     if o.backend == "cranelift" {
@@ -1973,6 +1985,7 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
     let cc = cc_driver(io, proc, sp, target)
     let host = bd_host()
     let cross = bd_cross(target, host)
+    let kit = if bd_needs_kit(o, target, host) { xl_find(io, proc, sp, target) } else { xl_none("") }
     // A backend the driver is to choose by the program's size (`bd_default_backend`) is settled after the front end, below;
     // until then the generator is not looked for, and its image not scanned.
     let sized = o.sized
@@ -2379,16 +2392,27 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
     } else {
         // The container of a sandbox on Windows is made by a library of its own (`sandbox.nz`).
         if o.sandbox && bd_os(target) == "windows" { strs_push(system, "-luserenv") }
-        linked = bd_link(io, proc, sp, cc, target, cross, exe, objects, o.links, system, o.opt, whole, lto, o.release)
+        linked = if kit.lld != "" {
+            bd_run(io, proc, sp, kit.lld, xl_args(target, kit.dir, exe, objects, o.links, system), true, strs_new())
+        } else {
+            bd_link(io, proc, sp, cc, target, cross, exe, objects, o.links, system, o.opt, whole, lto, o.release)
+        }
     }
     let mut result = linked
     let engine_libs = tls || (o.has_runtime && bd_os(target) == "windows")
     if (!linked.started || linked.status != 0) && engine_libs && !(o.lib && !o.shared) {
-        let t = bd_tls_args(io, target)
+        let t = if kit.lld != "" && bd_os(target) != "windows" { strs_new() } else { bd_tls_args(io, target) }
+        if kit.lld != "" && bd_os(target) != "windows" {
+            bd_remove(io, work)
+            bd_fail(io, o, "nazm: this program uses TLS, and the kit for `" + target + "` has not that system's TLS libraries yet: build it there, or with `--objects DIR`", 4)
+        }
         if strs_len(t) > 0 && ut_starts(strs_get(t, 0), "!") {
             eprint("nazm: " + str_slice(strs_get(t, 0), 1, str_len(strs_get(t, 0))) + nl())
         } else {
-            result = if o.shared {
+            result = if kit.lld != "" {
+                for l in system { strs_push(t, l) }
+                bd_run(io, proc, sp, kit.lld, xl_args(target, kit.dir, exe, objects, o.links, t), true, strs_new())
+            } else if o.shared {
                 bd_link_shared(io, proc, sp, cc, target, cross, exe, objects, o.links, t, o.opt, ut_file_name(output))
             } else {
                 for l in system { strs_push(t, l) }
@@ -2404,6 +2428,11 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
             for i in 0..strs_len(foreign) { strs_push(shown, "`" + strs_get(foreign, i) + "`") }
             bd_fail(io, o, "nazm: linking failed. This program calls the foreign function" + ut_plural(strs_len(foreign)) + " " + str_join(shown, ", ")
                     + "; each must be defined by an object or library passed with `--link FILE`", 4)
+        }
+        if kit.lld != "" {
+            bd_remove(io, work)
+            eprint(result.err)
+            bd_fail(io, o, "nazm: " + (if result.started { "the linker failed" } else { "the linker could not be started" }) + " (`" + kit.lld + "`, for `" + target + "`)", 4)
         }
         bd_report_clang(io, o, cc, result, work, work, true)
     }

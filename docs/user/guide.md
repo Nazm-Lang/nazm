@@ -39,7 +39,10 @@ failures, the same memory report — and neither ever stands in for the other on
 one cannot compile is refused, never quietly built by the other. (`--backend cranelift`, the seed's third
 generator, is not carried by the toolchain in Nazm.) `--target` names the target
 triple: one of nine (`docs/user/support.md`), built to an executable where this host can link it and to
-objects with `--objects` elsewhere; an unknown triple is refused rather than built for this one.
+objects with `--objects` elsewhere; an unknown triple is refused rather than built for this one. With LLVM's `lld` and a
+folder of *kits* (`scripts/cross-kits/make.py` in the source makes it; the archives do not carry it yet), one command
+builds for another of macOS, Linux and Windows:
+`NAZM_KITS=/path/to/kits nazm build --target x86_64-unknown-linux-gnu hello.nz`.
 
 A native program can call C. `extern "C" fn c_add(a: Int, b: Int) -> Int = "c_add";` declares a
 C function by its signature and its symbol, and `nazm build --link add.o` hands the object that
