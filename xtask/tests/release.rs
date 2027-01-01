@@ -161,3 +161,49 @@ fn the_release_records_this_digest() {
         "the release no longer records the build-input digest"
     );
 }
+
+/// The release's trust scripts on stand-in releases (`openspec/changes/release-trust/`): the cases of
+/// `toolchain/selfbuild/tests/release-trust.sh` whose names begin with `prefix`, `count` of them.
+#[cfg(unix)]
+fn release_trust(prefix: &str, count: usize) {
+    let out = Command::new("bash")
+        .arg(repo_root().join("toolchain/selfbuild/tests/release-trust.sh"))
+        .arg(prefix)
+        .output()
+        .expect("run release-trust.sh");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{said}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // The contained image has no git, which the stand-in source tree needs. Said, not hidden.
+    if said.starts_with("skipped:") {
+        eprintln!("SKIPPED: {said}");
+        return;
+    }
+    assert!(said.ends_with(&format!("{count} cases ok\n")), "{said}");
+}
+
+/// A changed archive or statement, another signer, no signature, a file nobody listed and a statement
+/// of another archive are each refused, and a release that is none of these is verified.
+#[cfg(unix)]
+#[test]
+fn a_release_is_verified_only_when_every_link_holds() {
+    release_trust("verify", 15);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_release_is_signed_only_with_its_provenance() {
+    release_trust("sign", 1);
+    release_trust("statement", 1);
+}
+
+/// A rebuild passes only when every program and file is on both sides and the same, from the very
+/// source the release names; an empty one never does.
+#[cfg(unix)]
+#[test]
+fn a_rebuild_is_the_release_only_when_every_byte_is() {
+    release_trust("compare", 15);
+}
