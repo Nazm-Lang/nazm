@@ -43,7 +43,7 @@ pub fn profile_cli() -> Cli {
 // --- the executable's symbols ---------------------------------------------------------------------
 
 // Its functions: where each starts, from the executable's own start, in order; the names; and where the last one ends.
-struct Symbols {
+pub struct Symbols {
     starts: Ints,
     names: Strs,
     end: Int,
@@ -149,10 +149,10 @@ fn elf_symbols(b: Bytes) -> Symbols {
     in_order(at, names, end - base)
 }
 
-fn symbols_of(b: Bytes) -> Symbols { if word(b, 0, 4) == 4277009103 { macho_symbols(b) } else if word(b, 0, 4) == 1179403647 { elf_symbols(b) } else { Symbols(starts: ints_new(), names: strs_new(), end: 0) } }
+pub fn symbols_of(b: Bytes) -> Symbols { if word(b, 0, 4) == 4277009103 { macho_symbols(b) } else if word(b, 0, 4) == 1179403647 { elf_symbols(b) } else { Symbols(starts: ints_new(), names: strs_new(), end: 0) } }
 
 // The function that holds the place `off`, or -1 outside them all.
-fn holding(s: Symbols, off: Int) -> Int {
+pub fn holding(s: Symbols, off: Int) -> Int {
     if off < 0 || off >= s.end { return 0 - 1 }
     let mut lo = 0
     let mut hi = ints_len(s.starts)
@@ -196,7 +196,7 @@ fn taken_of(file: Bytes, s: Symbols) -> Taken {
     Taken(chains: t.chains, kept: kept, lost: larger(0, all - smp_slots()), interval: word(file, 24, 8))
 }
 
-fn names_of(s: Symbols) -> Vec[Str] {
+pub fn names_of(s: Symbols) -> Vec[Str] {
     let names = vec_new[Str]()
     for n in s.names { vec_push(names, smp_shown(n)) }
     names

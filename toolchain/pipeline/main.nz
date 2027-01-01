@@ -85,6 +85,7 @@
 use "sandbox.nz"
 use "sampler.nz"
 use "tasklist.nz"
+use "crash.nz"
 use "cir.nz"
 use "types.nz"
 use "program.nz"
@@ -148,7 +149,7 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
     // LLVM backend's flags (`--llvm`, `--debug`, `--release`, `--no-small`), which `build` reads.
     let mut target = "aarch64-apple-darwin"
     let mut from = 0
-    let mut fl = Flags(llvm: false, debug: false, release: false, sanitize: "", sample: false, notes: false, listed: false, small_ok: true, soa: false, prebuilt: false, lib: false, seed_boxes: false, seed_runtime: false, moves: false, no_moves: false, borrows: false, no_borrows: false, regions: false, no_regions: false, niche: false, no_niche: false, unroll: true, range: true, sandbox: false, grants: no_grants(), abi: "", gen_id: "", reached: false)
+    let mut fl = Flags(llvm: false, debug: false, release: false, sanitize: "", sample: false, notes: false, listed: false, crash: false, small_ok: true, soa: false, prebuilt: false, lib: false, seed_boxes: false, seed_runtime: false, moves: false, no_moves: false, borrows: false, no_borrows: false, regions: false, no_regions: false, niche: false, no_niche: false, unroll: true, range: true, sandbox: false, grants: no_grants(), abi: "", gen_id: "", reached: false)
     let mut more = true
     while more && from < strs_len(given) {
         let a = strs_get(given, from)
@@ -185,6 +186,9 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
             fl.notes = strs_get(given, from + 1) == "heap"
             if fl.notes { fl.small_ok = false }
             from += 2
+        } else if a == "--crash-reports" {
+            fl.crash = true
+            from += 1
         } else if a == "--tasks-on-signal" {
             fl.listed = true
             from += 1
@@ -505,6 +509,8 @@ struct Flags {
     notes: Bool,
     /// `--tasks-on-signal`: a list of what the tasks do, for who sends `SIGQUIT` (`tasklist.nz`).
     listed: Bool,
+    /// `--crash-reports`: a small file of a failure or a fault, for who names a folder (`crash.nz`).
+    crash: Bool,
     small_ok: Bool,
     soa: Bool,
     prebuilt: Bool,
@@ -627,8 +633,9 @@ fn llvm_unit(t: Str, target: Str, single: Bool, renaming: Str, fl: Flags, defs: 
             if renaming == "heap" { x = count_heap(x) } else if renaming == "held" { x = held_heap(x) } else if renaming == "small" { x = small_heap(x) }
             if fl.release { x = lp_stack_protected(x) }
             x = lp_sanitized(x, fl.sanitize)
-            if fl.sample { x = lp_framed(x) }
+            if fl.sample || fl.crash { x = lp_framed(x) }
             if fl.listed { x = tasklist_named(x) }
+            if fl.crash { x = crash_named(x) }
             // A release build on Linux is a PIE (`nazm build` links it so), and its text says so to LLVM.
             if fl.release && text_contains(target, "-linux-") { x = lp_position_independent(x) }
             // Windows (runtime ABI 63): `exit_with` ends the process through the runtime's `nz_os_exit`
@@ -806,6 +813,19 @@ fn build(io: IoCap, v: VouchCap, c: Cir, tt: TypeTable, p: MirProgram, target: S
         strs_push(rt_names, "sampler")
         strs_push(rt_texts, sampler_unit(target, fl.notes))
     }
+    if fl.crash {
+        for i in 0..strs_len(rt_names) {
+            let had = strs_get(rt_texts, i)
+            let text = crash_runtime(if strs_get(rt_names, i) == "entry" { crash_entry(had) } else { had })
+            if text == "" {
+                eprint("pipeline: the runtime's `" + strs_get(rt_names, i) + "` is not as `--crash-reports` knows it" + nl())
+                return 1
+            }
+            strs_set(rt_texts, i, text)
+        }
+        strs_push(rt_names, "crash")
+        strs_push(rt_texts, crash_unit(target))
+    }
     if fl.listed {
         let mut pool = false
         for i in 0..strs_len(rt_names) {
@@ -933,7 +953,7 @@ fn build(io: IoCap, v: VouchCap, c: Cir, tt: TypeTable, p: MirProgram, target: S
         // A release build: every function the runtime defines carries a stack canary too.
         if fl.llvm && fl.release { text = lp_stack_protected(text) }
         text = lp_sanitized(text, fl.sanitize)
-        if fl.sample { text = lp_framed(text) }
+        if fl.sample || fl.crash { text = lp_framed(text) }
         if fl.llvm && fl.release && text_contains(target, "-linux-") { text = lp_position_independent(text) }
         if write_file(str_vouch(dir + "/rt/" + name + ".ll"), text) < 0 {
             eprint("pipeline: cannot write " + dir + "/rt/" + name + ".ll" + nl())

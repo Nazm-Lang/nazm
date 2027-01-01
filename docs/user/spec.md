@@ -3891,6 +3891,32 @@ at the moment most was, and all that was allocated; the word says which of them 
 Samples are taken on macOS and Linux, from the LLVM backend's builds. They are estimates: a function with 100 samples of 1,000 had
 ten per cent of the time, give or take two. A program built by `nazm build` has none of this in it.
 
+### What is left of a crash
+
+A program built with `nazm build --crash-reports` (0.14, unstable; macOS and Linux, `--release` too) writes one small file when it ends by an
+error or a fault, if the variable `NAZM_CRASH_REPORT` names a folder when it starts: `FOLDER/PROGRAM-PID.json`, one `nazm.crash/1`. It then ends as it would have,
+with the same message and status. Without the variable it writes nothing, and a program built without the option has none of this in it.
+
+The file is made to be given to somebody else. It says the error's code and its place in the source, or the signal; the calls that led there, as distances from the
+program's start; the linker's identity of the build; the program's name and its system. It has **not** the message, which may have a number or a text of the program's in it, and no
+argument, variable, folder or address.
+
+`nazm crash REPORT PROGRAM` reads it, with the functions' names taken from PROGRAM:
+
+```text
+error[N0405] at shop.nz:5:33
+program shop, aarch64-apple-darwin
+  shop.nz::price
+  shop.nz::total
+  shop.nz::main
+```
+
+- **PROGRAM is the same build.** Another is refused, since its names would be wrong. A `--release` build has no names in it: keep `OUTPUT.symbols`, which is made beside it.
+- **Faults are C's**, or come of `unsafe` code: memory that is not the program's, a stack C has used up, `abort`. C's own calls are followed as far as it keeps frame pointers.
+- **A failure in a task** has the task's calls. Where every task waits (`N0417`) there are none.
+- What `--opt-level` inlined counts as its caller's. A program that runs out of memory, or is killed, leaves no report.
+- It is the person who runs the program that asks, so no authority of `main`'s is needed. Under `--sandbox` the folder must be one the program may write.
+
 ### What a running program's tasks do
 
 A program built with `nazm build --tasks-on-signal` (0.14, unstable; macOS and Linux) lists its tasks on standard error when it is sent

@@ -115,6 +115,8 @@ value (`unknown`), new values of existing fields.
 **Applied to profiles (2027-01-02).** `nazm.profile/3`, experimental, takes the place of `/1` and `/2`, which the shipped `nazm` never wrote:
 `samples` (`--sample`) and `heap` (`--heap`) are `null` unless asked for.
 
+**Applied to crash reports (2027-01-02).** `nazm.crash/1` is new, experimental: what a program built with `--crash-reports` leaves when it fails or faults.
+
 **Applied to workspaces and signed registries (2027-01-01).** Three codes appeared, compatible: `N0515`, `N0516` and `N0517`. `N0512`
 is also a name that looks like one a signed registry holds, `N0514` also a package over a signed registry's limits. Schemas, all
 experimental: `nazm.workspace/1`, `nazm.trust/1`, `nazm.registry-keys/1`, `nazm.registry/1`, `nazm.advisory-db/1`, `nazm.audit/1`, and

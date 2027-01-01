@@ -41,5 +41,10 @@ It showed at once that a sleeper behind a computing task did not wake when due; 
 - A fault in C (`SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGFPE`, `SIGABRT`; an unhandled exception on Windows) is written on a stack of its own with calls that are safe there, and then ends the program as it would have.
 - A program without `IoCap` writes one too, since it is the person who runs it that asks. Under `--sandbox` the folder must be one the program may write.
 
+**As built** (`toolchain/pipeline/crash.nz`, `toolchain/commands/crashes.nz`). An option of the build, `--crash-reports`, as the other tools of this change are: a program
+without it is as it was, and who ships one decides that it may write a file. The report has places and no names, since a shipped program has none; `nazm crash` names them from the same build,
+known by the linker's identity. A failure's calls are noted when it is recorded, because reporting comes after they are unwound, often on another thread. The task is not
+named apart: the outermost call is its function. Windows needs a machine to try on.
+
 ## Order
 A, B, C, E, then D, which needs no runtime.

@@ -23255,3 +23255,79 @@ replace = '''  %timed = icmp ne ptr %tm, null
 '''
 no_killer = "observed by `toolchain/commands/tests/tasks.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
 judged_by = "toolchain/commands/tests/tasks.sh NAZM OUT late"
+
+[[mutation]]
+name = "crash-message-in-place"
+why = "the report's place is the whole message, values and all"
+file = "toolchain/pipeline/crash.nz"
+find = '''  %fp = getelementptr i8, ptr %m, i64 %j
+  %fl = sub i64 %z, %j
+'''
+replace = '''  %fp = getelementptr i8, ptr %m, i64 0
+  %fl = sub i64 %z, 0
+'''
+no_killer = "observed by `toolchain/commands/tests/crash.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/crash.sh NAZM OUT private"
+
+[[mutation]]
+name = "crash-addresses-written"
+why = "an address outside the program is written as it is"
+file = "toolchain/pipeline/crash.nz"
+find = '''  br i1 %in, label %mine, label %other
+'''
+replace = '''  br i1 true, label %mine, label %other
+'''
+no_killer = "observed by `toolchain/commands/tests/crash.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/crash.sh NAZM OUT private"
+
+[[mutation]]
+name = "crash-folder-in-name"
+why = "the program's whole path is its name"
+file = "toolchain/pipeline/crash.nz"
+find = '''  br i1 %slash, label %found, label %more
+'''
+replace = '''  br i1 false, label %found, label %more
+'''
+no_killer = "observed by `toolchain/commands/tests/crash.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/crash.sh NAZM OUT private"
+
+[[mutation]]
+name = "crash-scope-noted"
+why = "a task's failure has the calls of the scope that waits"
+file = "toolchain/pipeline/crash.nz"
+find = '''  store i1 true, ptr @nz.cr_passed
+'''
+replace = ''''''
+no_killer = "observed by `toolchain/commands/tests/crash.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/crash.sh NAZM OUT failures"
+
+[[mutation]]
+name = "crash-no-own-stack"
+why = "the handler runs on the stack that is used up"
+file = "toolchain/pipeline/crash.nz"
+find = '''  call void @nz.cr_altstack(ptr %mem, i32 0)
+  ret ptr %mem
+'''
+replace = '''  ret ptr %mem
+'''
+no_killer = "observed by `toolchain/commands/tests/crash.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/crash.sh NAZM OUT faults"
+
+[[mutation]]
+name = "crash-signal-kept"
+why = "the handler returns and the program goes on, or faults for ever"
+file = "toolchain/pipeline/crash.nz"
+find = '''  %o = call ptr @signal(i32 %ks, ptr null)
+'''
+replace = ''''''
+no_killer = "observed by `toolchain/commands/tests/crash.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/crash.sh NAZM OUT faults"
+
+[[mutation]]
+name = "crash-any-build-read"
+why = "names are taken from any program"
+file = "toolchain/commands/crashes.nz"
+find = '''    if !has_identity(bytes, build) {'''
+replace = '''    if false && !has_identity(bytes, build) {'''
+no_killer = "observed by `toolchain/commands/tests/crash.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/crash.sh NAZM OUT release"

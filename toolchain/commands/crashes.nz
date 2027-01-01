@@ -1,0 +1,120 @@
+// `nazm crash REPORT PROGRAM` (`openspec/changes/finding-problems`, E): a report a program built with `--crash-reports` wrote, with the
+// names of its functions. The program is the same build, with its symbols: the report says which build it is from, and a name is never
+// given from another.
+
+use "cli.nz"
+use "util.nz"
+use "profiler.nz"
+use "../pipeline/sampler.nz"
+use "@std/file"
+use "@std/fs"
+use "@std/json"
+use "@std/text"
+
+pub fn crash_cli() -> Cli {
+    let c = cli_command("crash", "Read a crash report: what went wrong, where, and the calls that led there, by the names of the program's functions", "")
+    cli_positional(c, "REPORT", true, false, true, "The file a program built with `nazm build --crash-reports` wrote in the folder `NAZM_CRASH_REPORT` names", "")
+    cli_positional(c, "PROGRAM", true, false, true, "The same build of the program: for `--release`, the `.symbols` file made beside it", "")
+    c
+}
+
+fn refuse(io: IoCap, why: Str, status: Int) -> Int {
+    eprint("nazm: " + why + str_from_byte(10))
+    exit_with(status)
+    status
+}
+
+fn field(d: JsonDoc, key: Str) -> Str {
+    match json_get(d, json_root(d), key) {
+        Some(n) => match json_str(d, n) { Some(s) => s, None => "" },
+        None => "",
+    }
+}
+
+// The bytes `hex` names, somewhere in the program.
+fn has_identity(b: Bytes, hex: Str) -> Bool {
+    let want = ints_new()
+    let digits = "0123456789abcdef"
+    let mut i = 0
+    while i + 1 < str_len(hex) {
+        let hi = match text_find(digits, str_slice(hex, i, i + 1)) { Some(n) => n, None => 0 }
+        let lo = match text_find(digits, str_slice(hex, i + 1, i + 2)) { Some(n) => n, None => 0 }
+        ints_push(want, hi * 16 + lo)
+        i += 2
+    }
+    let n = ints_len(want)
+    // A linker's identity is 16 or 20 bytes: fewer would be found by chance.
+    if n < 8 { return false }
+    for at in 0..bytes_len(b) - n + 1 {
+        let mut k = 0
+        while k < n && Int(bytes_get(b, at + k)) == ints_get(want, k) { k += 1 }
+        if k == n { return true }
+    }
+    false
+}
+
+// What a person may write in a terminal as it is: a report comes from somebody else.
+fn plain(s: Str) -> Str {
+    let out = strs_new()
+    for i in 0..str_len(s) {
+        let b = str_byte(s, i)
+        strs_push(out, if b < 32 || b > 126 { "?" } else { str_from_byte(b) })
+    }
+    str_join(out, "")
+}
+
+fn meaning(signal: Str, near: Bool) -> Str {
+    if signal == "SIGSEGV" || signal == "SIGBUS" { return if near { "memory was used through a null pointer" } else { "memory was used that is not the program's" } }
+    if signal == "SIGILL" { return "an instruction the processor does not have" }
+    if signal == "SIGTRAP" { return "a trap, which C compilers put where a program may not go on" }
+    if signal == "SIGFPE" { return "an arithmetic error of the processor's" }
+    if signal == "SIGABRT" { return "C code ended the program with `abort`" }
+    "a signal"
+}
+
+pub fn crash_command(io: IoCap, c: Cli) -> Int ! { io, spawn } {
+    cli_parse(io, c)
+    let report = cli_value(c, 0)
+    let program = cli_value(c, 1)
+    let text = match fs_read(io, report) { Ok(t) => t, Err(e) => { return refuse(io, "cannot read " + report + ": " + e, 3) } }
+    let d = match json_parse(text) { Ok(d) => d, Err(_) => { return refuse(io, report + " is not a crash report: it is not JSON", 1) } }
+    if field(d, "schema") != "nazm.crash/1" { return refuse(io, report + " is not a crash report: its `schema` is not `nazm.crash/1`", 1) }
+    let bytes = match file_read_all(io, program) { Ok(b) => b, Err(_) => { return refuse(io, "cannot read " + program, 3) } }
+    let build = field(d, "build")
+    if build == "" { return refuse(io, "this report does not say which build it is from", 1) }
+    if !has_identity(bytes, build) {
+        return refuse(io, program + " is not the build this report is from (" + plain(build) + "): the same source built again elsewhere, or with other options, may be another", 1)
+    }
+    let symbols = symbols_of(bytes)
+    let names = names_of(symbols)
+    if vec_len(names) == 0 { return refuse(io, program + " has no symbols: give the `.symbols` file that was made beside a `--release` build", 1) }
+    let out = strs_new()
+    let kind = field(d, "kind")
+    let place = field(d, "place")
+    if kind == "fault" {
+        let near = match json_get(d, json_root(d), "near_null") { Some(n) => match json_bool(d, n) { Some(b) => b, None => false }, None => false }
+        let signal = field(d, "signal")
+        strs_push(out, plain(signal) + ": " + meaning(signal, near))
+    } else {
+        let code = field(d, "code")
+        strs_push(out, "error" + (if code == "" { "" } else { "[" + plain(code) + "]" }) + (if place == "" { "" } else { " at " + plain(place) }))
+    }
+    strs_push(out, "program " + plain(field(d, "program")) + ", " + plain(field(d, "system")))
+    let calls = match json_get(d, json_root(d), "calls") { Some(n) => n, None => 0 - 1 }
+    let many = if calls < 0 { 0 } else { json_len(d, calls) }
+    let mut before = ""
+    for i in 0..many {
+        let at = match json_at(d, calls, i) { Some(n) => match json_int(d, n) { Some(v) => v, None => 0 }, None => 0 }
+        // The address a call returns to is after the call, and may be in the next function.
+        let f = if at <= 0 { 0 - 1 } else { holding(symbols, at - 1) }
+        let name = if f < 0 { "[system]" } else { vec_get(names, f) }
+        // The runtime's own steps of recording a failure; and a caller said both by a register and by its frame.
+        if (kind != "fault" && i < 2 && (name == "[runtime] fail" || name == "[runtime] cr_note")) || (i == 2 && name == before && kind == "fault") { continue }
+        if i == 1 && kind == "fault" && name == before { continue }
+        strs_push(out, "  " + name)
+        before = name
+    }
+    if many == 0 { strs_push(out, "  its calls are not known") }
+    print(str_join(out, str_from_byte(10)) + str_from_byte(10))
+    0
+}

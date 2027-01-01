@@ -19,6 +19,6 @@
 - [ ] 4.2 Live sessions in CI on three systems
 
 ## E. Crash reports
-- [ ] 5.1 Failures
-- [ ] 5.2 Faults, in C too
-- [ ] 5.3 Checks that a report holds no value of the program's; mutants, documents
+- [x] 5.1 Failures
+- [x] 5.2 Faults, in C too
+- [x] 5.3 Checks that a report holds no value of the program's; mutants, documents

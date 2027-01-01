@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nazm.crash-1.json",
+  "title": "nazm.crash/1",
+  "description": "What a program built with `nazm build --crash-reports` writes when it fails or faults, one file in the folder `NAZM_CRASH_REPORT` names. It has no message, argument, variable, folder or address of the program's. `nazm crash` reads it. EXPERIMENTAL.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "kind", "code", "place", "signal", "near_null", "program", "build", "system", "calls"],
+  "properties": {
+    "schema": { "const": "nazm.crash/1" },
+    "kind": { "enum": ["failure", "fault"], "description": "An error Nazm's checks found, or a signal of the system's." },
+    "code": { "type": ["string", "null"], "description": "A failure's code, such as `N0405`." },
+    "place": { "type": ["string", "null"], "description": "Where in the source a failure is, as `FILE:LINE:COLUMN`." },
+    "signal": { "enum": ["SIGILL", "SIGTRAP", "SIGABRT", "SIGFPE", "SIGBUS", "SIGSEGV", null], "description": "A fault's signal." },
+    "near_null": { "type": ["boolean", "null"], "description": "For `SIGBUS` and `SIGSEGV`: whether the address was below 65,536, as through a null pointer." },
+    "program": { "type": "string", "description": "The last part of the name it was started by; what is not a letter, a digit or one of `._-:/#` is `_`." },
+    "build": { "type": ["string", "null"], "description": "The linker's identity of the build: macOS' `LC_UUID`, or the GNU build identity." },
+    "system": { "type": "string", "description": "The target it was built for." },
+    "calls": {
+      "type": "array",
+      "maxItems": 64,
+      "items": { "type": ["integer", "null"], "minimum": 0 },
+      "description": "Where each call returns to, innermost first, in bytes from the program's start; `null` outside the program. Empty where they are not known."
+    }
+  }
+}

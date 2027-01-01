@@ -307,7 +307,8 @@ found only by reading all of it.
   with gdb in the Linux container, not under lldb on macOS, whose developer mode a non-interactive
   run cannot enable; no debug adapter (DAP). `nazm profile --sample` and `--heap` (0.14) take samples on
   macOS and Linux and not on Windows, and not what C allocates for itself; there is no timeline and no event trace (area 27).
-  `nazm build --tasks-on-signal` (0.14) lists a running program's tasks on macOS and Linux, not on Windows.
+  `nazm build --tasks-on-signal` (0.14) lists a running program's tasks and
+  `--crash-reports` writes what is left of a crash on macOS and Linux, not on Windows.
   *Narrowed in N58 and N91.*
 - A failure on a hosted target under LLVM unwinds (performance leadership 4.2, §7.115), and the
   unwind lands once in every frame that owns something, each landing starting a new forced unwind:
