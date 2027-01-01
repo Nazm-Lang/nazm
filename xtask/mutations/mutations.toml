@@ -23077,3 +23077,30 @@ replace = '''                if ints_get(c.trpub, id) == 2 {
                     k = 1;'''
 no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
 judged_by = "tests/language/run.sh NAZM trait-private"
+
+[[mutation]]
+name = "sanitize-runtime-unchecked"
+why = "the runtime's functions are not checked, so a race in it is not seen"
+file = "toolchain/pipeline/main.nz"
+find = '''text = lp_sanitized(text, fl.sanitize)'''
+replace = '''text = lp_sanitized(text, "")'''
+no_killer = "observed by `toolchain/commands/tests/sanitize.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/sanitize.sh NAZM OUT seen"
+
+[[mutation]]
+name = "sanitize-pool-kept"
+why = "a sanitized program keeps the pool and its own blocks, which the checks cannot follow"
+file = "toolchain/pipeline/main.nz"
+find = '''let mut calls_c = fl.sanitize != ""'''
+replace = '''let mut calls_c = false'''
+no_killer = "observed by `toolchain/commands/tests/sanitize.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/sanitize.sh NAZM OUT seen"
+
+[[mutation]]
+name = "sanitize-any-target"
+why = "`--sanitize` is taken for another machine"
+file = "toolchain/commands/build.nz"
+find = '''} else if t != host || bd_os(t) == "windows" {'''
+replace = '''} else if false {'''
+no_killer = "observed by `toolchain/commands/tests/sanitize.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/sanitize.sh NAZM OUT refused"

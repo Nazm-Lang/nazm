@@ -220,6 +220,13 @@ found only by reading all of it.
   preempts another, a missed deadline is detected — a task released again before it ran, `N0414` —
   never prevented, and no task's execution time is known; verified on emulators only.
 
+## Checks of C code
+
+- `nazm build --sanitize` (0.14, new) finds memory faults, races and undefined behaviour of linked C only where that C was compiled
+  for it, only on macOS and Linux, and only in what a run does. Nazm's runtime is run under `address` and `thread` with every program of the
+  compatibility and scheduler suites; the scheduler's pool, which changes stacks itself, is not, since those checks need a
+  system thread for each task (`spec.md`, *Checks while a program runs*).
+
 ## Effects, authority and information flow
 
 - Capabilities are coarse: an `IoCap` authorises every file alike, and the one narrower kind is

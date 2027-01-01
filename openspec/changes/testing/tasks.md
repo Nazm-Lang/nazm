@@ -22,8 +22,8 @@
 - [ ] 4.3 Cases, mutants, user documents
 
 ## F. Sanitizers
-- [ ] 5.1 The runtime and the scheduler suite; CI
-- [ ] 5.2 `--sanitize` for a program's C
+- [x] 5.1 The runtime and the scheduler suite; CI
+- [x] 5.2 `--sanitize` for a program's C
 
 ## G. Longer fuzzing
 - [ ] 6.1 `--fuzz-time`, guided by coverage
