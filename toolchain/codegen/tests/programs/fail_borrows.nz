@@ -1,0 +1,51 @@
+// A failure with borrowed reads live in every frame (region-allocation, `toolchain/pipeline/borrows.nz`):
+// each frame's landing pad releases the scrutinee the reads were borrowed from and not the reads, and
+// what kept a reference of its own (`kept`) is released too. The memory report counts nothing live.
+
+enum Tree { Leaf, Node(name: Str, left: Box[Tree], right: Box[Tree]) }
+
+fn make(depth: Int, tag: Str) -> Tree {
+    if depth > 0 {
+        Tree.Node(name: tag + int_to_str(depth), left: box_new(make(depth - 1, tag + "l")), right: box_new(Tree.Leaf))
+    } else {
+        Tree.Leaf
+    }
+}
+
+fn length(s: Str) -> Int { str_len(s) }
+
+fn name_of(t: Tree, or: Str) -> Str {
+    match t {
+        Tree.Leaf => or,
+        Tree.Node(name: n, left: _, right: _) => n,
+    }
+}
+
+// Divides by `k` at the leaf, below a borrow of every node.
+fn down(out: OutCap, t: Tree, k: Int) -> Int ! {io} {
+    match t {
+        Tree.Leaf => 100 / k,
+        Tree.Node(name: n, left: l, right: r) => {
+            defer { print(".") }
+            let kept = name_of(box_get(r), n)
+            let below = down(out, box_get(l), k)
+            below + length(n) + length(kept)
+        },
+    }
+}
+
+// A root replaced on the way: the read from it keeps its reference, on the failing path too.
+fn swapped(out: OutCap, t: Tree, k: Int) -> Int ! {io} {
+    let mut b = box_new(t)
+    let old = box_get(b)
+    b = box_new(Tree.Leaf)
+    down(out, old, k) + down(out, box_get(b), k)
+}
+
+fn main(out: OutCap) -> Int ! {io} {
+    println(down(out, make(4, "a"), 5))
+    println(swapped(out, make(3, "b"), 4))
+    println(swapped(out, make(40, "c"), 0))
+    println(7)
+    0
+}
