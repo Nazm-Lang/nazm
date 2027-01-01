@@ -1119,9 +1119,9 @@ fn wasi_units(needs: Needs, entry: Str, roots: Int) -> Vec[Strs] !{} {
 
 /// The TLS engine unit for `t` (`tls::emit_tls`, C1): OpenSSL 3 over memory BIOs, with the
 /// Security framework's trust on macOS and OpenSSL's own on Linux; SChannel on Windows (C1b, run
-/// on a Windows host 2026-12-02); `""` where TLS has no binding.
-pub fn emit_tls(t: Str) -> Str ! {} {
-    if darwin(t) { return rt_tls_OPENSSL() + rt_tls_SECTRUST() }
+/// on a Windows host 2026-12-02); `""` where TLS has no binding. `seed` asks for the seed's own text.
+pub fn emit_tls(t: Str, seed: Bool) -> Str ! {} {
+    if darwin(t) { return rt_tls_OPENSSL() + (if seed { rt_seed_tls_SECTRUST() } else { rt_tls_SECTRUST() }) }
     if t == "aarch64-linux" || t == "x86_64-linux" { return rt_tls_OPENSSL() + rt_tls_OPENSSL_TRUST() }
     if t == "x86_64-windows" { return rt_tls_SCHANNEL() }
     ""
@@ -1162,7 +1162,7 @@ pub fn runtime_units(needs: Needs, triple: Str, entry: Str, roots: Int, calls_c:
         // The TLS engine (C1), wherever a session is used: the target's binding (`emit_tls`).
         // `nazm build` refuses a target without one; every target here has one.
         if n.tls {
-            let engine = emit_tls(t)
+            let engine = emit_tls(t, needs.seed)
             if engine != "" {
                 strs_push(names, "tls")
                 strs_push(texts, engine)

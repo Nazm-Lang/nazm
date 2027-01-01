@@ -944,7 +944,7 @@ fn runtime_artifact(io: IoCap, v: VouchCap, target: Str, dir: Str) -> Int ! { io
         eprint("pipeline: no hosted runtime for " + target + nl())
         return 1
     }
-    let engine = emit_tls(t)
+    let engine = emit_tls(t, false)
     let all = Needs(
         tasks: true, channels: true, sequences: true, io: true, join: true, strings: true,
         shims: true, stack: true, closures: true, foreign: true, numbers: true, files: true,

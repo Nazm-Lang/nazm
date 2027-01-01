@@ -1,5 +1,7 @@
 # The Windows half of sandbox-windows.sh: runs its cases, in the folder it built them in. Nothing outside it is written.
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path; Set-Location $here
+# Cargo's settings here ask for `main`'s result as a line of its own.
+Remove-Item env:NAZM_RESULT_REPORT -ErrorAction SilentlyContinue
 $bad = 0; $ran = 0
 function Fail($m) { $script:bad++; Write-Output "FAILED $m" }
 function Layout {
