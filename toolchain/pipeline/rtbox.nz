@@ -382,7 +382,7 @@ fn rb_region_most() -> Int { 1048576 }
 /// How many bytes of freed chunks a thread keeps: as many as a tree of 260,000 small boxes in a program of
 /// one thread; few where there may be many threads, for what a thread keeps when it ends is lost. `mac`'s
 /// `free` leaves a freed chunk's pages with the process and its `malloc` often does not give them out again,
-/// so there a program of one thread keeps every chunk: it then holds no more than its regions held at once.
+/// so there a program of one thread keeps every chunk: of each size, as many as its regions held at once.
 fn rb_region_kept(single: Bool, mac: Bool) -> Int { if !single { 262144 } else if mac { 4611686018427387904 } else { 8388608 } }
 
 /// The count a region's box starts with, which no program's releases bring to 0.
