@@ -987,8 +987,8 @@ pub fn idx_read(io: IoCap, registry: Str, name: Str, tr: Tr, d: Dgs) -> Idx {
         return ix
     }
     let path = ut_join(ut_join(registry, "index"), name + ".toml")
-    if tr_ok(tr) && pkg_size(io, path) > 1048576 {
-        dgs_add(d, "N0516", "`" + path + "` is over 1 MiB, the most an index of a signed registry may be", "")
+    if tr_ok(tr) && (pkg_size(io, path) > 1048576 || ut_kind(io, path) > 0) {
+        dgs_add(d, "N0516", "`" + path + "` is not a file of at most 1 MiB, as an index of a signed registry is", "")
         return ix
     }
     if ut_read_error(io, path, true) != "" {

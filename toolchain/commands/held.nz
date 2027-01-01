@@ -1,8 +1,9 @@
 // The packages of a build, resolved and held to what they must be before anything is taken from them
-// (`openspec/changes/packages/design.md`, A and C): the workspace found, the packages resolved
+// (`openspec/changes/packages/design.md`, A and C): the workspace found, a signed registry checked, the packages resolved
 // (`pkg.nz`), and the lockfile's record of the registry kept. Every command that reads a registry goes through here.
 
 use "pkg.nz"
+use "trust.nz"
 use "util.nz"
 use "workspace.nz"
 
@@ -45,7 +46,7 @@ pub fn hd_resolve(io: IoCap, proc: ProcessCap, sp: SpawnCap, dir: Str, today: In
             let m = mf_parse(read_file(ut_join(own, "nazm.toml")), "", dgs_new())
             if ints_get(m.has_registry, 0) == 1 { registry = pkg_join(own, strs_get(m.registry, 0)) }
         }
-        if registry != "" { tr = tr_none() }
+        if registry != "" { tr = trust_check(io, proc, sp, at, registry, today, d) }
     }
     let before = dgs_len(d)
     let g = graph_resolve_roots(io, if before > 0 { strs_new() } else { roots }, if before > 0 { 0 - 1 } else { want }, at, ws_ok(w) || before > 0, registry, tr,

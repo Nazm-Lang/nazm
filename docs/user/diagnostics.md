@@ -112,6 +112,11 @@ value (`unknown`), new values of existing fields.
 (`nazm profile FILE`): `schema`, `backend`, `exit`, `wall_ms`, `stdout_bytes`, `memory` (per class:
 `allocated`, `reclaimed`, `live`) and `scheduler` (`spawned`, `joined`, `selects`, `timeouts`).
 
+**Applied to workspaces and signed registries (2027-01-01).** Three codes appeared, compatible: `N0515`, `N0516` and `N0517`. `N0512`
+is also a name that looks like one a signed registry holds, `N0514` also a package over a signed registry's limits. Schemas, all
+experimental: `nazm.workspace/1`, `nazm.trust/1`, `nazm.registry-keys/1`, `nazm.registry/1`, `nazm.advisory-db/1`, `nazm.audit/1`, and
+`nazm.lock/3`, written only for a signed registry. `nazm audit` says what it could not check without a code, and in `reason`.
+
 **Applied to N56, packages v2.** Three codes appeared, compatible: `N0512` (a registry index that
 is not `nazm.registry-index/1`, names another package, records a version twice or a malformed
 digest; or a publish of a version already there), `N0513` (no published version satisfies every
@@ -650,6 +655,9 @@ given another meaning.
 | `N0418` | `TASK_FAILED` | A task, or `main`, failed on purpose: `fail_with(message)`, the message the program's (supervision, 0.12.0, *Supervision*) |
 | `N0419` | `SANDBOX_NOT_APPLIED` | A program built with `--sandbox` did not start, because the system did not apply its limits (*What the system enforces*). Nothing of `main` ran; exit status 2 |
 | `N0420` | `STUCK_TASKS` | Tasks that wait for each other, which nothing else in the program can wake, while other tasks still run; it names each one's wait and place, once. The program goes on, and its exit status is its own. On the task pool with more than one worker, and not in a program that supervises |
+| `N0515` | `WORKSPACE_INVALID` | A `nazm-workspace.toml` that is not `nazm.workspace/1`, or with a member that is outside it, listed twice or no package |
+| `N0516` | `REGISTRY_UNTRUSTED` | A registry that has to be signed and is not, by a live key of the registry the project trusts; or whose index is not what was signed, or whose last day is past |
+| `N0517` | `REGISTRY_ROLLBACK` | A signed registry older than the one the lockfile was made from, or with other contents for a version the lockfile records |
 | `N0638` | `TASK_START_CALLEE` | `task_start`'s first argument is not a named function written by name — a binding, a closure, an expression, a built-in, a foreign, generic or effect-polymorphic function (supervision, 0.12.0, *Supervision*) |
 
 **Applied to supervision (0.12.0).** Three codes appeared, all compatible: `N0638`, a checker refusal

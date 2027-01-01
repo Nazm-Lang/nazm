@@ -15,7 +15,8 @@ path = "../registry"
 2. **Members are listed**, one by one. No patterns: what is built does not depend on what lies in a directory.
 3. **A member is inside the root.** An absolute path, a `..`, or a path whose real place is outside (a link) is `N0515`.
    So are a directory listed twice, two names for one directory, an empty list and a member without a manifest. Two
-   members of one name are `N0503`, as two packages of one name always were.
+   members of one name are `N0503`, as two packages of one name always were. The root itself is no package, and a member
+   has no `nazm-trust.toml`: the one beside the workspace's file is for all.
 4. **One resolution.** Every member is a root of one graph: one version of each package for the whole workspace.
 5. **A member by its own path** (`nazm build libs/geo`) is held to the workspace's lockfile and registry. A member is found by
    looking upward for a workspace that lists it; one that does not list it is not looked at, so a project is never
@@ -72,7 +73,7 @@ Three files in a registry, one in a project:
    namespaces `nazm-registry-keys` and `nazm-registry`, so no signature made for one purpose serves another.
 3. **A key replaced or revoked.** `nazm registry keys REG --root-key KEY --add NEW.pub --revoke OLD.pub` writes the next version,
    and the state is signed again with a live key. The state covers everything, so nothing signed by the old key is
-   left in force. Projects change nothing. A root key is replaced by editing `nazm-trust.toml`, which may name several.
+   left in force. Projects change nothing. A root key is replaced by editing `nazm-trust.toml`, which may name several; `--old-root` signs the list with the new one.
 4. **When it is required.** Where the project, or its workspace, has a `nazm-trust.toml`. Every command that reads the registry
    then checks it first. Without the file, a local registry is read as before; but one that is signed is refused
    until the project names its keys, since reading it unchecked would look like checking.
@@ -86,14 +87,14 @@ Three files in a registry, one in a project:
 8. **Publishing into a signed registry** needs `--key` and `--trust`. The registry is checked as a project checks it before
    anything is signed: else whoever can write the host would have his change signed by the next publish. A state that does
    not verify (a publish cut short, a key just revoked) is signed only with `nazm registry sign --adopt`, which lists
-   every version it signs for.
+   every version it signs for. Its sequence starts again at 1 then; only a later version of the keys makes that newer.
 9. **Limits**, for a signed registry: 1 MiB an index, 8 MiB `registry.toml`, 10,000 files and 64 MiB a package, 240 bytes a path;
    no `\`, `:` or control character in a path. Names, versions and links were held already (`N0500`, `N0512`, `N0514`).
 
 **Names.** One build has one registry, and a dependency says by its form whether it is a path or the registry's; there is no
 second place to look, so a public package cannot stand in for a private one. A name that is both is `N0503`. The
 registry's name is signed, so one registry cannot be served as another. Against look-alikes a signed registry refuses to
-publish a new name that differs from one it holds only by `-`, or by `0` for `o` or `1` for `l`.
+publish a new name that differs from one it holds only by `-` or `_`, or by `0` for `o` or `1` for `l`.
 
 **Yanking** is as before: an entry of the index, so it is signed. It never removes a copy.
 

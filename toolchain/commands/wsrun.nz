@@ -42,9 +42,14 @@ pub fn wr_each(io: IoCap, proc: ProcessCap, sp: SpawnCap, c: Cli, command: Str, 
         strs_push(args, command)
         strs_push(args, strs_get(w.dirs, i))
         let rest = cli_forward(c, skip)
-        for a in 0..strs_len(rest) { strs_push(args, strs_get(rest, a)) }
+        // What a program reads holds nothing else.
+        let mut plain = true
+        for a in 0..strs_len(rest) {
+            strs_push(args, strs_get(rest, a))
+            if strs_get(rest, a) == "--json" || strs_get(rest, a) == "--summary-json" { plain = false }
+        }
         if building { strs_push(args, "--out=" + (if into == "" { strs_get(w.names, i) } else { ut_join(into, strs_get(w.names, i)) })) }
-        eprint("nazm: " + command + " " + strs_get(w.names, i) + nl())
+        if plain { eprint("nazm: " + command + " " + strs_get(w.names, i) + nl()) }
         let r = pr_run(io, proc, sp, own, args, strs_new(), false, "")
         if !r.started { return wr_fail(io, "cannot run " + own + ": " + r.why, 4) }
         print(r.out)

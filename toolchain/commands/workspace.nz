@@ -98,6 +98,9 @@ pub fn ws_read(io: IoCap, dir: Str, d: Dgs) -> Ws {
             if strs_get(w.dirs, k) == real { return ws_bad(d, path, "the member `" + rel + "` is listed twice") }
         }
         if ut_kind(io, ut_join(real, ws_file())) >= 0 { return ws_bad(d, path, "the member `" + rel + "` is a workspace of its own") }
+        if ut_kind(io, ut_join(real, "nazm-trust.toml")) >= 0 {
+            return ws_bad(d, path, "the member `" + rel + "` has a `nazm-trust.toml`; the workspace's stands beside this file, for every member")
+        }
         let manifest = ut_join(real, "nazm.toml")
         if ut_read_error(io, manifest, true) != "" { return ws_bad(d, path, "the member `" + rel + "` has no `nazm.toml`") }
         let m = mf_parse(read_file(manifest), manifest, d)

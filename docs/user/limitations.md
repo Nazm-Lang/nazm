@@ -399,10 +399,16 @@ can, since R1.5 D11, from the system's libraries); one Nazm library per C progra
   something other than a shell (another program's `exec`, an IDE) with its `bin/` not on `PATH` still needs
   `NAZM_LIBEXEC`; the archive's `INSTALL.txt` keeps saying to put `bin/` on `PATH`.
 - A local registry and four requirement forms (N56); no remote registry or network source, no
-  signatures, no features or pre-releases, one version per package, no multi-root workspaces
+  features or pre-releases, one version per package. A registry may be signed by whoever runs it, not by a package's
+  author; one signature is enough, no public log shows that everybody is given the same state, and the first `nazm lock`
+  has nothing to compare it with. A project without `nazm-trust.toml` checks digests only. Only `check`, `build` and `run`
+  take a registry's packages. Signatures need `ssh-keygen`
   (area 26). *Narrowed in N56:* until then, path dependencies only. *Narrowed in N90:* resolution
   backtracks, bounded at 10,000 candidates — past the bound it refuses saying it stopped, which is
   not a proof that no answer exists — and `nazm update` exists.
+- Workspaces list each member; no patterns, no shared keys, and no registry of a member's own. `nazm check --locked` on a library
+  package outside a workspace, with no registry package, does not read the lockfile
+- `nazm audit` reads a local file: no database comes with `nazm` or is fetched, and the file is not signed
 - Project tooling (N74): six templates, a library check, `nazm doc` from semantic definitions, a
   publish dry run; no hosted documentation, no template beyond the six (area 26).
   `nazm bindgen` translates the subset §7.86 lists and reads declarations, not the C preprocessor
@@ -507,7 +513,7 @@ a diagnostic of that size, with no cap on their number (Q1-B-09, Q1-B-10).
 
 **Packages**: a path dependency may name any directory, and a symlinked `root` or `main` is
 followed (imports are still held inside the canonical source root) (Q1-A2-12); lockfile digests
-are enforced under `--locked` only and are not signatures (Q1-A2-13); writes to a local registry's
+are enforced under `--locked` only and are not signatures (Q1-A2-13; a signed registry's are, always); writes to a local registry's
 index are not locked against a concurrent publish (Q1-A2-14).
 
 **Profiles**: `signed-writes` is syntactic — a condition on the caller that is always true,

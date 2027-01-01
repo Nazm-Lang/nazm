@@ -214,7 +214,8 @@ deterministic resolution and its refusals (`N0500`–`N0509`), version requireme
 registries (`nazm.registry-index/1`), `--locked`, and `nazm lock`, `update`, `publish`, `yank`.
 A toolchain that cannot read a manifest or lock refuses it by schema rather than guessing; a
 lockfile written by 1.0.0 is read by every 1.x. There is no hosted registry and none is
-promised. `nazm init` templates are a convenience: what they write may change.
+promised. Not stable yet: workspaces, signed registries, `nazm audit`, `nazm registry` and their files, `nazm.lock/3` among
+them. `nazm init` templates are a convenience: what they write may change.
 
 ### Diagnostics and exit statuses
 
@@ -267,7 +268,7 @@ using it needs that release or later.
 | Class | Schemas |
 | --- | --- |
 | **STABLE 1.x** | `nazm.diagnostic/1`, `nazm.check-report/1`, `nazm.command-summary/1`, `nazm.test/1`, `nazm.test-summary/1`, `nazm.capabilities/1`, `nazm.fix/1`, `nazm.build-report/1`, `nazm.provenance/1`, `nazm.publish-plan/1`, `nazm.api-doc/2`, `nazm.inspect/2` (its shape; its digests are the toolchain's), `nazm.package/1`, `nazm.lock/1`, `nazm.lock/2`, `nazm.registry-index/1` |
-| **EXPERIMENTAL** | `nazm.bench/1` (a measurement on one machine, Gate 2); the agent and editor surface — `nazm.context/3`, `nazm.snapshot/3`, `nazm.delta/3`, `nazm.diagnostic-index/1`, `nazm.diagnostic-detail/1`, `nazm.repository-map/1`, `nazm.task-context/1`, `nazm.patch/1`, `nazm.docs-index/1`, `nazm.docs-section/1`; analyses — `nazm.cost/2`, `nazm.flow/2`, `nazm.obligations/1`, `nazm.trace/1`, `nazm.profile/2`, `nazm.profile-report/1`, `nazm.bounds/1`, `nazm.timings/1`; optional subsystems — `nazm.accel/3`, `nazm.kernel/1`, `nazm.contract/1`, `nazm.contract-run/1`, `nazm.evm/1` and its `evm-*` siblings, `nazm.wasm-contract/1`, `nazm.wasm-contract-run/1`, `nazm.sbpf-accounts/1`, `nazm.reload-check/1`, `nazm.bindgen/1`; measurement — `nazm.token-cost/1`, `nazm.agent-benchmark/1` |
+| **EXPERIMENTAL** | `nazm.workspace/1`, `nazm.trust/1`, `nazm.registry-keys/1`, `nazm.registry/1`, `nazm.lock/3`, `nazm.advisory-db/1`, `nazm.audit/1`; `nazm.bench/1` (a measurement on one machine, Gate 2); the agent and editor surface — `nazm.context/3`, `nazm.snapshot/3`, `nazm.delta/3`, `nazm.diagnostic-index/1`, `nazm.diagnostic-detail/1`, `nazm.repository-map/1`, `nazm.task-context/1`, `nazm.patch/1`, `nazm.docs-index/1`, `nazm.docs-section/1`; analyses — `nazm.cost/2`, `nazm.flow/2`, `nazm.obligations/1`, `nazm.trace/1`, `nazm.profile/2`, `nazm.profile-report/1`, `nazm.bounds/1`, `nazm.timings/1`; optional subsystems — `nazm.accel/3`, `nazm.kernel/1`, `nazm.contract/1`, `nazm.contract-run/1`, `nazm.evm/1` and its `evm-*` siblings, `nazm.wasm-contract/1`, `nazm.wasm-contract-run/1`, `nazm.sbpf-accounts/1`, `nazm.reload-check/1`, `nazm.bindgen/1`; measurement — `nazm.token-cost/1`, `nazm.agent-benchmark/1` |
 | **DEBUG/INTERNAL** | compiler views — `nazm.core-ir/3`, `nazm.mir/1`, `nazm.lir/2`, `nazm.resolved/1`, `nazm.references/1`, `nazm.interface/13`, `nazm.formal-core/2`; caches and identity domains — `nazm.check/5`, `nazm.check-key/1`, `nazm.checker/1`, `nazm.source/1`, the `nazm.object*/1`, `llvm-input/1`, `backend-tool/1`, `codegen-config/1`, `package-digest/1`, `repository-state/1` and `docs-*` domains; `nazm.runtime/1` (bound to the runtime ABI); repository tooling — `nazm.bench/2`, `nazm.evidence/1`, `nazm.sbom/1`, `nazm.mutation-campaign/1` |
 
 Promotion from experimental to stable is a minor-release addition. `schema/` holds a JSON Schema
@@ -290,7 +291,8 @@ A stable command's options are stable except these, which are experimental: `bui
 `--runtime`, `--stack-watermark`, `--emit-ir`, `--timings`, `--attest-with`, `--sbom`, `--no-moves` (a hidden measurement switch: the MIR move pass off), and
 `--target` for any target other than the host; `run --interpret`, and that `run` compiles with
 Cranelift (R1.5, D11), until R1.5 closes; `--profile` and `--profile-report` on any command, because the restriction profiles' rule sets may grow (the rule that a profile only
-refuses and never changes what an accepted program does is stable). `nazm-mcp` is experimental.
+refuses and never changes what an accepted program does is stable). `nazm-mcp` is experimental. So are `nazm audit` and
+`nazm registry`, which the frozen seed does not have, and the options `--member`, `--key` and `--trust`.
 
 ### Targets
 

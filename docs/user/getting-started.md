@@ -286,7 +286,9 @@ hello, world
 
 `nazm lock` pins every package the program uses, by version and BLAKE3 digest, and `--locked`
 refuses to build against anything else. Dependencies are written `use "NAME:path.nz";` and
-declared in `nazm.toml`; see `docs/user/spec.md`, *Packages*.
+declared in `nazm.toml`; see `docs/user/spec.md`, *Packages*. Several packages in one repository share a
+lockfile through a `nazm-workspace.toml` (*Workspaces*), and `nazm audit` looks the locked ones up in a database
+of security advisories.
 
 ## Where next
 

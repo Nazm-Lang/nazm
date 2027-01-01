@@ -6064,7 +6064,8 @@ it packages needs a TOML reader and a package graph written in Nazm — designed
 
 **Not here.** A network registry, signatures (a digest is integrity, not authorship), features,
 pre-releases, version ranges beyond the four forms, multiple versions of one package, workspaces
-with several roots, build scripts.
+with several roots, build scripts. *Workspaces and signatures came on 2027-01-01, in new files beside these
+(`openspec/changes/packages/design.md`): `toolchain/commands/{workspace,held,trust,regcmd,audit}.nz`.*
 
 ## 7.59 Targets and cross-compilation — N57, 2026-10-02
 

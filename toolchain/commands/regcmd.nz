@@ -1,0 +1,195 @@
+// `nazm registry keys` and `nazm registry sign`, and what `nazm publish` and `nazm yank` do in a signed registry
+// (`openspec/changes/packages/design.md`, C3 and C8).
+
+use "@std/time"
+use "cli.nz"
+use "group.nz"
+use "pkg.nz"
+use "trust.nz"
+use "util.nz"
+
+fn nl() -> Str { str_from_byte(10) }
+
+pub fn registry_group() -> Group {
+    let g = grp_new("registry", "Sign a local registry: its list of keys by a root key, and its state by a signing key. A project that names the root keys in "
+            + "`nazm-trust.toml` takes nothing from it that is not signed", "")
+    let k = cli_command("registry keys", "Write the registry's list of signing keys, a version later than the last, signed by a root key", "")
+    cli_positional(k, "DIR", true, false, true, "The registry's directory", "")
+    cli_required_option(k, "root-key", "KEY", true, "The root key, an OpenSSH Ed25519 key with its `.pub` beside it. Keep it off the machine that publishes")
+    cli_option(k, "", "name", "NAME", false, "", false, "The registry's name, for its first list", "")
+    cli_list(k, "", "add", "PUB", "", "The public key file of a signing key to add", "")
+    cli_list(k, "", "revoke", "PUB", "", "The public key file of a signing key to revoke; the state has to be signed again after it", "")
+    cli_option(k, "", "old-root", "PUB", true, "", false, "The root public key the last list was signed by, where `--root-key` replaces it", "")
+    grp_add(g, k)
+    let s = cli_command("registry sign", "Sign the registry's state again, with a later last day", "")
+    cli_positional(s, "DIR", true, false, true, "The registry's directory", "")
+    cli_required_option(s, "key", "KEY", true, "A signing key, with its `.pub` beside it")
+    cli_required_option(s, "trust", "FILE", true, "A `nazm-trust.toml` that names this registry and its root keys")
+    let e = cli_option(s, "", "expires-days", "DAYS", false, "90", true, "How many days projects may lock to this state", "")
+    cli_numeric(s, e)
+    cli_flag(s, "", "adopt", "Sign what the registry holds though no signature vouches for it, or it differs from what was signed; each such package is printed", "")
+    grp_add(g, s)
+    g
+}
+
+fn rg_report(io: IoCap, d: Dgs) -> Int {
+    eprint(dgs_text(d))
+    exit_with(1)
+    1
+}
+
+fn rg_fail(io: IoCap, text: Str, code: Int) -> Int {
+    eprint("nazm: " + text + nl())
+    exit_with(code)
+    code
+}
+
+fn rg_today(tm: TimeCap) -> Int { time_wall(tm).unix_nanos / 86400000000000 }
+
+fn rg_keys(io: IoCap, proc: ProcessCap, sp: SpawnCap, c: Cli) -> Int {
+    cli_parse(io, c)
+    let registry = cli_value(c, 0)
+    let root_key = cli_value(c, 1)
+    let d = dgs_new()
+    if ut_kind(io, registry) != 1 { return rg_fail(io, "`" + registry + "` is not a directory", 3) }
+    let root = public_of(io, root_key)
+    if root == "" { return rg_fail(io, "`" + root_key + "`: no Ed25519 public key in the `.pub` beside it", 3) }
+    let mut k = keys_new()
+    if ut_kind(io, ut_join(registry, keys_file())) >= 0 {
+        // The last list is held to the root key before a later one is made of it.
+        let roots = strs_new()
+        strs_push(roots, if cli_present(c, 5) { public_of(io, cli_value(c, 5)) } else { root })
+        if strs_get(roots, 0) == "" { return rg_fail(io, "`" + cli_value(c, 5) + "` is not an Ed25519 public key", 3) }
+        let name = if cli_present(c, 2) { cli_value(c, 2) } else { registry_named(io, registry) }
+        k = keys_read(io, proc, sp, registry, name, roots, d)
+        if dgs_len(d) > 0 { return rg_report(io, d) }
+    } else {
+        if !cli_present(c, 2) || !name_ok(cli_value(c, 2)) { return rg_fail(io, "the registry's first list of keys needs `--name NAME`, a name as a package's", 5) }
+        strs_set(k.name, 0, cli_value(c, 2))
+    }
+    let add = cli_values(c, 3)
+    let revoke = cli_values(c, 4)
+    if strs_len(add) + strs_len(revoke) == 0 && !cli_present(c, 5) { return rg_fail(io, "nothing to change: `--add PUB` or `--revoke PUB`", 5) }
+    for i in 0..strs_len(add) {
+        let p = public_of(io, strs_get(add, i))
+        if p == "" { return rg_fail(io, "`" + strs_get(add, i) + "` is not an Ed25519 public key", 3) }
+        if p == root { return rg_fail(io, "the root key is not a signing key too: a stolen one could then not be revoked", 1) }
+        for j in 0..strs_len(k.public) {
+            if strs_get(k.public, j) == p { return rg_fail(io, "`" + strs_get(add, i) + "` is " + (if ints_get(k.revoked, j) == 1 { "revoked, and stays so" } else { "a signing key already" }), 1) }
+        }
+        strs_push(k.public, p)
+        ints_push(k.revoked, 0)
+    }
+    for i in 0..strs_len(revoke) {
+        let p = public_of(io, strs_get(revoke, i))
+        let mut at = 0 - 1
+        for j in 0..strs_len(k.public) { if p != "" && strs_get(k.public, j) == p { at = j } }
+        if at < 0 { return rg_fail(io, "`" + strs_get(revoke, i) + "` is not a signing key of this registry", 1) }
+        ints_set(k.revoked, at, 1)
+    }
+    if strs_len(keys_with(k, 0)) == 0 { return rg_fail(io, "no signing key would be left; add one with `--add`", 1) }
+    ints_set(k.version, 0, ints_get(k.version, 0) + 1)
+    let why = put_signed(io, proc, sp, registry, keys_file(), keys_text(k), root_key)
+    if why != "" { return rg_fail(io, why, 4) }
+    eprint("nazm: version " + int_to_str(ints_get(k.version, 0)) + " of the keys of `" + strs_get(k.name, 0) + "`: " + int_to_str(strs_len(keys_with(k, 0))) + " live, "
+            + int_to_str(strs_len(keys_with(k, 1))) + " revoked. `nazm registry sign` signs the state under it" + nl())
+    0
+}
+
+// The name the list of keys gives itself, which its signature is then held to.
+fn registry_named(io: IoCap, registry: Str) -> Str {
+    let text = if ut_read_error(io, ut_join(registry, keys_file()), true) == "" { read_file(ut_join(registry, keys_file())) } else { "" }
+    let at = ut_find(text, "name = \"", 0)
+    if at < 0 { return "" }
+    let end = ut_find(text, "\"", at + 8)
+    if end < 0 { "" } else { str_slice(text, at + 8, end) }
+}
+
+fn rg_sign(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, c: Cli) -> Int {
+    cli_parse(io, c)
+    let registry = cli_value(c, 0)
+    let key = cli_value(c, 1)
+    let days = pkg_count(cli_value(c, 3))
+    let adopt = cli_present(c, 4)
+    if days < 1 || days > 3650 { return rg_fail(io, "`--expires-days` is from 1 to 3650", 5) }
+    let d = dgs_new()
+    let trust = trust_read(io, cli_value(c, 2), d)
+    if ints_get(trust.ok, 0) != 1 { return rg_report(io, d) }
+    let k = keys_read(io, proc, sp, registry, strs_get(trust.name, 0), trust.roots, d)
+    if ints_get(k.ok, 0) != 1 || !may_sign(io, k, key, d) { return rg_report(io, d) }
+    let before = dgs_new()
+    let tr = state_read(io, proc, sp, registry, k, strs_new(), before)
+    let changed = index_changes(io, registry, tr)
+    if (!tr_ok(tr) || strs_len(changed) > 0) && !adopt {
+        if !tr_ok(tr) { eprint(dgs_text(before)) }
+        for i in 0..strs_len(changed) { eprint("nazm: not signed for: the index of `" + strs_get(changed, i) + "`" + nl()) }
+        return rg_fail(io, "nothing was signed; where you know this to be right, `--adopt` signs it", 1)
+    }
+    for i in 0..strs_len(changed) {
+        let name = strs_get(changed, i)
+        if ut_kind(io, ut_join(ut_join(registry, "index"), name + ".toml")) < 0 {
+            eprint("nazm: adopted: `" + name + "` is gone" + nl())
+            continue
+        }
+        let ix = idx_read(io, registry, name, tr_none(), d)
+        if ints_get(ix.ok, 0) != 1 { return rg_report(io, d) }
+        for v in 0..strs_len(ix.version) {
+            eprint("nazm: adopted: " + name + " " + strs_get(ix.version, v) + " " + strs_get(ix.digest, v) + (if ints_get(ix.yanked, v) == 1 { ", yanked" } else { "" }) + nl())
+        }
+    }
+    // A state that does not verify says nothing of its sequence; a later version of the keys outranks it.
+    let sequence = if tr_ok(tr) { ints_get(tr.sequence, 0) + 1 } else { 1 }
+    let why = state_put(io, proc, sp, registry, k, sequence, rg_today(tm), days, key)
+    if why != "" { return rg_fail(io, why, 4) }
+    eprint("nazm: signed the state of `" + strs_get(k.name, 0) + "`: keys " + int_to_str(ints_get(k.version, 0)) + ", sequence " + int_to_str(sequence) + ", until "
+            + day_text(rg_today(tm) + days) + nl())
+    0
+}
+
+pub fn registry_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, g: Group) -> Int {
+    let i = grp_route(io, g, 1)
+    let c = grp_kid(g, i)
+    cli_from(c, 2)
+    if i == 0 { rg_keys(io, proc, sp, c) } else { rg_sign(io, proc, sp, tm, c) }
+}
+
+// What a command that changes a registry has to sign with: nothing (`keys.ok` 0) where the registry is not signed.
+pub struct Signing {
+    keys: Keys,
+    tr: Tr,
+    key: Str,
+}
+
+// Before a signed registry is changed: the key is a live one, and what is there is what was signed, or the command ends. Otherwise a
+// change somebody made in the registry would be signed with this one.
+pub fn signing_for(io: IoCap, proc: ProcessCap, sp: SpawnCap, registry: Str, key: Str, trust_path: Str) -> Signing {
+    if !is_signed(io, registry) {
+        if key != "" || trust_path != "" { rg_fail(io, "the registry at `" + registry + "` is not signed; `nazm registry keys` makes it so", 1) }
+        return Signing(keys: keys_new(), tr: tr_none(), key: "")
+    }
+    let d = dgs_new()
+    if key == "" || trust_path == "" {
+        dgs_add(d, "N0516", "the registry at `" + registry + "` is signed: a change to it needs `--key KEY` and `--trust FILE`", "")
+        rg_report(io, d)
+    }
+    let trust = trust_read(io, trust_path, d)
+    let k = if ints_get(trust.ok, 0) == 1 { keys_read(io, proc, sp, registry, strs_get(trust.name, 0), trust.roots, d) } else { keys_new() }
+    if ints_get(k.ok, 0) != 1 || !may_sign(io, k, key, d) { rg_report(io, d) }
+    let tr = state_read(io, proc, sp, registry, k, strs_new(), d)
+    if tr_ok(tr) {
+        let changed = index_changes(io, registry, tr)
+        for i in 0..strs_len(changed) {
+            dgs_add(d, "N0516", "the index of `" + strs_get(changed, i) + "` is not what the registry's signed state records", "find out who changed it; `nazm registry sign --adopt` signs it as it is")
+        }
+    }
+    if dgs_len(d) > 0 { rg_report(io, d) }
+    Signing(keys: k, tr: tr, key: key)
+}
+
+// The state signed after a change, or the command ended.
+pub fn sign_change(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, registry: Str, s: Signing) -> Int {
+    if ints_get(s.keys.ok, 0) != 1 { return 0 }
+    let why = state_put(io, proc, sp, registry, s.keys, ints_get(s.tr.sequence, 0) + 1, rg_today(tm), 90, s.key)
+    if why != "" { return rg_fail(io, "the change is made and not signed for: " + why + "; `nazm registry sign --adopt` signs it", 4) }
+    0
+}

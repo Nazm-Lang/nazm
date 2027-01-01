@@ -428,7 +428,7 @@ pub fn tc_own_path(io: IoCap, proc: ProcessCap, sp: SpawnCap) -> Str ! { io, spa
     if own == "" { "" } else { fe_canonical(io, own) }
 }
 
-// The paths with a workspace's directory read as its members' source roots (those `--member` names).
+// The paths with a workspace's directory read as its members' source roots and `tests` (those `--member` names).
 fn tc_members(io: IoCap, paths: Strs, named: Strs) -> Strs {
     let out = strs_new()
     for i in 0..strs_len(paths) {
@@ -438,7 +438,12 @@ fn tc_members(io: IoCap, paths: Strs, named: Strs) -> Strs {
             continue
         }
         let w = ws_choose(io, path, named)
-        for k in 0..strs_len(w.roots) { strs_push(out, strs_get(w.roots, k)) }
+        for k in 0..strs_len(w.roots) {
+            strs_push(out, strs_get(w.roots, k))
+            // Where `nazm init` puts a package's tests.
+            let tests = ut_join(strs_get(w.dirs, k), "tests")
+            if ut_kind(io, tests) == 1 && tests != strs_get(w.roots, k) { strs_push(out, tests) }
+        }
     }
     out
 }

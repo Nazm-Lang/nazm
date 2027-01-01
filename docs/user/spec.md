@@ -81,6 +81,10 @@ historical wording: where a section's own sentence was superseded, the class nam
 | `unreachable-code` | STABLE 1.0 | |
 | `http` | EXPERIMENTAL | track C of the 1.0 domains (`openspec/changes/v1-every-domain`): `@std/http`, HTTP/1.1 over TCP; stable at track C's gate |
 | `tls` | EXPERIMENTAL | track C of the 1.0 domains (`openspec/changes/v1-every-domain`): `@std/tls` and the runtime's `tls` part; the API and its defaults stable at track C's gate, the engine per platform never promised |
+| `workspaces` | EXPERIMENTAL | `openspec/changes/packages`, A: the file, `--member` and the one lockfile |
+| `signed-registry` | EXPERIMENTAL | `openspec/changes/packages`, C: its files and `nazm.lock/3`; stable no sooner than a registry online has used them |
+| `audit` | EXPERIMENTAL | `openspec/changes/packages`, B: the database's format and `nazm.audit/1` |
+| `no-build-scripts` | STABLE 1.0 | a package runs no code when it is locked, checked, built or published |
 | `calendar-time` | EXPERIMENTAL | track C, C4: `@std/time`'s calendar, RFC 3339 and durations as text; stable at track C's gate |
 | `metrics` | EXPERIMENTAL | track C, C4: `@std/metrics` and its Prometheus text; stable at track C's gate |
 | `configuration` | EXPERIMENTAL | track C, C4: `@std/config`, a TOML file and the environment into a derived record; stable at track C's gate |
@@ -4256,6 +4260,81 @@ geometry = { path = "../geometry", version = "0.3.1" }
 | **Store** | `REGISTRY/index/NAME.toml` and an immutable copy per version, checked against its digest (`N0507`), refused if it holds a link (`N0514`) or its index is malformed (`N0512`) |
 | **Commands** | `nazm publish DIR --registry REG`; `nazm yank NAME@VERSION --registry REG [--undo]`; `nazm lock`, `--locked` as N46; `nazm update DIR [NAME…]` re-resolves without the lockfile's preference for the named packages (all without names) and prints each change |
 | **Imports** | unchanged: `use "shapes:polygon.nz";` |
+| **Commands that take one** | `check`, `build` and `run`; up to 0.13.2 the released `nazm` refused a registry dependency there. Every other command refuses it by name |
+
+### Workspaces: several packages, one lockfile
+<!-- id: workspaces -->
+
+`nazm-workspace.toml`, in the directory above its members:
+
+```toml
+schema = "nazm.workspace/1"
+members = ["app", "libs/geo"]
+
+[registry]
+path = "../registry"
+```
+
+| | |
+| --- | --- |
+| **A member** | A package's directory inside the workspace, listed by its path. A path or a link that leads outside, a directory listed twice, the workspace's own directory, a member without a manifest or a workspace within one is `N0515`; two members of one name are `N0503` |
+| **The lockfile** | One `nazm.lock` beside the file, for all members together: one version of each package. `nazm lock` and `nazm update` on the workspace or on any member write it, and `--locked` holds every member to it |
+| **The registry** | The workspace's `[registry]`, optional, stands for every member's own |
+| **Commands** | `nazm check`, `build`, `run` and `test` take the workspace's directory; `--member NAME` chooses, by package name. Without it `check` and `test` take every member (`test` each one's source root and its `tests`), `build` each with a `main`, and `run` the only one with a `main`. `nazm build` writes each program as its package's name, in the directory `-o` names. All members are done; the first status that is not 0 is the command's |
+| **A member by its own path** | As before, and held to the workspace's lockfile and registry. A workspace above that does not list the package has no say in it |
+
+### Signed registries
+<!-- id: signed-registry -->
+
+A project names whom it trusts in `nazm-trust.toml`, beside its `nazm.toml` or its workspace's file:
+
+```toml
+schema = "nazm.trust/1"
+name = "demo"
+roots = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleExampleExampleExampleExampleExampleExa"]
+```
+
+| | |
+| --- | --- |
+| **The registry** | `keys.toml` lists its signing keys and is signed by a root key; `registry.toml` records every index file's digest, a sequence and a last day, and is signed by a signing key. OpenSSH Ed25519 keys; `ssh-keygen` makes and checks the signatures |
+| **Required** | With `nazm-trust.toml`, always: every command that reads the registry checks it first, with `--locked` or without, and takes nothing unsigned, changed, or signed by another or a revoked key (`N0516`). Without the file, an unsigned registry is read as before and a signed one is refused |
+| **Going back** | `nazm.lock` is then `nazm.lock/3` and records the registry's name, its keys' version and its sequence. A registry older than that, and a locked version with other contents, are `N0517` |
+| **Last day** | `nazm lock` and `nazm update` refuse a state past it; a build from a lockfile does not ask |
+| **Limits** | 1 MiB an index, 10,000 files and 64 MiB a package, 240 bytes a path; no `\`, `:` or control character in one |
+| **The registry's side** | `nazm registry keys DIR --root-key KEY --name NAME --add PUB` makes the list (`--revoke PUB` later, `--old-root PUB` for a new root key); `nazm registry sign DIR --key KEY --trust FILE` signs the state (`--adopt` for what no signature covers yet, printing it; `--expires-days`, 90); `nazm publish` and `nazm yank` need `--key` and `--trust`, and check the registry before they sign |
+| **Names** | A signed registry takes no new name that differs from one it holds only by `-` or `_`, `0` for `o` or `1` for `l` (`N0512`) |
+| **Not claimed** | That a package is good: the registry signs, its authors do not |
+
+### Security advisories: `nazm audit`
+<!-- id: audit -->
+
+```toml
+schema = "nazm.advisory-db/1"
+updated = "2027-01-01"
+count = 1
+
+[[advisory]]
+id = "NZSEC-2027-1"
+package = "shapes"
+severity = "high"
+title = "a polygon with no points reads past its end"
+affected = [">=1.0.0, <1.2.3", "=2.0.0"]
+fixed = ["1.2.3"]
+```
+
+| | |
+| --- | --- |
+| **`nazm audit DIR --db PATH`** | Looks up every package `DIR`'s `nazm.lock` records, path packages too, in the database: an `advisories.toml` or the directory that holds one. Nothing is fetched, and no database comes with `nazm` |
+| **An advisory** | `severity` is `low`, `medium`, `high` or `critical`; `affected` a list of ranges, each of comparisons (`<`, `<=`, `>`, `>=`, `=`) that hold together; `fixed` may be empty; `url` and `withdrawn` are optional. `count` is how many the file holds |
+| **Status** | 0 only when every package was looked up and nothing was found; 1 a finding; 3 a database that cannot be read; 1 one that is not valid, is older than `--max-age` days (30) or is dated in the future, and a lockfile that is missing or does not record the project |
+| **`--ignore ID`** | Lets that advisory pass; it is still printed. An ID the database does not hold is refused |
+| **`--json`** | One `nazm.audit/1` object, its `status` `clean`, `findings` or `not_checked` |
+
+### Building a package runs none of its code
+<!-- id: no-build-scripts -->
+
+A manifest has no key that names a command or a script, and an unknown key is `N0500`. Locking, checking, building and publishing a
+package start no program it holds. A published copy holds its manifest and its `.nz` files only.
 
 ### A freestanding target: device registers and no operating system — N62
 <!-- id: freestanding -->

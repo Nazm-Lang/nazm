@@ -9,6 +9,7 @@ use "cli.nz"
 use "pkg.nz"
 use "held.nz"
 use "toml.nz"
+use "trust.nz"
 use "util.nz"
 use "../../compiler/diag.nz"
 
@@ -24,25 +25,6 @@ pub fn audit_cli() -> Cli {
     cli_numeric(c, age)
     cli_list(c, "", "ignore", "ID", ",", "An advisory that is not to fail the command; it is still printed, as ignored", "")
     c
-}
-
-// A day, `YYYY-MM-DD`, as days since 1970; -1 where it is not one.
-pub fn day_of(s: Str) -> Int {
-    if str_len(s) != 10 || str_byte(s, 4) != 45 || str_byte(s, 7) != 45 { return 0 - 1 }
-    let part = ints_new()
-    for p in [0, 5, 8] {
-        let mut v = 0
-        for i in p..(if p == 0 { 4 } else { p + 2 }) {
-            let b = str_byte(s, i)
-            if b < 48 || b > 57 { return 0 - 1 }
-            v = v * 10 + (b - 48)
-        }
-        ints_push(part, v)
-    }
-    match time_date(ints_get(part, 0), ints_get(part, 1), ints_get(part, 2)) {
-        Option.Some(value: d) => time_date_to_days(d),
-        Option.None() => 0 - 1,
-    }
 }
 
 struct Db {
@@ -159,7 +141,7 @@ pub fn audit_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, c: 
     let json = cli_present(c, 2)
     let given = cli_value(c, 1)
     let path = if ut_kind(io, given) == 1 { ut_join(given, "advisories.toml") } else { given }
-    let unread = ut_read_error(io, path, true)
+    let unread = if ut_kind(io, path) == 2 { "it is not a file" } else { ut_read_error(io, path, true) }
     if unread != "" { return unchecked(io, json, "the advisory database `" + path + "`: " + unread, 3) }
     if pkg_size(io, path) > 16777216 { return unchecked(io, json, "the advisory database `" + path + "` is over 16 MiB", 1) }
     let db = Db(updated: strs_new(), id: strs_new(), package: strs_new(), severity: strs_new(), title: strs_new(), affected: strs_new(), fixed: strs_new(),
