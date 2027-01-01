@@ -1,6 +1,6 @@
 # Design: stuck tasks
 
-## A. Standard input
+## A. Standard input, and the other calls that wait
 - **Ready first.** `nz_os_in_ready` asks whether a read would answer at once (`poll`; on Windows a file always, a pipe
   by `PeekNamedPipe`, a console never). Ready, the task reads where it is: files and full pipes cost one call more.
 - **Not ready.** One detached thread per wait makes the read into the caller's buffer, under standard input's one-reader
@@ -9,7 +9,14 @@
   worker is counted in, so `N0417` is neither early nor lost after the input's end.
 - **Not chosen.** A non-blocking descriptor: the flag is shared with the parent's terminal. The reactor: `kqueue` and
   `epoll` refuse some of what standard input can be, and Windows has neither.
-- **Left.** A named pipe or a device opened by path still holds its worker; a killed task's read is still not observed.
+- **The others** (ABI 73). `nz.os_away(f, a, b, c)` makes one call on a detached thread while its task is parked, by the same
+  wait as standard input's. A lock is tried first without waiting, and a child is asked whether it has ended, so only a
+  call that would wait costs a thread. Three programs under `toolchain/commands/tests/waiting-tasks/` hang with the
+  runtime before it, two of them with four workers as well.
+- **Which files.** What a path names is asked when it is opened (one `stat` more per open, in programs with tasks); a
+  pipe or a device gets a handle of state 11, asked by `poll` before each read and write. A file's reads and writes are as
+  they were. A write of more than 512 bytes to a pipe always leaves, since room in a pipe is promised for no more.
+- **Left.** A killed task's wait of this kind is still not observed. A file on a slow disk or network still holds its worker.
 
 ## B. A stuck group
 A channel is reference counted, so who could still wake a task can be answered by counting, without an owner.

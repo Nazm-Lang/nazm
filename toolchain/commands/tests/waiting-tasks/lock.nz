@@ -1,0 +1,44 @@
+// A task waits for a file's lock that a task of the same worker holds and lets go after a sleep (stuck-tasks, A.6).
+use "@std/file"
+use "@std/ioerror"
+use "@std/time"
+
+fn opened(io: IoCap, path: Str) -> File ! { io } {
+    match file_open_rw(io, path) {
+        Result.Ok(value: f) => f,
+        Result.Err(error: _) => file_stdout(io),
+    }
+}
+
+fn holds(io: IoCap, tm: TimeCap, path: Str, held: Chan[Int]) -> Int {
+    let f = opened(io, path)
+    file_lock(f, true)
+    chan_send_of(held, 1)
+    time_sleep_ms(200)
+    println("let go")
+    file_unlock(f)
+    file_close(f)
+    0
+}
+
+fn waits(io: IoCap, path: Str, held: Chan[Int]) -> Int {
+    let got = vec_new[Int]()
+    chan_recv_of(held, got)
+    let f = opened(io, path)
+    println(match file_try_lock(f, true) { Result.Ok(value: b) => if b { "free" } else { "taken" }, Result.Err(error: _) => "no lock" })
+    let ok = match file_lock(f, true) { Result.Ok(value: _) => "had", Result.Err(error: e) => e.message }
+    println(ok)
+    file_close(f)
+    0
+}
+
+fn main(io: IoCap, tm: TimeCap, sp: SpawnCap) -> Int ! { io, spawn } {
+    let path = arg(0)
+    write_file(path, "x")
+    let held = chan_new_of[Int](1)
+    scope {
+        spawn waits(io, path, held)
+        spawn holds(io, tm, path, held)
+    }
+    0
+}

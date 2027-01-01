@@ -333,28 +333,27 @@ can, since R1.5 D11, from the system's libraries); one Nazm library per C progra
   sequences or closures (area 14). *Narrowed in N53:* until then, `Int` only.
   *Narrowed in N54:* `select` exists for `Chan[T]` (lowest ready index; receives only).
 - Files and handles (Gate 2): an `OsHandle` is closed by `os_close` or when the process ends,
-  not when its last copy goes; reading a file holds the task's worker on the pool until the system
-  answers, which a named pipe or a device may never do (the network and, since 0.14, standard input do not, §10); listing one directory handle
-  from two tasks at once is serialised by the handle table's lock. The native side is verified on
+  not when its last copy goes; reading a file holds the task's worker on the pool until the disk
+  answers (since 0.14 a named pipe, a device, a lock and a child's end do not: such a wait takes a thread of its
+  own while it lasts); a task killed while it waits for one of those ends only when the system answers;
+  listing one directory handle from two tasks at once is serialised by the handle table's lock. The native side is verified on
   macOS (aarch64) on the host and on Linux in the contained run; x86-64 macOS's `$INODE64` symbols
   are written but unverified. No memory mapping, symbolic-link creation or file times other than
   the modification time; `dir_list` reads a whole directory into memory. *Narrowed in R1d:* a
   path's own facts (`os_lstat`), permissions, canonical paths, temporary directories and advisory
-  whole-file locks exist (`spec.md`, *The platform, further*); a lock waited for holds the task's
-  worker; nothing removes a tree, since the names a directory lists are `file`-origin (`N0372`);
+  whole-file locks exist (`spec.md`, *The platform, further*); nothing removes a tree, since the names a directory lists are `file`-origin (`N0372`);
   the Windows forms are compiled and not executed, and on WASI permissions, canonical paths and
   locks answer `ENOSYS`.
 - Networking (Gate 2): TCP and UDP over literal IPv4 and bracketed IPv6 addresses; no TLS, no
   Unix-domain sockets, no multicast or broadcast, no socket options beyond the deadline and
   address reuse, and no polling of many sockets from one task (a task per socket is the shape).
-  Name resolution holds the worker while the resolver answers, and every resolver failure is
-  `NotFound`. The interpreter notices a close of a socket a task is receiving datagrams on within
+  Every resolver failure is `NotFound`. The interpreter notices a close of a socket a task is receiving datagrams on within
   20 ms rather than at once. The reactor is verified on macOS (kqueue) on the host and on Linux
   (epoll) in the contained run; x86-64 Linux's packed `epoll_event` is written but runs only where
   the contained run is x86-64.
 - Process and environment (Gate 2): no signal handling — a program cannot watch for `SIGINT` or
   `SIGTERM` — and a native program that has started a child ignores `SIGPIPE` from then on.
-  Waiting for a child's exit holds the task's worker. The environment is read, never set.
+  The environment is read, never set.
   *Narrowed in R1d:* a child may be given a directory, an environment (ordered by name), a new
   process group and a null standard input, waited for with a bound, and signalled with its group
   (`spec.md`, *The platform, further*); a bounded wait looks again every 10 ms at most rather than

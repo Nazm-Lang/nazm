@@ -21407,10 +21407,16 @@ judged_by = "cargo test -p xtask --test nazm_tools a_task_that_waits_for_standar
 name = "stdin-task-read-live-for-ever"
 why = "a program stuck after its input ended is not told so"
 file = "toolchain/pipeline/rtext.nz"
-find = '''call i32 @pthread_mutex_unlock(ptr %s)
+find = '''store i64 1, ptr @nz.os_in_done
+  %cv = getelementptr i8, ptr %s, i64 128
+  call void @nz.cwake(ptr %cv)
+  %u = call i32 @pthread_mutex_unlock(ptr %s)
   call void @nz.dl_dec()
   ret ptr null'''
-replace = '''call i32 @pthread_mutex_unlock(ptr %s)
+replace = '''store i64 1, ptr @nz.os_in_done
+  %cv = getelementptr i8, ptr %s, i64 128
+  call void @nz.cwake(ptr %cv)
+  %u = call i32 @pthread_mutex_unlock(ptr %s)
   ret ptr null'''
 no_killer = "observed by `xtask/tests/nazm_tools.rs` (a_task_that_waits_for_standard_input_holds_up_no_other), which builds the programs of `toolchain/commands/tests/stdin-tasks` with the tools it builds; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/stuck-tasks/tasks.md)"
 judged_by = "cargo test -p xtask --test nazm_tools a_task_that_waits_for_standard_input_holds_up_no_other"
@@ -22008,3 +22014,32 @@ find = '''if !loopback(url) && ('''
 replace = '''if false && ('''
 no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (online); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
 judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "waiting-pipe-opened-here"
+why = "A named pipe opened by a task waits for its other end, which a task of the same worker may hold."
+file = "toolchain/pipeline/rtext.nz"
+find = '''  %slow = icmp ne i64 %pw, 0
+'''
+replace = '''  %slow = icmp ne i64 0, 0
+'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (a_task_that_waits_for_standard_input_holds_up_no_other), online; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/stuck-tasks/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools a_task_that_waits_for_standard_input_holds_up_no_other"
+
+[[mutation]]
+name = "waiting-lock-taken-here"
+why = "A task that waits for a lock must not hold the worker its holder runs on."
+file = "toolchain/pipeline/rtext.nz"
+find = '''  %w = call i64 @nz.os_away(ptr @nz.os_flock_direct,'''
+replace = '''  %w = call i64 @nz.os_flock_direct('''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (a_task_that_waits_for_standard_input_holds_up_no_other), online; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/stuck-tasks/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools a_task_that_waits_for_standard_input_holds_up_no_other"
+
+[[mutation]]
+name = "waiting-child-reaped-here"
+why = "A task that waits for a child must not hold the worker of the task that feeds it."
+file = "toolchain/pipeline/rtext.nz"
+find = '''  %r = call i64 @nz.os_away(ptr @nz.os_wait_for,'''
+replace = '''  %r = call i64 @nz.os_wait_for('''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (a_task_that_waits_for_standard_input_holds_up_no_other), online; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/stuck-tasks/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools a_task_that_waits_for_standard_input_holds_up_no_other"

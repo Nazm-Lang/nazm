@@ -144,7 +144,12 @@ use "@std/text"
 /// which `nz.region_box` bumps, `nz.region_grow` gives a chunk and `nz.region_free` empties; a box made there
 /// has a count of 2^62, so `nz.box_retain` and `nz.box_release` work on it as on any other and never free it.
 /// The rest of a program without one is as it was.
-pub fn rb_abi_revision() -> Int ! {} { 72 }
+///
+/// 73 is where the other calls that may wait long stop holding a task's worker (stuck-tasks, 2027-01-01): a named pipe or a
+/// device opened by path (a handle of state 11), a child's end, a file's lock and a name's look-up are left to
+/// `nz.os_away`, which makes the call on a thread of its own. The hosted `os` units answer `nz_os_ready`, which was
+/// `nz_os_in_ready`, `nz_os_path_waits` and `nz_os_fd_waits`.
+pub fn rb_abi_revision() -> Int ! {} { 73 }
 
 /// The entries the toolchain's runtime added since the freeze that LIR may import, as `runtime.nz`'s
 /// table spells a row: symbol, then signature — the box's, the region's (ABI 72), string equality's

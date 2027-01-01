@@ -1,0 +1,62 @@
+// Two tasks at the two ends of a named pipe, opened by its path, which waits for the other end; then more bytes than the
+// pipe holds, read in pieces. On one worker neither may hold it (`xtask/tests/nazm_tools.rs`; stuck-tasks, A.6).
+use "@std/file"
+use "@std/ioerror"
+
+fn read(io: IoCap, path: Str, out: Chan[Int]) -> Int {
+    let mut all = 0
+    let mut sum = 0
+    match file_open(io, path) {
+        Result.Ok(value: f) => {
+            let b = bytes_new(5000)
+            let mut n = 1
+            while n > 0 {
+                n = match file_read(f, b) { Result.Ok(value: k) => k, Result.Err(error: _) => 0 - 1 }
+                for i in 0..n { sum += Int(bytes_get(b, i)) }
+                all += n
+            }
+            file_close(f)
+            0
+        }
+        Result.Err(error: e) => println("not opened: " + e.message),
+    }
+    chan_send_of(out, all)
+    chan_send_of(out, sum)
+    0
+}
+
+fn write(io: IoCap, path: Str) -> Int {
+    match file_append(io, path) {
+        Result.Ok(value: f) => {
+            let b = bytes_new(300000)
+            for i in 0..300000 { bytes_set(b, i, UInt8(i % 251)) }
+            file_write(f, b)
+            file_close(f)
+            0
+        }
+        Result.Err(error: e) => println("not opened: " + e.message),
+    }
+}
+
+fn beside(out: Chan[Int]) -> Int {
+    chan_send_of(out, 1)
+    0
+}
+
+fn main(io: IoCap, sp: SpawnCap) -> Int ! { io, spawn } {
+    let path = arg(0)
+    let out = chan_new_of[Int](4)
+    let other = chan_new_of[Int](1)
+    let got = vec_new[Int]()
+    scope {
+        spawn read(io, path, out)
+        spawn beside(other)
+        chan_recv_of(other, got)
+        println("a task beside the reader ended")
+        spawn write(io, path)
+        chan_recv_of(out, got)
+        chan_recv_of(out, got);
+    }
+    println(int_to_str(vec_get(got, 1)) + " bytes, sum " + int_to_str(vec_get(got, 2)))
+    0
+}

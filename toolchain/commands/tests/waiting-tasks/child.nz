@@ -1,0 +1,43 @@
+// A task waits for a child's end, which comes when a task of the same worker closes the child's input; and a host's name is
+// looked up in a task (stuck-tasks, A.6).
+use "@std/file"
+use "@std/ioerror"
+use "@std/net"
+use "@std/process"
+
+fn ends(c: Child, begun: Chan[Int], out: Chan[Int]) -> Int {
+    chan_send_of(begun, 1)
+    chan_send_of(out, match process_wait(c) { Result.Ok(value: n) => n, Result.Err(error: _) => 0 - 1 })
+    0
+}
+
+fn closes(c: Child, begun: Chan[Int]) -> Int {
+    chan_recv_of(begun, vec_new[Int]())
+    let f = process_stdin(c)
+    file_write_str(f, "b\na\n")
+    file_close(f)
+    0
+}
+
+fn finds(net: NetCap) -> Int {
+    println(match net_resolve(net, "127.0.0.1", 80) { Result.Ok(value: a) => strs_get(a, 0), Result.Err(error: e) => e.message })
+}
+
+fn main(p: ProcessCap, net: NetCap, sp: SpawnCap) -> Int ! { io, spawn } {
+    let out = chan_new_of[Int](1)
+    let begun = chan_new_of[Int](1)
+    let got = vec_new[Int]()
+    match process_spawn(p, "sort", strs_new()) {
+        Result.Ok(value: c) => {
+            scope {
+                spawn closes(c, begun)
+                spawn finds(net)
+                spawn ends(c, begun, out)
+            }
+            chan_recv_of(out, got)
+            println("the child ended with " + int_to_str(vec_get(got, 0)))
+        }
+        Result.Err(error: e) => println(e.message),
+    }
+    0
+}
