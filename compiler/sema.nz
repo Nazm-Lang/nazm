@@ -3421,7 +3421,7 @@ fn resolve_name(c: Ck, name: Str, span: Int, d: Diags) -> Int {
     if tr >= 0 {
         dg_error(d, "N0607", sps(c, span), spe(c, span), cat3("`", name, "` is a trait, not a type"), "",
                 str_concat(cat5("a value has one concrete type; to accept any type with `", name, "`, take a type parameter that requires it: `fn f[T: ", name, "](x: T)`"),
-                        cat3("; for a value made from any of them, write `dyn ", name, "`")));
+                cat3("; for a value made from any of them, write `dyn ", name, "`")));
         dg_secondary(d, ints_get(c.trns, tr), ints_get(c.trne, tr), "the trait");
         return t_int();
     }

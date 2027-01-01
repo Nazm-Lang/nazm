@@ -2204,6 +2204,10 @@ fn dyn_type(p: Px) -> Int {
     let t = p.t;
     let word = peek_span(p);
     bump(p);
+    if at_dyn(p) {
+        report(p, "N0100", peek_span(p), "expected a trait, found a second `dyn`", "", "a trait object names one trait: `dyn Show`");
+        return 0 - 1;
+    }
     let named = type_name(p);
     if named < 0 { return 0 - 1; }
     let f = fs();

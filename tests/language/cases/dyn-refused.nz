@@ -48,6 +48,12 @@ fn made[T: Show](x: T, p: Plain, d: dyn Show, g: Group) {
     let f = dyn Show(g)
 }
 
+struct Two[T] { a: T }
+
+impl [T] Show for Two[T] { fn show(self: Two[T]) -> Str { "t" } }
+
+fn two[T](x: T) -> dyn Show { dyn Show(Two[T](x)) }
+
 fn back(p: Point) -> dyn Show { p }
 
 fn work(d: dyn Show) { }
