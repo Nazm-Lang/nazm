@@ -8,7 +8,11 @@
 - [ ] 1.5 Editors: the tree-sitter grammar and the language server's rename of a label
 
 ## 2. Moving into a task
-- [ ] 2.1 `give` in `spawn`; 2.2 `chan_give`; 2.3 the check when running, in the three engines; 2.4 tests, with a thread sanitizer
+- [x] 2.1 `give` in `spawn`; refusals `N0640`, `N0641`
+- [x] 2.2 `chan_give`, and channels of sequences
+- [x] 2.3 The check when running (`N0421`), in the interpreter and both backends; the MIR validator and its mutant
+- [x] 2.4 `tests/language` (`give`, `give-shared`, `give-tasks`, `give-refused`), nothing left allocated, and a thread sanitizer's run on macOS, 2027-01-01
+- [ ] 2.5 The same under Linux and Windows
 
 ## 3. Trait objects
 - [ ] 3.1 `dyn Trait` and `dyn Trait(v)`; 3.2 refusals; 3.3 the cost of a call and of making one, measured

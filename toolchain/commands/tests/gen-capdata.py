@@ -49,7 +49,7 @@ with open('compiler/builtins.nz') as src:
             if row[0] == 'task_start':
                 params = ['fn', 'args...']
             own.append({'name': row[0], 'params': params, 'returns': row[2], 'interpreted': True, 'compiled': True})
-assert len(own) == 15, len(own)
+assert len(own) == 16, len(own)
 
 doc = json.loads(js)
 assert json.dumps(doc, separators=(',', ':'), ensure_ascii=False) + '\n' == js
@@ -66,7 +66,7 @@ for line in lines[head + 1:]:
     m = re.match(r'^  (\S.*?\)(?: -> \S.*?)?) +yes    yes  $', line)
     assert m, line
     rows.append(m.group(1))
-assert len(rows) == len(doc['builtins']) - 15
+assert len(rows) == len(doc['builtins']) - len(own)
 assert lines[head + 1:] == ['  ' + r.ljust(max(len(r) for r in rows)) + '  yes    yes  ' for r in rows]
 assert lines[3].startswith('types: ') and lines[3].endswith(', Select')
 lines[3] += ', ' + ', '.join(OWN_TYPES)

@@ -15,6 +15,8 @@ fn hooked(h: Hooked) { }
 
 fn boxed(b: Box[Int]) { }
 
+fn boxes(b: Vec[Box[Int]]) { }
+
 fn a_parameter(sp: SpawnCap, c: Chan[Ints], xs: Ints) ! { spawn } {
     scope { spawn work(give xs) }
     chan_give(c, xs);
@@ -75,6 +77,15 @@ fn in_one_spawn(sp: SpawnCap, c: Chan[Ints]) ! { spawn } {
 
 fn both(a: Ints, b: Ints) { }
 
+fn after_a_break(c: Chan[Ints], n: Int) -> Int {
+    let xs = [1]
+    loop {
+        if n > 3 { chan_give(c, xs); break }
+        if n > 1 { return 0 }
+    }
+    ints_len(xs)
+}
+
 fn held_by_a_closure(c: Chan[Ints]) {
     let xs = [1]
     let f = fn() -> Int { ints_len(xs) }
@@ -112,6 +123,8 @@ fn of_what(sp: SpawnCap) ! { spawn } {
         spawn boxed(give b)
         let xs = [1]
         spawn work(xs)
+        let bs: Vec[Box[Int]] = []
+        spawn boxes(give bs)
     }
 }
 

@@ -650,7 +650,10 @@ given another meaning.
 | `N0418` | `TASK_FAILED` | A task, or `main`, failed on purpose: `fail_with(message)`, the message the program's (supervision, 0.12.0, *Supervision*) |
 | `N0419` | `SANDBOX_NOT_APPLIED` | A program built with `--sandbox` did not start, because the system did not apply its limits (*What the system enforces*). Nothing of `main` ran; exit status 2 |
 | `N0420` | `STUCK_TASKS` | Tasks that wait for each other, which nothing else in the program can wake, while other tasks still run; it names each one's wait and place, once. The program goes on, and its exit status is its own. On the task pool with more than one worker, and not in a program that supervises |
+| `N0421` | `VALUE_SHARED` | A value given to a task or a channel (`give`, `chan_give`) that something else still holds, or part of it: another name, a record or list it is in, a closure. The task fails at the `give` and the value stays where it was (0.14, *Moving into a task*) |
 | `N0638` | `TASK_START_CALLEE` | `task_start`'s first argument is not a named function written by name — a binding, a closure, an expression, a built-in, a foreign, generic or effect-polymorphic function (supervision, 0.12.0, *Supervision*) |
+| `N0640` | `GIVE_REFUSED` | What is given is not a local's name, or is not the local's to give: a parameter, what a pattern or a `for` bound, a local that a closure captured, that a `defer` before it names, or that the `for` or `match` around it reads (0.14, *Moving into a task*) |
+| `N0641` | `USED_AFTER_GIVE` | A local named after it was given away, on any path, a later round of a loop among them (0.14, *Moving into a task*) |
 
 **Applied to supervision (0.12.0).** Three codes appeared, all compatible: `N0638`, a checker refusal
 of a start that does not name its function; `N0418`, the run-time failure `fail_with` makes; and

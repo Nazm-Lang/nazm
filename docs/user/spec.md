@@ -488,7 +488,8 @@ struct Work { values: Ints, }                          // may not — N0321
 
 A record containing an `Ints` at any depth may not cross, and the diagnostic names the
 field path that decided it — `Outer.inner.values` rather than "this record cannot cross".
-Wrapping a sequence in a record does not launder it past `N0321`.
+Wrapping a sequence in a record does not launder it past `N0321`. It can be given away instead, without a copy
+(*Moving into a task*).
 
 #### Visibility, and the API being closed
 
@@ -1060,7 +1061,7 @@ value law: it is an *owned mutable handle* in the memory constitution's table.
 | **Appending** | `vec_push(xs, v)` stores a copy of `v` and returns the new length. A failed growth (`N0406`) leaves the vector exactly as it was |
 | **Removing** | `vec_pop(xs)` **transfers** the last element out; `N0405` on an empty vector |
 | **Equality** | refused (`N0304`), for the reason it is refused on `Ints` |
-| **Tasks** | a `Vec[T]` **never** crosses into a task, whatever `T` is (`N0321`). It is shared mutable storage with an unsynchronised count, and a record or enum containing one inherits that |
+| **Tasks** | a `Vec[T]` **never** crosses into a task, whatever `T` is (`N0321`). It is shared mutable storage with an unsynchronised count, and a record or enum containing one inherits that. A local one may be given away: `spawn f(give xs)` (*Moving into a task*) |
 | **Destruction** | when the last reference dies, every element is released by `T`'s law, then the storage |
 
 There is **no indexing syntax**. `xs[i].field = v` would need a place calculus — what is
@@ -2402,6 +2403,8 @@ the same bytes are two threads adjusting one thing. So the implementation pays f
 thread-safe mechanism there and does not pay for one on a sequence. Neither half is a
 judgement about how likely sharing is — each follows from a rule the language already had,
 and if `N0321` were ever relaxed the sequence half would have to change in the same commit.
+`give` (0.14, *Moving into a task*) does not relax it: what is given has one reference, so its count is still one task's
+at a time.
 
 What the *language* says is only this: **immutable string bytes remain valid for every live
 `Str` value, and a channel's storage remains valid while any reference to it exists.** That
@@ -3215,7 +3218,7 @@ reported.
 #### What may cross into a task
 
 **`spawn` arguments may be `Int`, `Bool`, `Str` or `Chan`, and nothing else.** Passing an
-`Ints` or a `Strs` is rejected with `N0321`.
+`Ints` or a `Strs` is rejected with `N0321`; giving one away is not (*Moving into a task*, below).
 
 The reason is not stylistic. `Ints` and `Strs` are handles to shared mutable storage with
 no synchronisation of any kind (*Sequences are shared, mutable, and never freed*). Letting
@@ -3227,6 +3230,35 @@ the synchronisation.
 
 A task also cannot see its caller's locals. It runs a named function with the arguments it
 was given, and a function has never been able to see its caller's bindings.
+
+
+#### Moving into a task
+<!-- id: moving-into-a-task -->
+
+`give`, before an argument of a `spawn`, hands the local to the task without copying it, and the local has nothing
+any more. `chan_give(c, xs)`, or `c.give(xs)`, does so through a `Chan[T]`. What may be given is what may cross, and the
+sequences too:
+
+```nazm
+fn total(out: Chan[Int], xs: Ints) { chan_send_of(out, sum_of(xs)); }
+
+scope {
+    let xs = read_numbers()
+    spawn total(out, give xs)          // `xs` is not used again
+}
+```
+
+| | |
+| --- | --- |
+| **What** | an `Ints`, a `Strs`, a `Bytes`, a `Vec[T]`, a map, and records, enums and arrays of those and of what may cross anyway. A `Box`, a `Chain`, a `Cell`, a `Select`, a function value, an opaque C handle or a type parameter anywhere inside is refused (`N0321`; `N0390` for a channel's element) |
+| **Whose** | a local that a `let` of the same function bound, written by its name (`N0640`). Not a parameter, which is its caller's; not what a pattern or a `for` bound; not one that a closure captured, that a `defer` before it names, or that the `for` or `match` around it reads |
+| **After it** | naming the local is an error on every path that gave it, a later round of a loop among them (`N0641`). `xs = …` gives a `let mut` local a value of its own again |
+| **While it runs** | other names may hold the same storage (`let b = a`, a record or list `a` is in), and the types do not say so. So every sequence and `Bytes` in the value must have one reference, this one: else the task fails at the `give` (`N0421`) and the local keeps the value. That is one comparison for a list of numbers or strings, and a walk over the elements of a list of lists. Strings and channels are shared by design and are not looked at |
+| **`chan_give(c, v: T) -> Bool`** | `chan_send_of`, but for the copy: it waits while the channel is full, and `false` says the channel is closed, in which case the value is released. A `Chan[T]` whose `T` holds a sequence takes its values by `chan_give` alone: `chan_send_of` and `sel_send` on one are `N0390` |
+| **Receiving** | as from any channel. What was received is the receiver's, which may `vec_pop` it into a local and give it on |
+| **A failure or a kill** | the value has one owner at every moment: the giver until the task is started or the channel has taken it, then the task or the channel. Each releases it as it does everything it owns, and a channel destroyed with values queued releases those |
+
+`give` is a word only there; it may be the name of anything.
 
 #### Channels
 
@@ -4085,9 +4117,9 @@ fn worker(jobs: Chan[Job], done: Chan[Str]) -> Int ! {} {
 
 | | |
 | --- | --- |
-| **Type** | `Chan[T]`, for a `T` that may cross into a task — the rule a `spawn` argument follows (`N0390` otherwise). `Chan` alone is the `Int` channel, unchanged |
-| **Built-ins** | `chan_new_of[T](capacity: Int) -> Chan[T]`, `chan_send_of(c, v: T) -> Bool`, `chan_recv_of(c, out: Vec[T]) -> Bool`, `chan_close_of(c) -> Int` — `Chan`'s semantics exactly: blocking, closing, draining |
-| **Ownership** | A send copies; a value a closed channel refuses is released; a receive moves the value into `out`; a channel destroyed with values queued releases each |
+| **Type** | `Chan[T]`, for a `T` that may cross into a task — the rule a `spawn` argument follows (`N0390` otherwise) — or be given to one (*Moving into a task*). `Chan` alone is the `Int` channel, unchanged |
+| **Built-ins** | `chan_new_of[T](capacity: Int) -> Chan[T]`, `chan_send_of(c, v: T) -> Bool`, `chan_recv_of(c, out: Vec[T]) -> Bool`, `chan_close_of(c) -> Int` — `Chan`'s semantics exactly: blocking, closing, draining — and `chan_give(c, v: T) -> Bool` (0.14) |
+| **Ownership** | A send copies; `chan_give` moves; a value a closed channel refuses is released; a receive moves the value into `out`; a channel destroyed with values queued releases each |
 | **Equality, tasks** | As `Chan`: no equality; may cross into a task |
 
 ### Select, deadlines and cancellation — N54

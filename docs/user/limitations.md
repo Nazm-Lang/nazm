@@ -329,9 +329,16 @@ can, since R1.5 D11, from the system's libraries); one Nazm library per C progra
   container's process ceiling counts every thread — and a `spawn` the host refuses is `N0404`, not a
   wait.
 - A channel carries one element type, and only one that may cross into a task — `Int`, `Bool`,
-  `Str`, channels, and records and enums of those (`N0390`); no unbounded channel, no channel of
-  sequences or closures (area 14). *Narrowed in N53:* until then, `Int` only.
+  `Str`, channels, and records and enums of those — or be given to one (`N0390`); no unbounded channel, no channel of
+  closures (area 14). *Narrowed in N53:* until then, `Int` only.
   *Narrowed in N54:* `select` exists for `Chan[T]` (lowest ready index; receives only).
+- Moving into a task (0.14; `spec.md`, *Moving into a task*): only a local bound by a `let` is given, so a task cannot
+  give on what it took as a parameter, or a part of it: send it work through a channel, and what it receives and pops into a
+  local it may give on. A `Box`, a `Chain`, a `Cell` and a function value are never given. Whether another name holds the storage is found when
+  the program runs (`N0421`), not when it is checked, and an alias that is no longer used still counts until its block ends.
+  In a program that gives a type away, the compiler keeps every reference to a value of that type
+  to the end of its scope, where it would else drop some early or not count them: lists of it cost a little more there.
+  `select` has no case that gives: `sel_send` copies, so it is refused for such a channel.
 - Files and handles (Gate 2): an `OsHandle` is closed by `os_close` or when the process ends,
   not when its last copy goes; reading a file holds the task's worker on the pool until the system
   answers, which a named pipe or a device may never do (the network and, since 0.14, standard input do not, §10); listing one directory handle
