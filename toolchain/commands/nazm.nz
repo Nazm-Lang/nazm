@@ -393,10 +393,10 @@ fn nazm_main(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, tm: TimeCap
     if s == "bindgen" { return bindgen_command(io, c) }
     if s == "reload-check" { return reload_command(io, c) }
     if s == "doctor" { return doctor_command(io, proc, sp, c) }
-    if s == "lock" { return lock_command(io, c) }
-    if s == "update" { return update_command(io, c) }
-    if s == "publish" { return publish_command(io, c) }
-    if s == "yank" { return yank_command(io, c) }
+    if s == "lock" { return lock_command(io, proc, sp, tm, c) }
+    if s == "update" { return update_command(io, proc, sp, tm, c) }
+    if s == "publish" { return publish_command(io, proc, sp, tm, c) }
+    if s == "yank" { return yank_command(io, proc, sp, tm, c) }
     if s == "context" { return context_command(io, c) }
     if s == "repo" { return repo_command(io, c) }
     if s == "snapshot" { return snapshot_command(io, c) }

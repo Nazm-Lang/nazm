@@ -117,20 +117,26 @@ pub fn fx_check_service(path: Str, source_root: Str, library: Str, os: Str, arch
 
 // The same as `fx_check_in`, with the profiles in force (`check --profile`): what an `@cfg(profile = "…")` asks.
 pub fn fx_check_profiles(path: Str, source_root: Str, library: Str, os: Str, arch: Str, profiles: Strs, io: IoCap) -> Facts {
-    check_with(path, source_root, strs_new(), strs_new(), library, os, arch, true, false, profiles, 0 - 1, io)
+    check_with(path, source_root, strs_new(), strs_new(), library, os, arch, true, false, profiles, 0 - 1, strs_new(), io)
+}
+
+// A command's compilation of a package with the registry's packages it chose and checked (`pk_context_held`): as `fx_check_over_whole` over
+// `paths`' texts, as a module where `program` is false, with the profiles in force.
+pub fn fx_check_held(path: Str, source_root: Str, paths: Strs, texts: Strs, library: Str, os: Str, arch: Str, program: Bool, profiles: Strs, held: Strs, io: IoCap) -> Facts {
+    check_with(path, source_root, paths, texts, library, os, arch, program, false, profiles, 0 - 1, held, io)
 }
 
 fn check_as(path: Str, given: Str, paths: Strs, texts: Strs, library: Str, os: Str, arch: Str, program: Bool, partial: Bool, io: IoCap) -> Facts {
-    check_with(path, given, paths, texts, library, os, arch, program, partial, strs_new(), 0 - 1, io)
+    check_with(path, given, paths, texts, library, os, arch, program, partial, strs_new(), 0 - 1, strs_new(), io)
 }
 
 // The same as the language service analyses a document (`fx_check_over`), as a completion probe (N26): the root file parsed with a hole at byte `hole`, where the grammar has one there. The
 // hole found is `fx_hole_kind` (0 for none; 1 a member, 2 a call, 3 a payload) and `fx_hole_span`; the checker is told which callee the hole is in, if it is in a call.
 pub fn fx_check_probe(path: Str, source_root: Str, paths: Strs, texts: Strs, library: Str, os: Str, arch: Str, hole: Int, io: IoCap) -> Facts {
-    check_with(path, source_root, paths, texts, library, os, arch, true, true, strs_new(), hole, io)
+    check_with(path, source_root, paths, texts, library, os, arch, true, true, strs_new(), hole, strs_new(), io)
 }
 
-fn check_with(path: Str, given: Str, paths: Strs, texts: Strs, library: Str, os: Str, arch: Str, program: Bool, partial: Bool, profiles: Strs, hole: Int, io: IoCap) -> Facts {
+fn check_with(path: Str, given: Str, paths: Strs, texts: Strs, library: Str, os: Str, arch: Str, program: Bool, partial: Bool, profiles: Strs, hole: Int, held: Strs, io: IoCap) -> Facts {
     let f = facts_new();
     let d = f.d;
     // The source root, as `root::decide` finds it: the first manifest upward whose source root holds
@@ -152,7 +158,7 @@ fn check_with(path: Str, given: Str, paths: Strs, texts: Strs, library: Str, os:
     strs_set(f.sroot, 0, pk_normalise(source_root));
     // A package's compilation (N46): the package whose source root this is, however the root was chosen
     // (`load::package_context`), and its dependencies, resolved. A root chosen otherwise may be no package's.
-    let mut packages = pk_context(source_root, io);
+    let mut packages = pk_context_held(source_root, held, io);
     if how == 1 || pk_packages_state(packages) != 0 {
         if pk_packages_state(packages) != 1 {
             let mut why = pk_packages_why(packages);

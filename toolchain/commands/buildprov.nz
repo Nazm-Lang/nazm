@@ -20,6 +20,7 @@ use "../../compiler/facts.nz"
 use "../../compiler/builtins.nz"
 use "front.nz"
 use "pkg.nz"
+use "held.nz"
 use "proc.nz"
 use "util.nz"
 use "buildcli.nz"
@@ -175,7 +176,7 @@ pub fn bpv_write(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, o: Opts
     let abs = fe_prefix(io, o.file) + o.file
     let os = if ut_contains(target, "-apple-darwin") { "macos" } else if ut_contains(target, "-windows-") { "windows" } else { "linux" }
     let arch = if ut_starts(target, "x86_64") { "x86_64" } else { "aarch64" }
-    let f = if o.lib { fx_check_module_in(abs, "", library, os, arch, io) } else { fx_check_in(abs, "", library, os, arch, io) }
+    let f = fx_check_held(abs, "", strs_new(), strs_new(), library, os, arch, !o.lib, strs_new(), o.held, io)
     if fx_refusal(f) != "" || !fx_carried(f) || fe_load_failed(f) { return pv_none(io, "the sources could not be read again") }
     let doc = json_new()
     let top = pv_pairs()
@@ -213,8 +214,11 @@ pub fn bpv_write(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, o: Opts
     let packages = ints_new()
     if root_dir != "" {
         let dg = dgs_new()
-        let g = graph_resolve(io, root_dir, 0 - 1, strs_new(), dg)
+        let g = hd_resolve(io, proc, sp, root_dir, 0 - 1, 0 - 1, strs_new(), dg)
+        // A member's build is of the packages it needs, not of its whole workspace.
+        let reached = graph_reached(g)
         for i in 0..graph_len(g) {
+            if ints_get(reached, i) == 0 { continue }
             let p = pv_pairs()
             pv_put(p, "name", json_add_str(doc, strs_get(g.name, i)))
             pv_put(p, "version", json_add_str(doc, strs_get(g.version, i)))

@@ -22,6 +22,7 @@ use "cli.nz"
 use "util.nz"
 use "front.nz"
 use "stagerun.nz"
+use "workspace.nz"
 
 fn nl() -> Str { str_from_byte(10) }
 
@@ -48,6 +49,7 @@ pub fn test_cli() -> Cli {
     cli_numeric_size(c, iterations)
     let depth = cli_option(c, "", "max-depth", "N", false, "512", true, "Stop an interpreted case after this many nested calls", "")
     cli_vkind(c, depth, 7)
+    cli_list(c, "", "member", "NAME", ",", ws_member_help(), "")
     c
 }
 
@@ -426,10 +428,25 @@ pub fn tc_own_path(io: IoCap, proc: ProcessCap, sp: SpawnCap) -> Str ! { io, spa
     if own == "" { "" } else { fe_canonical(io, own) }
 }
 
+// The paths with a workspace's directory read as its members' source roots (those `--member` names).
+fn tc_members(io: IoCap, paths: Strs, named: Strs) -> Strs {
+    let out = strs_new()
+    for i in 0..strs_len(paths) {
+        let path = strs_get(paths, i)
+        if strs_len(named) == 0 && !ws_given(io, path) {
+            strs_push(out, path)
+            continue
+        }
+        let w = ws_choose(io, path, named)
+        for k in 0..strs_len(w.roots) { strs_push(out, strs_get(w.roots, k)) }
+    }
+    out
+}
+
 // `nazm test`, its arguments read into `c` (`test_cli`) from where `cli_from` says.
 pub fn test_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, c: Cli) -> Int ! { io, spawn } {
     cli_parse(io, c)
-    let paths = cli_values(c, 0)
+    let paths = tc_members(io, cli_values(c, 0), cli_values(c, 8))
     let json = cli_present(c, 1)
     let interpret_only = cli_present(c, 2)
     let summary = cli_present(c, 3)

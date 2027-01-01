@@ -90,7 +90,7 @@ fn ip_document(io: IoCap, proc: ProcessCap, sp: SpawnCap, o: Opts, packages: Pac
             },
         }
     }
-    let f = fx_check_over_whole(abs, "", paths, texts, library, fe_host_os(), fe_host_arch(), io)
+    let f = fx_check_held(abs, "", paths, texts, library, fe_host_os(), fe_host_arch(), true, strs_new(), o.held, io)
     if fx_refusal(f) != "" {
         let why = fx_refusal(f)
         eprint("nazm: " + why + nl())
@@ -128,7 +128,7 @@ fn ip_document(io: IoCap, proc: ProcessCap, sp: SpawnCap, o: Opts, packages: Pac
     let in_force = bd_in_force(o, packages)
     if strs_len(in_force) > 0 {
         let abs = fe_prefix(io, o.file) + o.file
-        pf_enforce(io, proc, sp, f, abs, names, in_force, o.locked || (pk_packages_state(packages) == 1 && pf_lock_ok(io, packages)), false)
+        pf_enforce(io, proc, sp, f, abs, names, in_force, o.locked || (pk_packages_state(packages) == 1 && pf_lock_ok(io, proc, sp, packages)), false)
     }
     let errors = ip_errors(f)
     let n = ints_len(errors)

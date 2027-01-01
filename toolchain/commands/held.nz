@@ -1,0 +1,86 @@
+// The packages of a build, resolved and held to what they must be before anything is taken from them
+// (`openspec/changes/packages/design.md`, A and C): the workspace found, the packages resolved
+// (`pkg.nz`), and the lockfile's record of the registry kept. Every command that reads a registry goes through here.
+
+use "pkg.nz"
+use "util.nz"
+use "workspace.nz"
+
+// Whether any package of the path packages from `roots` asks the registry for one. What is wrong with them is said by the resolution.
+fn hd_asks(io: IoCap, roots: Strs) -> Bool {
+    let f = found_new()
+    let d = dgs_new()
+    for i in 0..strs_len(roots) { visit(io, f, d, strs_get(roots, i), "", "", "") }
+    for i in 0..vec_len(f.mf) {
+        let m = vec_get(f.mf, i)
+        for k in 0..ints_len(m.d_kind) { if ints_get(m.d_kind, k) == 1 { return true } }
+    }
+    false
+}
+
+// `graph_resolve_roots` of the package, member or workspace in `dir`. `today` is the day versions are chosen on (days since 1970), or -1
+// where a lockfile's packages are taken as they are and an expired state does not matter.
+pub fn hd_resolve(io: IoCap, proc: ProcessCap, sp: SpawnCap, dir: Str, today: Int, dropping: Int, names: Strs, d: Dgs) -> Graph ! { io, spawn } {
+    let w = ws_find(io, dir, d)
+    let own = pkg_canonical(io, dir)
+    let roots = strs_new()
+    let mut want = 0 - 1
+    let mut at = own
+    let mut registry = ""
+    if ws_ok(w) {
+        at = ws_dir(w)
+        registry = strs_get(w.registry, 0)
+        for i in 0..strs_len(w.dirs) {
+            strs_push(roots, strs_get(w.dirs, i))
+            if strs_get(w.dirs, i) == own { want = i }
+        }
+    } else {
+        strs_push(roots, dir)
+        want = 0
+    }
+    if dgs_len(d) > 0 { return graph_resolve_roots(io, strs_new(), 0 - 1, at, true, "", tr_none(), dropping, names, d) }
+    let mut tr = tr_none()
+    if own != "" && hd_asks(io, roots) {
+        if !ws_ok(w) {
+            let m = mf_parse(read_file(ut_join(own, "nazm.toml")), "", dgs_new())
+            if ints_get(m.has_registry, 0) == 1 { registry = pkg_join(own, strs_get(m.registry, 0)) }
+        }
+        if registry != "" { tr = tr_none() }
+    }
+    let before = dgs_len(d)
+    let g = graph_resolve_roots(io, if before > 0 { strs_new() } else { roots }, if before > 0 { 0 - 1 } else { want }, at, ws_ok(w) || before > 0, registry, tr,
+            dropping, names, d)
+    // A version the lockfile holds does not change, whatever the registry signs now.
+    if dgs_len(d) == 0 && tr_ok(tr) {
+        let ln = strs_new()
+        let lv = strs_new()
+        let ld = strs_new()
+        locked_registry_packages(io, graph_lock_path(g), ln, lv, ld)
+        for p in 0..graph_len(g) {
+            for k in 0..strs_len(ln) {
+                if strs_get(ln, k) == strs_get(g.name, p) && strs_get(lv, k) == strs_get(g.version, p) && strs_get(ld, k) != strs_get(g.digest, p)
+                        && ut_starts(strs_get(g.source, p), "registry+") {
+                    dgs_add(d, "N0517", "the registry's `" + strs_get(g.name, p) + "` " + strs_get(g.version, p) + " is not the one `nazm.lock` records: a published version was changed", "")
+                }
+            }
+        }
+    }
+    g
+}
+
+// What the front end is handed of the registry's packages (`compiler/package.nz`, `pk_context_held`): name, version, directory, three
+// strings each. Empty where the build takes none, or where it does not resolve (the refusals in `d` only where the registry is asked).
+pub fn hd_held(io: IoCap, proc: ProcessCap, sp: SpawnCap, dir: Str, d: Dgs) -> Strs ! { io, spawn } {
+    let out = strs_new()
+    let roots = strs_new()
+    strs_push(roots, dir)
+    if !hd_asks(io, roots) { return out }
+    let g = hd_resolve(io, proc, sp, dir, 0 - 1, 0 - 1, strs_new(), d)
+    for p in 0..graph_len(g) {
+        if !ut_starts(strs_get(g.source, p), "registry+") { continue }
+        strs_push(out, strs_get(g.name, p))
+        strs_push(out, strs_get(g.version, p))
+        strs_push(out, strs_get(g.dir, p))
+    }
+    out
+}

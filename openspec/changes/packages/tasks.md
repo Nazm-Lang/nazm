@@ -1,9 +1,9 @@
 # Tasks
 
 ## A. Workspaces
-- [ ] A.1 Reading the file; its refusals (`N0515`)
-- [ ] A.2 One resolution and lockfile; a member by its own path
-- [ ] A.3 `check`, `build`, `run`, `test` and `--member`
+- [x] A.1 Reading the file; its refusals (`N0515`)
+- [x] A.2 One resolution and lockfile; a member by its own path
+- [x] A.3 `check`, `build`, `run`, `test` and `--member`
 - [ ] A.4 Tests and mutation entries; documents
 
 ## B. Advisories

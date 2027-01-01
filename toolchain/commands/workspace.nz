@@ -1,0 +1,232 @@
+// A workspace: several packages in one root with one lockfile (`openspec/changes/packages/design.md`, A).
+//
+// `nazm-workspace.toml` at the root lists the members, each a directory inside it. Every member is a root of one
+// resolution (`pkg.nz`), recorded in one `nazm.lock` beside the file. A member reached by its own path belongs to the
+// workspace above it that lists it. What is wrong with the file is `N0515`.
+
+use "pkg.nz"
+use "toml.nz"
+use "util.nz"
+
+pub fn ws_file() -> Str { "nazm-workspace.toml" }
+
+pub struct Ws {
+    // 1 a workspace, 0 none, -1 refused (the diagnostic added).
+    state: Ints,
+    // Its root, canonical; and the members in name order: the directory (canonical), the name, whether it has a `main`.
+    dir: Strs,
+    dirs: Strs,
+    names: Strs,
+    mains: Ints,
+    // Each one's source root, in the same order.
+    roots: Strs,
+    registry: Strs,
+}
+
+fn ws_new(state: Int) -> Ws {
+    let w = Ws(state: ints_new(), dir: strs_new(), dirs: strs_new(), names: strs_new(), mains: ints_new(), roots: strs_new(), registry: strs_new())
+    ints_push(w.state, state)
+    strs_push(w.dir, "")
+    strs_push(w.registry, "")
+    w
+}
+
+pub fn ws_ok(w: Ws) -> Bool { ints_get(w.state, 0) == 1 }
+pub fn ws_dir(w: Ws) -> Str { strs_get(w.dir, 0) }
+
+fn ws_bad(d: Dgs, path: Str, why: Str) -> Ws {
+    dgs_add(d, "N0515", "`" + path + "`: " + why, "")
+    ws_new(0 - 1)
+}
+
+// Whether the canonical `path` is `root` or lies in it.
+fn ws_inside(path: Str, root: Str) -> Bool { path == root || ut_starts(path, if ut_ends(root, "/") { root } else { root + "/" }) }
+
+// The members as the file writes them, in `written`, and its registry's path in `registry`; the reason it is not a workspace, or "".
+fn ws_parse(text: Str, written: Strs, registry: Strs) -> Str {
+    let t = tm_parse(text)
+    if !tm_ok(t) { return if tm_message(t) != "" { tm_message(t) } else { "TOML this `nazm` does not read: " + tm_why(t) } }
+    let o = ints_new()
+    let req = ints_new()
+    ints_push(req, 1)
+    ints_push(req, 1)
+    ints_push(req, 0)
+    let why = read_struct(t, 0, fields("schema", "members", "registry", "", "", ""), "sat", req, o)
+    if why != "" { return why }
+    if tm_text(t, ints_get(o, 0)) != "nazm.workspace/1" { return "the schema is `" + tm_text(t, ints_get(o, 0)) + "`; this `nazm` reads `nazm.workspace/1`" }
+    let mut m = tm_first(t, ints_get(o, 1))
+    while m >= 0 {
+        strs_push(written, tm_text(t, m))
+        m = tm_next(t, m)
+    }
+    if strs_len(written) == 0 { return "a workspace has at least one member" }
+    if ints_get(o, 2) >= 0 {
+        let ro = ints_new()
+        let rreq = ints_new()
+        ints_push(rreq, 1)
+        let rwhy = read_struct(t, ints_get(o, 2), fields("path", "", "", "", "", ""), "s", rreq, ro)
+        if rwhy != "" { return rwhy }
+        strs_push(registry, tm_text(t, ints_get(ro, 0)))
+    }
+    ""
+}
+
+// The workspace whose file is in `dir` (canonical), whole: every member held to be a package inside it.
+pub fn ws_read(io: IoCap, dir: Str, d: Dgs) -> Ws {
+    let path = ut_join(dir, ws_file())
+    if ut_read_error(io, path, true) != "" { return ws_bad(d, path, ut_read_error(io, path, true)) }
+    let written = strs_new()
+    let registry = strs_new()
+    let why = ws_parse(read_file(path), written, registry)
+    if why != "" { return ws_bad(d, path, why) }
+    if ut_kind(io, ut_join(dir, "nazm.toml")) >= 0 {
+        return ws_bad(d, path, "the directory is a package too; a package is a member, in a directory of its own")
+    }
+    let w = ws_new(1)
+    strs_set(w.dir, 0, dir)
+    if strs_len(registry) > 0 { strs_set(w.registry, 0, pkg_join(dir, strs_get(registry, 0))) }
+    for i in 0..strs_len(written) {
+        let rel = strs_get(written, i)
+        if rel == "." || !contained(rel) || ut_contains(rel, "\\") || (str_len(rel) > 1 && str_byte(rel, 1) == 58) {
+            return ws_bad(d, path, "the member `" + rel + "` is not a path inside the workspace")
+        }
+        let real = pkg_canonical(io, ut_join(dir, rel))
+        if real == "" { return ws_bad(d, path, "the member `" + rel + "` is not there") }
+        if real == dir { return ws_bad(d, path, "the member `" + rel + "` is the workspace's own directory") }
+        if !ws_inside(real, dir) { return ws_bad(d, path, "the member `" + rel + "` is outside the workspace, at `" + real + "`") }
+        for k in 0..strs_len(w.dirs) {
+            if strs_get(w.dirs, k) == real { return ws_bad(d, path, "the member `" + rel + "` is listed twice") }
+        }
+        if ut_kind(io, ut_join(real, ws_file())) >= 0 { return ws_bad(d, path, "the member `" + rel + "` is a workspace of its own") }
+        let manifest = ut_join(real, "nazm.toml")
+        if ut_read_error(io, manifest, true) != "" { return ws_bad(d, path, "the member `" + rel + "` has no `nazm.toml`") }
+        let m = mf_parse(read_file(manifest), manifest, d)
+        if ints_get(m.state, 0) != 1 { return ws_new(0 - 1) }
+        let name = mf_name(m)
+        for k in 0..strs_len(w.names) {
+            if strs_get(w.names, k) == name {
+                dgs_add(d, "N0503", "two members of the workspace are named `" + name + "`: `" + strs_get(w.dirs, k) + "` and `" + real + "`", "")
+                return ws_new(0 - 1)
+            }
+        }
+        let mut at = 0
+        while at < strs_len(w.names) && ut_less(strs_get(w.names, at), name) { at += 1 }
+        strs_push(w.names, "")
+        strs_push(w.dirs, "")
+        ints_push(w.mains, 0)
+        strs_push(w.roots, "")
+        let mut j = strs_len(w.names) - 1
+        while j > at {
+            strs_set(w.names, j, strs_get(w.names, j - 1))
+            strs_set(w.dirs, j, strs_get(w.dirs, j - 1))
+            ints_set(w.mains, j, ints_get(w.mains, j - 1))
+            strs_set(w.roots, j, strs_get(w.roots, j - 1))
+            j -= 1
+        }
+        strs_set(w.names, at, name)
+        strs_set(w.dirs, at, real)
+        ints_set(w.mains, at, ints_get(m.has_main, 0))
+        strs_set(w.roots, at, pkg_join(real, mf_root(m)))
+    }
+    w
+}
+
+// Whether `dir` holds a workspace's file.
+pub fn ws_here(io: IoCap, dir: Str) -> Bool { ut_kind(io, ut_join(dir, ws_file())) >= 0 }
+
+// The workspace the directory `dir` is the root or a member of; state 0 where there is none. One above that does not list `dir` is passed
+// over; one that cannot be read is refused, for it cannot be told whether it lists it.
+pub fn ws_find(io: IoCap, dir: Str, d: Dgs) -> Ws {
+    let own = pkg_canonical(io, dir)
+    if own == "" { return ws_new(0) }
+    if ws_here(io, own) { return ws_read(io, own, d) }
+    let mut up = ut_parent(own)
+    while up != "" {
+        if ws_here(io, up) {
+            let path = ut_join(up, ws_file())
+            if ut_read_error(io, path, true) != "" { return ws_bad(d, path, ut_read_error(io, path, true)) }
+            let written = strs_new()
+            let why = ws_parse(read_file(path), written, strs_new())
+            if why != "" { return ws_bad(d, path, why) }
+            for i in 0..strs_len(written) {
+                if pkg_canonical(io, ut_join(up, strs_get(written, i))) == own { return ws_read(io, up, d) }
+            }
+        }
+        up = ut_parent(up)
+    }
+    ws_new(0)
+}
+
+pub fn ws_is_member(io: IoCap, dir: Str) -> Bool { ints_get(ws_find(io, dir, dgs_new()).state, 0) != 0 }
+
+pub fn ws_member(w: Ws, name: Str) -> Int {
+    for i in 0..strs_len(w.names) { if strs_get(w.names, i) == name { return i } }
+    0 - 1
+}
+
+// Whether `path`, as a command was given it, is a workspace's directory.
+pub fn ws_given(io: IoCap, path: Str) -> Bool { ut_kind(io, path) == 1 && ws_here(io, path) }
+
+fn ws_exit(io: IoCap, text: Str, code: Int) -> Int {
+    eprint(text + str_from_byte(10))
+    exit_with(code)
+    0
+}
+
+// For a command given `path` and `--member`'s names: the workspace there with the members named, every one where none is. State 0 where
+// `path` is no workspace's directory. A workspace that is refused, a name that is no member and `--member` without a workspace end the
+// command.
+pub fn ws_choose(io: IoCap, path: Str, named: Strs) -> Ws {
+    if !ws_given(io, path) {
+        if strs_len(named) > 0 { ws_exit(io, "nazm: `--member` chooses in a workspace, and `" + path + "` is not a directory with a `" + ws_file() + "`", 5) }
+        return ws_new(0)
+    }
+    let d = dgs_new()
+    let w = ws_find(io, path, d)
+    if dgs_len(d) > 0 || !ws_ok(w) {
+        eprint(dgs_text(d))
+        exit_with(1)
+    }
+    if strs_len(named) == 0 { return w }
+    for i in 0..strs_len(named) {
+        if ws_member(w, strs_get(named, i)) < 0 {
+            ws_exit(io, "nazm: the workspace `" + path + "` has no member `" + strs_get(named, i) + "`; its members are " + str_join(w.names, ", "), 5)
+        }
+    }
+    let out = ws_new(1)
+    strs_set(out.dir, 0, ws_dir(w))
+    strs_set(out.registry, 0, strs_get(w.registry, 0))
+    for i in 0..strs_len(w.names) {
+        let mut chosen = false
+        for k in 0..strs_len(named) { if strs_get(named, k) == strs_get(w.names, i) { chosen = true } }
+        if chosen {
+            strs_push(out.names, strs_get(w.names, i))
+            strs_push(out.dirs, strs_get(w.dirs, i))
+            ints_push(out.mains, ints_get(w.mains, i))
+            strs_push(out.roots, strs_get(w.roots, i))
+        }
+    }
+    out
+}
+
+// The one member `nazm run` runs: the one with a `main` among those chosen.
+pub fn ws_runnable(io: IoCap, path: Str, named: Strs) -> Str {
+    let w = ws_choose(io, path, named)
+    let with_main = strs_new()
+    let mut at = 0 - 1
+    for i in 0..strs_len(w.names) {
+        if ints_get(w.mains, i) == 1 {
+            at = i
+            strs_push(with_main, strs_get(w.names, i))
+        }
+    }
+    if strs_len(with_main) == 1 { return strs_get(w.dirs, at) }
+    if strs_len(with_main) == 0 { ws_exit(io, "nazm: no member chosen of the workspace `" + path + "` has a `main` to run", 1) }
+    ws_exit(io, "nazm: the workspace `" + path + "` has " + int_to_str(strs_len(with_main)) + " members to run; `--member` names one: " + str_join(with_main, ", "), 5)
+    ""
+}
+
+// The members' own text, `--member`'s help.
+pub fn ws_member_help() -> Str {
+    "In a workspace's directory, the member to take, by its package's name; given again or comma-separated, each of them"
+}

@@ -587,9 +587,9 @@ pub fn pf_mir(io: IoCap, proc: ProcessCap, sp: SpawnCap, f: Facts, file: Str) ->
 }
 
 /// Whether the package the compilation is in verifies against its lockfile (`verify_locked`); what the port cannot say it refuses.
-pub fn pf_lock_ok(io: IoCap, packages: Packages) -> Bool {
+pub fn pf_lock_ok(io: IoCap, proc: ProcessCap, sp: SpawnCap, packages: Packages) -> Bool ! { io, spawn } {
     let dir = fe_canonical(io, strs_get(packages.dirs, pk_root_package(packages)))
-    let verdict = lk_verify(io, dir)
+    let verdict = lk_verify(io, proc, sp, dir)
     if text_starts_with(verdict, "R") { pf_refuse(io, str_slice(verdict, 1, str_len(verdict))) }
     verdict == ""
 }
