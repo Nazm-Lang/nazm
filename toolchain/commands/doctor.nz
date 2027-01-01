@@ -2,7 +2,7 @@
 //
 // `nazm doctor`, run by the dispatcher (`nazm.nz`).
 //
-// A port of `crates/nazm-cli/src/doctor.rs`: whether this machine has what a native build needs. The
+// The `clang` asked is the one a build would start (`cc.nz`). A port of `crates/nazm-cli/src/doctor.rs`: whether this machine has what a native build needs. The
 // driver (`clang`) is asked its version and its target, with the environment a build gives it (`PATH`,
 // `TMPDIR`, `SDKROOT` … and nothing else, as `backend::PASSED` lists); a program is really linked from
 // LLVM IR in a scratch directory; on macOS `dsymutil` is asked its version. What is missing is named with
@@ -11,6 +11,7 @@
 use "cli.nz"
 use "front.nz"
 use "proc.nz"
+use "cc.nz"
 use "util.nz"
 
 fn nl() -> Str { str_from_byte(10) }
@@ -84,28 +85,31 @@ fn add_row(r: Row, tool: Str, needed: Str, ok: Bool, said: Str, required: Bool) 
     0
 }
 
-fn clang_row(io: IoCap, proc: ProcessCap, sp: SpawnCap, os: Str, r: Row) -> Int ! { io, spawn } {
+fn clang_row(io: IoCap, proc: ProcessCap, sp: SpawnCap, os: Str, cc: Str, r: Row) -> Int ! { io, spawn } {
     let needed = "`nazm build`, and `nazm run` and `nazm test` without `--interpret`"
+    if cc_wrong(io) != "" { return add_row(r, "clang", needed, false, cc_wrong(io), true) }
     let args = strs_new()
     strs_push(args, "--version")
-    let v = pr_run_exact(io, proc, sp, "clang", args, "", driver_env(io))
+    let v = pr_run_exact(io, proc, sp, cc, args, "", driver_env(io))
     if !v.started {
-        if ut_find(v.why, "No such file or directory", 0) >= 0 {
+        if cc == "clang" && ut_find(v.why, "No such file or directory", 0) >= 0 {
             return add_row(r, "clang", needed, false, "`clang` was not found on PATH", true)
         }
-        return add_row(r, "clang", needed, false, "`clang` could not be started: " + v.why, true)
+        return add_row(r, "clang", needed, false, cc_shown(cc) + " could not be started: " + v.why, true)
     }
-    if v.status != 0 { return add_row(r, "clang", needed, false, "`clang --version` failed", true) }
+    if v.status != 0 { return add_row(r, "clang", needed, false, (if cc == "clang" { "`clang --version`" } else { cc_shown(cc) + " `--version`" }) + " failed", true) }
     let ls = lines_of(ut_lossy(v.out))
     let banner = if strs_len(ls) > 0 { ut_trim(strs_get(ls, 0)) } else { "" }
     let a2 = strs_new()
     strs_push(a2, "-dumpmachine")
-    let m = pr_run_exact(io, proc, sp, "clang", a2, "", driver_env(io))
+    let m = pr_run_exact(io, proc, sp, cc, a2, "", driver_env(io))
     let target = if m.started { ut_trim(ut_lossy(m.out)) } else { "" }
     if os == "windows" && ut_find(target, "msvc", 0) >= 0 {
         return add_row(r, "clang", needed, false, banner + " builds for " + target + ", Microsoft's toolchain; Nazm on Windows uses MinGW-w64's (a clang whose target ends in `-windows-gnu`)", true)
     }
-    add_row(r, "clang", needed, true, banner + " (target " + target + ")", true)
+    // Where it is, unless it is `PATH`'s.
+    let place = if cc == "clang" { "" } else if os_env_get("NAZM_CLANG") != "" { ", named by `NAZM_CLANG`: " + cc } else { ", this archive's own: " + cc }
+    add_row(r, "clang", needed, true, banner + " (target " + target + ")" + place, true)
 }
 
 // The first quoted string of a line, or "".
@@ -117,7 +121,7 @@ fn first_quoted(line: Str) -> Str {
     if e < 0 { rest } else { str_slice(rest, 0, e) }
 }
 
-fn link_row(io: IoCap, proc: ProcessCap, sp: SpawnCap, r: Row) -> Int ! { io, spawn } {
+fn link_row(io: IoCap, proc: ProcessCap, sp: SpawnCap, cc: Str, r: Row) -> Int ! { io, spawn } {
     let needed = "every executable `nazm build` writes"
     let tmp = ut_temp_dir(io)
     // `scratch::temporary`: a private directory named by the process id, fresh.
@@ -144,7 +148,8 @@ fn link_row(io: IoCap, proc: ProcessCap, sp: SpawnCap, r: Row) -> Int ! { io, sp
     }
     if dir == "" { return add_row(r, "linker", needed, false, "no temporary directory: " + (if why == "" { "no free scratch directory name" } else { why }), true) }
     let ll = ut_join(dir, "probe.ll")
-    let exe = ut_join(dir, "probe")
+    // Named as Windows names one: the driver adds the `.exe` itself where it is left out.
+    let exe = ut_join(dir, ut_exe_name("probe"))
     let mut answer_ok = false
     let mut answer = ""
     if !ut_write_all(io, ll, "define i32 @main() {" + nl() + "  ret i32 0" + nl() + "}" + nl()) {
@@ -158,9 +163,9 @@ fn link_row(io: IoCap, proc: ProcessCap, sp: SpawnCap, r: Row) -> Int ! { io, sp
         strs_push(args, ll)
         strs_push(args, "-o")
         strs_push(args, exe)
-        let out = pr_run_exact(io, proc, sp, "clang", args, dir, driver_env(io))
+        let out = pr_run_exact(io, proc, sp, cc, args, dir, driver_env(io))
         if !out.started {
-            answer = "`clang` could not be started: " + out.why
+            answer = cc_shown(cc) + " could not be started: " + out.why
         } else {
             let said = ut_lossy(out.err)
             if out.status != 0 || ut_kind(io, exe) < 0 {
@@ -176,7 +181,7 @@ fn link_row(io: IoCap, proc: ProcessCap, sp: SpawnCap, r: Row) -> Int ! { io, sp
                         found = true
                     }
                 }
-                answer = "`clang` could not link a program: " + ut_trim(first)
+                answer = cc_shown(cc) + " could not link a program: " + ut_trim(first)
             } else {
                 let ls = lines_of(said)
                 let mut linker = "the driver's linker"
@@ -247,18 +252,21 @@ pub fn advice(os: Str) -> Str {
         return "On macOS: `xcode-select --install` (Apple's command line tools give clang, the linker, ar and dsymutil), or Homebrew's `llvm` on PATH."
     }
     if os == "windows" {
-        return "On Windows: unpack llvm-mingw's `ucrt-x86_64` release (https://github.com/mstorsjo/llvm-mingw/releases, no installer and no administrator) and put its `bin` directory on PATH; it gives clang, lld and ar. Microsoft's SDK is not used."
+        return "On Windows: the release archive carries its own clang and linker, in `libexec\\nazm\\cc` beside `bin`; unpack the whole archive again. "
+                + "A `nazm` built from source has none: put a clang for MinGW-w64, with its linker, on PATH, or name it in `NAZM_CLANG`. Microsoft's SDK is not used."
     }
     "Install your distribution's clang and lld (or binutils) packages and put them on PATH."
 }
 
-pub fn doctor_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, c: Cli) -> Int ! { io, spawn } {
+pub fn doctor_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, c: Cli) -> Int ! { io, spawn } {
     cli_parse(io, c)
     let os = fe_host_os()
     print("nazm 0.13.2 on " + os + " " + fe_host_arch() + nl())
     let r = Row(tool: strs_new(), needed: strs_new(), ok: ints_new(), said: strs_new(), required: ints_new())
-    clang_row(io, proc, sp, os, r)
-    if ints_get(r.ok, 0) == 1 { link_row(io, proc, sp, r) }
+    // Asked for what `nazm build` builds here by default: this host's own programs.
+    let cc = str_vouch(cc_driver(io, proc, sp, if os == "windows" { "x86_64-pc-windows-gnu" } else { "" }))
+    clang_row(io, proc, sp, os, cc, r)
+    if ints_get(r.ok, 0) == 1 { link_row(io, proc, sp, cc, r) }
     if os == "macos" { dsymutil_row(io, proc, sp, r) }
     let mut width = 0
     for i in 0..strs_len(r.tool) { if str_len(strs_get(r.tool, i)) > width { width = str_len(strs_get(r.tool, i)) } }
@@ -274,7 +282,11 @@ pub fn doctor_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, c: Cli) -> Int 
             print(strs_get(r.tool, i) + pad + "  MISSING  " + strs_get(r.said, i) + " — needed for " + strs_get(r.needed, i) + nl())
         }
     }
-    if missing { print(advice(os) + nl()) }
+    if cc_wrong(io) != "" {
+        print("Set `NAZM_CLANG` to the path of a `clang`, or unset it." + nl())
+    } else if missing {
+        print(advice(os) + nl())
+    }
     if missing_required {
         print("`nazm build` cannot make an executable here yet; `nazm run --interpret`, `check`, `fmt` and `test --interpret` need none of this." + nl())
         exit_with(4)

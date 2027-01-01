@@ -61,10 +61,12 @@ They are not a sandbox, not run-time isolation, and not a certification under an
 
 ## Verifying a download
 
-From 1.0, each release's `SHA256SUMS` is signed with [Sigstore](https://www.sigstore.dev) — keyless:
-the signature is tied to the copyright holder's identity and recorded in Sigstore's public
-transparency log; no private key exists to be stolen. With `cosign` installed
-(`brew install cosign`), put the archive, `SHA256SUMS` and `SHA256SUMS.sigstore.json` in one
-directory and run `scripts/verify-release.sh DIR IDENTITY ISSUER` with the identity and issuer
-published here at that release. It refuses an unsigned, wrongly signed or altered download.
+Releases up to 0.13.2 are not signed. From the first signed release, `SHA256SUMS` is signed with
+[Sigstore](https://www.sigstore.dev) — keyless: the signature is tied to the copyright holder's identity and recorded in
+Sigstore's public transparency log; no private key exists to be stolen. `SHA256SUMS` lists each archive and its
+provenance statement (`ARCHIVE.intoto.json`), which names the source commit and how the archive was built.
 
+Put the archive, its statement, `SHA256SUMS` and `SHA256SUMS.sigstore.json` in one directory and run
+`scripts/verify-release.sh DIR IDENTITY ISSUER`, with `cosign` and `python3` installed and the identity and issuer
+published here at that release. It refuses an unsigned, wrongly signed or altered download, a file that is not listed, and
+a statement that is not the archive's. Take the identity from here, not from a `SIGNER` file that came with the download.
