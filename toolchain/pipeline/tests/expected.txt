@@ -56,6 +56,9 @@ toolchain/codegen/tests/programs/regions.nz regions: function regions.nz::fn abo
 toolchain/codegen/tests/programs/regions.nz regions: function regions.nz::fn inside: no producer: its result comes out of `box_get`
 toolchain/codegen/tests/programs/regions.nz regions: function regions.nz::fn kept: no producer: parameter `into` can hold a box of its result
 toolchain/codegen/tests/programs/regions.nz regions: function regions.nz::fn left_box: no producer: parameter `t` can hold a box of its result
+toolchain/codegen/tests/programs/regions.nz regions: function regions.nz::fn rope[Int]: a producer
+toolchain/codegen/tests/programs/regions.nz regions: function regions.nz::fn rope[R.m.regions_2Enz.Row]: a producer
+toolchain/codegen/tests/programs/regions.nz regions: function regions.nz::fn rope[Str]: no producer: its result owns more than boxes and plain data
 toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn make of `make`: no region: it goes to `box_fill`
 toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn make of `make`: no region: it goes to `box_fill`
 toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn pair of `make`: no region: it is stored in a record
@@ -100,6 +103,8 @@ toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn main
 toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn main of `expr`: a region, freed at 1 place(s)
 toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn main of `expr`: a region, freed at 1 place(s)
 toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn main of `rows`: a region, freed at 1 place(s)
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn main of `rope`: a region, freed at 1 place(s)
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn main of `rope`: a region, freed at 1 place(s)
 toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn main of `single`: no region: it makes only a few boxes
 toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn main of `measured`: a region, freed at 1 place(s)
 toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn main of `measured`: a region, freed at 1 place(s)
@@ -107,6 +112,8 @@ toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn main
 toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn main of `chosen`: a region, freed at 1 place(s)
 toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn main of `twice`: a region, freed at 1 place(s)
 toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn main of `make`: no region: it goes to `above`, whose result can keep it
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn rope[Int] of `rope`: no region: it goes to `box_fill`
+toolchain/codegen/tests/programs/regions.nz regions: call in regions.nz::fn rope[R.m.regions_2Enz.Row] of `rope`: no region: it goes to `box_fill`
 toolchain/codegen/tests/programs/regions_tasks.nz regions: function regions_tasks.nz::fn make: a producer
 toolchain/codegen/tests/programs/regions_tasks.nz regions: function regions_tasks.nz::fn same: no producer: parameter `t` can hold a box of its result
 toolchain/codegen/tests/programs/regions_tasks.nz regions: call in regions_tasks.nz::fn make of `make`: no region: it goes to `box_fill`
@@ -132,7 +139,7 @@ bench/compare/nazm/bintrees.nz regions: call in bintrees.nz::fn make of `make`: 
 bench/compare/nazm/bintrees.nz regions: call in bintrees.nz::fn main of `make`: a region, freed at 1 place(s)
 bench/compare/nazm/bintrees.nz regions: call in bintrees.nz::fn main of `make`: a region, freed at 1 place(s)
 bench/compare/nazm/bintrees.nz regions: call in bintrees.nz::fn main of `make`: a region, freed at 1 place(s)
-toolchain/codegen/tests/programs/regions.nz ops d74965764e0090393d786b40d5fa52b16cd15fbab489395e1b11cabb5a4a44ba
+toolchain/codegen/tests/programs/regions.nz ops e500d611a8048ff9896ad3931d4e6e947e1ce60bed1f390f8713443fcd682748
 toolchain/codegen/tests/programs/regions.nz runtime 9d4d9b5359b69a357e6ea9bf7003f633f8ef85aeef94bcbfcffce94237c6365b
 toolchain/codegen/tests/programs/regions.nz runtime-limited 4ebd42d973567f035aa7c2849da31b5c85afa876cfdca1117d6bbcffe057b783
 toolchain/codegen/tests/programs/regions.nz runtime-wasi 544e1695ac5d3df13955d226e4792dc8e46259f5f2cb2883beab5acd0c87fefd

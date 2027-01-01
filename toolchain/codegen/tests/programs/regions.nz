@@ -11,6 +11,8 @@ enum Named { Nil, Cons(name: Str, tail: Box[Named]) }
 
 enum Wide { Nil, Cons(row: Row, tail: Box[Wide]) }
 
+enum Rope[T] { End, Link(value: T, next: Box[Rope[T]]) }
+
 struct Row { at: Int, cells: [Int; 40] }
 
 struct Pair { first: Tree, second: Tree, size: Int }
@@ -38,6 +40,9 @@ fn upto(n: Int) -> List {
 
 // A record of two trees, made by calls.
 fn pair(depth: Int) -> Pair { Pair(first: make(depth), second: make(depth + 1), size: depth) }
+
+// Of any type: a maker where it is of numbers, and none where it is of strings.
+fn rope[T](x: T, n: Int) -> Rope[T] { if n == 0 { Rope.End } else { Rope.Link(value: x, next: box_new(rope(x, n - 1))) } }
 
 // Two functions that make each other's boxes.
 fn expr(n: Int) -> Expr {
@@ -147,6 +152,13 @@ fn length(l: Named) -> Int {
     match l {
         Named.Nil => 0,
         Named.Cons(name: n, tail: t) => str_len(n) + length(box_get(t)),
+    }
+}
+
+fn knots[T](r: Rope[T]) -> Int {
+    match r {
+        Rope.End => 0,
+        Rope.Link(value: _, next: x) => 1 + knots(box_get(x)),
     }
 }
 
@@ -276,6 +288,7 @@ fn main(out: OutCap) -> Int ! {io} {
     println(f"pair {check(p.first) + check(p.second) + p.size}")
     println(f"expr {value(expr(11))} {value(expr(0))}")
     println(f"rows {cells(rows(300))}")
+    println(f"rope {knots(rope(3, 10))} {knots(rope(Row(at: 1, cells: [1; 40]), 7))} {knots(rope("s", 2))}")
     println(f"single {check(single(1))}")
     println(f"measured {check(measured(2))} {check(measured(5))}")
     println(f"chosen {check(chosen(1))} {check(chosen(0))}")
