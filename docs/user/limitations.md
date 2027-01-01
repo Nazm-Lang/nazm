@@ -243,8 +243,10 @@ found only by reading all of it.
   with MinGW-w64's toolchain (Gate 3) — and four freestanding, below, two of them 32-bit (wasm32
   and, since Gate 3, a Cortex-M3 board, with no floating point and no 64-bit device access); no
   32-bit hosted target and no CPU-feature selection; the Cortex-M board has no heap in 1.0 (the
-  arena's runtime is a 64-bit board's); a target the host has no linker for is built to objects (`--objects`) for its own
-  toolchain, with no bundled sysroot or linker; `x86_64-unknown-linux-gnu` has run only under emulation (Rosetta amd64 in a Linux container), never on an x86_64 Linux machine,
+  arena's runtime is a 64-bit board's); a program for another of macOS, Linux and Windows is linked with LLD and a kit
+  (`NAZM_KITS`; 0.14, `openspec/changes/cross-build`), which the archives do not carry yet, and without one is built to
+  objects (`--objects`) for its own toolchain; so linked, no `--debug`, `--release` or `--shared`, no TLS but for
+  Windows, and on Linux glibc 2.28 or later, 2.29 for a program that starts others; `x86_64-unknown-linux-gnu` has run only under emulation (Rosetta amd64 in a Linux container), never on an x86_64 Linux machine,
   Windows is run-verified on one Windows 10 host (the differential set, `scripts/windows-host.sh`)
   and under Wine (files, sockets, processes and arguments only there), no DLL is built, and
   the MSVC environment and Windows ARM64 are refused — and Cranelift builds no freestanding or
@@ -398,6 +400,9 @@ can, since R1.5 D11, from the system's libraries); one Nazm library per C progra
   open: a Nazm program cannot ask for its own path, so on macOS and Windows a `nazm` started by a full path from
   something other than a shell (another program's `exec`, an IDE) with its `bin/` not on `PATH` still needs
   `NAZM_LIBEXEC`; the archive's `INSTALL.txt` keeps saying to put `bin/` on `PATH`.
+- The Windows archive's own clang and linker (`libexec\nazm\cc`, the release after 0.13.2) are for programs Nazm builds for
+  Windows: no C or C++ headers, no C++ library, no debugger, no other target, and only the usual Windows import
+  libraries (`scripts/windows-cc/FILES.txt`). `NAZM_CLANG` names a fuller one. `nazm build --shared` builds no DLL.
 - A local registry and four requirement forms (N56); no public registry, and a remote one
   (`nazm registry fetch`) only if it is signed, no features or pre-releases, one version per package. A registry may be signed by whoever runs it, not by a package's
   author; one signature is enough, no public log shows that everybody is given the same state, and the first `nazm lock`
@@ -423,7 +428,10 @@ can, since R1.5 D11, from the system's libraries); one Nazm library per C progra
   A provenance record is evidence of what a build read and wrote, not a proof. `nazm attest` signs and
   verifies in-toto statements of it with OpenSSH keys the user holds — no transparency log, no keyless
   signing, no SLSA level claimed — and reproducibility is verified on one host and one image, not on
-  independent machines (N94). The compiler's bill of materials is what `Cargo.lock` claims; nothing
+  independent machines (N94). Releases up to 0.13.2 are unsigned. The next one will carry an in-toto statement for
+  each archive, with no SLSA level claimed, and a script that builds its two Linux toolchains again on another machine and
+  compares the bytes; that comparison has not run yet. The macOS and Windows toolchains cannot be compared so, because
+  their compiler and linker are not pinned. The compiler's bill of materials is what `Cargo.lock` claims; nothing
   checks a crate against its upstream.
 - Coverage-guided fuzzing covers five targets — the front end, lowering with MIR's validator, the
   interpreter, package manifests and LIR — at 300 s each per campaign; no sanitizer, Miri or Loom run,

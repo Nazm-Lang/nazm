@@ -1,0 +1,43 @@
+// A failure with regions open in a task, beside tasks that finish (region-allocation,
+// `toolchain/pipeline/regions.nz`): the failed task's frames free their regions as they unwind, one of
+// them open while a tree is being made in it; the scope's join fails `main`, which has one open too.
+
+enum Tree { Leaf(value: Int), Node(left: Box[Tree], right: Box[Tree]) }
+
+fn make(depth: Int, k: Int) -> Tree {
+    if depth > 0 {
+        Tree.Node(left: box_new(make(depth - 1, k)), right: box_new(make(depth - 1, k - 1)))
+    } else {
+        Tree.Leaf(value: 100 / k)
+    }
+}
+
+fn add(t: Tree) -> Int {
+    match t {
+        Tree.Leaf(value: v) => v,
+        Tree.Node(left: l, right: r) => add(box_get(l)) + add(box_get(r)),
+    }
+}
+
+fn worker(n: Int, k: Int, results: Chan) -> Int {
+    let t = make(4, 9)
+    if n > 0 { return worker(n - 1, k, results) + add(t) % 2 }
+    chan_send(results, add(make(6, k)) + add(t))
+    0
+}
+
+fn main(tasks: SpawnCap, out: OutCap) -> Int {
+    let t = make(3, 8)
+    let results = chan_new(16)
+    scope {
+        spawn worker(3, 9, results)
+        spawn worker(5, 8, results)
+    }
+    let got = ints_new()
+    let mut total = add(t)
+    for i in 0..2 { if chan_recv(results, got) { total += ints_pop(got) } }
+    println(total)
+    scope { spawn worker(20, 6, results) }
+    println(7)
+    0
+}

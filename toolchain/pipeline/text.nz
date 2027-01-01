@@ -92,6 +92,7 @@ pub fn rvalue_text(p: MirProgram, v: Rvalue) -> Str ! {} {
         Rvalue.Field(base: b, f: f) => operand_text(b) + " . " + field_text(f),
         Rvalue.FieldBorrow(base: b, f: f) => "borrow " + operand_text(b) + " . " + field_text(f),
         Rvalue.Payload(base: b, ty: t, variant: _, vname: vn, field: _, fname: fname) => "payload _" + int_to_str(b) + " as " + key(t) + "." + vn + " . " + fname,
+        Rvalue.PayloadBorrow(base: b, ty: t, variant: _, vname: vn, field: _, fname: fname) => "borrow payload _" + int_to_str(b) + " as " + key(t) + "." + vn + " . " + fname,
     }
 }
 
@@ -143,9 +144,9 @@ pub fn term_text(t: Term) -> Str ! {} {
     }
 }
 
-/// A local's type, as text: its key, or `Tasks`.
+/// A local's type, as text: its key, or `Tasks` or `Region`.
 pub fn local_ty_text(t: Str) -> Str ! {} {
-    if t == "Tasks" { t } else { key(t) }
+    if t == "Tasks" || t == region_ty() { t } else { key(t) }
 }
 
 fn term_of(b: Block) -> Term {

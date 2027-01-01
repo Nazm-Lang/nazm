@@ -1,0 +1,221 @@
+// Borrowed reads (region-allocation, `toolchain/pipeline/borrows.nz`): payloads and `box_get`s the pass
+// makes borrows of what they are read from, and beside them the ones it must leave with a reference of
+// their own. Every value here is a string made at run time, a vector or a box, so a reference too few
+// is a block freed while it is still read, and one too many is a block the memory report counts as live.
+// `toolchain/pipeline/tests/expected.txt` holds which reads of each function are borrows.
+
+enum Tree { Leaf, Node(name: Str, left: Box[Tree], right: Box[Tree]) }
+
+enum Found { No, Yes(name: Str, tree: Tree) }
+
+struct Pair {
+    first: Box[Tree],
+    second: Box[Tree],
+}
+
+fn make(depth: Int, tag: Str) -> Tree {
+    if depth > 0 {
+        Tree.Node(name: tag + int_to_str(depth), left: box_new(make(depth - 1, tag + "l")), right: box_new(make(depth - 1, tag + "r")))
+    } else {
+        Tree.Leaf
+    }
+}
+
+fn length(s: Str) -> Int { str_len(s) }
+
+// --- borrowed -------------------------------------------------------------------------------------
+
+// Both boxes, what they hold and the name, each passed down a call.
+fn size(t: Tree) -> Int {
+    match t {
+        Tree.Leaf => 1,
+        Tree.Node(name: n, left: l, right: r) => length(n) + size(box_get(l)) + size(box_get(r)),
+    }
+}
+
+// Matches nested on boxes: the inner scrutinee is borrowed from a box that is itself borrowed.
+fn inner(t: Tree) -> Int {
+    match t {
+        Tree.Leaf => 0,
+        Tree.Node(name: _, left: l, right: _) => match box_get(l) {
+            Tree.Leaf => 1,
+            Tree.Node(name: n, left: _, right: r) => match box_get(r) {
+                Tree.Leaf => length(n),
+                Tree.Node(name: m, left: _, right: _) => length(n) * 100 + length(m),
+            },
+        },
+    }
+}
+
+// A borrow made again on each turn of a loop, from a root that outlives the loop.
+fn turns(t: Tree, n: Int) -> Int {
+    let mut total = 0
+    match t {
+        Tree.Leaf => {},
+        Tree.Node(name: _, left: l, right: r) => {
+            for i in 0..n { total += if i % 2 == 0 { size(box_get(l)) } else { size(box_get(r)) } }
+        },
+    }
+    total
+}
+
+// Borrowed from a box that is a record's field, and compared.
+fn same(p: Pair) -> Bool { box_get(p.first) == box_get(p.second) }
+
+// --- kept -----------------------------------------------------------------------------------------
+
+// Returned.
+fn leftmost(t: Tree, or: Str) -> Str {
+    match t {
+        Tree.Leaf => or,
+        Tree.Node(name: n, left: l, right: _) => leftmost(box_get(l), n),
+    }
+}
+
+fn left(t: Tree) -> Tree {
+    match t {
+        Tree.Leaf => Tree.Leaf,
+        Tree.Node(name: _, left: l, right: _) => box_get(l),
+    }
+}
+
+fn name_of(t: Tree) -> Str {
+    match t {
+        Tree.Leaf => "leaf",
+        Tree.Node(name: n, left: _, right: _) => n,
+    }
+}
+
+// Stored in a variant, a record and a vector.
+fn find(t: Tree) -> Found {
+    match t {
+        Tree.Leaf => Found.No,
+        Tree.Node(name: n, left: _, right: r) => Found.Yes(name: n, tree: box_get(r)),
+    }
+}
+
+fn halves(t: Tree) -> Pair {
+    match t {
+        Tree.Leaf => Pair(first: box_new(Tree.Leaf), second: box_new(Tree.Leaf)),
+        Tree.Node(name: _, left: l, right: r) => Pair(first: r, second: l),
+    }
+}
+
+fn collect(t: Tree, into: Vec[Tree], names: Strs) {
+    match t {
+        Tree.Leaf => {},
+        Tree.Node(name: n, left: l, right: r) => {
+            strs_push(names, n)
+            vec_push(into, box_get(l))
+            vec_push(into, box_get(r))
+        },
+    }
+}
+
+// Captured by a closure that outlives the match.
+fn captured(t: Tree) -> fn() -> Int {
+    match t {
+        Tree.Leaf => fn() -> Int { 0 },
+        Tree.Node(name: n, left: l, right: _) => fn() -> Int { length(n) * 10 + size(box_get(l)) },
+    }
+}
+
+// The root written while what was read from it is still used: by an assignment, on a loop's way back,
+// and into the field the box was read from.
+fn overwritten(t: Tree) -> Int {
+    let mut b = box_new(t)
+    let old = box_get(b)
+    b = box_new(Tree.Leaf)
+    size(old) * 1000 + size(box_get(b))
+}
+
+fn walked(t: Tree) -> Int {
+    let mut b = box_new(t)
+    let mut total = 0
+    let mut going = true
+    while going {
+        let now = box_get(b)
+        b = box_new(left(now))
+        total = total * 10 + size(now)
+        going = size(now) > 1
+    }
+    total
+}
+
+fn replaced(t: Tree) -> Int {
+    let mut p = halves(t)
+    let was = box_get(p.first)
+    p.first = box_new(Tree.Leaf)
+    size(was) * 1000 + size(box_get(p.first))
+}
+
+// Read from a box on one arm and made on the other: the local owns what it holds, whichever it was.
+fn either(t: Tree, read: Bool) -> Int {
+    match t {
+        Tree.Leaf => 0,
+        Tree.Node(name: _, left: l, right: _) => {
+            let x = if read { box_get(l) } else { make(1, "either") }
+            size(x)
+        },
+    }
+}
+
+// The root dropped at the end of its block, the value read from it used after.
+fn outlives() -> Int {
+    let kept = {
+        let b = box_new(make(3, "k"))
+        box_get(b)
+    }
+    size(kept)
+}
+
+// Written into, which changes the copy and not the box.
+fn edited(p: Box[Pair]) -> Int {
+    let mut q = box_get(p)
+    q.first = box_new(Tree.Leaf)
+    size(box_get(q.first)) * 1000 + size(box_get(box_get(p).first))
+}
+
+// Given to a task.
+fn measure(s: Str, results: Chan) -> Int {
+    chan_send(results, str_len(s))
+    0
+}
+
+fn sent(t: Tree, results: Chan, tasks: SpawnCap) {
+    match t {
+        Tree.Leaf => {},
+        Tree.Node(name: n, left: _, right: _) => { scope { spawn measure(n, results) } },
+    }
+}
+
+fn main(out: OutCap, tasks: SpawnCap) -> Int {
+    let t = make(5, "t")
+    println(f"size {size(t)} inner {inner(t)} turns {turns(t, 7)}")
+    let b = box_new(make(3, "b"))
+    println(f"same {same(Pair(first: b, second: b))} {same(Pair(first: b, second: box_new(make(3, "b"))))} {same(Pair(first: b, second: box_new(t)))}")
+    println(f"leftmost {leftmost(t, "none")} left {size(left(left(t)))} name {name_of(t)}")
+    match find(t) {
+        Found.No => println("no"),
+        Found.Yes(name: n, tree: r) => println(f"found {n} {size(r)}"),
+    }
+    let h = halves(t)
+    println(f"halves {name_of(box_get(h.first))} {name_of(box_get(h.second))}")
+    let trees: Vec[Tree] = vec_new()
+    let names = strs_new()
+    collect(t, trees, names)
+    collect(left(t), trees, names)
+    let mut total = 0
+    for x in trees { total += size(x) }
+    println(f"collected {total} {str_join(names, ",")}")
+    let f = captured(make(4, "c"))
+    println(f"captured {f()} {f()}")
+    println(f"overwritten {overwritten(make(3, "o"))} walked {walked(make(3, "w"))} replaced {replaced(make(3, "p"))}")
+    println(f"either {either(t, true)} {either(t, false)}")
+    println(f"outlives {outlives()} edited {edited(box_new(halves(make(3, "e"))))}")
+    let results = chan_new(4)
+    sent(make(2, "a task's "), results, tasks)
+    let buf = ints_new()
+    if chan_recv(results, buf) { println(f"sent {ints_pop(buf)}") }
+    0
+}

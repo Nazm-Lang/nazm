@@ -401,7 +401,7 @@ fn nazm_main(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, tm: TimeCap
     if s == "docs" { return docs_command(io, c) }
     if s == "bindgen" { return bindgen_command(io, c) }
     if s == "reload-check" { return reload_command(io, c) }
-    if s == "doctor" { return doctor_command(io, proc, sp, c) }
+    if s == "doctor" { return doctor_command(io, proc, sp, v, c) }
     if s == "lock" { return lock_command(io, proc, sp, tm, c) }
     if s == "update" { return update_command(io, proc, sp, tm, c) }
     if s == "publish" { return publish_command(io, proc, sp, tm, c) }
@@ -429,7 +429,7 @@ fn nazm_main(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, tm: TimeCap
     if s == "comptime" { return comptime_command(io, out, tm, net, proc, rnd, c) }
     if s == "repl" { return repl_command(io, out, tm, net, proc, rnd, c) }
     if s == "bench" { return bench_command(io, proc, sp, v, c) }
-    if s == "accel" { return accel_command(io, out, tm, net, proc, sp, rnd, c) }
+    if s == "accel" { return accel_command(io, out, tm, net, proc, sp, v, rnd, c) }
     if s == "contract" { return contract_command(io, out, tm, net, proc, sp, rnd, c) }
     check_command(io, proc, sp, c)
 }

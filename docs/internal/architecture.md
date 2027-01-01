@@ -10184,3 +10184,45 @@ keeps its meaning, and a check is removed only where it cannot fail.
   checks removed per program, exactly; failing programs (an index below, at and past the bounds, overflow
   at the largest and least `Int`, a multiplication past it, a length changed by a call) printing, failing
   and exiting the same at `-O2`, on nzcg and at `-O0`, with and without the analysis; and `-O0` unchanged.
+
+## 7.124 Regions: the boxes of one result are made and freed together — region-allocation (R1), 2027-01-01
+
+Written with the code (`openspec/changes/region-allocation/`, its `design.md` the full argument;
+`toolchain/pipeline/regions.nz`). It changes no meaning: what a program prints, its failures, its heap limit
+and its memory report are those of the same program without it. The seed has no such pass.
+
+**What is settled.**
+
+- **What it is for.** A call whose result is a tree of boxes that is read and then dropped whole. The caller
+  *opens a region*, the boxes of the result are made there by a bump, and they are freed at once.
+- **The producer.** A function gets a clone that makes its result in its caller's region when its result
+  owns only boxes and plain data; no parameter or capture can hold a box of the result's types; every box of
+  the result is made by it or by another producer; and every such box is in the result on each path that
+  returns. So a region holds no box that the result does not.
+- **The site.** A call of a producer opens a region when the result never leaves the caller: it is read,
+  compared, and lent to functions whose result and other parameters cannot, by their types, hold a box of it.
+  It is refused when it is returned, stored, captured, given to a task, a channel, a function value or C, when
+  a local may hold it or something else, and when a part of it is still owned after the whole is dropped. In
+  doubt the call stays as it was.
+- **The free.** Right after the drop that ends the value, on each path, and last in each failure block. Never
+  later than the boxes were freed without the pass.
+- **The sentinel.** A region's box is laid out as any other (§7.121), with a count that starts at 2^62. Every
+  box operation works on it unchanged and none frees it, so a function that is lent a tree need not know where
+  it was made.
+- **The header** is 40 bytes in the opener's frame, `{next free, end, chunks, boxes, bytes}`, all zero when
+  empty; freeing an empty region does nothing. A clone gets its address as its last argument.
+- **Chunks** are powers of two from 256 bytes to 1 MiB, each no larger than all before it together; a box of
+  more than a quarter of one has a block of its own. Under a heap limit each chunk is the counted heap's, so
+  it is reserved before it exists; `N0406` may come earlier by what the last chunk has left. Where the
+  small-block heap is (§7.119) a thread keeps freed chunks, 8 MiB in a program of one thread and 256 KiB
+  otherwise. Elsewhere (C, `--lib`, a prebuilt runtime, a board) there is no cache.
+- **The memory report** counts each box as a sequence when it is made and when its region is freed.
+- **Tasks.** A region is its task's: a box crosses no task (`N0321`), and the header's address holds because a
+  task's frames are put back where they were. What reaches a thread's kept chunks is `noinline` in a program
+  with more than one thread (§7.84). A task that fails or is killed frees its regions as it unwinds.
+- **The unit** `region` is linked only into a program with a site (`Needs.regions`).
+- **Held by** the validator (`region_uses`, `verify.nz`), which works out where each local's boxes were made
+  and asks `regions.nz` nothing; the mutants 11 to 23, each caught by the check it is for; `pipeline regions`,
+  which prints every decision with its reason and is held for its programs in
+  `toolchain/pipeline/tests/expected.txt`; `toolchain/selfbuild/boxes.sh`, with and without a heap limit
+  against the seed; and the scheduler suite's `sv.regions`. `--no-regions` (hidden) turns the pass off.

@@ -1,0 +1,49 @@
+// Which C compiler driver `nazm` starts (`openspec/changes/windows-linker/design.md`, D1). Every command that runs
+// one asks here, so a build, its object cache key, its provenance and `nazm doctor` name the same program. In order:
+//   1. `NAZM_CLANG`, an absolute path, on every host; one that is no file stops the command: nothing is put in its place;
+//   2. on a Windows host building for Windows, the one the archive carries, `libexec/nazm/cc/bin/clang.exe`, where the
+//      stages are (`sr_libexec`). It has no headers and no other target's libraries, so no other target uses it;
+//   3. `clang`, found on `PATH`.
+
+use "../../compiler/package.nz"
+use "stagerun.nz"
+use "util.nz"
+
+// Why `NAZM_CLANG` cannot be used, or "".
+pub fn cc_wrong(io: IoCap) -> Str {
+    let named = os_env_get("NAZM_CLANG")
+    if named == "" { return "" }
+    if !pk_absolute(ut_host_path(named)) { return "`NAZM_CLANG` names `" + named + "`, which is not an absolute path to the `clang` to use" }
+    if ut_kind(io, named) != 0 { return "`NAZM_CLANG` names `" + named + "`, which is not a file; it is the absolute path of the `clang` to use" }
+    ""
+}
+
+// The driver for `target`: an absolute path, or `clang`. It may take a process to find (`sr_libexec`), so a build asks once.
+pub fn cc_driver(io: IoCap, proc: ProcessCap, sp: SpawnCap, target: Str) -> Str ! { io, spawn } {
+    let named = os_env_get("NAZM_CLANG")
+    if named != "" { return cc_native(named) }
+    if os_family() == 2 && target == "x86_64-pc-windows-gnu" {
+        let dir = sr_libexec(io, proc, sp)
+        let own = cc_native(dir + "/cc/bin/clang.exe")
+        if dir != "" && ut_kind(io, own) == 0 { return own }
+    }
+    "clang"
+}
+
+// `path` with Windows' own separators there: a program named with a `/` and run in another directory is taken to be
+// relative to that directory (`nz.os_spawn_in`), which `C:/x/clang.exe` is not.
+fn cc_native(path: Str) -> Str {
+    if os_family() != 2 { return path }
+    let mut out = ""
+    let mut from = 0
+    for i in 0..str_len(path) {
+        if str_byte(path, i) == 47 {
+            out = out + str_slice(path, from, i) + "\\"
+            from = i + 1
+        }
+    }
+    out + str_slice(path, from, str_len(path))
+}
+
+// The driver in a message: `clang`, and where it is when it is not `PATH`'s.
+pub fn cc_shown(cc: Str) -> Str { if cc == "clang" { "`clang`" } else { "`clang` (`" + cc + "`)" } }

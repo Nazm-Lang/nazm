@@ -2,7 +2,7 @@
 # The release archive of a cut-over target, from the Nazm-built binaries (R8 slice 18, the cut-over;
 # `openspec/changes/r8-cut-over/design.md`, S18.1-S18.5).
 #
-#   scripts/release-archive.sh [--allow-dirty] [--builder-record DIR] [--precompiled DIR] TRIPLE RECORD_DIR OUTDIR
+#   scripts/release-archive.sh [--allow-dirty] [--builder-record DIR] [--precompiled DIR] [--windows-cc ZIP] TRIPLE RECORD_DIR OUTDIR
 #
 # TRIPLE is one of the three targets 0.11.0 shipped, aarch64-apple-darwin, x86_64-apple-darwin,
 # x86_64-pc-windows-gnu, or one of the two Linux ones (linux-toolchain L4), aarch64-unknown-linux-gnu,
@@ -32,12 +32,17 @@
 # build-input digest, and every entry in it the file's digest on disk. Without it the archive has none and
 # `nazm build` compiles the shared units as before.
 #
+# --windows-cc ZIP, needed for x86_64-pc-windows-gnu and for no other, is llvm-mingw's release, a file the releaser
+# downloaded: the driver and linker `nazm build` uses there are copied from it to libexec/nazm/cc/
+# (`windows-linker` D3). scripts/windows-cc/FILES.txt pins its SHA-256 and lists every file copied.
+#
 # The Rust seed is never packaged here: it is stage 0, and it is named in the record by its digest only.
 # Nothing here runs a Nazm-built program (the version is read from the source), and nothing is uploaded,
 # tagged or signed: signing is the copyright holder's step (scripts/sign-release.sh), after the gates.
 #
 # Writes OUTDIR/nazm-TRIPLE.tar.gz (scripts/reproducible-tar.py: the same bytes for the same inputs) and
-# rewrites OUTDIR/SHA256SUMS over every nazm-*.tar.gz there. Refuses, naming why, unless the record says
+# OUTDIR/nazm-TRIPLE.tar.gz.intoto.json (scripts/release-provenance.py), and
+# rewrites OUTDIR/SHA256SUMS over every archive and statement there. Refuses, naming why, unless the record says
 # `result passed`, names this commit and this tree's build-input digest, every digest in it is the file's
 # on disk, the stages agree byte for byte, and each shipped image is what the target needs (format,
 # architecture, the counted heap at 2 GiB, on macOS an ad hoc signature that verifies and no debug map, and
@@ -48,16 +53,17 @@ set -euo pipefail
 say() { printf 'release-archive: %s\n' "$*"; }
 refuse() { printf 'release-archive: refused [%s]: %s\n' "$1" "$2" >&2; exit 2; }
 
-allow_dirty=no builder_rec= precompiled=
+allow_dirty=no builder_rec= precompiled= windows_cc=
 while [ $# -gt 0 ]; do
     case $1 in
         --allow-dirty) allow_dirty=yes; shift ;;
         --precompiled) [ $# -ge 2 ] || refuse usage "--precompiled needs a directory"; precompiled=$2; shift 2 ;;
+        --windows-cc) [ $# -ge 2 ] || refuse usage "--windows-cc needs a file"; windows_cc=$2; shift 2 ;;
         --builder-record) [ $# -ge 2 ] || refuse usage "--builder-record needs a directory"; builder_rec=$2; shift 2 ;;
         *) break ;;
     esac
 done
-[ $# -eq 3 ] || { printf 'usage: %s [--allow-dirty] [--builder-record DIR] [--precompiled DIR] TRIPLE RECORD_DIR OUTDIR\n' "$0" >&2; exit 2; }
+[ $# -eq 3 ] || { printf 'usage: %s [--allow-dirty] [--builder-record DIR] [--precompiled DIR] [--windows-cc ZIP] TRIPLE RECORD_DIR OUTDIR\n' "$0" >&2; exit 2; }
 triple=$1 rec_dir=$2 outdir=$3
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 
@@ -74,6 +80,11 @@ if [ $kind = linux-x86 ]; then
     [ -n "$builder_rec" ] || refuse no-builder-record "$triple is cross-built: name the aarch64 Linux record that built it with --builder-record DIR"
 elif [ -n "$builder_rec" ]; then
     refuse usage "--builder-record is for x86_64-unknown-linux-gnu, whose builder is an aarch64 Linux stage 3"
+fi
+if [ $kind = windows ]; then
+    [ -n "$windows_cc" ] || refuse no-windows-cc "$triple carries its own clang and linker: name llvm-mingw's release with --windows-cc ZIP (scripts/windows-cc/FILES.txt says which)"
+elif [ -n "$windows_cc" ]; then
+    refuse usage "--windows-cc is for x86_64-pc-windows-gnu only"
 fi
 [ -d "$rec_dir" ] || refuse no-record "$rec_dir is not a directory"
 rec_dir=$(CDPATH= cd -- "$rec_dir" && pwd)
@@ -265,6 +276,15 @@ if [ -n "$precompiled" ]; then
     done < <(grep '^sha256 ' "$pm")
 fi
 
+if [ -n "$windows_cc" ]; then
+    said=$(python3 -I "$root/scripts/windows-cc/copy.py" "$windows_cc" "$dir/libexec/nazm/cc" 2>&1) || refuse wrong-windows-cc "$said"
+    while IFS= read -r f; do
+        rel=${f#"$dir/"}
+        lines="${lines}bundled $rel $(sha256_of "$f")
+"
+    done < <(find "$dir/libexec/nazm/cc" -type f | LC_ALL=C sort)
+fi
+
 if [ $kind = macos ]; then
     install_text="Unpack anywhere and put bin/ on PATH: \`nazm\` finds its stages, libexec/nazm/, beside the bin/
 that PATH names (or set NAZM_LIBEXEC to that directory). The standard library and the runtime are inside
@@ -282,9 +302,11 @@ elif [ $kind = windows ]; then
 bin\\ on PATH: \`nazm.exe\` finds its stages, libexec\\nazm\\, beside the bin\\ that PATH names (or set
 NAZM_LIBEXEC to that directory). The standard library and the runtime are inside bin\\nazm.exe.
 
-\`nazm run --interpret\`, \`nazm check\`, \`nazm fmt\` and the language service need nothing more.
-\`nazm build\` writes native code through clang and a MinGW-w64 linker, which must be on PATH
-(llvm-mingw). Rust is never needed. TLS uses Windows' own engine, SChannel.
+Nothing else is needed: \`nazm build\` writes native code with the clang and the linker in
+libexec\\nazm\\cc, which come from llvm-mingw and have their own licences
+(libexec\\nazm\\cc\\LICENSES.txt). Nothing of them is on PATH, and a clang that is on PATH is not
+used; NAZM_CLANG, an absolute path, names another. \`nazm doctor\` says which one it is. Rust is
+never needed. TLS uses Windows' own engine, SChannel.
 
 These executables are not hardened and not signed (docs/user/support.md)."
 else
@@ -338,7 +360,8 @@ esac
     cat <<TXT
 nazm $version for $triple: how the binaries in this archive were built (R8 slice 18, the cut-over)
 
-Every binary here was built by Nazm. The chain starts at the seed, the Rust implementation of the
+Every binary here was built by Nazm$([ -z "$windows_cc" ] || printf '%s' ", but those in libexec/nazm/cc, which are
+llvm-mingw's (the \`bundled\` lines below)"). The chain starts at the seed, the Rust implementation of the
 same commit (\`cargo build -p nazm-cli\`): the seed builds the builder (stage 0: \`nazm\`, its pipeline
 and its code generator); stage 0 builds the nine programs of toolchain/selfbuild/programs.txt
 (stage 1); stage 1 builds them again (stage 2), and stage 2 again (stage 3). Stages 1, 2 and 3 are
@@ -372,6 +395,11 @@ TXT
 What ships was built by the macOS stage 3 below (itself a fixpoint) for $triple (--objects,
 linked by MinGW-w64), twice, the two builds the same bytes. It is not a fixpoint on Windows: no
 Windows-native self-build has been made. These images are not hardened and not signed.
+
+libexec/nazm/cc was not built here. Its files are copied from
+$(sed -n 's/^url //p' "$root/scripts/windows-cc/FILES.txt")
+(SHA-256 $(sed -n 's/^sha256 //p' "$root/scripts/windows-cc/FILES.txt"))
+as scripts/windows-cc/FILES.txt lists them, unchanged.
 TXT
     fi
     cat <<TXT
@@ -402,8 +430,10 @@ find "$dir" -type f ! -path '*/bin/*' ! -path '*/libexec/*' -exec chmod 0644 {} 
 find "$dir" -type d -exec chmod 0755 {} +
 
 python3 -I "$root/scripts/reproducible-tar.py" "$stage" "$top" "$outdir/$top.tar.gz" "$SOURCE_DATE_EPOCH"
-(cd "$outdir" && for a in nazm-*.tar.gz; do [ -e "$a" ] && shasum -a 256 "$a"; done) > "$outdir/SHA256SUMS.part"
+# The provenance statement, from the archive's own SELFBUILD.txt (`release-trust` D2): listed, so signed, with it.
+python3 -I "$root/scripts/release-provenance.py" make "$outdir/$top.tar.gz" || refuse no-provenance "the record gives no provenance statement"
+(cd "$outdir" && for a in nazm-*.tar.gz nazm-*.tar.gz.intoto.json; do [ -e "$a" ] && shasum -a 256 "$a"; done) > "$outdir/SHA256SUMS.part"
 mv "$outdir/SHA256SUMS.part" "$outdir/SHA256SUMS"
 say "$outdir/$top.tar.gz ($(sha256_of "$outdir/$top.tar.gz"))"
 printf '%s' "$lines" | sed 's/^/  /'
-say "SHA256SUMS lists $(grep -c . "$outdir/SHA256SUMS") archive(s). Nothing was uploaded, tagged or signed."
+say "SHA256SUMS lists $(grep -c . "$outdir/SHA256SUMS") file(s). Nothing was uploaded, tagged or signed."

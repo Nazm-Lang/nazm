@@ -171,11 +171,15 @@ pub fn sr_own_path(io: IoCap, proc: ProcessCap, sp: SpawnCap) -> Str ! { io, spa
     let args = strs_new()
     let mut asked = "ps"
     if os_family() == 2 {
-        asked = "powershell.exe"
+        // By its place where that is known: a `PATH` of `System32` alone does not have it.
+        let at = os_env_get("SystemRoot") + "/System32/WindowsPowerShell/v1.0/powershell.exe"
+        asked = if ut_kind(io, at) == 0 { at } else { "powershell.exe" }
         strs_push(args, "-NoProfile")
         strs_push(args, "-NonInteractive")
         strs_push(args, "-Command")
-        strs_push(args, "(Get-Process -Id " + int_to_str(os_pid()) + ").Path")
+        // As UTF-8 bytes: what PowerShell prints is in the console's code page, which has no place for every letter.
+        strs_push(args, "$b = [Text.Encoding]::UTF8.GetBytes((Get-Process -Id " + int_to_str(os_pid()) + ").Path); "
+                + "$o = [Console]::OpenStandardOutput(); $o.Write($b, 0, $b.Length)")
     } else {
         strs_push(args, "-p")
         strs_push(args, int_to_str(os_pid()))
