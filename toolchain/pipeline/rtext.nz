@@ -2622,7 +2622,7 @@ tick:
   call void @nz.timed_nap(ptr %ts, ptr %nap)
   %w = call i32 @pthread_cond_timedwait(ptr %cv, ptr %s, ptr %nap)
   call void @nz.pool_watch()
-  call void @nz.sg_tick()
+  call void @nz.sg_tick(i64 %now)
   br label %tick
 }
 
@@ -4824,7 +4824,7 @@ agone:
 ;
 ; `main` as a task's record: only its join's frame (184), its mark (192) and its site (176) are used.
 @nz.sg_main = hidden global [208 x i8] zeroinitializer, align 8
-@nz.sg_ticks = hidden global i64 0
+@nz.sg_at = hidden global i64 0
 @nz.sg_stamp = hidden global i64 0
 @nz.sg_buf = hidden global ptr null
 @.sg.head = private unnamed_addr constant [85 x i8] c"nazm: error[N0420]: these tasks wait for each other, and nothing else can wake them\0A\00"
@@ -4882,16 +4882,21 @@ out:
   ret void
 }
 
-define hidden void @nz.sg_tick() {
+; A second by the clock, not by the monitor's naps: a busy machine makes each of them longer.
+define hidden void @nz.sg_tick(i64 %now) {
 entry:
-  %n = load i64, ptr @nz.sg_ticks
-  %n1 = add i64 %n, 1
-  store i64 %n1, ptr @nz.sg_ticks
-  %r = urem i64 %n1, 100
-  %due = icmp eq i64 %r, 0
+  %at = load i64, ptr @nz.sg_at
+  %first = icmp eq i64 %at, 0
+  br i1 %first, label %next, label %ask
+ask:
+  %due = icmp sge i64 %now, %at
   br i1 %due, label %look, label %out
 look:
   call void @nz.sg_look()
+  br label %next
+next:
+  %then = add i64 %now, 1000000000
+  store i64 %then, ptr @nz.sg_at
   br label %out
 out:
   ret void

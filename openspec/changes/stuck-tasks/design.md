@@ -28,7 +28,8 @@ A channel is reference counted, so who could still wake a task can be answered b
    shows its frame's channels, as a copy for a pool task, whose frames are moved off its worker's stack while it is parked.
 5. **Not searched.** A program that supervises (a kill wakes a waiter) and a thread per task (no monitor). Waits on
    sockets, children, input, a select or C are not in the set, so nothing that depends on them is.
-6. **When.** The monitor, once a second. The locks a waker takes are tried, never waited for; one that is held ends the
+6. **When.** The monitor, once a second by the clock. (First it counted 100 of its 10 ms naps; on a busy Mac those take
+   far longer, and a group that waited 2.6 s was not named: CI run 53101313868.) The locks a waker takes are tried, never waited for; one that is held ends the
    look. With all of them held the group cannot change, so no waiting time is asked for. At most 4,096 waiters.
 7. **What it does.** `N0420` on standard error, once for a group; the program goes on, and its status is its own.
 8. **Cost.** Nothing on a send, a receive or a spawn. To be measured on `fanin`, `pingpong`, `channels` and a scope in a

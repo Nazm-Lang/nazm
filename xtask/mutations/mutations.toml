@@ -21149,6 +21149,15 @@ no_killer = "observed by `toolchain/commands/tests/sandbox-windows.sh` and its `
 judged_by = "toolchain/commands/tests/sandbox-windows.sh NAZM OUT"
 
 [[mutation]]
+name = "stuck-group-search-late"
+why = "the search for a stuck group comes ten times later than once a second"
+file = "toolchain/pipeline/rtext.nz"
+find = '''%then = add i64 %now, 1000000000'''
+replace = '''%then = add i64 %now, 10000000000'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (a_group_of_tasks_only_each_other_could_wake_is_named), which builds the programs of `toolchain/commands/tests/stuck-groups` with the tools it builds; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/stuck-tasks/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools a_group_of_tasks_only_each_other_could_wake_is_named"
+
+[[mutation]]
 name = "stuck-group-count-ignored"
 why = "a channel somebody outside the group can use counts as the group's alone"
 file = "toolchain/pipeline/rtext.nz"

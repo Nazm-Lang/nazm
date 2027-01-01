@@ -596,15 +596,34 @@ fn a_group_of_tasks_only_each_other_could_wake_is_named() {
             .unwrap();
         let said = String::from_utf8_lossy(&out.stderr);
         assert!(out.status.success(), "{name}: {said}");
-        for workers in ["2", "4"] {
-            let out = Command::new(&exe)
+        // On macOS once more as a background process, whose timers the system lets run late: the search goes by the
+        // clock, not by the naps between its looks.
+        let late: &[&str] = if cfg!(target_os = "macos") {
+            &["taskpolicy", "-b"]
+        } else {
+            &[]
+        };
+        let mut runs = vec![("2", &[][..]), ("4", &[][..])];
+        if !late.is_empty() && name.starts_with("named-") {
+            runs.push(("2", late));
+        }
+        for (workers, before) in runs {
+            let mut run = match before {
+                [first, rest @ ..] => {
+                    let mut c = Command::new(first);
+                    c.args(rest).arg(&exe);
+                    c
+                }
+                [] => Command::new(&exe),
+            };
+            let out = run
                 .env("NAZM_SCHEDULER", "pool")
                 .env("NAZM_WORKERS", workers)
                 .env_remove("NAZM_RESULT_REPORT")
                 .output()
                 .unwrap();
             let said = String::from_utf8_lossy(&out.stderr);
-            let case = format!("{name}, {workers} workers: {said}");
+            let case = format!("{name}, {workers} workers {before:?}: {said}");
             let named = said.matches("error[N0420]").count();
             if name.starts_with("named-") {
                 assert_eq!((named, out.status.code()), (1, Some(2)), "{case}");
