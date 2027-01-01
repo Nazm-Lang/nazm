@@ -216,7 +216,8 @@ found only by reading all of it.
   hold the whole program to `main`'s capabilities, and `--allow-read`, `--allow-write`, `--allow-port` and `--allow-run`
   narrow them to folders, ports and programs (`spec.md`, *What the system enforces*). Off unless asked for, and new.
   Not held: which host is reached (the systems limit ports, not names), time, memory and processor use; on Windows
-  neither ports nor single programs; on Linux, a file's being there and its size can still be asked.
+  neither ports nor single programs; on Linux, a file's being there and its size can still be asked, and a program is
+  allowed by every name its file has (many system commands can be one file).
 - An undeclared function in another module is assumed to have every effect, `{ io, spawn }`: its
   interface publishes no set. That is an effect assumption and grants nothing — since N104 no
   function inherits authority — but it makes such a call count against a caller's declared set

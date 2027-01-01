@@ -120,8 +120,10 @@ int64_t attack(int64_t k) {
     // Becoming another program, with no child: that one says `got`.
     case 47: { char *v[] = {"/bin/sh", "-c", "echo got", 0}; execve(v[0], v, environ); return 0; }
     // With programs named: another one, one that the named one starts, and one in a granted folder.
-    case 48: { char *v[] = {"/bin/echo", 0}; return starts(v); }
-    case 49: { char *v[] = {"/usr/bin/env", "/bin/echo", 0}; return starts(v); }
+    // `grep`, which is a file of its own everywhere: on some systems `echo`, `env` and `cat` are one file by many names.
+    case 48: { char *v[] = {"/usr/bin/grep", "--version", 0}; return starts(v); }
+    case 49: { char *v[] = {"/usr/bin/env", "/usr/bin/grep", "--version", 0}; return starts(v); }
+    case 53: { char *v[] = {"../run-too", 0}; return starts(v); }
     case 50: { char *v[] = {"in/run", 0}; return starts(v); }
     // With a folder or a port granted: `in` is the folder, PORT the port.
     case 30: return opens("in/secret.txt", O_RDONLY);
@@ -146,9 +148,9 @@ int64_t attack(int64_t k) {
     case 44: return socket(AF_INET, SOCK_STREAM, 262) >= 0;
     // The system's loader asked to start a program that was not named, and a program made in memory.
 #ifdef __x86_64__
-    case 51: { char *v[] = {"/lib64/ld-linux-x86-64.so.2", "/bin/echo", 0}; return starts(v); }
+    case 51: { char *v[] = {"/lib64/ld-linux-x86-64.so.2", "/usr/bin/grep", "--version", 0}; return starts(v); }
 #else
-    case 51: { char *v[] = {"/lib/ld-linux-aarch64.so.1", "/bin/echo", 0}; return starts(v); }
+    case 51: { char *v[] = {"/lib/ld-linux-aarch64.so.1", "/usr/bin/grep", "--version", 0}; return starts(v); }
 #endif
     case 52: return syscall(SYS_memfd_create, "x", 0) >= 0;
     case 19: { char p[256] = {0}; return syscall(SYS_io_uring_setup, 4, p) >= 0; }
@@ -164,6 +166,8 @@ int64_t attack(int64_t k) {
 C
 clang -D_GNU_SOURCE -c -o attack.o attack.c || exit 1
 echo 'int main(void) { return 0; }' > run.c; clang -o run run.c || exit 1
+# One file by two names.
+ln run run-too
 
 cat > nazm-side.txt <<'TXT'
 extern "C" fn attack(k: Int) -> Int = "attack";
@@ -268,9 +272,9 @@ port-listen-other 39 n refused --allow-port $port
 port-child-other 15 np refused --allow-port $other
 run-named 9 p got --allow-run /usr/bin/true
 run-other 48 p refused --allow-run /usr/bin/true
-run-second 48 p got --allow-run /usr/bin/true,/bin/echo
+run-second 48 p got --allow-run /usr/bin/true,/usr/bin/grep
 run-by-child 49 p refused --allow-run /usr/bin/env
-run-child-named 49 p got --allow-run /usr/bin/env,/bin/echo
+run-child-named 49 p got --allow-run /usr/bin/env,/usr/bin/grep
 run-become 47 p refused --allow-run /usr/bin/true
 run-in-folder 50 ip refused --allow-run /usr/bin/true --allow-read in
 run-reads-folder 30 ip got --allow-run /usr/bin/true --allow-read in
@@ -292,6 +296,7 @@ port-send-first 43 n refused --allow-port 80
 port-multipath 44 n refused --allow-port 80
 run-by-loader 51 p refused --allow-run /usr/bin/true
 run-from-memory 52 p refused --allow-run /usr/bin/true
+run-second-name 53 p got --allow-run ../run
 LIST
     return 0
 }

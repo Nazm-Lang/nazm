@@ -458,7 +458,7 @@ fn run(p: ProcessCap, sp: SpawnCap, program: Str, args: Strs) -> Str ! { io, spa
 
 fn main(out: OutCap, p: ProcessCap, sp: SpawnCap) -> Int ! { io, spawn } {
     println(run(p, sp, "/bin/echo", ["hello; cat /etc/passwd"]));
-    println(run(p, sp, "/bin/cat", ["/etc/passwd"]));
+    println(run(p, sp, "/usr/bin/grep", ["root", "/etc/passwd"]));
     0
 }
 ```
@@ -474,6 +474,10 @@ nazm build --allow-run /bin/echo runner.nz
 Now the first line prints its text and the second says `not started`, whatever the program asks for. What it does start
 is held to the same limits: it opens no file of yours and no socket, and starts nothing that was not named. Without the
 option, both commands run.
+
+On Linux the system allows the *file* that was named, by every name it has. Some systems keep many commands in one file:
+on Ubuntu 26.04 `echo` and `cat` are one, so allowing either allows both. Nothing started that way gets past the other
+limits. To allow exactly one thing, name a program that is a file of its own.
 
 `--allow-read DIR`, `--allow-write DIR` and `--allow-port PORT` narrow an `IoCap` and a `NetCap` the same way, and
 `nazm run` takes the same options. The options are new and may still change. What they hold on each system, and what they

@@ -3520,7 +3520,8 @@ Once a program is named, no other starts, for the program or for what it starts:
 too, and so does a system program that only starts another (macOS's `/bin/sh` and `/usr/bin/git`). On Linux the system's
 loader has to be let run, and it starts any program it can read. So there the folders of programs are closed to children,
 and an `IoCap` must have its folders named too; a program kept in a folder named to `--allow-read` or under `/usr/lib` can
-still be started through the loader. C code can always do in its own process what another program would have done: the
+still be started through the loader. And there it is the file that is allowed, by every name it has: where many commands
+are one file (`echo`, `cat` and over a hundred more on Ubuntu 26.04), naming one allows them all, each within the other limits. C code can always do in its own process what another program would have done: the
 other limits hold it.
 
 An option for a capability `main` does not
