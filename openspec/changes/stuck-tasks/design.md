@@ -12,19 +12,28 @@
 - **Left.** A named pipe or a device opened by path still holds its worker; a killed task's read is still not observed.
 
 ## B. A stuck group
-A channel has no owner, so "who could still wake this task" has to be known before a group can be named with certainty.
+A channel is reference counted, so who could still wake a task can be answered by counting, without an owner.
 
-1. **Who can reach a channel.** A task can reach a channel it made, one in its captures, and one it received. The first
-   two are known where the task is spawned. A program that sends channels through channels is where it stops being known.
-2. **The rule.** Take every waiting task. Remove one whose wait has a deadline, or is on a socket, a child, input or C.
-   Remove one whose channel can be reached by a task that is not in the set (running, or removed). Repeat until nothing
-   is removed. What is left can only be woken by itself: it is stuck. Any channel whose reach is not known counts as
-   reachable, so an unknown never makes a report.
-3. **`main` and scopes.** A scope's joiner waits for its tasks: it is in the set while one of them is. `main` holds the
-   channels it made, so a group is found while `main` waits at the scope's end, the common shape of a worker pool.
-4. **When.** Never on a send, a receive or a spawn's fast path: SV8 was held to 1% there and failed four rounds. The
-   monitor looks when a wait is older than one second, at most once a second.
-5. **What it costs.** A spawn block must keep the list of channels it captured; the compiler knows it. To be measured on
-   `fanin`, `pingpong` and `channels`, 1% at most, before it is on by default.
+1. **The rule.** Take every task parked with no deadline on a channel, or joining a scope. Remove one that waits on a
+   channel holding more references than the tasks still in the set account for. Remove a joiner none of whose unended
+   tasks is in the set. Repeat until nothing is removed. What is left can be woken only by itself: it is stuck.
+2. **What is accounted for.** A spawn block's own reference to each channel it was given, and the channels a frame owns
+   while it joins a scope. Any other reference (in a struct, in a message, in a frame that is not joining) is not
+   accounted for, so its channel counts as reachable: the report can be missed, and is never false.
+3. **Why it is never false.** A task outside the set that can use a channel has a reference to it, or borrows from a frame
+   that has one; frames are not shared between tasks. So the count is above what the set accounts for. What is accounted
+   for must never be more than what is held: each is read from a place that owns, and a moved or dropped local is null.
+4. **Where the lists are.** The offsets of a spawn's channels are constants of its site: a table from the task's entry to
+   them, which only the search reads. A spawn costs nothing more. A join stores its frame's channels before it waits.
+5. **Not searched.** A program that supervises (a kill wakes a waiter) and a thread per task (no monitor). Waits on
+   sockets, children, input, a select or C are not in the set, so nothing that depends on them is.
+6. **When.** The monitor, at most once a second, over waits already seen by an earlier look. The locks a waker takes are
+   tried, never waited for; one that is held ends the look. A limit on the waiters examined bounds how long they are held.
+7. **What it does.** `N0420` on standard error, once for a group; the program goes on, and its status is its own.
+8. **Cost.** Nothing on a send, a receive or a spawn. To be measured on `fanin`, `pingpong`, `channels` and a scope in a
+   loop, 1% at most.
 
-Open until built: what the interpreter reports, and whether a report once per group is enough.
+Not chosen: following which tasks can reach a channel from where each was spawned. It loses the answer as soon as a
+channel is sent through a channel, and needs a list kept at each spawn.
+
+Open until built: what the interpreter reports; a pool of one worker, which has no monitor.

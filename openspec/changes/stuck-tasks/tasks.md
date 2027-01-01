@@ -9,7 +9,7 @@
 - [ ] A.6 Named pipes and devices opened by path
 
 ## B. A stuck group
-- [ ] B.1 Which channels a spawn captured, from the compiler to the spawn block
+- [ ] B.1 The table of a spawn site's channels; the channels a frame owns at a join
 - [ ] B.2 The search, in the monitor; `N0420`; its texts
 - [ ] B.3 Tests: groups named; slow programs, timers, sockets, children and channels sent through channels not named
 - [ ] B.4 The A/B against main, 1% at most
