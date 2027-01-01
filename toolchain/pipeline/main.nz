@@ -962,7 +962,7 @@ fn runtime_artifact(io: IoCap, v: VouchCap, target: Str, dir: Str) -> Int ! { io
     strs_push(names, "errno")
     strs_push(units, errno)
     strs_push(names, "os")
-    strs_push(units, emit_os(t))
+    strs_push(units, emit_os(t, true))
     strs_push(names, "stack")
     strs_push(units, emit_stack(t))
     if engine != "" {

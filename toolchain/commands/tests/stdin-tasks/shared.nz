@@ -1,0 +1,26 @@
+use "@std/io"
+// Three tasks share standard input, in blocks; the sum of the bytes they got and how many.
+fn reader(io: IoCap, size: Int, r: Chan) -> Int ! { io } {
+    let b = bytes_new(size);
+    let mut sum = 0;
+    let mut n = 1;
+    let mut all = 0;
+    while n > 0 {
+        n = match io_stdin_read(io, b) { Ok(k) => k, Err(_) => 0 - 1 };
+        let mut i = 0;
+        while i < n { sum = sum + Int(bytes_get(b, i)); i = i + 1; }
+        if n > 0 { all = all + n; }
+    }
+    chan_send(r, sum * 100000000 + all);
+    0
+}
+fn main(io: IoCap, sp: SpawnCap) -> Int ! { io, spawn } {
+    let r = chan_new(8);
+    scope { spawn reader(io, 7, r); spawn reader(io, 4096, r); spawn reader(io, 100, r); }
+    chan_close(r);
+    let v = ints_new();
+    while chan_recv(r, v) {}
+    let total = ints_get(v, 0) + ints_get(v, 1) + ints_get(v, 2);
+    println(int_to_str(total / 100000000) + " " + int_to_str(total % 100000000));
+    0
+}

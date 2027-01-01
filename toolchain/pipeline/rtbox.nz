@@ -127,7 +127,11 @@ use "@std/text"
 /// 69 is where a program built with `--sandbox` starts (enforced-capabilities, 2027-01-01): its entry
 /// calls `nz.sandbox_enter`, in a unit of its own, before anything else, and on Windows its socket
 /// handles are reserved through `nz.sandbox_place`. Nothing changes in a program built without it.
-pub fn rb_abi_revision() -> Int ! {} { 69 }
+///
+/// 70 is where a task's read of standard input stops holding its worker (stuck-tasks, 2027-01-01): a read that
+/// would wait is made by a thread of its own while the task is parked, and a second reader parks instead of
+/// spinning. The hosted `os` units answer `nz_os_in_ready`.
+pub fn rb_abi_revision() -> Int ! {} { 70 }
 
 /// The entries the toolchain's runtime added since the freeze that LIR may import, as `runtime.nz`'s
 /// table spells a row: symbol, then signature — the box's, string equality's (ABI 64) and the byte

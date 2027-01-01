@@ -1,0 +1,22 @@
+// One task waits for input; the others finish meanwhile (`xtask/tests/nazm_tools.rs`).
+use "@std/io"
+fn reader(io: IoCap) -> Int ! { io } {
+    let b = bytes_new(64);
+    match io_stdin_read(io, b) { Ok(n) => n, Err(_) => 0 - 1 }
+}
+fn feed(c: Chan) -> Int { let mut i = 0; while i < 1000 { chan_send(c, i); i = i + 1; } chan_close(c); 0 }
+fn pass(c: Chan, d: Chan) -> Int { let b = ints_new(); while chan_recv(c, b) { chan_send(d, ints_pop(b)); } chan_close(d); 0 }
+fn main(io: IoCap, sp: SpawnCap) -> Int ! { io, spawn } {
+    let c = chan_new(1);
+    let d = chan_new(1);
+    let mut got = 0;
+    scope {
+        spawn feed(c);
+        spawn pass(c, d);
+        spawn reader(io);
+        let b = ints_new();
+        while chan_recv(d, b) { got = got + 1; }
+        println("others finished " + int_to_str(got));
+    }
+    0
+}

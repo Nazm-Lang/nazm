@@ -108,11 +108,12 @@ pub fn runtime_digest_of(seed: Bool) -> Str ! {} {
         strs_push(parts, rb_box_unit(true, false))
         strs_push(parts, rb_sv_unit(false))
         strs_push(parts, rb_sv_unit(true))
+        strs_push(parts, rt_files_STDIN_PLAIN())
     }
     for t in text_split("aarch64-darwin aarch64-linux x86_64-darwin x86_64-linux x86_64-windows aarch64-android", " ") {
         strs_push(parts, emit_switch(t, seed))
         strs_push(parts, emit_errno(t))
-        strs_push(parts, emit_os(t))
+        strs_push(parts, emit_os(t, !seed))
         strs_push(parts, emit_stack(t))
         strs_push(parts, emit_init(t))
         strs_push(parts, emit_tls(t, seed))
