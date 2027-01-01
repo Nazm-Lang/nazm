@@ -308,9 +308,9 @@ fn bd_preflight(io: IoCap, proc: ProcessCap, sp: SpawnCap, o: Opts) -> Str {
         }
         if why != "" { bd_early(io, o, "nazm: `--release` hardens " + why, 5) }
     }
-    // A sandbox is the running system's: macOS's and Linux's so far (`enforced-capabilities`).
-    if o.sandbox && bd_os(t) != "macos" && !ut_ends(t, "-unknown-linux-gnu") {
-        bd_early(io, o, "nazm: `--sandbox` has no limits to apply on `" + t + "` yet: macOS and Linux only so far", 5)
+    // A sandbox is the running system's: macOS's, Linux's and Windows' (`enforced-capabilities`).
+    if o.sandbox && bd_os(t) != "macos" && !ut_ends(t, "-unknown-linux-gnu") && t != "x86_64-pc-windows-gnu" {
+        bd_early(io, o, "nazm: `--sandbox` has no limits to apply on `" + t + "` yet: macOS, Linux and Windows only so far", 5)
     }
     // The watermark is the board's.
     if o.watermark && !bd_is_board(t) {
@@ -2296,6 +2296,7 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
         let mut libs = if wasi { strs_get(bd_plan(plan, "libraries"), 0) } else if bd_os(target) == "linux" { "-lpthread -lm" } else if bd_os(target) == "windows" {
             "-static -pthread -lws2_32 -lbcrypt -Wl,--stack,8388608 -Wl,--no-insert-timestamp"
         } else { "" }
+        if o.sandbox && bd_os(target) == "windows" { libs = libs + " -luserenv" }
         // A Windows runtime artifact carries SChannel's unit (C1b), whose every reference MinGW-w64's linker
         // resolves: its libraries are named whatever the program reaches (as the seed's `objects_for_target`).
         let mut has_tls = o.has_runtime && bd_os(target) == "windows"
@@ -2336,6 +2337,7 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
 
     // The link, in the working directory under the output's own name.
     let exe = if wasi_link { objdir + "/module.wasm" } else { work + "/" + ut_file_name(output) }
+    let system = strs_new()
     let mut linked = Ran(started: true, status: 0, out: "", err: "", peak: 0)
     if o.lib && !o.shared {
         // A static archive of the objects, and the foreign inputs after them, written by Nazm itself.
@@ -2362,7 +2364,9 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
     } else if o.lib {
         linked = bd_link_shared(io, proc, sp, target, cross, exe, objects, o.links, strs_new(), o.opt, ut_file_name(output))
     } else {
-        linked = bd_link(io, proc, sp, target, cross, exe, objects, o.links, strs_new(), o.opt, whole, lto, o.release)
+        // The container of a sandbox on Windows is made by a library of its own (`sandbox.nz`).
+        if o.sandbox && bd_os(target) == "windows" { strs_push(system, "-luserenv") }
+        linked = bd_link(io, proc, sp, target, cross, exe, objects, o.links, system, o.opt, whole, lto, o.release)
     }
     let mut result = linked
     let engine_libs = tls || (o.has_runtime && bd_os(target) == "windows")
@@ -2374,6 +2378,7 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
             result = if o.shared {
                 bd_link_shared(io, proc, sp, target, cross, exe, objects, o.links, t, o.opt, ut_file_name(output))
             } else {
+                for l in system { strs_push(t, l) }
                 bd_link(io, proc, sp, target, cross, exe, objects, o.links, t, o.opt, whole, lto, o.release)
             }
         }

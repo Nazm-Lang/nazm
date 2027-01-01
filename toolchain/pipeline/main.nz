@@ -662,7 +662,7 @@ fn build(io: IoCap, v: VouchCap, c: Cir, tt: TypeTable, p: MirProgram, target: S
     }
     let main_params = if fl.lib { strs_new() } else { params_of(vec_get(p.fns, p.entry)) }
     if fl.sandbox {
-        let why = grants_refused(main_params, fl.grants)
+        let why = grants_refused(target, main_params, fl.grants)
         if why != "" {
             eprint("nazm: " + why + nl())
             return 4
@@ -714,6 +714,7 @@ fn build(io: IoCap, v: VouchCap, c: Cir, tt: TypeTable, p: MirProgram, target: S
     if fl.sandbox {
         for i in 0..strs_len(rt_names) {
             if strs_get(rt_names, i) == "entry" { strs_set(rt_texts, i, sandbox_entry(strs_get(rt_texts, i))) }
+            strs_set(rt_texts, i, sandbox_runtime(target, strs_get(rt_texts, i)))
         }
         strs_push(rt_names, "sandbox")
         strs_push(rt_texts, sandbox_unit(target, main_params, tls, fl.grants))

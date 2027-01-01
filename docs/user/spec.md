@@ -3490,7 +3490,7 @@ expected — nothing is converted, and that is `N0300`.
 
 #### What the system enforces
 
-Unstable, and macOS and Linux only so far (Linux with Landlock revision 6, kernel 6.12). Capabilities are checked
+Unstable; on macOS, Linux (with Landlock revision 6, kernel 6.12) and Windows 10 and 11. Capabilities are checked
 before a program runs; by themselves they hold neither the C it calls nor a child program. A program built with
 `--sandbox` (or run with `nazm run --sandbox`) is also held to them by the operating system: before `main`, the process
 gives up, for itself, its C code and its children, what `main`'s capability parameters do not name.
@@ -3521,6 +3521,18 @@ runs.
 What it does not do: it does not limit which host is reached, nor time, memory or processor use, and a C library's
 start-up code runs before the limits do. On Linux a program can still ask whether a file is there and how large it is,
 and one held to a port can still listen on a port the system picks. Without these options a program is as it was.
+
+Windows holds a program by an app container, which a process cannot enter by itself: the program starts itself again
+inside one, with the same arguments and streams, and answers with its status. So there:
+
+- An `IoCap` must have its folders named, or the build is refused; the program's user must be able to change who may
+  open them. Each folder lets the container in while the program runs. Ended by force (not by Ctrl-C or a closed
+  window), the program leaves that entry and an empty container behind: they let nobody in, since no later one has its
+  name.
+- `--allow-port` is refused, since only an administrator can limit ports.
+- A `NetCap` reaches other machines, and nothing on its own.
+- Files that Windows opens to every app, its own and most of `Program Files`, can be read without `IoCap`, and the
+  container has an empty folder of its own, deleted at the end.
 
 #### Authority is a value in scope
 

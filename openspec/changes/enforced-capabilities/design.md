@@ -7,7 +7,7 @@
 | macOS 27, `(deny default)` | threads, entropy and inherited streams work; files, sockets, name lookup and `posix_spawn` refused. A child started under a profile that allows it inherits the limits (`cat /etc/hosts`: refused) |
 | macOS start-up, 100 runs each, interleaved | 3.2 ms without, 10.1 ms with (medians; not a quiet window) |
 | Linux 7.0 container, Landlock ABI 8 with seccomp | the granted directory reads, `/etc/passwd` refused, `socket` and `execve` refused; both work under Docker's own seccomp profile |
-| Windows | AppContainer, tried by hand (decision 5); no code yet |
+| Windows 10 and 11 | AppContainer (decision 5): about 40 ms more to start, by hand and not in a quiet window |
 
 ## Decisions
 

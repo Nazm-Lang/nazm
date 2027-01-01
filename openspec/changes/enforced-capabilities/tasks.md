@@ -15,7 +15,7 @@
 
 ## 4. Windows
 - [x] 4.1 A trial on two real PCs, 2027-01-01: AppContainer (`design.md`)
-- [ ] 4.2 The entry's second start, job object, attacks
+- [x] 4.2 The entry's second start, job object, attacks (`toolchain/commands/tests/sandbox-windows.sh`, 46 of 46 on Windows 10 and on Windows 11, 2027-01-01; in CI on Windows). Found there: Windows 10 refuses a container the `NUL` device the runtime holds a socket's descriptor by, so no connection was made; HTTPS, and its refusal of three bad certificates, done by hand on both
 
 ## 5. Closing
 - [ ] 5.1 Specification, guide page (a safe command runner), diagnostics, limitations, stability, support, capability matrix

@@ -220,7 +220,7 @@ pub fn build_cli() -> Cli {
             + "the same checks itself: when optimising only. For its tests and an A/B; the program means the same", "")
     let sandbox = cli_flag(c, "", "sandbox", "Hold the running program to what `main` takes, by the system's own limits: without `IoCap` no file, without `NetCap` no "
             + "socket, without `ProcessCap` no other program, for its C code and its child programs too. It does not start where the "
-            + "limits cannot be applied (`N0419`). macOS and Linux only so far; unstable", "")
+            + "limits cannot be applied (`N0419`). unstable", "")
     let allow_read = cli_list(c, "", "allow-read", "DIR", ",", "With `--sandbox`, which it implies: the program reads files in DIR and no others. Comma-separated, or given again. Unstable", "")
     let allow_write = cli_list(c, "", "allow-write", "DIR", ",", "With `--sandbox`, which it implies: the program writes, makes and removes files in DIR and no others. Unstable", "")
     let allow_port = cli_list(c, "", "allow-port", "PORT", ",", "With `--sandbox`, which it implies: the program connects to PORT and listens on it, over TCP, and no other. Unstable", "")
@@ -238,7 +238,7 @@ pub fn build_cli() -> Cli {
     cli_hidden(c, sandbox)
     for a in [allow_read, allow_write, allow_port] {
         cli_hidden(c, a)
-        for b in [lib, objects, runtime, board] { cli_conflicts(c, a, b) }
+        for b in [lib, runtime, board] { cli_conflicts(c, a, b) }
     }
     ints_set(c.path, link, 1)
     cli_conflicts(c, summary_json, json)
@@ -250,7 +250,6 @@ pub fn build_cli() -> Cli {
     cli_conflicts(c, release, objects)
     cli_conflicts(c, release, runtime)
     cli_conflicts(c, sandbox, lib)
-    cli_conflicts(c, sandbox, objects)
     cli_conflicts(c, sandbox, runtime)
     cli_conflicts(c, sandbox, board)
     c

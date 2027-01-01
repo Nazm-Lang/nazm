@@ -596,3 +596,36 @@ fn a_sandboxed_program_keeps_to_what_main_takes() {
         String::from_utf8_lossy(&ran.stderr)
     );
 }
+
+/// The same on Windows, whose cases are built by one script and run by another.
+#[cfg(windows)]
+#[test]
+fn a_sandboxed_program_keeps_to_what_main_takes_on_windows() {
+    let work = tempfile::tempdir().unwrap();
+    let dir = work.path();
+    let built = std::thread::scope(|s| {
+        ["nazm", "pl", "cg"]
+            .map(|name| s.spawn(move || shipped(dir, name)))
+            .map(|t| t.join().unwrap())
+    });
+    let out = dir.join("out");
+    let made = Command::new("bash")
+        .arg(root().join("toolchain/commands/tests/sandbox-windows.sh"))
+        .args([&built[0], &out])
+        .env("CC", "gcc")
+        .env("NAZM_LIBRARY", root().join("library"))
+        .env("NAZM_PIPELINE", &built[1])
+        .env("NAZM_NZCG", &built[2])
+        .output()
+        .unwrap();
+    let text = |o: &Output| {
+        String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr)
+    };
+    assert!(made.status.success(), "{}", text(&made));
+    let ran = Command::new("powershell")
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+        .arg(out.join("run.ps1"))
+        .output()
+        .unwrap();
+    assert!(ran.status.success(), "{}", text(&ran));
+}

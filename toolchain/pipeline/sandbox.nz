@@ -7,7 +7,7 @@ use "@std/text"
 
 /// The systems with a unit: the others are refused by `nazm build` (`sandbox_target`).
 pub fn sandbox_target(triple: Str) -> Bool ! {} {
-    text_ends_with(triple, "-apple-darwin") || text_ends_with(triple, "-unknown-linux-gnu")
+    text_ends_with(triple, "-apple-darwin") || text_ends_with(triple, "-unknown-linux-gnu") || triple == "x86_64-pc-windows-gnu"
 }
 
 /// What `--allow-read`, `--allow-write` and `--allow-port` leave of `IoCap` and `NetCap`. None of a kind given: all of it.
@@ -24,7 +24,13 @@ fn some_ports(g: Grants) -> Bool { ints_len(g.ports) > 0 }
 
 /// Why these grants cannot be built for a `main` that takes `caps`, or `""`: a grant narrows what `main` takes, and
 /// one that names nothing `main` has would be believed and do nothing.
-pub fn grants_refused(caps: Strs, g: Grants) -> Str ! {} {
+pub fn grants_refused(triple: Str, caps: Strs, g: Grants) -> Str ! {} {
+    if triple == "x86_64-pc-windows-gnu" {
+        // A container is let into the folders named to it and no others, and the firewall's rules for ports are an
+        // administrator's.
+        if holds(caps, "IoCap") && !some_folders(g) { return "`--allow-read` or `--allow-write` must name the folders of an `IoCap` in a sandbox on Windows: it has no form that is every file" }
+        if some_ports(g) { return "`--allow-port` is not enforced on Windows: only an administrator can limit a program's ports there" }
+    }
     if some_folders(g) && !holds(caps, "IoCap") { return "`--allow-read` and `--allow-write` narrow an `IoCap`, and `main` takes none: it opens no file already" }
     if some_ports(g) && !holds(caps, "NetCap") { return "`--allow-port` narrows a `NetCap`, and `main` takes none: it opens no socket already" }
     for p in g.ports { if p < 1 || p > 65535 { return "`--allow-port` is a number from 1 to 65535" } }
@@ -123,6 +129,7 @@ fn mac_folders(g: Grants, size: Int) -> Strs {
 
 /// The unit for `caps`, the capability types `main` takes; `tls` when the program reaches a TLS session.
 pub fn sandbox_unit(triple: Str, caps: Strs, tls: Bool, g: Grants) -> Str ! {} {
+    if triple == "x86_64-pc-windows-gnu" { return windows_unit(caps, g) }
     if text_ends_with(triple, "-unknown-linux-gnu") { return linux_unit(text_starts_with(triple, "x86_64"), caps, tls, g) }
     let profile = seatbelt_profile(caps, tls, g)
     let made = mac_folders(g, str_len(profile))
@@ -373,6 +380,380 @@ fn linux_unit(x86: Bool, caps: Strs, tls: Bool, g: Grants) -> Str {
     strs_push(out, "  %ok = icmp sge i64 %e3, 0\n  br i1 %ok, label %done, label %refused\ndone:\n  ret void\nrefused:\n")
     strs_push(out, "  %w = call i64 @write(i32 2, ptr @nz.sandbox_why, i64 " + size + ")\n  call void @_exit(i32 2)\n  unreachable\n}\n")
     str_join(out, "") + "\n" + str_join(top, "")
+}
+
+// --- Windows: a container a process cannot enter by itself, so the entry starts its own program again inside one ------
+
+fn windows_lines(text: Str) -> Str {
+    // One step to a line here; indented in the unit.
+    let out = strs_new()
+    for l in text_split(text, "\n") {
+        let t = text_trim(l)
+        if t != "" { strs_push(out, if text_ends_with(t, ":") || text_starts_with(t, "define") || text_starts_with(t, "@") || text_starts_with(t, "declare") || t == "}" { t } else { "  " + t }) }
+    }
+    str_join(out, "\n") + "\n"
+}
+
+// One folder's entry in its access list: its rights to the container made for this run, for all that is in it; and taken
+// back. By a handle kept open between the two, so both are the folder the name led to.
+fn windows_grant() -> Str {
+    windows_lines("@nz.sandbox_wide = internal global [32768 x i16] zeroinitializer\n"
+            + "declare i32 @MultiByteToWideChar(i32, i32, ptr, i32, ptr, i32)\n"
+            + "declare ptr @CreateFileW(ptr, i32, i32, ptr, i32, i32, ptr)\n"
+            + "declare i32 @GetSecurityInfo(ptr, i32, i32, ptr, ptr, ptr, ptr, ptr)\n"
+            + "declare i32 @SetSecurityInfo(ptr, i32, i32, ptr, ptr, ptr, ptr)\n"
+            + "declare i32 @SetEntriesInAclW(i32, ptr, ptr, ptr)\n"
+            + "declare ptr @LocalFree(ptr)\n"
+            + "define internal i32 @nz.sandbox_entry(ptr %folder, ptr %sid, i32 %rights, i32 %mode) {\n"
+            + "entry:\n"
+            + "%old = alloca ptr\n"
+            + "%new = alloca ptr\n"
+            + "%held = alloca ptr\n"
+            + "store ptr null, ptr %old\n"
+            + "store ptr null, ptr %new\n"
+            + "store ptr null, ptr %held\n"
+            + "%r1 = call i32 @GetSecurityInfo(ptr %folder, i32 1, i32 4, ptr null, ptr null, ptr %old, ptr null, ptr %held)\n"
+            + "%ok1 = icmp eq i32 %r1, 0\n"
+            + "br i1 %ok1, label %read, label %failed\n"
+            + "read:\n"
+            + "%x = alloca [6 x i64], align 8\n"
+            + "call void @llvm.memset.p0.i64(ptr %x, i8 0, i64 48, i1 false)\n"
+            + "store i32 %rights, ptr %x\n"
+            + "%x1 = getelementptr i8, ptr %x, i64 4\n"
+            + "store i32 %mode, ptr %x1\n"
+            + "%x2 = getelementptr i8, ptr %x, i64 8\n"
+            + "store i32 3, ptr %x2\n"
+            + "%x3 = getelementptr i8, ptr %x, i64 40\n"
+            + "store ptr %sid, ptr %x3\n"
+            + "%was = load ptr, ptr %old\n"
+            + "%r2 = call i32 @SetEntriesInAclW(i32 1, ptr %x, ptr %was, ptr %new)\n"
+            + "%ok2 = icmp eq i32 %r2, 0\n"
+            + "br i1 %ok2, label %made, label %failed\n"
+            + "made:\n"
+            + "%now = load ptr, ptr %new\n"
+            + "%r3 = call i32 @SetSecurityInfo(ptr %folder, i32 1, i32 4, ptr null, ptr null, ptr %now, ptr null)\n"
+            + "%f1 = call ptr @LocalFree(ptr %now)\n"
+            + "%whole = load ptr, ptr %held\n"
+            + "%f2 = call ptr @LocalFree(ptr %whole)\n"
+            + "ret i32 %r3\n"
+            + "failed:\n"
+            + "ret i32 1\n"
+            + "}\n"
+            + "define internal i32 @nz.sandbox_grant(ptr %name, ptr %slot, ptr %sid, i32 %rights) {\n"
+            + "entry:\n"
+            + "%n = call i32 @MultiByteToWideChar(i32 65001, i32 8, ptr %name, i32 -1, ptr @nz.sandbox_wide, i32 32768)\n"
+            + "%named = icmp ne i32 %n, 0\n"
+            + "br i1 %named, label %open, label %failed\n"
+            + "open:\n"
+            + "%h = call ptr @CreateFileW(ptr @nz.sandbox_wide, i32 393345, i32 7, ptr null, i32 3, i32 33554432, ptr null)\n"
+            + "%hi = ptrtoint ptr %h to i64\n"
+            + "%there = icmp ne i64 %hi, -1\n"
+            + "br i1 %there, label %opened, label %failed\n"
+            + "opened:\n"
+            + "store ptr %h, ptr %slot\n"
+            + "%r = call i32 @nz.sandbox_entry(ptr %h, ptr %sid, i32 %rights, i32 1)\n"
+            + "ret i32 %r\n"
+            + "failed:\n"
+            + "ret i32 1\n"
+            + "}\n"
+            + "define internal void @nz.sandbox_revoke(ptr %slot, ptr %sid) {\n"
+            + "entry:\n"
+            + "%h = load ptr, ptr %slot\n"
+            + "%none = icmp eq ptr %h, null\n"
+            + "br i1 %none, label %done, label %held\n"
+            + "held:\n"
+            + "%r = call i32 @nz.sandbox_entry(ptr %h, ptr %sid, i32 0, i32 4)\n"
+            + "br label %done\n"
+            + "done:\n"
+            + "ret void\n"
+            + "}\n")
+}
+
+// Rights of a file or folder (`winnt.h`): read, list, run and ask for details; or write, add, remove and ask for details,
+// without which Windows opens no file that is there.
+fn windows_reads() -> Int { 1179817 }
+fn windows_writes() -> Int { 1245654 }
+
+/// The second start: in a job, so it ends with the first one; in the container; with the same command line and streams.
+/// Its status, or -1 where it did not start. And what it asks of itself before `main`: that it is in the container whose
+/// name it was given, with these capabilities and no more, and where `main` starts no program that it cannot.
+fn windows_unit(caps: Strs, g: Grants) -> Str {
+    let net = if holds(caps, "NetCap") { "3" } else { "0" }
+    let child = holds(caps, "ProcessCap")
+    let ds = folders(g)
+    let n = int_to_str(strs_len(ds))
+    let why = sandbox_failure()
+    let size = int_to_str(str_len(why) + 1)
+    let out = strs_new()
+    strs_push(out, "; The process's limits (`enforced-capabilities`): applied by the entry before anything else runs.\n")
+    strs_push(out, "@nz.sandbox_why = private unnamed_addr constant [" + size + " x i8] c\"" + why + "\\0A\"\n")
+    // `NAZM_SANDBOXED`, in 16-bit units.
+    let units = strs_new()
+    let var = "NAZM_SANDBOXED"
+    for i in 0..str_len(var) { strs_push(units, "i16 " + int_to_str(str_byte(var, i))) }
+    strs_push(out, "@nz.sandbox_var = private unnamed_addr constant [" + int_to_str(str_len(var) + 1) + " x i16] [" + str_join(units, ", ") + ", i16 0]\n")
+    for i in 0..strs_len(ds) {
+        let d = strs_get(ds, i)
+        strs_push(out, "@nz.sandbox_dir" + int_to_str(i) + " = private unnamed_addr constant [" + int_to_str(str_len(d) + 1) + " x i8] c\"" + d + "\\00\"\n")
+        strs_push(out, "@nz.sandbox_slot" + int_to_str(i) + " = internal global ptr null\n")
+    }
+    // internetClient, internetClientServer, privateNetworkClientServer: S-1-15-3-1, -2 and -3.
+    for i in 1..4 { strs_push(out, "@nz.sandbox_cap" + int_to_str(i) + " = private unnamed_addr constant [16 x i8] c\"\\01\\02\\00\\00\\00\\00\\00\\0F\\03\\00\\00\\00\\0" + int_to_str(i) + "\\00\\00\\00\", align 4\n") }
+    strs_push(out, "@nz.sandbox_caps = internal global [3 x { ptr, i64 }] [{ ptr, i64 } { ptr @nz.sandbox_cap1, i64 4 }, { ptr, i64 } { ptr @nz.sandbox_cap2, i64 4 }, { ptr, i64 } { ptr @nz.sandbox_cap3, i64 4 }]\n")
+    strs_push(out, windows_lines("@nz.sandbox_name = internal global [64 x i16] zeroinitializer\n"
+            + "@nz.sandbox_program = internal global [32768 x i16] zeroinitializer\n"
+            + "@nz.sandbox_list = internal global [128 x i64] zeroinitializer\n"
+            + "declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)\n"
+            + "declare i32 @GetEnvironmentVariableW(ptr, ptr, i32)\n"
+            + "declare i32 @SetEnvironmentVariableW(ptr, ptr)\n"
+            + "declare i32 @GetTokenInformation(ptr, i32, ptr, i32, ptr)\n"
+            + "declare i32 @EqualSid(ptr, ptr)\n"
+            + "declare i32 @GetProcessMitigationPolicy(ptr, i32, ptr, i64)\n"
+            + "declare i32 @DeriveAppContainerSidFromAppContainerName(ptr, ptr)\n"
+            + "declare i32 @CreateAppContainerProfile(ptr, ptr, ptr, ptr, i32, ptr)\n"
+            + "declare i32 @DeleteAppContainerProfile(ptr)\n"
+            + "declare i32 @BCryptGenRandom(ptr, ptr, i32, i32)\n"
+            + "declare ptr @CreateJobObjectW(ptr, ptr)\n"
+            + "declare i32 @SetInformationJobObject(ptr, i32, ptr, i32)\n"
+            + "declare i32 @InitializeProcThreadAttributeList(ptr, i32, i32, ptr)\n"
+            + "declare i32 @UpdateProcThreadAttribute(ptr, i32, i64, ptr, i64, ptr, ptr)\n"
+            + "declare ptr @GetStdHandle(i32)\n"
+            + "declare i32 @SetHandleInformation(ptr, i32, i32)\n"
+            + "declare i32 @GetModuleFileNameW(ptr, ptr, i32)\n"
+            + "declare ptr @GetCommandLineW()\n"
+            + "declare i32 @CreateProcessW(ptr, ptr, ptr, ptr, i32, i32, ptr, ptr, ptr, ptr)\n"
+            + "declare i32 @WaitForSingleObject(ptr, i32)\n"
+            + "declare i32 @GetExitCodeProcess(ptr, ptr)\n"
+            + "declare i32 @SetConsoleCtrlHandler(ptr, i32)\n"
+            + "declare void @Sleep(i32)\n"
+            + "declare i32 @WriteFile(ptr, ptr, i32, ptr, ptr)\n"
+            + "declare void @ExitProcess(i32) noreturn\n"))
+    if strs_len(ds) > 0 { strs_push(out, windows_grant()) }
+    // Ctrl-C is the program's own to answer. A closing window ends the first start when this returns: it waits, and the
+    // cleaning is done meanwhile.
+    strs_push(out, windows_lines("define internal i32 @nz.sandbox_event(i32 %event) {\n"
+            + "entry:\n"
+            + "%ends = icmp uge i32 %event, 2\n"
+            + "br i1 %ends, label %wait, label %done\n"
+            + "wait:\n"
+            + "call void @Sleep(i32 10000)\n"
+            + "br label %done\n"
+            + "done:\n"
+            + "ret i32 1\n"
+            + "}\n"
+            + "define internal i32 @nz.sandbox_held() {\n"
+            + "entry:\n"
+            + "%word = alloca i64\n"
+            + "%size = alloca i32\n"
+            + "%sid = alloca ptr\n"
+            + "%info = alloca [128 x i64], align 8\n"
+            + "store i64 0, ptr %word\n"
+            + "%self = inttoptr i64 -4 to ptr\n"
+            + "%r1 = call i32 @GetTokenInformation(ptr %self, i32 29, ptr %word, i32 4, ptr %size)\n"
+            + "%in = load i32, ptr %word\n"
+            + "%r2 = call i32 @GetTokenInformation(ptr %self, i32 30, ptr %info, i32 1024, ptr %size)\n"
+            + "%count = load i32, ptr %info\n"
+            + "%enough = icmp eq i32 %count, " + net + "\n"
+            + "%r3 = call i32 @GetTokenInformation(ptr %self, i32 31, ptr %info, i32 1024, ptr %size)\n"
+            + "%all1 = mul i32 %r1, %in\n"
+            + "%all2 = mul i32 %all1, %r2\n"
+            + "%all3 = mul i32 %all2, %r3\n"
+            + "%yes = icmp ne i32 %all3, 0\n"
+            + "%both = and i1 %yes, %enough\n"
+            + "br i1 %both, label %named, label %not\n"
+            + "named:\n"
+            + "%r4 = call i32 @DeriveAppContainerSidFromAppContainerName(ptr @nz.sandbox_name, ptr %sid)\n"
+            + "%ok4 = icmp eq i32 %r4, 0\n"
+            + "br i1 %ok4, label %derived, label %not\n"
+            + "derived:\n"
+            + "%mine = load ptr, ptr %info\n"
+            + "%asked = load ptr, ptr %sid\n"
+            + "%same = call i32 @EqualSid(ptr %mine, ptr %asked)\n"
+            + "%ok5 = icmp ne i32 %same, 0\n"
+            + "br i1 %ok5, label %alone, label %not\n"
+            + "alone:\n" + (if child { "ret i32 1" } else {
+        "%process = inttoptr i64 -1 to ptr\n"
+                + "store i64 0, ptr %word\n"
+                + "%r6 = call i32 @GetProcessMitigationPolicy(ptr %process, i32 13, ptr %word, i64 4)\n"
+                + "%policy = load i32, ptr %word\n"
+                + "%bit = and i32 %policy, 1\n"
+                + "%last = mul i32 %r6, %bit\n"
+                + "ret i32 %last"
+    }) + "\n"
+            + "not:\n"
+            + "ret i32 0\n"
+            + "}\n"
+            + "define internal i64 @nz.sandbox_start(ptr %sid) {\n"
+            + "entry:\n"
+            + "%job = call ptr @CreateJobObjectW(ptr null, ptr null)\n"
+            + "%jobs = alloca ptr\n"
+            + "store ptr %job, ptr %jobs\n"
+            + "%limits = alloca [18 x i64], align 8\n"
+            + "call void @llvm.memset.p0.i64(ptr %limits, i8 0, i64 144, i1 false)\n"
+            + "%flags = getelementptr i8, ptr %limits, i64 16\n"
+            + "store i32 " + (if child { "12288" } else { "8192" }) + ", ptr %flags\n"
+            + "%j = call i32 @SetInformationJobObject(ptr %job, i32 9, ptr %limits, i32 144)\n"
+            + "%held = alloca [3 x i64], align 8\n"
+            + "store ptr %sid, ptr %held\n"
+            + "%h1 = getelementptr i8, ptr %held, i64 8\n"
+            + "store ptr " + (if holds(caps, "NetCap") { "@nz.sandbox_caps" } else { "null" }) + ", ptr %h1\n"
+            + "%h2 = getelementptr i8, ptr %held, i64 16\n"
+            + "store i64 " + net + ", ptr %h2\n"
+            + "%room = alloca i64\n"
+            + "store i64 1024, ptr %room\n"
+            + "%one = alloca i32\n"
+            + "store i32 1, ptr %one\n"
+            + "%a0 = call i32 @InitializeProcThreadAttributeList(ptr @nz.sandbox_list, i32 3, i32 0, ptr %room)\n"
+            + "%a1 = call i32 @UpdateProcThreadAttribute(ptr @nz.sandbox_list, i32 0, i64 131081, ptr %held, i64 24, ptr null, ptr null)\n"
+            + "%a2 = call i32 @UpdateProcThreadAttribute(ptr @nz.sandbox_list, i32 0, i64 131085, ptr %jobs, i64 8, ptr null, ptr null)\n"
+            + "%a3 = " + (if child { "add i32 0, 1" } else { "call i32 @UpdateProcThreadAttribute(ptr @nz.sandbox_list, i32 0, i64 131086, ptr %one, i64 4, ptr null, ptr null)" }) + "\n"
+            + "%m1 = mul i32 %j, %a0\n"
+            + "%m2 = mul i32 %m1, %a1\n"
+            + "%m3 = mul i32 %m2, %a2\n"
+            + "%m4 = mul i32 %m3, %a3\n"
+            + "%si = alloca [14 x i64], align 8\n"
+            + "call void @llvm.memset.p0.i64(ptr %si, i8 0, i64 112, i1 false)\n"
+            + "store i32 112, ptr %si\n"
+            + "%s1 = getelementptr i8, ptr %si, i64 60\n"
+            + "store i32 256, ptr %s1\n"
+            + "%s2 = getelementptr i8, ptr %si, i64 104\n"
+            + "store ptr @nz.sandbox_list, ptr %s2\n"
+            + "%in = call ptr @GetStdHandle(i32 -10)\n"
+            + "%i1 = call i32 @SetHandleInformation(ptr %in, i32 1, i32 1)\n"
+            + "%s3 = getelementptr i8, ptr %si, i64 80\n"
+            + "store ptr %in, ptr %s3\n"
+            + "%to = call ptr @GetStdHandle(i32 -11)\n"
+            + "%i2 = call i32 @SetHandleInformation(ptr %to, i32 1, i32 1)\n"
+            + "%s4 = getelementptr i8, ptr %si, i64 88\n"
+            + "store ptr %to, ptr %s4\n"
+            + "%err = call ptr @GetStdHandle(i32 -12)\n"
+            + "%i3 = call i32 @SetHandleInformation(ptr %err, i32 1, i32 1)\n"
+            + "%s5 = getelementptr i8, ptr %si, i64 96\n"
+            + "store ptr %err, ptr %s5\n"
+            + "%path = call i32 @GetModuleFileNameW(ptr null, ptr @nz.sandbox_program, i32 32768)\n"
+            + "%m5 = mul i32 %m4, %path\n"
+            + "%set = call i32 @SetEnvironmentVariableW(ptr @nz.sandbox_var, ptr @nz.sandbox_name)\n"
+            + "%m6 = mul i32 %m5, %set\n"
+            + "%ready = icmp ne i32 %m6, 0\n"
+            + "br i1 %ready, label %go, label %failed\n"
+            + "go:\n"
+            + "%c = call i32 @SetConsoleCtrlHandler(ptr @nz.sandbox_event, i32 1)\n"
+            + "%line = call ptr @GetCommandLineW()\n"
+            + "%made = alloca [3 x i64], align 8\n"
+            + "%p = call i32 @CreateProcessW(ptr @nz.sandbox_program, ptr %line, ptr null, ptr null, i32 1, i32 524288, ptr null, ptr null, ptr %si, ptr %made)\n"
+            + "%started = icmp ne i32 %p, 0\n"
+            + "br i1 %started, label %wait, label %failed\n"
+            + "wait:\n"
+            + "%process = load ptr, ptr %made\n"
+            + "%w = call i32 @WaitForSingleObject(ptr %process, i32 -1)\n"
+            + "%status = alloca i32\n"
+            + "%e = call i32 @GetExitCodeProcess(ptr %process, ptr %status)\n"
+            + "%code = load i32, ptr %status\n"
+            + "%wide = zext i32 %code to i64\n"
+            + "ret i64 %wide\n"
+            + "failed:\n"
+            + "ret i64 -1\n"
+            + "}\n"))
+    let steps = strs_new()
+    let undo = strs_new()
+    let reads = strs_len(g.reads)
+    strs_push(steps, "%g = add i32 0, 0\n")
+    let mut all = "%g"
+    for i in 0..strs_len(ds) {
+        let k = int_to_str(i)
+        let rights = int_to_str(if i < reads { windows_reads() } else { windows_writes() })
+        strs_push(steps, "%g" + k + " = call i32 @nz.sandbox_grant(ptr @nz.sandbox_dir" + k + ", ptr @nz.sandbox_slot" + k + ", ptr %mine, i32 " + rights + ")\n")
+        strs_push(steps, "%o" + k + " = or i32 " + all + ", %g" + k + "\n")
+        strs_push(undo, "call void @nz.sandbox_revoke(ptr @nz.sandbox_slot" + k + ", ptr %mine)\n")
+        all = "%o" + k
+    }
+    strs_push(out, windows_lines("define hidden void @nz.sandbox_enter() {\n"
+            + "entry:\n"
+            + "%said = alloca i32\n"
+            + "%sid = alloca ptr\n"
+            + "%bytes = alloca [32 x i8]\n"
+            + "%n = call i32 @GetEnvironmentVariableW(ptr @nz.sandbox_var, ptr @nz.sandbox_name, i32 64)\n"
+            + "%first = icmp eq i32 %n, 0\n"
+            + "br i1 %first, label %outside, label %inside\n"
+            + "inside:\n"
+            + "%held = call i32 @nz.sandbox_held()\n"
+            + "%gone = call i32 @SetEnvironmentVariableW(ptr @nz.sandbox_var, ptr null)\n"
+            + "%ok = icmp ne i32 %held, 0\n"
+            + "br i1 %ok, label %done, label %refused\n"
+            + "done:\n"
+            + "ret void\n"
+            + "outside:\n"
+            + "%r = call i32 @BCryptGenRandom(ptr null, ptr %bytes, i32 32, i32 2)\n"
+            + "%random = icmp eq i32 %r, 0\n"
+            + "br i1 %random, label %spell, label %refused\n"
+            + "spell:\n"
+            + "%i = phi i64 [ 0, %outside ], [ %next, %spell ]\n"
+            + "%from = getelementptr i8, ptr %bytes, i64 %i\n"
+            + "%b = load i8, ptr %from\n"
+            + "%low = and i8 %b, 15\n"
+            + "%letter = add i8 %low, 97\n"
+            + "%unit = zext i8 %letter to i16\n"
+            + "%at = getelementptr i16, ptr @nz.sandbox_name, i64 %i\n"
+            + "store i16 %unit, ptr %at\n"
+            + "%next = add i64 %i, 1\n"
+            + "%more = icmp slt i64 %next, 32\n"
+            + "br i1 %more, label %spell, label %profile\n"
+            + "profile:\n"
+            + "%c = call i32 @CreateAppContainerProfile(ptr @nz.sandbox_name, ptr @nz.sandbox_name, ptr @nz.sandbox_name, ptr null, i32 0, ptr %sid)\n"
+            + "%made = icmp eq i32 %c, 0\n"
+            + "br i1 %made, label %grants, label %refused\n"
+            + "grants:\n"
+            + "%mine = load ptr, ptr %sid\n" + str_join(steps, "") + "\n"
+            + "%granted = icmp eq i32 " + all + ", 0\n"
+            + "br i1 %granted, label %start, label %clean\n"
+            + "start:\n"
+            + "%s = call i64 @nz.sandbox_start(ptr %mine)\n"
+            + "br label %clean\n"
+            + "clean:\n"
+            + "%status = phi i64 [ -1, %grants ], [ %s, %start ]\n" + str_join(undo, "") + "\n"
+            + "%d = call i32 @DeleteAppContainerProfile(ptr @nz.sandbox_name)\n"
+            + "%ran = icmp sge i64 %status, 0\n"
+            + "br i1 %ran, label %end, label %refused\n"
+            + "end:\n"
+            + "%code = trunc i64 %status to i32\n"
+            + "call void @ExitProcess(i32 %code)\n"
+            + "unreachable\n"
+            + "refused:\n"
+            + "%err = call ptr @GetStdHandle(i32 -12)\n"
+            + "%w = call i32 @WriteFile(ptr %err, ptr @nz.sandbox_why, i32 " + size + ", ptr %said, ptr null)\n"
+            + "call void @ExitProcess(i32 2)\n"
+            + "unreachable\n"
+            + "}\n"))
+    str_join(out, "")
+}
+
+/// The Windows runtime's `text` in a container: a socket's descriptor is held by the `NUL` device (`nz.win.adopt`), which
+/// Windows 10 refuses there. By one end of a pipe instead where it does.
+pub fn sandbox_runtime(triple: Str, text: Str) -> Str ! {} {
+    let held = "call i32 (ptr, i32, ...) @_open(ptr @.nz.win.nul, i32 128)"
+    if triple != "x86_64-pc-windows-gnu" || !text_contains(text, held) { return text }
+    text_replace(text, held, "call i32 @nz.sandbox_place()") + windows_lines("declare i32 @_pipe(ptr, i32, i32)\n"
+            + "define internal i32 @nz.sandbox_place() {\n"
+            + "entry:\n"
+            + "%nul = " + held + "\n"
+            + "%none = icmp slt i32 %nul, 0\n"
+            + "br i1 %none, label %pipe, label %done\n"
+            + "done:\n"
+            + "ret i32 %nul\n"
+            + "pipe:\n"
+            + "%ends = alloca [2 x i32], align 4\n"
+            + "%r = call i32 @_pipe(ptr %ends, i32 256, i32 32896)\n"
+            + "%ok = icmp eq i32 %r, 0\n"
+            + "br i1 %ok, label %made, label %failed\n"
+            + "made:\n"
+            + "%keep = load i32, ptr %ends\n"
+            + "%at = getelementptr i8, ptr %ends, i64 4\n"
+            + "%other = load i32, ptr %at\n"
+            + "%c = call i32 @_close(i32 %other)\n"
+            + "ret i32 %keep\n"
+            + "failed:\n"
+            + "ret i32 -1\n"
+            + "}\n")
 }
 
 /// The entry, entering the sandbox first: no thread exists yet and nothing of the program has run.
