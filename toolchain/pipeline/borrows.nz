@@ -35,7 +35,7 @@ pub fn borrows(p: MirProgram, tt: TypeTable) -> MirProgram ! {} {
     // What the program gives keeps every reference (`moves.nz`, `given`).
     let gives = given(p, tt)
     for f in p.fns { vec_push(fns, if f.foreign == "" { borrows_fn(f, tt, gives) } else { f }) }
-    MirProgram(fns: fns, entry: p.entry, seed_boxes: p.seed_boxes, index_seed: p.index_seed, pointer: p.pointer)
+    MirProgram(fns: fns, entry: p.entry, seed_boxes: p.seed_boxes, index_seed: p.index_seed, pointer: p.pointer, niche: p.niche)
 }
 
 /// What the pass knows of a function.

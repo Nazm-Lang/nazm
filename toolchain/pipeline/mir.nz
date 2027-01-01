@@ -178,6 +178,9 @@ pub struct MirProgram {
     /// A pointer's bytes on the target (`DataLayout::pointer`): 8 on every 64-bit target, 4 on
     /// wasm32 (`wasm-toolchain` W1). A handle's layout and `argv`'s stride are this wide.
     pointer: Int,
+    /// Lay an enum out without a tag where a handle of its one variant with fields can say which it is
+    /// (`lir.nz`, `niche`): in a build, unless `--no-niche` or `--seed-boxes`; elsewhere with `--niche`.
+    niche: Bool,
 }
 
 /// Whether an rvalue can fail, and so whether its statement carries a failure edge.
