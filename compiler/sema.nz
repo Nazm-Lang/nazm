@@ -6344,10 +6344,10 @@ fn loops_out(c: Ck, lname: Str) -> Int {
     0 - 1
 }
 
-// The same of the `break` or `continue` whose label is at `s..e`, as `check_loop_control` found it.
 // Whether the name at `s..e` is given away there.
 pub fn ck_given(c: Ck, s: Int, e: Int) -> Bool { sm_get(c.mgive, s, e) >= 0 }
 
+// The same of the `break` or `continue` whose label is at `s..e`, as `check_loop_control` found it.
 pub fn ck_loops_out(c: Ck, s: Int, e: Int) -> Int { sm_get(c.mout, s, e) }
 
 fn check_while(c: Ck, w: Int) -> Int {

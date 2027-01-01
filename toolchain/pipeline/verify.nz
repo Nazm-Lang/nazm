@@ -1313,8 +1313,6 @@ fn reaches(g: Gx, entry: Vec[Ints]) -> Ints {
     now
 }
 
-/// Every broken invariant of `p`, each a sentence naming the function and the place. Empty when
-/// MIR is well formed.
 /// What reaches another task holds no storage but what was given (`language-step-9`, D2): an operand of a `spawn` or a
 /// `chan_give` whose type can hold some is a temporary only `give` assigns, and the channels that copy take none.
 fn handed_over(v: Vx) {
@@ -1349,6 +1347,8 @@ fn crossing(v: Vx, given: Ints, args: Vec[Operand], what: Str) {
     for l in ls { if stores(v.tt, local_ty(v, l)) && ints_get(given, l) != 1 { report(v, what + " _" + int_to_str(l) + ", whose storage was not given") } }
 }
 
+/// Every broken invariant of `p`, each a sentence naming the function and the place. Empty when
+/// MIR is well formed.
 pub fn verify(p: MirProgram, tt: TypeTable) -> Strs ! {} {
     let errors = strs_new()
     for f in p.fns {
