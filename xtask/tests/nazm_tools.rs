@@ -571,7 +571,8 @@ fn the_shipped_compiler_builds_a_large_function_and_a_run_ends_with_its_reader()
 /// Tasks that only each other could wake are named once while another task runs, and no other waiting task is
 /// (`toolchain/commands/tests/stuck-groups`). Each program runs for about 2.5 s, so that the search, once a second,
 /// looks while its tasks wait. A `named-` one then has nothing left running and ends with `N0417`; a `quiet-` one's
-/// waiting tasks are woken late: by a slow sender, or through a channel in a message, a struct or another scope.
+/// waiting tasks are woken late: by a slow sender, a select or a kill, or through a channel in a message, a struct or
+/// another scope.
 #[test]
 fn a_group_of_tasks_only_each_other_could_wake_is_named() {
     let work = tempfile::tempdir().unwrap();
@@ -608,10 +609,12 @@ fn a_group_of_tasks_only_each_other_could_wake_is_named() {
             if name.starts_with("named-") {
                 assert_eq!((named, out.status.code()), (1, Some(2)), "{case}");
                 let group = said.split("error[N0417]").next().unwrap();
-                assert!(
-                    group.contains("a task receives from a channel at"),
-                    "{case}"
-                );
+                let waits = if name == "named-full" {
+                    "a task sends on a channel at"
+                } else {
+                    "a task receives from a channel at"
+                };
+                assert!(group.contains(waits), "{case}");
                 assert!(
                     group.contains("main waits for its scope's tasks at"),
                     "{case}"
@@ -626,11 +629,14 @@ fn a_group_of_tasks_only_each_other_could_wake_is_named() {
             "named-cross",
             "named-unclosed",
             "named-deep",
+            "named-full",
             "quiet-slow",
             "quiet-through",
             "quiet-held",
             "quiet-borrowed",
             "quiet-join",
+            "quiet-select",
+            "quiet-supervised",
         ] {
             let check = &check;
             s.spawn(move || check(name));

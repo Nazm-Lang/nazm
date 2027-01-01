@@ -1,0 +1,8 @@
+use "@std/time"
+fn busy(t: TimeCap) -> Int { time_sleep_ms(2600); 0 }
+fn take(a: Chan) -> Int { let b = ints_new(); if chan_recv(a, b) { 1 } else { 0 } }
+fn late(t: TimeCap, c: Chan[Int]) -> Int { time_sleep_ms(2400); chan_send_of(c, 1); 0 }
+fn pick(c: Chan[Int], d: Chan[Int], b: Chan) -> Int { let cs = vec_new[Chan[Int]](); vec_push(cs, c); vec_push(cs, d);
+ let o = vec_new[Int](); chan_select_of(cs, o); chan_send(b, 1); 0 }
+fn main(t: TimeCap, sp: SpawnCap) -> Int ! { spawn } { let c = chan_new_of[Int](1); let d = chan_new_of[Int](1); let b = chan_new(1);
+ scope { spawn late(t, c); spawn pick(c, d, b); spawn take(b); } 0 }
