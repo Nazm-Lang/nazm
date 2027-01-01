@@ -1,0 +1,36 @@
+// Trait objects in generic code, from closures, in options, tuples, boxes and cells, and of values with capabilities.
+trait Show { fn show(self: Self) -> Str; fn n(self: Self, xs: Vec[Int]) -> Int { ints_len(xs) } }
+impl Show for Int { fn show(self: Int) -> Str { f"{self}" } }
+struct W[T] { inner: T, keep: Vec[T] }
+impl [T: Show] Show for W[T] { fn show(self: W[T]) -> Str { self.inner.show() + f"/{vec_len(self.keep)}" } }
+fn gen[T: Show](x: T, k: Int) -> Vec[dyn Show] {
+    let f = fn(z: Int) -> dyn Show { dyn Show(z + k) }
+    vec_push([f(1)], f(2));
+    let out: Vec[dyn Show] = [f(1), dyn Show(k), dyn Show(W[Int](inner: k, keep: [1, 2]))]
+    out
+}
+struct Cap { io: OutCap }
+trait Say { fn say(self: Self) -> Int ! { io }; }
+impl Say for Cap { fn say(self: Cap) -> Int ! { io } { println("said"); 0 } }
+fn quiet(c: dyn Say) -> Int ! { io } { c.say() }
+fn pick(o: Option[dyn Show]) -> dyn Show { match o { Some(d) => d, None => dyn Show(0) } }
+fn swap(a: dyn Show, b: dyn Show) -> (dyn Show, dyn Show) { (b, a) }
+fn upd(d: dyn Show) -> Str {
+    let mut cur = d
+    for i in 0..3 { cur = dyn Show(W[Int](inner: i, keep: [])) }
+    defer { let z = d.show(); }
+    cur.show() + { let d = dyn Show(5); d.show() }
+}
+fn main(out: OutCap) -> Int {
+    for x in gen(3, 10) { println(x.show() + f"{x.n([1,2,3])}"); }
+    quiet(dyn Say(Cap(out)));
+    println(pick(Some(dyn Show(4))).show() + pick(None).show());
+    let (a, b) = swap(dyn Show(1), dyn Show(2))
+    println(a.show() + b.show() + upd(a));
+    let box = box_new(dyn Show(8))
+    println(box_get(box).show());
+    let c = cell_new(dyn Show(8));
+    cell_set(c, dyn Show(W[Int](inner: 1, keep: [4])));
+    println(cell_get(c).show());
+    0
+}

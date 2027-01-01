@@ -1,0 +1,101 @@
+// `dyn Trait`: which traits cannot be one, which values, and where one may not go.
+use "@std/hash"
+
+trait Show {
+    fn show(self: Self) -> Str;
+}
+
+trait Name { fn name(self: Self) -> Str; }
+
+trait Same {
+    fn name(self: Self) -> Str;
+    fn same(self: Self, other: Self) -> Bool;
+}
+
+trait Copies { fn all(self: Self) -> Vec[Self]; }
+
+trait Nothing { }
+
+struct Point { x: Int }
+
+struct Plain { x: Int }
+
+struct Group { items: Vec[dyn Show] }
+
+struct Kept { inner: dyn Same }
+
+struct Holds { item: dyn Show }
+
+impl Show for Point { fn show(self: Point) -> Str { "p" } }
+
+impl Show for Group { fn show(self: Group) -> Str { "g" } }
+
+impl Name for Point { fn name(self: Point) -> Str { "p" } }
+
+impl Nothing for Point { }
+
+impl Show for dyn Show { fn show(self: Int) -> Str { "d" } }
+
+fn which(a: dyn Same, b: dyn Copies, c: dyn Nothing, d: dyn Hash) { }
+
+fn names(a: dyn Int, b: dyn Missing, c: dyn Show[Int], d: Show) { }
+
+fn made[T: Show](x: T, p: Plain, d: dyn Show, g: Group) {
+    let a = dyn Show(x)
+    let b = dyn Show([x])
+    let c = dyn Show(p)
+    let e = dyn Show(d)
+    let f = dyn Show(g)
+}
+
+struct Two[T] { a: T }
+
+impl [T] Show for Two[T] { fn show(self: Two[T]) -> Str { "t" } }
+
+fn two[T](x: T) -> dyn Show { dyn Show(Two[T](x)) }
+
+fn back(p: Point) -> dyn Show { p }
+
+fn work(d: dyn Show) { }
+
+fn held(h: Holds) { }
+
+fn wants[T: Show](x: T) { }
+
+fn goes(sp: SpawnCap, d: dyn Show, h: Holds, c: Chan[dyn Show]) ! { spawn } {
+    scope {
+        spawn work(d)
+        spawn held(h)
+    }
+    let mine = dyn Show(1)
+    let own = dyn Show(Point(1))
+    scope { spawn work(give own) }
+}
+
+fn uses(d: dyn Show, e: dyn Show, p: Point, xs: Vec[dyn Show]) -> Bool {
+    let same = d == e
+    let less = d < e
+    let size = d.size()
+    let part = d.x
+    let method = d.show
+    let plain: dyn Show = p
+    let fixed = [d; 2]
+    wants(d)
+    work(p)
+    let held = Holds(item: p)
+    let more: Vec[dyn Show] = [p]
+    let text = f"{dyn Name(p)}"
+    let keeps = fn() -> Int { vec_len(xs) }
+    let mut changed = d
+    let sets = fn() -> Str { changed.show() }
+    match d { _ => 0 };
+    Holds(d) == Holds(e)
+}
+
+const FIXED: dyn Show = 1
+
+pub fn open(d: dyn Show) { }
+
+fn checked(p: Point) -> Int requires dyn Show(p).show() == "p" { 1 }
+
+fn main(d: dyn Show) -> Int { 0 }

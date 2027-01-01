@@ -2,7 +2,7 @@
 """Takes the toolchain's own built-ins and type names out of `nazm capabilities` (text or `--json`) so what is
 left can be compared byte for byte with the frozen seed's (supervision, 0.12.0): the sixteen of `bi_own_rows`
 in `compiler/builtins.nz` and the types `TaskHandle` and `TaskStart`. The text's table is padded to its longest
-signature, so it is padded again to the seed's. Prints the answer unchanged when it does not list all sixteen
+signature, so it is padded again to the seed's. The line on traits is put back to the seed's. Prints the answer unchanged when it does not list all sixteen
 (so the comparison then differs: the table must list them).
 
     cap-repoint.py REPO_ROOT < got > repointed
@@ -24,6 +24,9 @@ with open(root + '/compiler/builtins.nz') as src:
             names.append(line.split('"')[1].split('|')[0])
 own_types = ['TaskHandle', 'TaskStart']
 data = sys.stdin.read()
+# What the seed says of traits (`gen-capdata.py`).
+data = data.replace('nominal; `dyn Trait` for a value of any of them (0.14), a trait alone is no type (N0607)',
+                    'nominal and static, no trait objects (N0607)')
 try:
     if data.startswith('{'):
         doc = json.loads(data)

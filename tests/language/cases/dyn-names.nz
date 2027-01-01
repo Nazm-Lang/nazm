@@ -1,0 +1,10 @@
+// `dyn` is a word only before a trait on its line; it may be the name of anything.
+trait Show { fn show(self: Self) -> Str; }
+impl Show for Int { fn show(self: Int) -> Str { int_to_str(self) } }
+fn f(dyn: Int) -> Int {
+    let x = dyn
+    dyn + x
+}
+fn dyn(a: Int) -> Int { a }
+struct S { dyn: Int }
+fn main(io: IoCap) -> Int ! { io } { let s = S(dyn: 1); println(f"{f(dyn(2)) + s.dyn}"); let d = dyn Show(3); println(d.show()); 0 }

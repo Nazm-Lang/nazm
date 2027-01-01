@@ -1371,7 +1371,7 @@ the whole compilation: at most one impl of a trait for a type (`N0600`), in the 
 the type's (`N0601`). An impl defines exactly its trait's methods with its signatures and effects
 (`N0602`, `N0603`), for a non-generic record or enum, a numeric type, `Bool` or `Str` (`N0604`). Method
 lookup is over the traits in scope and the impls of this module and its direct imports, which keeps
-a cached check sound (`N0605`, `N0606`). There are no trait objects (`N0607`), and methods are not
+a cached check sound (`N0605`, `N0606`). There are no trait objects (`N0607`; *since 0.14 there are, `dyn Trait`*), and methods are not
 values (`N0608`). A concrete call is resolved before Core IR to the impl's ordinary function; a call
 through a bound is Core IR's one new form, `CallTrait`, which MIR resolves per instance and the
 interpreter per value. The same program prints the same in the interpreter, LLVM at -O0 and -O2,

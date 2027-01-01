@@ -288,6 +288,20 @@ Six things to know, and then you know generics:
 
 A `Vec` may not be passed to a task, whatever it holds, for the reason an `Ints` may not.
 
+### Values of different types together
+
+A type parameter stands for one type at a time. For a list of circles *and* points, or a field any shape may go in, use a
+trait object (0.14): `dyn Show` is the type, and `dyn Show(value)` makes one from a value whose type implements `Show`.
+
+```nazm
+let shapes: Vec[dyn Show] = [dyn Show(Point(1, 2)), dyn Show(Circle(3))]
+for s in shapes { println(s.show()) }
+```
+
+It has its trait's methods and nothing else. Prefer `[T: Show]` where one call handles one type: it costs nothing when the
+program runs, while making a trait object allocates once for each method of the trait. `docs/user/spec.md`, *Trait
+objects*, says which traits and values can be one.
+
 ## Equality
 
 `==` and `!=` take two values of **one** type. `Int`, `Bool` and `Str` compare as they always
@@ -629,7 +643,7 @@ accepts.
 | `payload` | `field , { "," , field } , [ "," ]` |
 | `parameters` | `parameter , { "," , parameter }` |
 | `parameter` | `IDENT , ":" , type` |
-| `type` | `function_type \| array_type \| tuple_type \| [ qualifier ] , IDENT , [ type_arguments ]` |
+| `type` | `function_type \| array_type \| tuple_type \| [ "dyn" ] , [ qualifier ] , IDENT , [ type_arguments ]` |
 | `tuple_type` | `"(" , type , "," , type , { "," , type } , [ "," ] , ")"` |
 | `array_type` | `"[" , type , ";" , ( INTEGER \| IDENT ) , "]"` |
 | `function_type` | `"fn" , "(" , [ type , { "," , type } ] , ")" , result , [ effect_set ]` |
@@ -662,7 +676,7 @@ accepts.
 | `product` | `unary , { ( "*" \| "/" \| "%" ) , unary }` |
 | `unary` | `[ "-" \| "!" \| "~" ] , primary` |
 | `primary` | `atom , { "." , ( IDENT , [ "(" , [ arguments ] , ")" ] \| INTEGER ) \| "?" \| "[" , expression , "]" }` |
-| `atom` | `INTEGER \| FLOAT \| STRING \| FSTRING \| "true" \| "false" \| IDENT \| qualifier , IDENT \| call \| construction \| variant_construction \| if_expression \| if_let_expression \| match_expression \| closure \| short_closure \| map_literal \| array \| tuple \| "(" , expression , ")"` |
+| `atom` | `INTEGER \| FLOAT \| STRING \| FSTRING \| "true" \| "false" \| IDENT \| qualifier , IDENT \| call \| construction \| "dyn" , [ qualifier ] , IDENT , "(" , expression , ")" \| variant_construction \| if_expression \| if_let_expression \| match_expression \| closure \| short_closure \| map_literal \| array \| tuple \| "(" , expression , ")"` |
 | `tuple` | `"(" , expression , "," , expression , { "," , expression } , [ "," ] , ")"` |
 | `array` | `"[" , expression , ( { "," , expression } , [ "," ] \| ";" , expression ) , "]"` |
 | `closure` | `"fn" , "(" , [ parameters ] , ")" , result , [ effect_set ] , block` |
@@ -797,7 +811,7 @@ A trait (N78): a named set of methods a type may implement. Each method is a sig
 ended by `;`, or since R1b a default body an impl that writes none gets, whose first
 parameter is `self: Self`. A trait
 is in the type namespace and is not a type: it is written as a type parameter's bound,
-`[T: Show]`, and never as the type of a value. See `docs/user/spec.md`, *Traits and methods*.
+`[T: Show]`, or after `dyn`. See `docs/user/spec.md`, *Traits and methods*.
 
 ```nazm
 pub trait Show { fn show(self: Self) -> Str; fn shout(self: Self, n: Int) -> Str ! {}; } fn main() -> Int { 0 }
@@ -1249,7 +1263,7 @@ fn f(n: Int) -> Int { n } fn main() -> Int { f(1) }
 ### `type`
 
 ```ebnf
-type = function_type | array_type | tuple_type | [ qualifier ] , IDENT , [ type_arguments ] ;
+type = function_type | array_type | tuple_type | [ "dyn" ] , [ qualifier ] , IDENT , [ type_arguments ] ;
 ```
 
 A name, applied to type arguments or not. Which names are types — `Int`, `Bool`,
@@ -1259,6 +1273,8 @@ identifier here and the checker reports `N0305` for one that is not a type. A gr
 that listed them would be claiming the parser rejects `fn f(x: Widget)`, which it does
 not — it parses it and then says what is wrong with it, which is how one mistake stays
 one error. How many arguments a name takes is the checker's too (`N0351` – `N0353`).
+0.14: `dyn Show` is the type of a value of any type that implements the trait; the seed's parser, which reads
+these examples, has none. See `docs/user/spec.md`, *Trait objects*.
 
 ```nazm
 fn f(c: Chan) -> Int { 0 } fn main() -> Int { f(chan_new(1)) }
@@ -1774,7 +1790,7 @@ fn main() -> Int { let t = ((1, 2), 3); t.0.1 + t.1 }
 ### `atom`
 
 ```ebnf
-atom = INTEGER | FLOAT | STRING | FSTRING | "true" | "false" | IDENT | qualifier , IDENT | call | construction | variant_construction | if_expression | if_let_expression | match_expression | closure | short_closure | map_literal | array | tuple | "(" , expression , ")" ;
+atom = INTEGER | FLOAT | STRING | FSTRING | "true" | "false" | IDENT | qualifier , IDENT | call | construction | "dyn" , [ qualifier ] , IDENT , "(" , expression , ")" | variant_construction | if_expression | if_let_expression | match_expression | closure | short_closure | map_literal | array | tuple | "(" , expression , ")" ;
 ```
 
 A `FLOAT` is digits, `.` and digits, and/or an exponent: `1.5`, `2e9` (Gate 2). An
@@ -1784,6 +1800,8 @@ one between `"""` lines (`docs/user/spec.md`, *Multi-line and raw strings*): one
 lexer reads them.
 An `FSTRING` (R1a, L4) is `f"…"` or `f"""…"""` whose `{expr}` and `{expr:spec}` holes are
 expressions (`docs/user/spec.md`, *String interpolation*).
+`dyn Show(value)` is a trait object made of the value (0.14; `docs/user/spec.md`, *Trait objects*). `dyn` is a word
+only before a name on its own line.
 
 ```nazm
 fn main() -> Int { 1 }

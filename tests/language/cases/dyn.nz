@@ -1,0 +1,164 @@
+// `dyn Trait`: values of different types behind one trait, each with its own functions.
+use "@std/hashmap"
+
+trait Show {
+    fn show(self: Self) -> Str;
+    fn twice(self: Self) -> Str { str_concat(self.show(), self.show()) }
+    fn scaled(self: Self, by: Int, mark: Str) -> Str;
+}
+
+struct Point { x: Int, y: Int }
+
+struct Names { all: Strs }
+
+enum Shape { Dot, Line(length: Int) }
+
+struct Pair[T] { a: T, b: T }
+
+impl Show for Point {
+    fn show(self: Point) -> Str { f"({self.x}, {self.y})" }
+    fn scaled(self: Point, by: Int, mark: Str) -> Str { Point(self.x * by, self.y * by).show() + mark }
+}
+
+impl Show for Names {
+    fn show(self: Names) -> Str { str_join(self.all, "+") }
+    fn twice(self: Names) -> Str { f"2 x {self.show()}" }
+    fn scaled(self: Names, by: Int, mark: Str) -> Str {
+        strs_push(self.all, mark);
+        f"{strs_len(self.all) * by}"
+    }
+}
+
+impl Show for Shape {
+    fn show(self: Shape) -> Str { match self { Dot => "dot", Line(n) => f"line {n}" } }
+    fn scaled(self: Shape, by: Int, mark: Str) -> Str { match self { Dot => mark, Line(n) => f"line {n * by}{mark}" } }
+}
+
+impl Show for Int {
+    fn show(self: Int) -> Str { f"{self}" }
+    fn scaled(self: Int, by: Int, mark: Str) -> Str { f"{self * by}{mark}" }
+}
+
+impl Show for Str {
+    fn show(self: Str) -> Str { self }
+    fn scaled(self: Str, by: Int, mark: Str) -> Str { self + mark }
+}
+
+impl [T: Show] Show for Pair[T] {
+    fn show(self: Pair[T]) -> Str { f"<{self.a} {self.b}>" }
+    fn scaled(self: Pair[T], by: Int, mark: Str) -> Str { self.a.scaled(by, mark) + self.b.scaled(by, mark) }
+}
+
+// A trait whose methods have effects, and take a capability.
+trait Out {
+    fn write(self: Self, out: OutCap) -> Int ! { io };
+    fn count(self: Self) -> Int;
+}
+
+struct Counter { said: Cell[Int], word: Str }
+
+impl Out for Counter {
+    fn write(self: Counter, out: OutCap) -> Int ! { io } {
+        cell_set(self.said, cell_get(self.said) + 1);
+        println(f"{self.word} {cell_get(self.said)}");
+        cell_get(self.said)
+    }
+    fn count(self: Counter) -> Int { cell_get(self.said) }
+}
+
+// A trait that gives out trait objects, its own among them.
+trait Node {
+    fn name(self: Self) -> Str;
+    fn next(self: Self) -> Option[dyn Node];
+    fn shown(self: Self) -> dyn Show;
+}
+
+struct End { name: Str }
+
+struct Step { name: Str, after: dyn Node }
+
+impl Node for End {
+    fn name(self: End) -> Str { self.name }
+    fn next(self: End) -> Option[dyn Node] { None }
+    fn shown(self: End) -> dyn Show { dyn Show(self.name) }
+}
+
+impl Node for Step {
+    fn name(self: Step) -> Str { self.name }
+    fn next(self: Step) -> Option[dyn Node] { Some(self.after) }
+    fn shown(self: Step) -> dyn Show { dyn Show(Pair[Str](self.name, "-")) }
+}
+
+// Held in a record, and in an immutable list, which a trait object's own value may hold.
+struct Framed { left: Str, inner: dyn Show }
+
+struct Group { items: Chain[dyn Show] }
+
+impl Show for Framed {
+    fn show(self: Framed) -> Str { self.left + self.inner.show() }
+    fn scaled(self: Framed, by: Int, mark: Str) -> Str { self.inner.scaled(by, mark) }
+}
+
+impl Show for Group {
+    fn show(self: Group) -> Str {
+        let parts = strs_new()
+        for item in self.items { strs_push(parts, item.show()) }
+        "[" + str_join(parts, ", ") + "]"
+    }
+    fn scaled(self: Group, by: Int, mark: Str) -> Str { mark }
+}
+
+fn joined(xs: Vec[dyn Show]) -> Str {
+    let parts = strs_new()
+    for x in xs { strs_push(parts, x.show()) }
+    str_join(parts, " ")
+}
+
+fn choose(n: Int) -> dyn Show {
+    if n == 0 { return dyn Show(Dot) }
+    if n < 5 { dyn Show(n) } else { dyn Show(f"{n} is many") }
+}
+
+fn first[T](xs: Vec[T]) -> Option[T] { if vec_len(xs) == 0 { None } else { Some(vec_get(xs, 0)) } }
+
+fn main(io: IoCap) -> Int ! { io } {
+    let words: Strs = ["a", "b"]
+    let xs: Vec[dyn Show] = vec_new()
+    vec_push(xs, dyn Show(Point(1, 2)))
+    vec_push(xs, dyn Show(Names(words)))
+    vec_push(xs, dyn Show(Line(7)))
+    vec_push(xs, dyn Show(40 + 2))
+    vec_push(xs, dyn Show("text"))
+    vec_push(xs, dyn Show(Pair[Int](1, 2)))
+    vec_push(xs, dyn Show(Pair[Str]("l", "r")))
+    println(joined(xs));
+    for x in xs { println(x.twice() + " " + x.scaled(3, "!")); }
+    // The value is shared, as a copy of its type is: what `scaled` pushed is seen here.
+    println(f"{strs_len(words)}");
+    println(f"{xs[0]} {choose(0)} {choose(3).show()} {choose(9).twice()}");
+    println(Show.show(xs[1]));
+    match first(xs) { Some(x) => println(x.scaled(10, "")), None => println("none") };
+
+    let c = Counter(said: cell_new(0), word: "said")
+    let outs: Vec[dyn Out] = [dyn Out(c), dyn Out(c)]
+    for o in outs { println(f"{o.write(io)}"); }
+    println(f"{outs[0].count()} {cell_get(c.said)}");
+
+    let mut at = dyn Node(Step(name: "one", after: dyn Node(Step(name: "two", after: dyn Node(End(name: "three"))))))
+    let mut going = true
+    while going {
+        println(at.name() + at.shown().show());
+        match at.next() { Some(n) => { at = n }, None => { going = false } }
+    }
+
+    let group = Group(items: chain_from_vec([vec_get(xs, 0), vec_get(xs, 2)]))
+    println(dyn Show(Framed(left: "> ", inner: dyn Show(group))).show());
+    let named: HashMap[Str, dyn Show] = hashmap_new()
+    hashmap_set(named, "p", vec_get(xs, 0))
+    match hashmap_get(named, "p") { Some(p) => println(p.show()), None => println("none") };
+    // `dyn` is a name everywhere else.
+    let dyn = 3
+    let held = fn() -> Str { dyn Show(dyn).show() }
+    println(held() + f"{dyn}");
+    0
+}

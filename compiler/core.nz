@@ -154,9 +154,20 @@ pub fn cr_core_units(f: Facts, dir: Str, keys: Strs, io: IoCap) -> Str {
     let fresh = strs_new();
     let fresh_owner = ints_new();
     let mut i = 0;
-    while i < ck_fn_count(c) {
-        let mm = ck_fn_module(c, i);
-        let id = fx_fn_identity(f, i);
+    let objects = co_dyn_functions(f);
+    while i < ck_fn_count(c) + vec_len(objects) {
+        // A trait object's functions come after the program's, each module's in order.
+        let object = i >= ck_fn_count(c);
+        let mut mm = 0;
+        let mut id = "";
+        if object {
+            let d = vec_get(objects, i - ck_fn_count(c));
+            mm = ck_dyn_module(c, d.at);
+            id = d.id;
+        } else {
+            mm = ck_fn_module(c, i);
+            id = fx_fn_identity(f, i);
+        }
         let mut line = "";
         if ints_get(have, mm) == 1 {
             // Only the module's own run, from after its last function found: a unit lists its
@@ -185,7 +196,9 @@ pub fn cr_core_units(f: Facts, dir: Str, keys: Strs, io: IoCap) -> Str {
             }
         }
         if line == "" {
-            line = str_concat(str_concat(id, str_from_byte(9)), cr_function(f, i));
+            let mut text = "";
+            if object { text = co_dyn_function(f, vec_get(objects, i - ck_fn_count(c)), false); } else { text = cr_function(f, i); }
+            line = str_concat(str_concat(id, str_from_byte(9)), text);
             strs_push(fresh, line);
             ints_push(fresh_owner, mm);
         }
@@ -400,6 +413,16 @@ fn cr_functions_with(f: Facts, src: Bool) -> Str {
         strs_push(out, fx_fn_identity(f, i));
         strs_push(out, str_from_byte(9));
         strs_push(out, cr_function_with(f, i, src));
+        strs_push(out, co_nl());
+        i = i + 1;
+    }
+    let objects = co_dyn_functions(f);
+    i = 0;
+    while i < vec_len(objects) {
+        let d = vec_get(objects, i);
+        strs_push(out, d.id);
+        strs_push(out, str_from_byte(9));
+        strs_push(out, co_dyn_function(f, d, src));
         strs_push(out, co_nl());
         i = i + 1;
     }
@@ -657,6 +680,14 @@ pub fn cr_function(f: Facts, i: Int) -> Str { cr_function_with(f, i, false) }
 
 // `cr_function`, with the positions `--with-sources` adds where `src`.
 fn cr_function_with(f: Facts, i: Int, src: Bool) -> Str {
+    let lo = co_lowering(f, i, ck_fn_module(fx_checker(f), i), src);
+    let text = co_function(lo, i);
+    if co_halted(lo) { return str_concat("- ", strs_get(lo.stop, 0)); }
+    text
+}
+
+// The state to lower one function of module `mm` with.
+fn co_lowering(f: Facts, i: Int, mm: Int, src: Bool) -> Lo {
     let c = fx_checker(f);
     let idents = strs_new();
     let mut m = 0;
@@ -670,15 +701,184 @@ fn cr_function_with(f: Facts, i: Int, src: Bool) -> Str {
     ints_push(lo.rres, 0 - 1);
     ints_push(lo.rres, 0 - 1);
     ints_push(lo.st, i);
-    ints_push(lo.st, ck_fn_module(c, i));
-    ints_push(lo.st, fx_module_base(f, ck_fn_module(c, i)));
+    ints_push(lo.st, mm);
+    ints_push(lo.st, fx_module_base(f, mm));
     ints_push(lo.st, 0);
     ints_push(lo.st, 0);
     ints_push(lo.last, 0 - 1);
     ints_push(lo.last, 0);
-    let text = co_function(lo, i);
+    lo
+}
+
+// --- trait objects (`language-step-9`, D5) --------------------------------------------------------
+//
+// A `dyn Trait` is a record of one closure a method, in the trait's order, each capturing the value and calling what the
+// method is for its type. The engines have nothing new to do. The closures' functions are written here, once for a
+// trait and type in a module that makes one of them; the checker has no function for them.
+
+// Method `method` of the place `at` a trait object is made, and its function's name and identity.
+struct DynFn { at: Int, method: Int, name: Str, id: Str }
+
+// Every such function, module by module.
+fn co_dyn_functions(f: Facts) -> Vec[DynFn] {
+    let c = fx_checker(f);
+    let out = vec_new[DynFn]();
+    let mut u = 0;
+    while u < ck_dyn_count(c) {
+        let mut k = 0;
+        while k < ck_trait_method_count(c, ck_dyn_use_trait(c, u)) {
+            vec_push(out, co_dyn_fn(f, u, k));
+            k = k + 1;
+        }
+        u = u + 1;
+    }
+    out
+}
+
+fn co_dyn_fn(f: Facts, u: Int, k: Int) -> DynFn {
+    let c = fx_checker(f);
+    let tr = ck_dyn_use_trait(c, u);
+    let m = ck_dyn_module(c, u);
+    let owner = co_dyn_owner(c, u);
+    // Two types, or two traits, may be shown alike, so they are numbered, as the closures of a function are.
+    let mut n = 0;
+    let mut v = 0;
+    while v < u {
+        if ck_dyn_module(c, v) == m && co_dyn_owner(c, v) == owner { n = n + 1; }
+        v = v + 1;
+    }
+    let name = str_concat(str_concat(str_concat(owner, "/"), ck_trait_method_name(c, tr, k)), str_concat("#", int_to_str(n)));
+    DynFn(at: u, method: k, name: name, id: str_concat(str_concat(fx_module_identity(f, m), "::fn "), name))
+}
+
+fn co_dyn_owner(c: Ck, u: Int) -> Str {
+    let shown = ck_show(c, ck_dyn_use_type(c, u));
+    // The type without its arguments: an instance's identity is written in brackets.
+    let mut n = 0;
+    while n < str_len(shown) && str_byte(shown, n) != 91 { n = n + 1; }
+    str_concat(str_concat(ck_trait_name(c, ck_dyn_use_trait(c, u)), "/dyn/"), str_slice(shown, 0, n))
+}
+
+// One such function: a closure's, which is handed the closure and the method's arguments, and captures the value.
+fn co_dyn_function(f: Facts, d: DynFn, src: Bool) -> Str {
+    let c = fx_checker(f);
+    let tr = ck_dyn_use_trait(c, d.at);
+    let ty = ck_dyn_use_type(c, d.at);
+    let lo = co_lowering(f, 0 - 1, ck_dyn_module(c, d.at), src);
+    let span = sx_field(lo.t, ck_dyn_node(c, d.at), "span");
+    let ft = ck_dyn_method_ty(c, tr, d.method);
+    let n = ck_type_arg_count(c, ft) - 1;
+    let ret = ck_type_arg(c, ft, n);
+    let at = co_tree_span(lo, span);
+    co_local(lo, 0 - 2, "env", ft, 0 - 1, "param", at);
+    let mut k = 0;
+    while k < n {
+        co_local(lo, 0 - 2, str_concat("arg", int_to_str(k + 1)), ck_type_arg(c, ft, k), 0 - 1, "param", at);
+        k = k + 1;
+    }
+    let held = co_local(lo, 0 - 2, "self", ty, 0 - 1, "let", "synthetic");
+    let args = strs_new();
+    strs_push(args, co_read(lo, held, span));
+    k = 0;
+    while k < n {
+        strs_push(args, co_read(lo, k + 1, span));
+        k = k + 1;
+    }
+    // The impl's method, at the type's arguments where the impl is a generic type's; else the trait's default, at the type.
+    let mut target = ck_dyn_target(c, d.at, d.method);
+    let targs = strs_new();
+    if target < 0 {
+        target = ck_trait_method_default(c, tr, d.method);
+        strs_push(targs, json_str(co_durable(lo, ty)));
+    } else {
+        k = 0;
+        while k < ck_fn_type_params(c, target) {
+            strs_push(targs, json_str(co_durable(lo, ck_type_arg(c, ty, k))));
+            k = k + 1;
+        }
+    }
+    if target < 0 { return "- a trait object's method that nothing defines"; }
+    let call = strs_new();
+    strs_push(call, co_field_first("callee", json_str(fx_fn_identity(f, target))));
+    strs_push(call, co_field("type_args", co_list(targs)));
+    strs_push(call, co_field("args", co_list(args)));
+    let tail = co_node(lo, "call", co_callee_at(lo, str_join(call, ""), span), ret, span);
+    let body = co_block_json(lo, false, co_list_one(int_to_str(held)), strs_new(), tail, span);
+    let does = co_effect_list(ck_fn_type_effects(c, ft));
+    let effects = strs_new();
+    strs_push(effects, co_field_first("declared", does));
+    strs_push(effects, co_field("required", does));
+    strs_push(effects, co_field("published", does));
+    strs_push(effects, co_field("pure", co_json_bool(ck_fn_type_effects(c, ft) == 0)));
+    let caps = ints_new();
+    k = 0;
+    while k < n {
+        ints_push(caps, ck_type_arg(c, ft, k));
+        k = k + 1;
+    }
+    let attributes = strs_new();
+    strs_push(attributes, co_field_first("export", "null"));
+    strs_push(attributes, co_field("section", "null"));
+    strs_push(attributes, co_field("interrupt", "null"));
+    strs_push(attributes, co_field("task", "null"));
+    strs_push(attributes, co_field("on_failure", "false"));
+    let out = strs_new();
+    strs_push(out, co_field_first("def", json_str(d.id)));
+    strs_push(out, co_field("module", json_str(fx_module_identity(f, co_g(lo, co_s_module())))));
+    strs_push(out, co_field("name", json_str(d.name)));
+    strs_push(out, co_field("type_params", "0"));
+    strs_push(out, co_field("params", int_to_str(n + 1)));
+    strs_push(out, co_field("ret", json_str(co_durable(lo, ret))));
+    strs_push(out, co_field("effects", co_object(effects)));
+    strs_push(out, co_field("authority", co_authority_of(lo, caps)));
+    strs_push(out, co_field("locals", co_locals(lo)));
+    strs_push(out, co_field("consts", "[]"));
+    strs_push(out, co_field("loops", "0"));
+    strs_push(out, co_field("pub", "false"));
+    strs_push(out, co_field("closure", "true"));
+    strs_push(out, co_field("captures", co_list_one(int_to_str(held))));
+    strs_push(out, co_field("attributes", co_object(attributes)));
+    strs_push(out, co_field("at", json_str(at)));
+    strs_push(out, co_field("body", body));
+    let text = co_digested(lo, out);
     if co_halted(lo) { return str_concat("- ", strs_get(lo.stop, 0)); }
     text
+}
+
+// `dyn Trait(value)`: the value once, then a closure over it for each method.
+fn co_dyn(lo: Lo, e: Int) -> Str {
+    let c = lo.c;
+    let t = lo.t;
+    let span = sx_field(t, e, "span");
+    let u = ck_dyn_at(c, co_abs_s(lo, span), co_abs_e(lo, span));
+    if u < 0 { return co_stopped(lo, "a trait object the checker did not record"); }
+    let tr = ck_dyn_use_trait(c, u);
+    let value = co_expr(lo, sx_field(t, e, "value"));
+    if co_halted(lo) { return ""; }
+    let held = co_temp(lo, "object", ck_dyn_use_type(c, u), span);
+    let n = ck_trait_method_count(c, tr);
+    let fields = strs_new();
+    let mut k = 0;
+    while k < n {
+        let made = strs_new();
+        strs_push(made, co_field_first("function", json_str(co_dyn_fn(lo.f, u, k).id)));
+        strs_push(made, co_field("captures", co_list_one(int_to_str(held))));
+        let o = strs_new();
+        strs_push(o, co_field_first("field", int_to_str(k)));
+        strs_push(o, co_field("name", json_str(ck_trait_method_name(c, tr, k))));
+        strs_push(o, co_field("value", co_node(lo, "closure", str_join(made, ""), ck_dyn_method_ty(c, tr, k), span)));
+        strs_push(fields, co_object(o));
+        k = k + 1;
+    }
+    let members = strs_new();
+    strs_push(members, co_field_first("arity", int_to_str(n)));
+    strs_push(members, co_field("fields", co_list(fields)));
+    let ty = ck_dyn_ty(c, tr);
+    let record = co_node(lo, "record", str_join(members, ""), ty, span);
+    let stmts = strs_new();
+    strs_push(stmts, co_let(held, value));
+    let body = co_block_json(lo, false, co_list_one(int_to_str(held)), stmts, record, span);
+    co_node(lo, "block", co_field_first("body", body), ty, span)
 }
 
 fn co_function(lo: Lo, i: Int) -> Str {
@@ -809,7 +1009,11 @@ fn co_function(lo: Lo, i: Int) -> Str {
     strs_push(out, co_field("attributes", co_object(attributes)));
     strs_push(out, co_field("at", json_str(co_tree_span(lo, sx_field(t, node, "span")))));
     strs_push(out, co_field("body", body));
-    // Its digests, from what is printed (`digest.nz`), after `authority`.
+    co_digested(lo, out)
+}
+
+// A function's object from its members, with its digests, from what is printed (`digest.nz`), after `authority`.
+fn co_digested(lo: Lo, out: Strs) -> Str {
     let digest = cdg_digest(co_object(out));
     if digest == "" { return co_stopped(lo, "what its digest needs, not printed"); }
     let whole = strs_new();
@@ -1052,11 +1256,23 @@ fn co_stopped(lo: Lo, why: Str) -> Str {
 // The capabilities it is handed, each kind once, in `CapabilityKind::ALL`'s order.
 fn co_authority(lo: Lo, i: Int) -> Str {
     let c = lo.c;
+    let types = ints_new();
+    let mut k = 0;
+    while k < ck_fn_param_count(c, i) {
+        ints_push(types, ck_fn_param_ty(c, i, k));
+        k = k + 1;
+    }
+    co_authority_of(lo, types)
+}
+
+// The same, of parameters of these types.
+fn co_authority_of(lo: Lo, types: Ints) -> Str {
+    let c = lo.c;
     let orders = ints_new();
     let names = strs_new();
     let mut k = 0;
-    while k < ck_fn_param_count(c, i) {
-        let pt = ck_fn_param_ty(c, i, k);
+    while k < ints_len(types) {
+        let pt = ints_get(types, k);
         if ck_is_cap(c, pt) {
             let o = ck_cap_order(c, pt);
             let mut at = 0;
@@ -2182,6 +2398,7 @@ fn co_expr(lo: Lo, e: Int) -> Str {
     }
     if k == "Var" { return co_var(lo, sx_text(t, sx_field(t, e, "name")), span); }
     if k == "Closure" { return co_closure(lo, e); }
+    if k == "Dyn" { return co_dyn(lo, e); }
     // `~x` (`ExprKind::Complement`), of its operand's type, at the operator.
     if k == "BitNot" {
         let operand = co_expr(lo, sx_field(t, e, "operand"));
@@ -3963,6 +4180,28 @@ fn co_method(lo: Lo, ms: Int, span: Int, recv: Int, rname: Str, rspan: Int, rest
     co_node(lo, "call", co_callee_at(lo, str_join(fields, ""), ms), ret, span)
 }
 
+// A method call on a trait object: a call through the function value its record has for the method.
+fn co_dyn_call(lo: Lo, tm: Int, args: Strs, ms: Int, span: Int) -> Str {
+    let c = lo.c;
+    let tr = ck_method_trait(c, tm);
+    let k = tm - ck_trait_method_first(c, tr);
+    let ft = ck_dyn_method_ty(c, tr, k);
+    let read = strs_new();
+    strs_push(read, co_field_first("field", int_to_str(k)));
+    strs_push(read, co_field("name", json_str(ck_trait_method_name(c, tr, k))));
+    strs_push(read, co_field("base", strs_get(args, 0)));
+    let rest = strs_new();
+    let mut i = 1;
+    while i < strs_len(args) {
+        strs_push(rest, strs_get(args, i));
+        i = i + 1;
+    }
+    let fields = strs_new();
+    strs_push(fields, co_field_first("callee", co_node(lo, "field", str_join(read, ""), ft, ms)));
+    strs_push(fields, co_field("args", co_list(rest)));
+    co_node(lo, "call_indirect", co_callee_at(lo, str_join(fields, ""), ms), ck_fn_type_ret(c, ft), span)
+}
+
 // A call through a trait's bound, or of a derived method (`CallTrait`): the trait's method, the
 // receiver's type as the calling body sees it, the arguments (`pre` lowered, then `rest`), and
 // the method's result at that type.
@@ -3979,6 +4218,7 @@ fn co_trait_call(lo: Lo, site: Int, pre: Strs, rest: Ints, ms: Int, span: Int) -
         i = i + 1;
     }
     if co_halted(lo) { return ""; }
+    if ck_is_dyn(c, ck_type_arg(c, ft, 0)) { return co_dyn_call(lo, tm, args, ms, span); }
     let tr = ck_method_trait(c, tm);
     let key = str_concat(str_concat(fx_trait_identity(lo.f, tr), "."), ck_trait_method_name(c, tr, tm - ck_trait_method_first(c, tr)));
     let fields = strs_new();

@@ -1,0 +1,6 @@
+// A type of the same name as another module's, with its own impl.
+use "shapes.nz" as s
+
+pub struct Point { w: Int, h: Int }
+
+impl s::Area for Point { fn area(self: Point) -> Int { self.w * self.h } }

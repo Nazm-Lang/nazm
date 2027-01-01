@@ -18,7 +18,12 @@
 - [ ] 2.6 The same under Linux and Windows
 
 ## 3. Trait objects
-- [ ] 3.1 `dyn Trait` and `dyn Trait(v)`; 3.2 refusals; 3.3 the cost of a call and of making one, measured
+- [x] 3.1 `dyn Trait` and `dyn Trait(v)`, in the interpreter and both backends, across modules, in generic functions
+- [x] 3.2 Refusals `N0642`, `N0643`, and `N0616` for an object that could own itself
+- [x] 3.3 Cost counted: a closure a method to make one, nothing to call one (`design.md`, D5)
+- [x] 3.4 `tests/language` (`dyn`, `dyn-ends`, `dyn-flow`, `dyn-generic`, `dyn-modules`, `dyn-names`, `dyn-refused`, `dyn-unseen`), nothing left allocated, 2027-01-01
+- [x] 3.5 Eighteen mutation entries, each applied by hand and caught, 2027-01-01
+- [ ] 3.6 Time of a call and of making one, measured; the same under Linux and Windows; the tree-sitter grammar
 
 ## 4. Generic traits
 - [ ] 4.1 Declarations, impls, lookup; 4.2 bounds; 4.3 persisted interfaces

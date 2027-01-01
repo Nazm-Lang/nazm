@@ -989,6 +989,7 @@ killers = [{ package = "nazm-cache", lib = true, name = "key::tests::every_input
 
 # Repointed by the compiler-speed round (warm `nazm check`): the key is recomputed in `head`, which
 # both readers of an entry share, one indentation level out.
+
 [[mutation]]
 name = "a-cache-entry-is-trusted-because-it-parsed"
 why = """
@@ -1462,6 +1463,7 @@ replace = "            Some(Owns::Record(_)) => continue,"
 killers = [{ package = "nazm-cli", test = "cli_m_r", name = "memory::a_nested_record_releases_through_both_levels" }]
 
 # `a-field-replacement-releases-before-it-takes` is retired by N40: MIR moves the new value into the field from a temporary that already owns it, so there is no take left to reorder: releasing the old field first is then harmless, and the defect is not expressible. The take itself — the retain that makes a projected or copied value owned — is `a-projection-out-of-a-temporary-is-only-borrowed` and `a-binding-does-not-take-the-reference-it-stores`.
+
 [[mutation]]
 name = "a-projection-out-of-a-temporary-is-only-borrowed"
 why = """
@@ -1621,6 +1623,7 @@ killers = [{ package = "nazm-cli", test = "cli_a_b", name = "build::a_nested_mat
 # disabled `UserTypes::layout_cycle`, which has had no caller since N11 moved the checker to
 # `ownership_cycles`. A mutation of dead code cannot be observed, so no test was missing;
 # the rule itself moved. The entry below attacks the rule where it now lives.
+
 [[mutation]]
 name = "an-inline-containment-cycle-is-not-refused"
 why = """
@@ -1638,6 +1641,7 @@ replace = """    let cycles: Vec<_> = res
         .filter(|c| !matches!(c.reach, nazm_sema::Reach::Inline))
         .collect();"""
 killers = [{ package = "nazm-cli", test = "cli_m_r", name = "ownership_cycles::every_inline_cycle_is_refused_within_a_bound" }]
+
 [[mutation]]
 name = "a-private-type-leaks-through-a-public-signature"
 why = """
@@ -1922,6 +1926,7 @@ replace = """        self.cleanup_to(self.stack.len().max(depth), at);
 killers = [{ package = "nazm-cli", test = "cli_c_d", name = "concurrent::a_break_out_of_a_scope_still_waits_for_its_tasks" }]
 
 # `a-continue-keeps-the-value-it-was-building` is retired by N40: MIR has one cleanup stack: a value being built is a temporary on it like any other, so the `building` half this injected no longer exists apart from `a-break-keeps-what-the-expression-was-holding`.
+
 [[mutation]]
 name = "a-transfer-releases-what-the-loop-around-it-is-holding"
 why = """
@@ -2463,6 +2468,7 @@ replace = """            self.pop_to(depth, arm.at);
 killers = [{ package = "nazm-cli", test = "cli_m_r", name = "memory::a_matched_sequence_handle_is_the_one_it_names" }]
 
 # `a-statement-match-never-lets-go-of-what-it-matched` is retired by N40: MIR lowers statement and value `match` by one function, whose drop is `a-match-never-lets-go-of-what-it-matched`.
+
 [[mutation]]
 name = "an-emitted-block-uses-its-tail-after-a-transfer"
 why = """
@@ -2982,6 +2988,7 @@ killers = [{ package = "nazm-cli", test = "cli_e_l", name = "equality::record_eq
 # `n13-native-the-left-temporary-leaks` is retired by N40: equivalent under MIR for the reason `a-string-comparison-keeps-its-operands` is: the cleanup stack drops an operand temporary at its region's end.
 
 # `n13-native-the-right-temporary-leaks` is retired by N40: equivalent under MIR, as `n13-native-the-left-temporary-leaks`.
+
 [[mutation]]
 name = "n13-native-operands-are-released-before-they-are-compared"
 why = """
@@ -5808,6 +5815,7 @@ killers = [{ package = "nazm-cli", test = "cli_s_z", name = "summary::a_build_wh
 
 # Repointed by the compiler-speed round: clang's outcomes are read in link order after the jobs
 # ran side by side, each job carrying its `.ll`.
+
 [[mutation]]
 name = "n31-a-refused-compile-is-a-rejection"
 why = "a build whose clang refused the IR is summarized as the program rejected, as if a diagnostic said why"
@@ -6109,6 +6117,7 @@ replace = "            (Some(x), Some(y)) => x.total_cmp(&y).then(a.cmp(&b)),"
 killers = [{ package = "xtask", bin = "xtask", name = "suite::tests::the_longest_start_first_and_the_unknown_before_the_known" }]
 
 # R1: what CI leaves out, and what the release's build-input digest covers.
+
 [[mutation]]
 name = "r1-a-guarded-target-runs-on-the-host"
 why = "the host-safe subset no longer recognises a target that calls the containment guard, so CI runs a compiler stage uncontained (or fails on the guard)"
@@ -8925,6 +8934,7 @@ replace = "        ReferenceTarget::Local(l) => ReferenceTarget::Local(l),"
 killers = [{ package = "nazm-service", test = "closures", name = "a_captured_binding_is_one_binding_to_references" }]
 
 # R1-C1: a named function written as a value is a use of it in the reference index.
+
 [[mutation]]
 name = "r1c1-a-function-value-is-no-use"
 why = "a named function written as a value, `apply_twice(double, 5)`, is left out of the reference index, so references, the LSP, snapshots and rename miss it"
@@ -11266,6 +11276,7 @@ killers = [{ package = "nazm-cli", test = "cli_e_l", name = "lsp::ranged_changes
 
 # Repointed by the compiler-speed round: the unit's module and source are checked in one test of
 # the unit read with the entry, the source on a line of its own.
+
 [[mutation]]
 name = "n77-a-unit-of-other-text-is-read"
 why = "an entry's unit is read whatever source text it claims, so its ranges point into text the module does not contain"
@@ -11276,6 +11287,7 @@ killers = [{ package = "nazm-cache", test = "store", name = "a_unit_of_another_m
 
 # Repointed by the compiler-speed round: a reused entry's unit is an `Option` now (a check does
 # not read it; `nazm resolve` does), passed on as it is.
+
 [[mutation]]
 name = "n77-a-reused-module-forgets-its-unit"
 why = "a reused module's stored unit is dropped, so a reader of its names finds none"
@@ -13314,6 +13326,7 @@ struct RawManifest {'''
 killers = [{ package = "nazm-package", lib = true, name = "tests::a_manifest_cannot_name_a_program_to_run" }]
 
 # Repointed by the compiler-speed round: `read` checks the digest of the entry it parsed.
+
 [[mutation]]
 name = "q1-an-entry-s-facts-are-believed"
 why = "a check entry's provenance facts are used without their digest, so an edited sink list turns a refused flow into `ok`"
@@ -13482,6 +13495,7 @@ file = "crates/nazm-cli/src/exit.rs"
 find = "            .all(|d| d.code == nazm_diag::codes::MODULE_NOT_FOUND)"
 replace = "            .all(|_| true)"
 killers = [{ package = "nazm-cli", bin = "nazm", name = "exit::tests::a_load_is_3_only_when_every_failure_is_a_module_not_found" }]
+
 [[mutation]]
 name = "q1c1-a-missing-link-is-the-toolchains"
 why = "a `--link` file that does not exist is reported as a toolchain failure (4), the status it had before the contract was frozen"
@@ -13690,6 +13704,7 @@ killers = [{ package = "nazm-cli", test = "cli_m_r", name = "process::a_program_
 
 # Repointed by R1d (2026-10-14): the decoding moved, unchanged, into `decoded`, which `os_wait`,
 # `os_try_wait` and `os_wait_until` share.
+
 [[mutation]]
 name = "g2-the-interpreter-reports-a-signal-as-a-code"
 why = "the interpreter reports a child ended by a signal as exiting with the signal's number, where every native build says 256 and the signal"
@@ -15745,6 +15760,7 @@ killers = [{ package = "nazm-cli", test = "cli_c_d", name = "default_methods::a_
 # disabled in `nazm-mir/src/instance.rs` plans nothing that path does not: a default reached only
 # through a bound (`fn tagged[T: Describe](x: T) -> Str { x.tag() }`) builds and runs without it.
 # `r1b-a-bound-call-to-a-default-takes-no-type` attacks the rule where it lives.
+
 [[mutation]]
 name = "r1b-the-interpreter-drops-a-defaulted-impl"
 why = "Core IR's impl table keeps an impl only if it writes every method, so the interpreter finds no impl for a type that uses a default"
@@ -15895,6 +15911,7 @@ killers = [{ package = "nazm-cli", test = "cli_c_d", name = "defer::a_deferred_b
 # before it grew walks again, so the deferred body walked where it is written already sees what is
 # assigned after it. The second walk, at the block's end, is redundant. The mutant below removes
 # both walks, which is the rule.
+
 [[mutation]]
 name = "r1b-provenance-never-reads-a-defer"
 why = "provenance never walks a deferred body, so what it writes is unchecked against the flow policy"
@@ -16330,6 +16347,7 @@ killers = [{ package = "nazm-cli", test = "cli_c_d", name = "derive_json::a_deri
 
 # Repointed by the compiler-speed round: the loader expands through `expand_in`, which hands back
 # the parse it made when nothing was derived.
+
 [[mutation]]
 name = "r1c-the-loader-does-not-expand-derives"
 why = "the loader reads a file without expanding its derives, so no derived function exists"
@@ -17343,6 +17361,7 @@ killers = [{ package = "nazm-cli", test = "cli_m_r", name = "process_control::a_
 # Caught where Nazm is released (macOS: `posix_spawnp` would answer otherwise), and without a
 # visible effect inside the Linux container, whose `posix_spawn` refuses a file as the child's
 # directory with `ENOTDIR` itself — the runtime's own answer (R1 close, 2026-10-14).
+
 [[mutation]]
 name = "r1d-a-file-is-taken-for-a-child-s-directory"
 why = """a file named as a child's directory is not refused as one, so the system's own folding answers
@@ -18064,6 +18083,7 @@ file = "crates/nazm-core/src/lower.rs"
 find = '''            AstExpr::Binary { op_span, lhs, .. } if self.res.named_method(*op_span) => {'''
 replace = '''            AstExpr::Binary { op_span, lhs, .. } if self.res.named_method(*op_span) && false => {'''
 killers = [{ package = "nazm-cli", test = "cli_c_d", name = "conveniences::strings_add_and_a_loop_of_adds_stays_linear" }]
+
 [[mutation]]
 name = "r1-main-given-out-beside-its-iocap"
 why = "a `main` that writes an `IoCap` is given an `out: OutCap` as well, so it keeps printing after it has given its written authority away"
@@ -18373,6 +18393,7 @@ killers = [{ package = "nazm-cli", test = "cli_s_z", name = "shorter_forms::an_e
 
 # Repointed by the compiler-speed round: `prelude_named` reads the tokens of the loader's own
 # parse rather than scanning the text again.
+
 [[mutation]]
 name = "r1-5-the-prelude-imports-nothing"
 why = "a program module that names `split`, `hashmap_new` or `top` with no `use` is not given the standard module that has it (D9)"
@@ -22244,3 +22265,196 @@ find = '''ints_get(c.labnow, ints_len(c.labnow) - 1 - out)'''
 replace = '''ints_get(c.labnow, ints_len(c.labnow) - 1)'''
 no_killer = "observed by `xtask/tests/nazm_tools.rs` (the_language_the_seed_does_not_have), which runs `tests/language/run.sh`; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
 judged_by = "cargo test -p xtask --test nazm_tools the_language_the_seed_does_not_have"
+
+[[mutation]]
+name = "dyn-owns-itself"
+why = "a list of trait objects, or what holds one, may be made a trait object and stored in itself, which nothing frees"
+file = "compiler/sema.nz"
+find = '''    let holder = function_holder(c, vt);
+    if holder >= 0 {
+        let mut through = "";'''
+replace = '''    let holder = function_holder(c, vt);
+    if false {
+        let mut through = "";'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-refused"
+
+[[mutation]]
+name = "dyn-held-by-a-closure"
+why = "a closure may capture a list of trait objects, one of which may hold the closure"
+file = "compiler/sema.nz"
+find = '''if is_fn(c, ty) || is_dyn(c, ty) {
+                if holder'''
+replace = '''if is_fn(c, ty) {
+                if holder'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-refused"
+
+[[mutation]]
+name = "dyn-of-a-parameter"
+why = "a trait object may be made of a type parameter, which a caller may make a list of them"
+file = "compiler/sema.nz"
+find = '''if concrete(c, vt) == false {
+        err(c, "N0643"'''
+replace = '''if false {
+        err(c, "N0643"'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-refused"
+
+[[mutation]]
+name = "dyn-crosses"
+why = "a trait object may be an argument of a task"
+file = "compiler/sema.nz"
+find = ''' || g == tag_fn() || g == tag_dyn() { return false; }'''
+replace = ''' || g == tag_fn() { return false; }'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-refused"
+
+[[mutation]]
+name = "dyn-other-self"
+why = "a trait with a method that takes another `Self` can be a trait object"
+file = "compiler/sema.nz"
+find = '''        let mut mentions_self = names_self(c, ints_get(c.tmret, tm));
+        let mut p = 0;'''
+replace = '''        let mut mentions_self = names_self(c, ints_get(c.tmret, tm));
+        let mut p = ints_get(c.tmpc, tm);'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-refused"
+
+[[mutation]]
+name = "dyn-self-inside"
+why = "`Self` inside a method's type, `Vec[Self]`, is not seen"
+file = "compiler/sema.nz"
+find = '''if names_self(c, targ(c, t, i)) { return true; }'''
+replace = '''if false { return true; }'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-refused"
+
+[[mutation]]
+name = "dyn-without-impl"
+why = "a trait object may be made of a value whose type does not implement the trait"
+file = "compiler/sema.nz"
+find = '''if satisfies(c, tr, vt) == false || applying(c, tr, vt) < 0 {
+        err(c, "N0643"'''
+replace = '''if false {
+        err(c, "N0643"'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-refused"
+
+[[mutation]]
+name = "dyn-in-a-field"
+why = "a trait that cannot be a trait object is not refused in a field, which is read before its methods are"
+file = "compiler/sema.nz"
+find = '''while i < ints_len(c.dwty) {
+        dyn_refusal'''
+replace = '''while i < 0 {
+        dyn_refusal'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-refused"
+
+[[mutation]]
+name = "dyn-private-trait"
+why = "a public function may take a trait object of a private trait"
+file = "compiler/sema.nz"
+find = '''if is_dyn(c, u) && ints_get(c.trpub, ta(c, u)) == 0 {'''
+replace = '''if false {'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-refused"
+
+[[mutation]]
+name = "dyn-trait-not-imported"
+why = "a trait object has its methods where its trait is not imported, which a cached check does not see change"
+file = "compiler/sema.nz"
+find = '''if tm >= 0 && trait_in_scope(c, b) { return tm; }'''
+replace = '''if tm >= 0 { return tm; }'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-unseen"
+
+[[mutation]]
+name = "dyn-flow-of-the-value"
+why = "a method of a trait object made of a file's contents is not known to return them"
+file = "compiler/sema.nz"
+find = '''if k == "Dyn" { return sh_whole(w, w_expr(c, pf, w, bloc, fld(c, e, "value"))); }'''
+replace = '''if k == "Dyn" { return sh_whole(w, fl_new()); }'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-flow"
+
+[[mutation]]
+name = "dyn-flow-of-a-default"
+why = "a default method that reads a file is not known to return its contents when a trait object's call runs it"
+file = "compiler/sema.nz"
+find = '''if run < 0 { run = ck_trait_method_default(c, tr, m); }'''
+replace = '''if false { run = ck_trait_method_default(c, tr, m); }'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-flow"
+
+[[mutation]]
+name = "dyn-same-name"
+why = "two types of one name made trait objects in one module share the first's functions"
+file = "compiler/core.nz"
+find = '''if ck_dyn_module(c, v) == m && co_dyn_owner(c, v) == owner { n = n + 1; }'''
+replace = '''if false { n = n + 1; }'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-modules dyn"
+
+[[mutation]]
+name = "dyn-default-type"
+why = "a default method runs without the type of the value"
+file = "compiler/core.nz"
+find = '''        target = ck_trait_method_default(c, tr, d.method);
+        strs_push(targs, json_str(co_durable(lo, ty)));'''
+replace = '''        target = ck_trait_method_default(c, tr, d.method);'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn"
+
+[[mutation]]
+name = "dyn-wrong-method"
+why = "a call on a trait object runs the trait's first method"
+file = "compiler/core.nz"
+find = '''let k = tm - ck_trait_method_first(c, tr);
+    let ft'''
+replace = '''let k = 0;
+    let ft'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn"
+
+[[mutation]]
+name = "dyn-fields-dropped"
+why = "a trait object has no function for its trait's first method"
+file = "compiler/core.nz"
+find = '''        strs_push(o, co_field("value", co_node(lo, "closure", str_join(made, ""), ck_dyn_method_ty(c, tr, k), span)));
+        strs_push(fields, co_object(o));'''
+replace = '''        strs_push(o, co_field("value", co_node(lo, "closure", str_join(made, ""), ck_dyn_method_ty(c, tr, k), span)));
+        if k > 0 { strs_push(fields, co_object(o)); }'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn"
+
+[[mutation]]
+name = "dyn-in-generic-code"
+why = "the functions of a trait object made in a generic function are private to a unit that does not hold all its instances"
+file = "toolchain/pipeline/lir.nz"
+find = '''if o == "closure" { hashmap_set(lx.from_generic'''
+replace = '''if false { hashmap_set(lx.from_generic'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-generic"
+
+[[mutation]]
+name = "dyn-across-lines"
+why = "`dyn` at the end of a line takes the next line's first name for its trait"
+file = "compiler/syntax.nz"
+find = '''if str_byte(p.src, j) == 10 { return false; }
+        j = j + 1;
+    }
+    true
+}
+
+// `dyn Trait`'''
+replace = '''if false { return false; }
+        j = j + 1;
+    }
+    true
+}
+
+// `dyn Trait`'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-names"

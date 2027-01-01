@@ -2185,9 +2185,48 @@ fn type_name(p: Px) -> Int {
     out
 }
 
+// Whether `dyn` here begins a trait object (`language-step-9`, D5): a trait's name follows it on its line. It is a
+// name everywhere else.
+fn at_dyn(p: Px) -> Bool {
+    let i = pos(p) + 1;
+    if at_word(p, "dyn") == false || kat(p, i) != k_ident() { return false; }
+    if tat(p, i) == "requires" || tat(p, i) == "ensures" { return false; }
+    let mut j = eat_at(p, i - 1);
+    while j < sat(p, i) {
+        if str_byte(p.src, j) == 10 { return false; }
+        j = j + 1;
+    }
+    true
+}
+
+// `dyn Trait`, as the type of no name a program can write, `dyn …`, applied to the trait as written.
+fn dyn_type(p: Px) -> Int {
+    let t = p.t;
+    let word = peek_span(p);
+    bump(p);
+    if at_dyn(p) {
+        report(p, "N0100", peek_span(p), "expected a trait, found a second `dyn`", "", "a trait object names one trait: `dyn Show`");
+        return 0 - 1;
+    }
+    let named = type_name(p);
+    if named < 0 { return 0 - 1; }
+    let f = fs();
+    fa(f, "qualifier", sx_none(t));
+    fa(f, "function", sx_none(t));
+    fa(f, "name", sx_str(t, sx_dyn()));
+    fa(f, "name_span", word);
+    fa(f, "span", join(t, word, sx_field(t, named, "span")));
+    fa(f, "args", mk_some(t, mk_list(t, one(named))));
+    fa(f, "length", sx_none(t));
+    mk_struct(t, "TypeName", f)
+}
+
+pub fn sx_dyn() -> Str { "dyn …" }
+
 fn type_name_inner(p: Px) -> Int {
     let t = p.t;
     if at(p, k_fn()) { return fn_type(p); }
+    if at_dyn(p) { return dyn_type(p); }
     if at(p, k_lbracket()) { return array_type(p); }
     if at(p, k_lparen()) { return tuple_type(p); }
     let mut name_span = peek_span(p);
@@ -3878,9 +3917,34 @@ fn call_node(t: Tree, qualifier: Int, callee: Str, callee_span: Int, type_args: 
     mk_struct(t, "Call", f)
 }
 
+// `dyn Trait(value)`: a trait object made of the value.
+fn dyn_value(p: Px) -> Int {
+    let t = p.t;
+    let ty = dyn_type(p);
+    if ty < 0 { return 0 - 1; }
+    if at(p, k_lparen()) == false || line_break_before(p) {
+        report(p, "N0100", peek_span(p), found_msg(p, "expected `(` after the trait of a `dyn`", pos(p)), "",
+                "a trait object is made of a value: `dyn Show(point)`");
+        return 0 - 1;
+    }
+    bump(p);
+    let value = expr(p);
+    if value < 0 { return 0 - 1; }
+    let depth = child(p);
+    let close = expect(p, k_rparen(), "after the value a `dyn` is made of");
+    if close < 0 { return 0 - 1; }
+    if built(p, depth + 1) == false { return 0 - 1; }
+    let f = fs();
+    fa(f, "ty", ty);
+    fa(f, "value", value);
+    fa(f, "span", join(t, sx_field(t, ty, "span"), close));
+    mk_struct(t, "Dyn", f)
+}
+
 fn ident_primary(p: Px, name0: Str, span0: Int) -> Int {
     let t = p.t;
     if reserved(p, name0, span0) { advance(p); return 0 - 1; }
+    if at_dyn(p) { return dyn_value(p); }
     advance(p);
     let mut qualifier = 0 - 1;
     let mut name = name0;
@@ -4607,6 +4671,7 @@ fn sx_push_children(t: Tree, e: Int, exprs: Ints, blocks: Ints, out: Strs) -> In
     if k == "Closure" { ints_push(blocks, sx_field(t, e, "body")); }
     if k == "Neg" || k == "Not" || k == "BitNot" || k == "Propagate" { ints_push(exprs, sx_field(t, e, "operand")); }
     if k == "Array" || k == "Tuple" { sx_push_all(exprs, sx_items(t, sx_field(t, e, "elems"))); }
+    if k == "Dyn" { ints_push(exprs, sx_field(t, e, "value")); }
     if k == "ArrayRepeat" {
         ints_push(exprs, sx_field(t, e, "value"));
         ints_push(exprs, sx_field(t, e, "count"));

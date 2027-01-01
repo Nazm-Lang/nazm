@@ -474,7 +474,7 @@ repository, or a deliberate non-goal; none is promised, and none blocks the rele
 | A second GPU provider | blocked | no Metal or SPIR-V toolchain here (area 21) |
 | sBPF / Solana execution | blocked | no sBPF toolchain or validator (area 34) |
 | An in-process JIT | blocked | needs `unsafe`, which the workspace forbids (area 12) |
-| Trait objects, effect handlers, user effects, implicit-flow tracking | research | N107 checked each and found none a defect or a requirement of the core (`audit-n107.md`) |
+| Effect handlers, user effects, implicit-flow tracking (trait objects, listed here until 0.14, are built) | research | N107 checked each and found none a defect or a requirement of the core (`audit-n107.md`) |
 | Windows, 32-bit hosted, big-endian targets | non-goal | stated reasons in `support.md` |
 
 ### V1 Gate 1 — core stability and the 1.x constitution — **2026-10-07; awaiting review**

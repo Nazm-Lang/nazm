@@ -1,0 +1,9 @@
+// A trait object's methods are its trait's, where that is in scope: what a module is checked against is what it imports.
+use "dyn-parts/maker.nz"
+
+fn main() -> Int {
+    let a = made()
+    println(a.label());
+    println(f"{a.area()}");
+    0
+}

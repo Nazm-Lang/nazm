@@ -374,6 +374,17 @@ pub struct Ck {
     awty: Ints,
     aws: Ints,
     awe: Ints,
+    // Trait objects (`language-step-9`, D5): the `dyn` types written before the traits' methods were known, with where;
+    // each place a value of a type is made one of a trait (`duty`, `dutr`), in a module, and the expression that first does
+    // it there; and by each such expression's span, which of those it is.
+    dwty: Ints,
+    dws: Ints,
+    dwe: Ints,
+    dumod: Ints,
+    dutr: Ints,
+    duty: Ints,
+    dunode: Ints,
+    mdyn: Smap,
     // How C sees each record (N85, `CRepr`): 0 not at all, 1 an opaque handle, 2 a C layout.
     rrepr: Ints,
     // Whether each function is a foreign declaration (N42) and whether it is an export (N55).
@@ -818,7 +829,9 @@ fn s_pcallee() -> Int { 27 }
 // Whether the compilation calls one of supervision's built-ins (`ck_supervises`): 0 not yet looked,
 // 1 no, 2 yes.
 fn s_supervises() -> Int { 28 }
-fn s_slots() -> Int { 29 }
+// Whether every trait's methods are declared, so a `dyn` type can be held to the rules where it is written.
+fn s_traits() -> Int { 29 }
+fn s_slots() -> Int { 30 }
 
 fn prelude(c: Ck) -> Int { gs(c, s_prelude()) }
 
@@ -938,6 +951,9 @@ fn tag_array() -> Int { 8 }
 fn tag_box() -> Int { 9 }
 fn tag_cell() -> Int { 10 }
 fn tag_chain() -> Int { 11 }
+// `dyn Trait` (`language-step-9`, D5): a trait object, its trait as the first word. Core IR has it as a record of one
+// function value a method; to the checker it is a type of its own, which holds function values.
+fn tag_dyn() -> Int { 12 }
 
 fn t_int() -> Int { 0 }
 fn t_bool() -> Int { 1 }
@@ -988,6 +1004,7 @@ fn intern(c: Ck, tag: Int, a: Int, b: Int, x: Int, name: Str, args: Ints) -> Int
         if tag == tag_record() { ints_push(c.rlog, made); } else { ints_push(c.elog, made); }
         enqueue_instance(c, made);
     }
+    if tag == tag_dyn() { ints_push(c.rlog, made); }
     made
 }
 
@@ -1167,6 +1184,8 @@ fn holder_of(c: Ck, g: Int, elem: Int) -> Int {
 }
 // Whether a type holds one element behind a handle, as a `Vec` does: `Vec`, `Box`, `Cell`, `Chain`.
 fn is_holder_tag(g: Int) -> Bool { g == tag_vec() || g == tag_box() || g == tag_cell() || g == tag_chain() }
+fn dyn_ty(c: Ck, tr: Int) -> Int { intern(c, tag_dyn(), tr, 0, 0, "", ints_new()) }
+fn is_dyn(c: Ck, t: Int) -> Bool { t >= 0 && tag(c, t) == tag_dyn() }
 fn array_of(c: Ck, elem: Int, n: Int) -> Int { intern(c, tag_array(), n, elem, 0, "", ints_new()) }
 fn is_array(c: Ck, t: Int) -> Bool { t >= 0 && tag(c, t) == tag_array() }
 fn array_elem(c: Ck, t: Int) -> Int { ints_get(c.tyb, t) }
@@ -1407,6 +1426,7 @@ fn show(c: Ck, t: Int) -> Str {
     if g == tag_cell() { return cat3("Cell[", show(c, targ(c, t, 0)), "]"); }
     if g == tag_chain() { return cat3("Chain[", show(c, targ(c, t, 0)), "]"); }
     if g == tag_array() { return cat5("[", show(c, array_elem(c, t)), "; ", int_to_str(ta(c, t)), "]"); }
+    if g == tag_dyn() { return str_concat("dyn ", strs_get(c.trname, ta(c, t))); }
     let mut name = "";
     if g == tag_record() { name = strs_get(c.rname, ta(c, t)); }
     // A tuple (L5) spells its elements.
@@ -1698,10 +1718,10 @@ fn leaf_mode(c: Ck, t: Int, mode: Int) -> Bool {
 }
 
 // Whether a type that is not a record or an enum may cross into a task (`may_cross_into_a_task`):
-// not a sequence, a type parameter or a function value, nor a `Select`, which holds sequences.
+// not a sequence, a type parameter, a function value or a trait object, nor a `Select`, which holds sequences.
 fn crosses(c: Ck, t: Int) -> Bool {
     let g = tag(c, t);
-    if is_holder_tag(g) || g == tag_param() || g == tag_fn() { return false; }
+    if is_holder_tag(g) || g == tag_param() || g == tag_fn() || g == tag_dyn() { return false; }
     let n = bname_of(c, t);
     n != "Ints" && n != "Strs" && n != "Bytes" && n != "Select"
 }
@@ -1817,7 +1837,7 @@ fn new_ck(t: Tree) -> Ck {
             tsname: strs_new(), tsid: ints_new(), bfn: ints_new(), bty: ints_new(), bnm: strs_new(), bshr: ints_new(), sbid: ints_new(),
             fnpb: ints_new(), capcl: ints_new(), capbd: ints_new(), capat: ints_new(), fbf: ints_new(), fbc: ints_new(), fbl: ints_new(), fcf: ints_new(), fcc: ints_new(), fcl: ints_new(), clid: ints_new(), clty: ints_new(), mvar: sm_new(), mclo: sm_new(), crfn: ints_new(), crb: ints_new(), mzero: sm_new(), mtyn: sm_new(), mwty: sm_new(), marr: sm_new(), mfor: sm_new(), llabel: strs_new(), mout: sm_new(), labat: ints_new(), mlab: sm_new(), labnow: ints_new(), mgive: sm_new(), ngive: [0], mcons: sm_new(), msite: sm_new(),
             stm: ints_new(), starg: ints_new(), pan: strs_new(), pas: ints_new(), pae: ints_new(), epown: ints_new(), epnm: strs_new(),
-            sbind: ints_new(), awty: ints_new(), aws: ints_new(), awe: ints_new(), rrepr: ints_new(), fnfor: ints_new(), fnexp: ints_new(), rx: rx_new(), fnreq: ints_new(), fnrs: Reasons(fnid: ints_new(), effect: ints_new(), start: ints_new(), end: ints_new(), source: ints_new(), which: ints_new()), bds: ints_new(), bde: ints_new(),
+            sbind: ints_new(), awty: ints_new(), aws: ints_new(), awe: ints_new(), dwty: ints_new(), dws: ints_new(), dwe: ints_new(), dumod: ints_new(), dutr: ints_new(), duty: ints_new(), dunode: ints_new(), mdyn: sm_new(), rrepr: ints_new(), fnfor: ints_new(), fnexp: ints_new(), rx: rx_new(), fnreq: ints_new(), fnrs: Reasons(fnid: ints_new(), effect: ints_new(), start: ints_new(), end: ints_new(), source: ints_new(), which: ints_new()), bds: ints_new(), bde: ints_new(),
             bmut: ints_new(), mlit: sm_new(), mfld: sm_new(), mfldty: sm_new(), ipend: ints_new(), rlog: ints_new(), elog: ints_new(), mvty: sm_new(), mvix: sm_new(),
             minit: sm_new(), mfini: sm_new(), mcref: sm_new(), mtrm: sm_new(), rix: rix_new(), sc: sc_new(), mconst: sm_new(), mrefu: sm_new(), rzb: ints_new(), rzf: ints_new(), uk: ints_new(), ui: ints_new(), us: strs_new(), mconv: sm_new(), cvto: ints_new(),
             cvmode: strs_new(), cvres: ints_new(), sargf: ints_new(), sipf: ints_new(), sip: ints_new(), sargc: ints_new(), sargs: ints_new(), sret: ints_new(), fnix: nm_new(), tyix: nm_new(), bix: nm_new(), envix: nm_new());
@@ -2003,6 +2023,13 @@ pub fn ck_check(t: Tree, programs: Ints, bases: Ints, names: Strs, graph: Graph)
     i = 0;
     while i < count {
         declare_trait_methods(c, i);
+        i = i + 1;
+    }
+    // The `dyn` types the fields and the traits themselves wrote, now that every trait's methods are known.
+    ss(c, s_traits(), 1);
+    i = 0;
+    while i < ints_len(c.dwty) {
+        dyn_refusal(c, ta(c, ints_get(c.dwty, i)), ints_get(c.dws, i), ints_get(c.dwe, i), c.d);
         i = i + 1;
     }
     // The trait a record, enum or tuple derives (L6): `@std/hash`'s `Hash`, if it is here.
@@ -3082,6 +3109,7 @@ fn resolve_written_inner(c: Ck, w: Int, pnames: Strs, ptys: Ints, d: Diags) -> I
     let name = fname_of(c, w, "name");
     let ns = fld(c, w, "name_span");
     let span = fld(c, w, "span");
+    if name == sx_dyn() { return dyn_written(c, ints_get(sx_items(c.t, unwrap(c, w, "args")), 0), span, d); }
     let has_args = some(c, w, "args");
     let args = ints_new();
     if has_args {
@@ -3223,6 +3251,84 @@ fn resolve_written_inner(c: Ck, w: Int, pnames: Strs, ptys: Ints, d: Diags) -> I
     applied_written(c, t, has_args, args, ns, span, d)
 }
 
+// `dyn Trait` as written (`language-step-9`, D5): the trait `w` names, as any is named, held to the rules for one.
+fn dyn_written(c: Ck, w: Int, span: Int, d: Diags) -> Int {
+    let name = fname_of(c, w, "name");
+    let ns = fld(c, w, "name_span");
+    // A record's fields are resolved before their module's traits are in scope.
+    trait_scope(c, gs(c, s_module()));
+    let at = strs_find(c.tsname, written_key(c, w, "name"));
+    let mut tr = 0 - 1;
+    if at >= 0 { tr = ints_get(c.tsid, at); }
+    if tr < 0 {
+        let m = gs(c, s_module());
+        if at >= 0 {
+            dg_error(d, "N0207", sps(c, ns), spe(c, ns), cat3("`", name, "` is a trait in more than one imported module"), "",
+                    "import one of them under a name and write `dyn alias::Trait`");
+        } else {
+            if type_named(c, name) >= 0 || is_builtin_name(name) || name == "Vec" {
+                dg_error(d, "N0610", sps(c, ns), spe(c, ns), cat3("`", name, "` is a type, not a trait"), "", "`dyn` takes a trait: `dyn Show`");
+            } else {
+                dg_error(d, "N0305", sps(c, ns), spe(c, ns), cat3("no trait named `", name, "` is in scope"), "",
+                        "declare it, or import the module that exports it");
+            }
+        }
+        return t_int();
+    }
+    if gs(c, s_quiet()) == 0 { sm_put(c.mtrm, sps(c, ns), spe(c, ns), tr); }
+    if some(c, w, "args") { not_generic(c, d, name, "a trait", span); }
+    let t = dyn_ty(c, tr);
+    if gs(c, s_traits()) == 1 {
+        dyn_refusal(c, tr, sps(c, span), spe(c, span), d);
+    } else {
+        ints_push(c.dwty, t);
+        ints_push(c.dws, sps(c, span));
+        ints_push(c.dwe, spe(c, span));
+    }
+    t
+}
+
+// `N0642` where `tr` cannot be a trait object: a method mentions `Self` outside its receiver, so a call would need the
+// type that is not known; or it has no methods. 1 when it was refused.
+fn dyn_refusal(c: Ck, tr: Int, s: Int, e: Int, d: Diags) -> Int {
+    let name = strs_get(c.trname, tr);
+    if ints_get(c.trmc, tr) == 0 {
+        dg_error(d, "N0642", s, e, cat3("`", name, "` cannot be a trait object: it has no methods"), "", "there would be nothing to call on one");
+        dg_secondary(d, ints_get(c.trns, tr), ints_get(c.trne, tr), "the trait");
+        return 1;
+    }
+    let mut k = 0;
+    while k < ints_get(c.trmc, tr) {
+        let tm = ints_get(c.trmf, tr) + k;
+        let mut mentions_self = names_self(c, ints_get(c.tmret, tm));
+        let mut p = 0;
+        while p < ints_get(c.tmpc, tm) {
+            if names_self(c, ints_get(c.ptys, ints_get(c.tmpf, tm) + p)) { mentions_self = true; }
+            p = p + 1;
+        }
+        if mentions_self {
+            dg_error(d, "N0642", s, e, cat5("`", name, "` cannot be a trait object: its `", strs_get(c.tmname, tm), "` names `Self` outside `self`"), "",
+                    "two trait objects may hold values of different types, so what another `Self` is would not be known. Take a type parameter that requires the trait, or move that method to a trait of its own");
+            dg_secondary(d, ints_get(c.tmns, tm), ints_get(c.tmne, tm), "this method");
+            return 1;
+        }
+        k = k + 1;
+    }
+    0
+}
+
+// Whether a trait's method signature type names the trait's `Self`, an array's element too.
+fn names_self(c: Ck, t: Int) -> Bool {
+    if tag(c, t) == tag_param() { return ta(c, t) == own_trait(); }
+    if is_array(c, t) { return names_self(c, array_elem(c, t)); }
+    let mut i = 0;
+    while i < targc(c, t) {
+        if names_self(c, targ(c, t, i)) { return true; }
+        i = i + 1;
+    }
+    false
+}
+
 // A record or an enum as written, applied to the arguments written after it: exactly as many as
 // it declares.
 fn applied_written(c: Ck, t: Int, has_args: Bool, args: Ints, ns: Int, span: Int, d: Diags) -> Int {
@@ -3315,11 +3421,12 @@ fn resolve_name(c: Ck, name: Str, span: Int, d: Diags) -> Int {
         unknown_qualified(c, d, name, c.taliases, sps(c, span), spe(c, span), "type");
         return t_int();
     }
-    // A trait where a type is expected (N78): there are no trait objects.
+    // A trait where a type is expected (N78).
     let tr = strs_find(c.trname, name);
     if tr >= 0 {
         dg_error(d, "N0607", sps(c, span), spe(c, span), cat3("`", name, "` is a trait, not a type"), "",
-                cat5("a value has one concrete type; to accept any type with `", name, "`, take a type parameter that requires it: `fn f[T: ", name, "](x: T)`"));
+                str_concat(cat5("a value has one concrete type; to accept any type with `", name, "`, take a type parameter that requires it: `fn f[T: ", name, "](x: T)`"),
+                cat3("; for a value made from any of them, write `dyn ", name, "`")));
         dg_secondary(d, ints_get(c.trns, tr), ints_get(c.trne, tr), "the trait");
         return t_int();
     }
@@ -4569,6 +4676,7 @@ fn not_implementable(c: Ck, t: Int) -> Str {
         return "";
     }
     if tag(c, t) == tag_param() { return "a type parameter"; }
+    if is_dyn(c, t) { return "a trait object"; }
     "a built-in type other than a number, `Bool` or `Str`"
 }
 
@@ -4601,7 +4709,9 @@ fn impl_headers(c: Ck, m: Int) -> Int {
         if ty >= 0 && generic == false {
             let why = not_implementable(c, ty);
             if why != "" {
-                err(c, "N0604", fld(c, w, "span"), cat4("`", fname_of(c, w, "name"), "` cannot have an impl: it is ", why),
+                let mut named = fname_of(c, w, "name");
+                if is_dyn(c, ty) { named = show(c, ty); }
+                err(c, "N0604", fld(c, w, "span"), cat4("`", named, "` cannot have an impl: it is ", why),
                         "an impl is for a non-generic record or enum, or for `Int`, `Bool` or `Str`");
                 ty = 0 - 1;
             }
@@ -5207,6 +5317,11 @@ fn report_private_type(c: Ck, t: Int, s: Int, e: Int, is: Int, ie: Int, kind: St
             ds = ints_get(c.rns, ta(c, u));
             de = ints_get(c.rne, ta(c, u));
         }
+        if is_dyn(c, u) && ints_get(c.trpub, ta(c, u)) == 0 {
+            pname = strs_get(c.trname, ta(c, u));
+            ds = ints_get(c.trns, ta(c, u));
+            de = ints_get(c.trne, ta(c, u));
+        }
         if is_enum(c, u) && ints_get(c.epub, ta(c, u)) == 0 {
             pname = strs_get(c.ename, ta(c, u));
             ds = ints_get(c.ens, ta(c, u));
@@ -5673,7 +5788,7 @@ fn check_function(c: Ck, f: Int) -> Int {
         let want = show(c, declared);
         let mut at = fld(c, body, "span");
         if some(c, body, "tail") { at = espan(c, unwrap(c, body, "tail")); }
-        err(c, "N0300", at, cat5(cat3("`", name, "` returns `"), shown, "`, but its signature says `", want, "`"), "");
+        err(c, "N0300", at, cat5(cat3("`", name, "` returns `"), shown, "`, but its signature says `", want, "`"), object_help(c, declared, completion));
         sec(c, rts, cat3("declared `", want, "` here"));
     }
     if completion == unit() {
@@ -5946,7 +6061,7 @@ fn function_holder(c: Ck, t: Int) -> Int {
         if seen == false {
             ints_push(seen_t, ty);
             ints_push(seen_h, held);
-            if is_fn(c, ty) {
+            if is_fn(c, ty) || is_dyn(c, ty) {
                 if holder >= 0 { return holder; }
             }
             // A `Cell` (R1b) is a mutable handle, as a `Vec` is.
@@ -6129,7 +6244,7 @@ fn check_let(c: Ck, l: Int) -> Int {
         if unknown { wanted = none(); }
         let got = value_type(c, value, wanted);
         if unknown == false && assignable(c, got, want) == false {
-            err(c, "N0300", espan(c, value), cat5(cat3("`", name, "` is declared `"), show(c, want), "`, but this is `", show(c, got), "`"), "");
+            err(c, "N0300", espan(c, value), cat5(cat3("`", name, "` is declared `"), show(c, want), "`, but this is `", show(c, got), "`"), object_help(c, want, got));
         }
         ty = want;
         if unknown { ty = got; }
@@ -6391,7 +6506,7 @@ fn check_return(c: Ck, r: Int) -> Int {
     let actual = value_type(c, value, declared);
     if assignable(c, actual, declared) == false {
         err(c, "N0300", espan(c, value), cat5("this returns `", show(c, actual), "`, but the function returns `", show(c, declared), "`"),
-                "`return` leaves the function, so its value must match the signature");
+                or_help(object_help(c, declared, actual), "`return` leaves the function, so its value must match the signature"));
     }
     0
 }
@@ -6587,6 +6702,7 @@ fn check_expr(c: Ck, e: Int, expected: Int) -> Int {
     if k == "Match" { return check_match(c, e, expected); }
     if k == "Propagate" { return check_propagate(c, e, expected); }
     if k == "Closure" { return check_closure(c, e, expected); }
+    if k == "Dyn" { return check_dyn(c, e); }
     // `(a, b, …)` (L5): a tuple of the elements' types, each checked against the one expected
     // where a tuple of that many is expected.
     if k == "Tuple" {
@@ -6644,8 +6760,9 @@ fn check_hole(c: Ck, expr: Int, spec: Int, at: Int) -> Int {
     // Anything else is written by its `Show`, if it has one in scope.
     if lookup_method(c, ty, "show", at, false) < 0 {
         let shown = show(c, ty);
-        err(c, "N0300", espan(c, expr), cat3("a value printed or interpolated is a `Str`, a number, a `Bool` or a `Show`, and this is `", shown, "`"),
-                cat3("implement `Show` (`@std/show`) for `", shown, "`, or write the value's text yourself"));
+        let mut help = cat3("implement `Show` (`@std/show`) for `", shown, "`, or write the value's text yourself");
+        if is_dyn(c, ty) { help = "a trait object has the methods of its trait and no others: call one that gives a `Str`"; }
+        err(c, "N0300", espan(c, expr), cat3("a value printed or interpolated is a `Str`, a number, a `Bool` or a `Show`, and this is `", shown, "`"), help);
         return 0;
     }
     let ret = check_method_call(c, expr, expr, ty, "show", at, ints_new(), at, none());
@@ -6818,7 +6935,7 @@ fn check_indirect_call(c: Ck, name: Str, at: Int, args: Ints, span: Int) -> Int 
         let got = value_type(c, a, want);
         if want >= 0 && assignable(c, got, want) == false {
             err(c, "N0300", espan(c, a),
-                    cat5(cat3("argument ", int_to_str(i + 1), " of `"), name, "` is `", show(c, want), cat3("`, but this is `", show(c, got), "`")), "");
+                    cat5(cat3("argument ", int_to_str(i + 1), " of `"), name, "` is `", show(c, want), cat3("`, but this is `", show(c, got), "`")), object_help(c, want, got));
         }
         i = i + 1;
     }
@@ -7070,6 +7187,55 @@ fn impure(what: Strs, why: Str, span: Int) -> Int {
     span
 }
 
+// `dyn Trait(value)` (`language-step-9`, D5): the value's type has an impl of the trait that this module may use, is known
+// here, and cannot hold a function value behind a handle. The last is a closure's rule for what it captures (N0616), for
+// the same reason: one trait object, put where its own value reaches, would own itself. A type parameter's type is not known
+// to keep it, so it is refused.
+fn check_dyn(c: Ck, e: Int) -> Int {
+    let t = resolve_written(c, fld(c, e, "ty"), c.tsn, c.tst, c.d);
+    let value = fld(c, e, "value");
+    let before = dg_len(c.d);
+    let vt = value_type(c, value, none());
+    if is_dyn(c, t) == false || dg_len(c.d) > before { return t; }
+    let tr = ta(c, t);
+    let tname = strs_get(c.trname, tr);
+    let shown = show(c, vt);
+    if concrete(c, vt) == false {
+        err(c, "N0643", espan(c, value), cat3("a trait object is made of a value whose type is known here, and `", shown, "` names a type parameter"),
+                "a type parameter may become a type that holds trait objects, and one could then own itself. Make the object where the type is known, and pass it in");
+        return t;
+    }
+    if is_dyn(c, vt) && ta(c, vt) == tr {
+        err(c, "N0643", espan(c, value), cat3("this is a `", shown, "` already"), "use it as it is");
+        return t;
+    }
+    if satisfies(c, tr, vt) == false || applying(c, tr, vt) < 0 {
+        err(c, "N0643", espan(c, value), cat5("`", shown, "` has no impl of `", tname, "` in this module's scope"),
+                cat5(cat3("a `dyn ", tname, "` is made of a value whose type implements it: write `impl "), tname, " for ", shown, "` in the trait's module or the type's, and import that module here"));
+        sec_at(c, ints_get(c.trns, tr), ints_get(c.trne, tr), "the trait");
+        return t;
+    }
+    let holder = function_holder(c, vt);
+    if holder >= 0 {
+        let mut through = "";
+        if show(c, holder) != shown { through = cat3(" through `", show(c, holder), "`"); }
+        err(c, "N0616", espan(c, value), cat5(cat3("a `dyn ", tname, "` cannot be made of a `"), shown, "`, which can hold trait objects or function values", through, ""),
+                "a trait object owns its value, so storing it into that value, or into any value sharing its storage, would make a value that owns itself, which reference counting never reclaims. A `Chain` or a `Box` of trait objects may be held: neither changes");
+        return t;
+    }
+    let m = gs(c, s_module());
+    let mut u = 0;
+    while u < ints_len(c.dumod) && (ints_get(c.dumod, u) != m || ints_get(c.dutr, u) != tr || ints_get(c.duty, u) != vt) { u = u + 1; }
+    if u == ints_len(c.dumod) {
+        ints_push(c.dumod, m);
+        ints_push(c.dutr, tr);
+        ints_push(c.duty, vt);
+        ints_push(c.dunode, e);
+    }
+    sm_put(c.mdyn, sps(c, fld(c, e, "span")), spe(c, fld(c, e, "span")), u);
+    t
+}
+
 // The first part of a clause a contract may not contain (`impure_clause`): its span, with what it
 // is pushed to `what`; -1 for none.
 fn impure_clause(c: Ck, e: Int, what: Strs) -> Int {
@@ -7116,6 +7282,7 @@ fn impure_clause(c: Ck, e: Int, what: Strs) -> Int {
         return 0 - 1;
     }
     if k == "Closure" { return impure(what, "make a closure", fld(c, e, "span")); }
+    if k == "Dyn" { return impure(what, "make a trait object", fld(c, e, "span")); }
     if k == "Match" || k == "If" { return impure(what, "branch; write the condition with `&&` and `||`", fld(c, e, "span")); }
     if k == "Propagate" { return impure(what, "propagate a failure", fld(c, e, "op_span")); }
     if k == "MethodCall" { return impure(what, "call a method", fld(c, e, "span")); }
@@ -7348,7 +7515,7 @@ fn array_literal(c: Ck, e: Int, expected: Int) -> Int {
             let x = ints_get(elems, i);
             let t = value_type(c, x, elem);
             if assignable(c, t, elem) == false {
-                err(c, "N0300", espan(c, x), cat5(cat3("this `", show(c, expected), "`'s elements are `"), show(c, elem), "`, and this is `", show(c, t), "`"), "");
+                err(c, "N0300", espan(c, x), cat5(cat3("this `", show(c, expected), "`'s elements are `"), show(c, elem), "`, and this is `", show(c, t), "`"), object_help(c, elem, t));
             }
             i = i + 1;
         }
@@ -7366,7 +7533,7 @@ fn array_literal(c: Ck, e: Int, expected: Int) -> Int {
             let x = ints_get(elems, i);
             let t = value_type(c, x, elem);
             if assignable(c, t, elem) == false {
-                err(c, "N0300", espan(c, x), cat5("this list's elements are `", show(c, elem), "`, and this is `", show(c, t), "`"), "");
+                err(c, "N0300", espan(c, x), cat5("this list's elements are `", show(c, elem), "`, and this is `", show(c, t), "`"), object_help(c, elem, t));
             }
             i = i + 1;
         }
@@ -8304,7 +8471,7 @@ fn check_call(c: Ck, e: Int, expected: Int, unwanted: Bool) -> Int {
         let got = value_type(c, a, want);
         if want >= 0 && assignable(c, got, want) == false {
             err(c, "N0300", espan(c, a),
-                    cat5(cat3("argument ", int_to_str(i + 1), " of `"), callee, "` is `", show(c, want), cat3("`, but this is `", show(c, got), "`")), "");
+                    cat5(cat3("argument ", int_to_str(i + 1), " of `"), callee, "` is `", show(c, want), cat3("`, but this is `", show(c, got), "`")), object_help(c, want, got));
         }
         i = i + 1;
     }
@@ -8463,7 +8630,7 @@ fn check_spawn(c: Ck, s: Int) -> Int {
         let got = value_type(c, a, want);
         if want >= 0 && assignable(c, got, want) == false {
             err(c, "N0300", espan(c, a),
-                    cat5(cat3("argument ", int_to_str(i + 1), " of `"), callee, "` is `", show(c, want), cat3("`, but this is `", show(c, got), "`")), "");
+                    cat5(cat3("argument ", int_to_str(i + 1), " of `"), callee, "` is `", show(c, want), cat3("`, but this is `", show(c, got), "`")), object_help(c, want, got));
         }
         let given = i < ints_len(gives) && sx_kind(c.t, ints_get(gives, i)) == tk_span();
         if given { note_give(c, a); }
@@ -8947,7 +9114,7 @@ fn check_task_start(c: Ck, cs: Int, span: Int, args: Ints, target: Int) -> Int {
         let got = value_type(c, a, want);
         if want >= 0 && assignable(c, got, want) == false {
             err(c, "N0300", espan(c, a),
-                    cat5(cat3("argument ", int_to_str(i), " of `"), name, "` is `", show(c, want), cat3("`, but this is `", show(c, got), "`")), "");
+                    cat5(cat3("argument ", int_to_str(i), " of `"), name, "` is `", show(c, want), cat3("`, but this is `", show(c, got), "`")), object_help(c, want, got));
         }
         let why = task_safety(c, got);
         if why != "" {
@@ -9058,9 +9225,9 @@ fn check_method_call(c: Ck, e: Int, recv: Int, known: Int, method: Str, at: Int,
         k = k + 1;
     }
     let ret = subst(c, ints_get(c.tmret, tm), own_trait(), tr, one(recv_ty));
-    if tag(c, recv_ty) == tag_param() || derives(c, tr, recv_ty) {
-        // Through a bound, or a derived `Hash` (L6): the method's signature, called as a value of
-        // its type is.
+    if tag(c, recv_ty) == tag_param() || derives(c, tr, recv_ty) || (is_dyn(c, recv_ty) && ta(c, recv_ty) == tr) {
+        // Through a bound, a derived `Hash` (L6) or a trait object (D5): the method's signature, called as a
+        // value of its type is.
         let all = ints_new();
         ints_push(all, recv_ty);
         k = 0;
@@ -9225,6 +9392,21 @@ fn lookup_method(c: Ck, t: Int, method: Str, at: Int, report: Bool) -> Int {
         if report {
             err(c, "N0605", at, cat5("`", shown, "` has no method `", method, "`"),
                     "a type parameter has the methods of the trait it requires: `fn f[T: Show](x: T) -> Str { x.show() }`");
+        }
+        return 0 - 1;
+    }
+    // A trait object has its trait's methods, where the trait is in scope: so a module's check depends on no trait it does not
+    // import.
+    if is_dyn(c, t) {
+        let b = ta(c, t);
+        let tm = trait_method(c, b, method);
+        if tm >= 0 && trait_in_scope(c, b) { return tm; }
+        if report {
+            if tm >= 0 {
+                err(c, "N0605", at, cat5("`", shown, "` has a method `", method, "`, and its trait is not in scope"), "import the module that declares the trait");
+            } else {
+                err(c, "N0605", at, cat5("`", shown, "` has no method `", method, "`"), "a trait object has the methods of its trait and no others");
+            }
         }
         return 0 - 1;
     }
@@ -9650,8 +9832,15 @@ fn check_generic_call(c: Ck, call: Call, targs: Int, expected: Int) -> Int {
     ret
 }
 
+// What a value given where a trait object of another type is wanted most likely meant.
+fn object_help(c: Ck, want: Int, got: Int) -> Str {
+    if is_dyn(c, want) && got >= 0 && is_dyn(c, got) == false { return cat3("a trait object is made where it is written: `", show(c, want), "(…)`"); }
+    ""
+}
+fn or_help(help: Str, other: Str) -> Str { if help == "" { other } else { help } }
+
 fn argument_mismatch(c: Ck, name: Str, i: Int, want: Int, got: Int, a: Int) -> Int {
-    err(c, "N0300", espan(c, a), cat5(cat3("argument ", int_to_str(i + 1), " of `"), name, "` is `", show(c, want), cat3("`, but this is `", show(c, got), "`")), "")
+    err(c, "N0300", espan(c, a), cat5(cat3("argument ", int_to_str(i + 1), " of `"), name, "` is `", show(c, want), cat3("`, but this is `", show(c, got), "`")), object_help(c, want, got))
 }
 
 // `N0364`: a parameter bound by a trait given a type without a usable impl of it.
@@ -9678,6 +9867,7 @@ fn require_trait(c: Ck, call: Call, i: Int, t: Int, from: Int, tr: Int) -> Int {
             cat5("` here, which has no impl of `", tname, "` in this module's scope", underived, ""));
     let mut help = cat5(cat5("implement it, `impl ", tname, " for ", shown, "`, in the module of `"), tname, "` or of `", shown, "`, and import that module here");
     if tag(c, t) == tag_param() { help = cat5("declare `", shown, ": ", tname, "` on this definition"); }
+    if is_dyn(c, t) { help = cat3("a trait object has no impl of its own trait or any other: take a `", shown, "` instead of a type parameter"); }
     dg_error(c.d, "N0364", place_s, place_e, message, "", help);
     sec_at(c, call.ds, call.de, "declared here");
     0
@@ -10004,7 +10194,7 @@ fn check_construction(c: Ck, ty: Str, ty_span: Int, targs: Int, inits: Inits, sp
                 let got = value_type(c, value, want);
                 if got != want {
                     let sw = show(c, want);
-                    err(c, "N0300", espan(c, value), cat5(cat3("`", name, "` is `"), sw, "`, but this is `", show(c, got), "`"), "");
+                    err(c, "N0300", espan(c, value), cat5(cat3("`", name, "` is `"), sw, "`, but this is `", show(c, got), "`"), object_help(c, want, got));
                     sec_at(c, ints_get(c.fns, f), ints_get(c.fne, f), cat3("declared `", sw, "` here"));
                 }
             }
@@ -10221,7 +10411,7 @@ fn check_variant(c: Ck, ty: Str, ty_span: Int, targs: Int, variant: Str, variant
                 if done < 0 { got = value_type(c, value, want); }
                 if got != want {
                     let sw = show(c, want);
-                    err(c, "N0300", espan(c, value), cat5(cat3("`", name, "` is `"), sw, "`, but this is `", show(c, got), "`"), "");
+                    err(c, "N0300", espan(c, value), cat5(cat3("`", name, "` is `"), sw, "`, but this is `", show(c, got), "`"), object_help(c, want, got));
                     sec_at(c, ints_get(c.fns, f), ints_get(c.fne, f), cat3("declared `", sw, "` here"));
                 }
             }
@@ -14591,6 +14781,8 @@ fn w_shaped(c: Ck, pf: Pf, w: Wk, bloc: Ints, e: Int) -> Int {
         return w_var(c, pf, w, bloc, sps(c, span), spe(c, span));
     }
     if k == "Neg" || k == "BitNot" { return sh_whole(w, w_expr(c, pf, w, bloc, fld(c, e, "operand"))); }
+    // A trait object carries what its value does.
+    if k == "Dyn" { return sh_whole(w, w_expr(c, pf, w, bloc, fld(c, e, "value"))); }
     if k == "Array" || k == "Tuple" {
         let elems = kids(c, e, "elems");
         if ints_len(elems) == 0 { return sh_none(w); }
@@ -15369,7 +15561,7 @@ fn ps_settle_receives(ps: Ps, pf: Pf) -> Int {
 }
 
 // Which functions each target may run: the program's function values by type up to effects and
-// each impl's method by its trait method (`targets`), then each indirect call's candidates
+// each impl's method by its trait method (`targets`), the trait's default among them, then each indirect call's candidates
 // (`resolve_candidates`), sorted.
 fn ps_targets(c: Ck, ps: Ps, pf: Pf) -> Int {
     let names = strs_new();
@@ -15385,10 +15577,13 @@ fn ps_targets(c: Ck, ps: Ps, pf: Pf) -> Int {
         let tr = ints_get(c.imtrait, im);
         let mut m = 0;
         while m < ints_get(c.trmc, tr) {
-            let g = ints_get(c.imfn, ints_get(c.imff, im) + m);
-            if g >= 0 {
+            // What a call through a bound or a trait object may run: the impl's method, or the trait's default where the impl
+            // leaves it.
+            let mut run = ints_get(c.imfn, ints_get(c.imff, im) + m);
+            if run < 0 { run = ck_trait_method_default(c, tr, m); }
+            if run >= 0 {
                 strs_push(names, cat4("trait ", strs_get(c.trname, tr), ".", strs_get(c.tmname, ints_get(c.trmf, tr) + m)));
-                ints_push(fns, g);
+                ints_push(fns, run);
             }
             m = m + 1;
         }
@@ -16793,6 +16988,8 @@ pub fn ck_fn_value_fn(c: Ck, v: Int) -> Int { ints_get(c.vfn, v) }
 pub fn ck_fn_value_ty(c: Ck, v: Int) -> Int { ints_get(c.vty, v) }
 // What a call through a value of function type `t` gives.
 pub fn ck_fn_type_ret(c: Ck, t: Int) -> Int { fn_ret(c, t) }
+// And its effects, as a set.
+pub fn ck_fn_type_effects(c: Ck, t: Int) -> Int { ta(c, t) }
 
 // How a foreign function's parameter of type `t` crosses (`foreign_param`, N85): `scalar`,
 // `cstring`, `handle`, `struct`, `callback`, or "" where it cannot.
@@ -17010,8 +17207,63 @@ fn jbool(b: Bool) -> Str { if b { "true" } else { "false" } }
 fn jlist(items: Strs) -> Str { cat3("[", str_join(items, ","), "]") }
 fn jobject(items: Strs) -> Str { cat3("{", str_join(items, ","), "}") }
 
+// A trait object's type as Core IR has it: a record of one function value a method, in the trait's order.
+fn dyn_entry(c: Ck, t: Int, id: Int, idents: Strs) -> Str {
+    let tr = ta(c, t);
+    let name = json_str(ck_durable(c, t, idents));
+    let names = strs_new();
+    let fields = strs_new();
+    let mut k = 0;
+    while k < ints_get(c.trmc, tr) {
+        let method = strs_get(c.tmname, ints_get(c.trmf, tr) + k);
+        strs_push(names, method);
+        strs_push(fields, cat5("{\"name\":", json_str(method), ",\"type\":", json_str(ck_durable(c, dyn_method_ty(c, tr, k), idents)), "}"));
+        k = k + 1;
+    }
+    let o = strs_new();
+    strs_push(o, jfield("id", int_to_str(id)));
+    strs_push(o, jfield("type", name));
+    strs_push(o, jfield("display", json_str(show(c, t))));
+    strs_push(o, jfield("definition", name));
+    strs_push(o, jfield("module", json_str(strs_get(idents, ints_get(c.trmod, tr)))));
+    strs_push(o, jfield("pub", jbool(ints_get(c.trpub, tr) == 1)));
+    strs_push(o, jfield("type_args", "[]"));
+    strs_push(o, jfield("fields", jlist(fields)));
+    strs_push(o, jfield("canonical", by_name(names, true)));
+    jobject(o)
+}
+
+// The type of a trait object's function for method `k` of `tr`: the method's own, without its receiver.
+fn dyn_method_ty(c: Ck, tr: Int, k: Int) -> Int {
+    let tm = ints_get(c.trmf, tr) + k;
+    let params = ints_new();
+    let mut p = 0;
+    while p < ints_get(c.tmpc, tm) {
+        ints_push(params, ints_get(c.ptys, ints_get(c.tmpf, tm) + p));
+        p = p + 1;
+    }
+    fn_ty(c, params, ints_get(c.tmret, tm), ints_get(c.tmeff, tm), 0 - 1)
+}
+// What Core IR reads of trait objects: whether a type is one, its trait, the type of its method `k`; the place the
+// expression at `s..e` makes one; and of each place its module, trait, the value's type and the expression.
+pub fn ck_is_dyn(c: Ck, t: Int) -> Bool { is_dyn(c, t) }
+pub fn ck_dyn_trait(c: Ck, t: Int) -> Int { ta(c, t) }
+pub fn ck_dyn_ty(c: Ck, tr: Int) -> Int { dyn_ty(c, tr) }
+pub fn ck_dyn_method_ty(c: Ck, tr: Int, k: Int) -> Int { dyn_method_ty(c, tr, k) }
+pub fn ck_dyn_at(c: Ck, s: Int, e: Int) -> Int { sm_get(c.mdyn, s, e) }
+pub fn ck_dyn_count(c: Ck) -> Int { ints_len(c.dumod) }
+pub fn ck_dyn_module(c: Ck, u: Int) -> Int { ints_get(c.dumod, u) }
+pub fn ck_dyn_use_trait(c: Ck, u: Int) -> Int { ints_get(c.dutr, u) }
+pub fn ck_dyn_use_type(c: Ck, u: Int) -> Int { ints_get(c.duty, u) }
+pub fn ck_dyn_node(c: Ck, u: Int) -> Int { ints_get(c.dunode, u) }
+// The function that answers method `k` of the trait for the value's type: the impl's, or -1 where its default does.
+pub fn ck_dyn_target(c: Ck, u: Int, k: Int) -> Int {
+    ints_get(c.imfn, ints_get(c.imff, applying(c, ints_get(c.dutr, u), ints_get(c.duty, u))) + k)
+}
+
 // One entry of the table: `entry` a definition (`-1 - index`) or an instance's type.
 fn table_entry(c: Ck, entry: Int, record: Bool, id: Int, idents: Strs) -> Str {
+    if is_dyn(c, entry) { return dyn_entry(c, entry, id, idents); }
     let mut d = 0 - 1 - entry;
     let mut t = 0;
     let args = ints_new();
@@ -17168,6 +17420,7 @@ pub fn ck_durable(c: Ck, t: Int, idents: Strs) -> Str {
         if owner == own_trait() { return "$Self"; }
         return str_concat("$?", int_to_str(ints_get(c.tyc, t)));
     }
+    if g == tag_dyn() { return cat3(strs_get(idents, ints_get(c.trmod, ta(c, t))), "::record dyn ", strs_get(c.trname, ta(c, t))); }
     if g == tag_record() || g == tag_enum() {
         let mut head = "";
         if g == tag_record() {
@@ -17296,6 +17549,11 @@ fn pi_type(c: Ck, t: Int, keys: Strs) -> Str {
         let ret = pi_type(c, fn_ret(c, t), keys);
         if ret == "" { return ""; }
         return cat5(cat3("{\"fn\":[", str_join(parts, ","), "],\"ret\":"), ret, ",\"effects\":", pi_effects(ta(c, t)), "}");
+    }
+    if g == tag_dyn() {
+        let def = pi_key(keys, ints_get(c.trmod, ta(c, t)), "trait", strs_get(c.trname, ta(c, t)));
+        if def == "" { return ""; }
+        return cat3("{\"dyn\":", json_str(def), "}");
     }
     if g == tag_record() || g == tag_enum() {
         let mut def = "";
