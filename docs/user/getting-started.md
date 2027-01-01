@@ -25,6 +25,12 @@ distribution's `clang` package.
 A program that speaks TLS (`@std/tls`, or an `https` URL) also links OpenSSL 3 from the system:
 `brew install openssl@3` on macOS; on Linux the distribution's `libssl3`, almost always present.
 
+**Check your download.** With the archive and `SHA256SUMS` in one directory, `shasum -a 256 --ignore-missing -c SHA256SUMS`
+(`sha256sum` on Linux) says `OK` beside the archive's name. That finds a broken download, not a forged one. Releases up to
+0.13.2 are not signed. For a signed release, `scripts/verify-release.sh DIR IDENTITY ISSUER` in the repository checks the
+signature, each archive and how it was built; it needs [cosign](https://docs.sigstore.dev/cosign/system_config/installation/),
+and the signer's identity and issuer are in `SECURITY.md`, never in the download.
+
 **Or build it from source.** You need the Rust toolchain pinned in `rust-toolchain.toml` (rustup installs it on first use)
 and `clang`, as above.
 

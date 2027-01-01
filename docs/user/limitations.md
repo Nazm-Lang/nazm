@@ -411,7 +411,10 @@ can, since R1.5 D11, from the system's libraries); one Nazm library per C progra
   A provenance record is evidence of what a build read and wrote, not a proof. `nazm attest` signs and
   verifies in-toto statements of it with OpenSSH keys the user holds — no transparency log, no keyless
   signing, no SLSA level claimed — and reproducibility is verified on one host and one image, not on
-  independent machines (N94). The compiler's bill of materials is what `Cargo.lock` claims; nothing
+  independent machines (N94). Releases up to 0.13.2 are unsigned. The next one will carry an in-toto statement for
+  each archive, with no SLSA level claimed, and a script that builds its two Linux toolchains again on another machine and
+  compares the bytes; that comparison has not run yet. The macOS and Windows toolchains cannot be compared so, because
+  their compiler and linker are not pinned. The compiler's bill of materials is what `Cargo.lock` claims; nothing
   checks a crate against its upstream.
 - Coverage-guided fuzzing covers five targets — the front end, lowering with MIR's validator, the
   interpreter, package manifests and LIR — at 300 s each per campaign; no sanitizer, Miri or Loom run,
