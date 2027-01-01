@@ -21017,7 +21017,7 @@ judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
 name = "sandbox-linux-read-grants-write"
 why = "on Linux, `--allow-read` writes"
 file = "toolchain/pipeline/sandbox.nz"
-find = '''if holds(caps, "ProcessCap") { 13 } else { 12 }'''
+find = '''if holds(caps, "ProcessCap") && !some_runs(g) { 13 } else { 12 }'''
 replace = '''65535'''
 no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on Linux, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
 judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
@@ -21212,6 +21212,78 @@ no_killer = "observed by `toolchain/commands/tests/bundled-windows.ps1` on a Win
 judged_by = "powershell -File toolchain/commands/tests/bundled-windows.ps1 DIR"
 
 [[mutation]]
+name = "sandbox-macos-run-any"
+why = "on macOS, `--allow-run` starts every program"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''if some_runs(g) { "" } else { "(allow process-exec*)" }'''
+replace = '''"(allow process-exec*)"'''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on macOS, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-macos-run-without-cap"
+why = "on macOS, a program granted to a `main` with no `ProcessCap` is taken for a grant"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''if some_runs(g) && !holds(caps, "ProcessCap") {'''
+replace = '''if false && some_runs(g) {'''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on macOS, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-macos-run-bare-name"
+why = "on macOS, a bare name is taken for a path, and looked for where the program starts"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''if !text_contains(d, "/") || text_contains(d, "\"")'''
+replace = '''if text_contains(d, "\"")'''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on macOS, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-linux-run-loader-reads-programs"
+why = "on Linux, the system's loader starts a program that was not named"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''if some_runs(g) { "/lib /lib64 /usr/lib /usr/lib64" } else { "/bin /sbin /lib /lib64 /usr" }'''
+replace = '''"/bin /sbin /lib /lib64 /usr"'''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on Linux, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-linux-run-from-memory"
+why = "on Linux, a program made in memory starts"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''if some_runs(g) { bpf_refuse(out, numbers(if x86 { "319" } else { "279" }), 1) }'''
+replace = ''''''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on Linux, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-linux-run-folder"
+why = "on Linux, a folder given as a program lets every file in it run"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''(if i < programs { "path" } else { "program" })'''
+replace = '''"path"'''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on Linux, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-linux-run-in-granted-folder"
+why = "on Linux, a program in a folder granted for reading starts"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''if holds(caps, "ProcessCap") && !some_runs(g) { 13 } else { 12 }'''
+replace = '''if holds(caps, "ProcessCap") { 13 } else { 12 }'''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on Linux, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
+name = "sandbox-linux-run-beside-every-file"
+why = "on Linux, `--allow-run` is believed beside an `IoCap` that reads every program"
+file = "toolchain/pipeline/sandbox.nz"
+find = '''if some_runs(g) && text_ends_with(triple, "-unknown-linux-gnu") &&'''
+replace = '''if false &&'''
+no_killer = "observed by `toolchain/commands/tests/sandbox.sh` on Linux, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
+judged_by = "toolchain/commands/tests/sandbox.sh NAZM OUT"
+
+[[mutation]]
 name = "stuck-group-search-late"
 why = "the search for a stuck group comes ten times later than once a second"
 file = "toolchain/pipeline/rtext.nz"
@@ -21360,7 +21432,7 @@ why = "on Windows, `read_file`, `write_file` and `file_exists` read a path in th
 file = "toolchain/pipeline/rtgen.nz"
 find = '''if name == "runtime" && !needs.seed { strs_set(texts, i, windows_paths(strs_get(texts, i))) }'''
 replace = ''''''
-no_killer = "observed by `toolchain/commands/tests/bundled-windows.ps1` on a Windows PC with an unpacked archive; verified by programs built with and without it, 2027-01-01 (openspec/changes/windows-linker/tasks.md)"
+no_killer = "observed by `toolchain/commands/tests/bundled-windows.ps1` on a Windows PC with an unpacked archive; the programs built before the fix failed it with `N0407`, 2027-01-01 (openspec/changes/windows-linker/tasks.md)"
 judged_by = "powershell -File toolchain/commands/tests/bundled-windows.ps1 DIR"
 
 [[mutation]]

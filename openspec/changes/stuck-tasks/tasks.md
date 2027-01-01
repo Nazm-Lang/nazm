@@ -13,7 +13,10 @@
 - [x] B.1 The table of a spawn site's channels; the channels a frame owns at a join
 - [x] B.2 The search, in the monitor; `N0420`; its texts
 - [x] B.3 Tests: groups named; slow programs, timers, sockets, children and channels sent through channels not named
-- [ ] B.4 The A/B against main, 1% at most
+- [x] B.4 The A/B against main, 1% at most: 2027-01-01, macOS aarch64, interleaved with an old-against-old control, before the
+  search went by the clock. CPU time: `fanin` -0.9% to +0.5% (eight senders or one, one worker or eight); a scope in a loop, one
+  worker, +0.5% [0.0, +1.1]. Instructions: `channels` and `pingpong` 0.0%. A scope in a loop on eight workers is not settled by
+  time (old against old ranges from -4.2% to +7.2%); its instructions are +0.5% in the median, +1.2% in the least of nine
 - [x] B.5 Specification, diagnostics, limitations
 - [x] B.6 Mutation entries: 10, each applied by hand and caught (2027-01-01). Without the look's check for a program that
   supervises nothing changes, as such a program's spawns list no channels: no entry; `quiet-supervised` holds the behaviour

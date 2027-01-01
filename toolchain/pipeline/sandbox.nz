@@ -10,17 +10,20 @@ pub fn sandbox_target(triple: Str) -> Bool ! {} {
     text_ends_with(triple, "-apple-darwin") || text_ends_with(triple, "-unknown-linux-gnu") || triple == "x86_64-pc-windows-gnu"
 }
 
-/// What `--allow-read`, `--allow-write` and `--allow-port` leave of `IoCap` and `NetCap`. None of a kind given: all of it.
+/// What `--allow-read`, `--allow-write`, `--allow-port` and `--allow-run` leave of `IoCap`, `NetCap` and `ProcessCap`. None of
+/// a kind given: all of it.
 pub struct Grants {
     reads: Strs,
     writes: Strs,
     ports: Ints,
+    runs: Strs,
 }
 
-pub fn no_grants() -> Grants ! {} { Grants(reads: strs_new(), writes: strs_new(), ports: ints_new()) }
+pub fn no_grants() -> Grants ! {} { Grants(reads: strs_new(), writes: strs_new(), ports: ints_new(), runs: strs_new()) }
 
 fn some_folders(g: Grants) -> Bool { strs_len(g.reads) + strs_len(g.writes) > 0 }
 fn some_ports(g: Grants) -> Bool { ints_len(g.ports) > 0 }
+fn some_runs(g: Grants) -> Bool { strs_len(g.runs) > 0 }
 
 /// Why these grants cannot be built for a `main` that takes `caps`, or `""`: a grant narrows what `main` takes, and
 /// one that names nothing `main` has would be believed and do nothing.
@@ -30,13 +33,23 @@ pub fn grants_refused(triple: Str, caps: Strs, g: Grants) -> Str ! {} {
         // administrator's.
         if holds(caps, "IoCap") && !some_folders(g) { return "`--allow-read` or `--allow-write` must name the folders of an `IoCap` in a sandbox on Windows: it has no form that is every file" }
         if some_ports(g) { return "`--allow-port` is not enforced on Windows: only an administrator can limit a program's ports there" }
+        if some_runs(g) { return "`--allow-run` is not enforced on Windows: a container starts any program or none" }
     }
     if some_folders(g) && !holds(caps, "IoCap") { return "`--allow-read` and `--allow-write` narrow an `IoCap`, and `main` takes none: it opens no file already" }
     if some_ports(g) && !holds(caps, "NetCap") { return "`--allow-port` narrows a `NetCap`, and `main` takes none: it opens no socket already" }
+    if some_runs(g) && !holds(caps, "ProcessCap") { return "`--allow-run` narrows a `ProcessCap`, and `main` takes none: it starts no program already" }
+    // The system's loader has to run, and it starts whatever can be read.
+    if some_runs(g) && text_ends_with(triple, "-unknown-linux-gnu") && holds(caps, "IoCap") && !some_folders(g) {
+        return "`--allow-run` needs the folders of `main`'s `IoCap` named on Linux, with `--allow-read` or `--allow-write`: a program that can read every file can have the system's loader start it"
+    }
     for p in g.ports { if p < 1 || p > 65535 { return "`--allow-port` is a number from 1 to 65535" } }
     for d in folders(g) {
         if d == "" || text_contains(d, "\"") || text_contains(d, "\\") { return "`--allow-read` and `--allow-write` take a folder's path with no quote or backslash in it" }
         for i in 0..str_len(d) { if str_byte(d, i) < 32 { return "`--allow-read` and `--allow-write` take a path with no control character in it" } }
+    }
+    for d in g.runs {
+        if !text_contains(d, "/") || text_contains(d, "\"") || text_contains(d, "\\") { return "`--allow-run` takes a program's path, such as `/usr/bin/git`, with no quote or backslash in it" }
+        for i in 0..str_len(d) { if str_byte(d, i) < 32 { return "`--allow-run` takes a path with no control character in it" } }
     }
     ""
 }
@@ -49,13 +62,20 @@ fn folders(g: Grants) -> Strs {
     out
 }
 
+// The folders, then the programs that may be started: every path looked up when the program starts.
+fn named(g: Grants) -> Strs {
+    let out = folders(g)
+    for d in g.runs { strs_push(out, d) }
+    out
+}
+
 fn holds(caps: Strs, name: Str) -> Bool {
     for c in caps { if c == name { return true } }
     false
 }
 
 /// macOS: a Seatbelt profile, one clause for each authority. Everything not named is refused. A `%s` stands for each
-/// folder granted, in order, twice: itself, then the same for the folders above it.
+/// path granted (`named`), in order, twice: a folder itself, then the folders above it; a program to start, then to read.
 fn seatbelt_profile(caps: Strs, tls: Bool, g: Grants) -> Str {
     // What any program needs: the count of processors (the task pool's size) and ending itself by a signal.
     let out = strs_new()
@@ -84,9 +104,10 @@ fn seatbelt_profile(caps: Strs, tls: Bool, g: Grants) -> Str {
     }
     if holds(caps, "ProcessCap") {
         // A child keeps every limit. Without `IoCap` it can read the system's own programs and libraries, to start.
-        strs_push(out, "(allow process-fork)(allow process-exec*)(allow signal (target children))(allow file-map-executable)")
+        strs_push(out, "(allow process-fork)" + (if some_runs(g) { "" } else { "(allow process-exec*)" }) + "(allow signal (target children))(allow file-map-executable)")
         strs_push(out, "(allow file-read* (literal \"/\")(subpath \"/usr\")(subpath \"/bin\")(subpath \"/sbin\")(subpath \"/System\")(subpath \"/private/var/db/dyld\")(subpath \"/private/var/select\"))")
         strs_push(out, "(allow file-read* file-write-data (literal \"/dev/null\"))")
+        for d in g.runs { strs_push(out, "(allow process-exec* (literal \"%s\"))(allow file-read* (literal \"%s\"))") }
     }
     str_join(out, "")
 }
@@ -98,10 +119,10 @@ fn sandbox_failure() -> Str {
 // `s` as an LLVM string's body: a quote is the only character here that needs an escape.
 fn quoted(s: Str) -> Str { text_replace(s, "\"", "\\22") }
 
-// The folders as they are when the program starts: each one's real path, and the profile with them in. The unit's own
+// The folders and programs as they are when the program starts: each one's real path, and the profile with them in. The unit's own
 // constants and declarations, then the entry's steps, which leave for `refused` where a folder is not there.
 fn mac_folders(g: Grants, size: Int) -> Strs {
-    let ds = folders(g)
+    let ds = named(g)
     if strs_len(ds) == 0 { return ["", ""] }
     let top = strs_new()
     let body = strs_new()
@@ -150,7 +171,7 @@ pub fn sandbox_unit(triple: Str, caps: Strs, tls: Bool, g: Grants) -> Str ! {} {
         // makes none where it cannot: once now, kept for the process, rather than every path's details allowed after.
         if tls { "  %warm = call ptr @SecPolicyCreateSSL(i8 zeroext 1, ptr null)\n" } else { "" },
         made[1],
-        "  %r = call i32 @sandbox_init(ptr " + (if some_folders(g) { "@nz.sandbox_text" } else { "@nz.sandbox_profile" }) + ", i64 0, ptr %said)\n",
+        "  %r = call i32 @sandbox_init(ptr " + (if some_folders(g) || some_runs(g) { "@nz.sandbox_text" } else { "@nz.sandbox_profile" }) + ", i64 0, ptr %said)\n",
         "  %ok = icmp eq i32 %r, 0\n",
         "  br i1 %ok, label %held, label %refused\n",
         "held:\n  ret void\n",
@@ -221,6 +242,8 @@ fn seccomp_filter(x86: Bool, caps: Strs, g: Grants) -> Strs {
     if holds(caps, "ProcessCap") {
         // No new namespace.
         bpf_refuse_arg(out, clone, 16, 2114060288, true)
+        // memfd_create: a program made in memory has no path for Landlock to refuse.
+        if some_runs(g) { bpf_refuse(out, numbers(if x86 { "319" } else { "279" }), 1) }
     } else {
         // A thread (CLONE_THREAD), never a process.
         bpf(out, 21, 0, 4, clone)
@@ -274,7 +297,7 @@ fn seccomp_filter(x86: Bool, caps: Strs, g: Grants) -> Strs {
 
 // What each capability opens: a path, and its Landlock rights (Landlock's `access_fs`: 1 execute, 2 write, 4 read a file,
 // 8 read a directory, 16384 truncate; 65535 all of them). A path that is not there gives nothing.
-fn landlock_paths(caps: Strs, tls: Bool, g: Grants, paths: Strs, rights: Ints) {
+fn landlock_paths(x86: Bool, caps: Strs, tls: Bool, g: Grants, paths: Strs, rights: Ints) {
     if holds(caps, "IoCap") && some_folders(g) {
         strs_push(paths, "/dev/null")
         ints_push(rights, 6)
@@ -291,14 +314,20 @@ fn landlock_paths(caps: Strs, tls: Bool, g: Grants, paths: Strs, rights: Ints) {
         }
         for p in text_split("/lib /lib64 /usr/lib /usr/lib64" + (if tls { " /etc/ssl /etc/pki /usr/share/ca-certificates" } else { "" }), " ") {
             strs_push(paths, p)
-            ints_push(rights, 13)
+            ints_push(rights, if some_runs(g) { 12 } else { 13 })
         }
     }
     if holds(caps, "ProcessCap") {
         // A child keeps every limit. Without `IoCap` it can read the system's own programs and libraries, to start.
-        for p in text_split("/bin /sbin /lib /lib64 /usr", " ") {
+        // With its programs named: the libraries, to read and not to run, and the loader, which has to run. It starts any
+        // program it can read, so the folders of programs are closed.
+        for p in text_split(if some_runs(g) { "/lib /lib64 /usr/lib /usr/lib64" } else { "/bin /sbin /lib /lib64 /usr" }, " ") {
             strs_push(paths, p)
-            ints_push(rights, 13)
+            ints_push(rights, if some_runs(g) { 12 } else { 13 })
+        }
+        if some_runs(g) {
+            strs_push(paths, if x86 { "/lib64/ld-linux-x86-64.so.2" } else { "/lib/ld-linux-aarch64.so.1" })
+            ints_push(rights, 5)
         }
         strs_push(paths, "/etc/ld.so.cache")
         ints_push(rights, 4)
@@ -311,17 +340,22 @@ fn linux_unit(x86: Bool, caps: Strs, tls: Bool, g: Grants) -> Str {
     let filter = seccomp_filter(x86, caps, g)
     let paths = strs_new()
     let rights = ints_new()
-    landlock_paths(caps, tls, g, paths, rights)
+    landlock_paths(x86, caps, tls, g, paths, rights)
     // The folders granted come last, and must be there. Reading: a file, a directory, and running what is in it where
     // `main` can start programs. Writing: write, truncate, remove, rename, and make a file, directory, link or pipe.
     let fixed = strs_len(paths)
     for d in g.reads {
         strs_push(paths, d)
-        ints_push(rights, if holds(caps, "ProcessCap") { 13 } else { 12 })
+        ints_push(rights, if holds(caps, "ProcessCap") && !some_runs(g) { 13 } else { 12 })
     }
     for d in g.writes {
         strs_push(paths, d)
         ints_push(rights, 30130)
+    }
+    let programs = strs_len(paths)
+    for d in g.runs {
+        strs_push(paths, d)
+        ints_push(rights, 5)
     }
     let why = sandbox_failure()
     let size = int_to_str(str_len(why) + 1)
@@ -345,6 +379,13 @@ fn linux_unit(x86: Bool, caps: Strs, tls: Bool, g: Grants) -> Str {
     strs_push(out, "  %rule = alloca [2 x i64], align 8\n  store i64 %rights, ptr %rule\n  %at = getelementptr i8, ptr %rule, i64 8\n  store i32 %fd, ptr %at\n")
     strs_push(out, "  %r = call i64 (i64, ...) @syscall(i64 445, i64 %set, i64 1, ptr %rule, i64 0)\n")
     strs_push(out, "  %c = call i32 @close(i32 %fd)\n  ret i64 %r\n}\n\n")
+    // A program's: the same, and -1 for a folder, whose every file the rule would let run (O_PATH, O_CLOEXEC and O_DIRECTORY).
+    if some_runs(g) {
+        strs_push(out, "define internal i64 @nz.sandbox_program(i64 %set, ptr %path, i64 %rights, i64 %missing) {\nentry:\n")
+        strs_push(out, "  %fd = call i32 (ptr, i32, ...) @open(ptr %path, i32 " + (if x86 { "2686976" } else { "2637824" }) + ")\n")
+        strs_push(out, "  %file = icmp slt i32 %fd, 0\n  br i1 %file, label %rule, label %folder\nfolder:\n  ret i64 -1\nrule:\n")
+        strs_push(out, "  %r = call i64 @nz.sandbox_path(i64 %set, ptr %path, i64 %rights, i64 %missing)\n  ret i64 %r\n}\n\n")
+    }
     strs_push(out, "define hidden void @nz.sandbox_enter() {\nentry:\n")
     // Landlock's revision 6 or later: the scopes that keep signals and abstract sockets inside.
     strs_push(out, "  %abi = call i64 (i64, ...) @syscall(i64 444, ptr null, i64 0, i64 1)\n")
@@ -356,7 +397,7 @@ fn linux_unit(x86: Bool, caps: Strs, tls: Bool, g: Grants) -> Str {
     let mut all = "%set"
     for i in 0..strs_len(paths) {
         let n = int_to_str(i)
-        strs_push(out, "  %p" + n + " = call i64 @nz.sandbox_path(i64 %set, ptr @nz.sandbox_path" + n + ", i64 " + int_to_str(ints_get(rights, i)) + ", i64 " + (if i < fixed { "0" } else { "-1" }) + ")\n")
+        strs_push(out, "  %p" + n + " = call i64 @nz.sandbox_" + (if i < programs { "path" } else { "program" }) + "(i64 %set, ptr @nz.sandbox_path" + n + ", i64 " + int_to_str(ints_get(rights, i)) + ", i64 " + (if i < fixed { "0" } else { "-1" }) + ")\n")
         strs_push(out, "  %o" + n + " = or i64 " + all + ", %p" + n + "\n")
         all = "%o" + n
     }

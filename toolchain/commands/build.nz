@@ -2047,6 +2047,10 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
         strs_push(pargs, "--allow-port")
         strs_push(pargs, n)
     }
+    for d in o.allow_run {
+        strs_push(pargs, "--allow-run")
+        strs_push(pargs, d)
+    }
     if o.lib { strs_push(pargs, "--lib") }
     // A foreign object may free what the program allocated: C's allocator stays.
     if strs_len(o.links) > 0 { strs_push(pargs, "--no-small") }
@@ -2113,7 +2117,7 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
         bd_remove(io, work)
         bd_endless(io, o, target, pr.err)
     }
-    // A folder or a port granted to a `main` that takes none (`grants_refused`): the command's own mistake.
+    // A folder, a port or a program granted to a `main` that takes none (`grants_refused`): the command's own mistake.
     if pr.started && pr.status == 4 && ut_starts(pr.err, "nazm: `--allow-") {
         bd_remove(io, work)
         bd_end(io, o, "refused", true, ut_trim_end(pr.err), 5)

@@ -2014,8 +2014,8 @@ parameter lowering to exactly an `Int` one's IR, the entry passing one word per 
 constructor), semantic tokens, and a capability-only change as a `shape` change under the same
 identity. Twenty N37 mutations (area 30).
 
-**Limitation** · **Static only**: a capability erases to a word nothing reads, and nothing at runtime
-enforces authority — there is no sandbox, broker or operating-system boundary, and a Nazm program can
+**Limitation** · **Static only** without `--sandbox` (0.14, the system's own limits on the process: `spec.md`, *What the
+system enforces*): a capability erases to a word nothing reads, and a program built without it can
 affect its machine as much as the process running it. **Coarse**: one `IoCap` authorises every file,
 both standard streams, the arguments and exit; nothing is least-privilege, and there is no
 attenuation beyond `OutCap` (N79) because there is no other narrower kind to derive. **Shareable**: capabilities copy freely,
