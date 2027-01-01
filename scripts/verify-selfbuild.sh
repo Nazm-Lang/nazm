@@ -10,7 +10,7 @@
 #
 #   1. SELFBUILD.txt is a nazm.release-selfbuild/1 record whose embedded self-build record says
 #      `result passed`, and every executable under bin/ and libexec/ is one of its `shipped` lines,
-#      with that line's SHA-256;
+#      with that line's SHA-256 (or, under libexec/nazm/cc, a `bundled` one: llvm-mingw's, not the self-build's);
 #   2. each shipped file is, by that embedded record, the last stage and equal to the stage before it:
 #      stage 3 = stage 2 (macOS and Linux: the fixpoint), or the first Windows build = the second, or
 #      the first x86_64 Linux build = the second (x86 = x86b);
@@ -133,7 +133,7 @@ while read -r _ path from name want; do
     listed=$((listed + 1))
 done < <(grep '^shipped ' "$sb")
 [ "$listed" -gt 0 ] || bad "SELFBUILD.txt ships nothing"
-present=$(find "$top/bin" "$top/libexec" -type f ! -path "$top/libexec/nazm/objects/*" 2> /dev/null | wc -l | tr -d ' ')
+present=$(find "$top/bin" "$top/libexec" -type f ! -path "$top/libexec/nazm/objects/*" ! -path "$top/libexec/nazm/cc/*" 2> /dev/null | wc -l | tr -d ' ')
 # The precompiled runtime units (`precompiled-runtime` D5): each is a `precompiled` line's file with its digest, and the
 # objects directory holds nothing else (but the manifest it came with).
 pre=0
@@ -145,6 +145,17 @@ while read -r _ path want; do
 done < <(grep '^precompiled ' "$sb" || true)
 held=$({ find "$top/libexec/nazm/objects" -type f ! -name PRECOMPILED.txt 2> /dev/null || true; } | wc -l | tr -d ' ')
 [ "$held" -eq "$pre" ] || bad "the archive holds $held precompiled units, SELFBUILD.txt lists $pre"
+# The C compiler driver of the Windows archive (`windows-linker` D3): each file a `bundled` line's, and no other there.
+cc=0
+while read -r _ path want; do
+    f="$top/$path"
+    case $path in libexec/nazm/cc/*) ;; *) bad "SELFBUILD.txt lists $path as bundled, outside libexec/nazm/cc" ;; esac
+    [ -f "$f" ] || bad "SELFBUILD.txt lists $path, which the archive does not hold"
+    [ "$(sha256_of "$f")" = "$want" ] || bad "$path is not the file SELFBUILD.txt names"
+    cc=$((cc + 1))
+done < <(grep '^bundled ' "$sb" || true)
+held=$({ find "$top/libexec/nazm/cc" -type f 2> /dev/null || true; } | wc -l | tr -d ' ')
+[ "$held" -eq "$cc" ] || bad "the archive holds $held files in libexec/nazm/cc, SELFBUILD.txt lists $cc"
 [ "$present" -eq "$listed" ] || bad "the archive holds $present files under bin/ and libexec/, SELFBUILD.txt ships $listed"
 if [ -n "$out" ]; then
     printf 'verify-selfbuild: ok %s (commit %s): %s shipped files, each the self-build'"'"'s last stage, equal to the stage before it, and the same bytes as %s\n' "$triple" "$commit" "$listed" "$out"
