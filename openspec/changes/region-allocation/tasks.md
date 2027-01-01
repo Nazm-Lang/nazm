@@ -12,17 +12,30 @@
 
 ## 1. P1: borrowed reads (no runtime change)
 
-- [ ] 1.1 `mir.nz`: `Rvalue.PayloadBorrow`; `box_get_borrow` among the primitives; the printers
-- [ ] 1.2 `borrows.nz`: the pass (design.md, *P1*), after `moves` in `main.nz`. On in
+- [x] 1.1 `mir.nz`: `Rvalue.PayloadBorrow`; `box_get_borrow` among the primitives; the printers
+- [x] 1.2 `borrows.nz`: the pass (design.md, *P1*), after `moves` in `main.nz`. On in
       `pipeline build` and `mutants`; the printing modes only with `--borrows`; `--no-borrows`
       turns it off in a build
-- [ ] 1.3 `ops.nz`: `PayloadBorrow` through `read_borrowed`; `box_get_borrow` copies the value's
+- [x] 1.3 `ops.nz`: `PayloadBorrow` through `read_borrowed`; `box_get_borrow` copies the value's
       bits with no retain
-- [ ] 1.4 `verify.nz`: borrowed locals have no drop, only borrow uses, and a live root
-- [ ] 1.5 `mutants.nz`: kinds 7–10; `run.sh -j 1` on the host. Every mutant caught; seed
+- [x] 1.4 `verify.nz`: borrowed locals have no drop, only borrow uses, and a live root
+- [x] 1.5 `mutants.nz`: kinds 7–10; `run.sh -j 1` on the host. Every mutant caught; seed
       comparisons with `--no-borrows` as before
-- [ ] 1.6 Self-build and corpus with the pass on (`selfbuild`, `linux-selfbuild`): stages
+      2027-01-01, on the host: `run.sh -j 1` over the base set and the codegen programs (298 files): 62,018
+      mutants, all caught; kinds 7 to 10 made 7, 117, 43 and 178 times; 215 borrowed MIRs valid; every seed
+      comparison agrees. The mutants alone over those, the front end's test programs and the toolchain's
+      own: none missed
+- [ ] 1.5b The same suite with the front end's test programs (2,666 files with `compiler/`), whose seed
+      comparisons were not run: `NAZM=PATH/TO/nazm toolchain/pipeline/tests/run.sh -j 1` with no files
+      named
+- [x] 1.6 Self-build and corpus with the pass on (`selfbuild`, `linux-selfbuild`): stages
       1 = 2 = 3, the corpus agrees with the seed's builds, `boxes.sh` agrees
+      2027-01-01, `cargo xtask contained --profile p4t4`: both passed, 107 corpus programs agree in each,
+      `boxes.sh` 12 of 12 with this pass's programs among them
+- [ ] 1.6b `build.sh`, now with `--no-borrows` on the Nazm side, over its whole set (three programs were
+      run on the host), and the Windows and WASI self-builds: `NAZM=PATH/TO/nazm
+      toolchain/commands/tests/build.sh`, `toolchain/selfbuild/windows-selfbuild.sh`,
+      `cargo xtask contained wasi-run`
 - [ ] 1.7 A/B in a quiet window (section 6), `--no-borrows` against the default
 
 ## 2. R1: regions
