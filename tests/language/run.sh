@@ -35,6 +35,18 @@ one() {
         tr -d '\r' < "$got.$how" | diff "$here/cases/$name.out" - || echo "FAILED $name, $how: wrote something else (above)"
     done
 }
+# A label is renamed at its loop and at each `break` and `continue` that names it, from any of them, and not to one around it.
+renames() {
+    local source="$here/cases/labels.nz" at want said
+    cp "$source" "$work/renamed.nz"
+    at() { grep -bo "$1" "$source" | head -1 | cut -d: -f1; }
+    want="$(at 'rows: for') $(($(at 'break rows') + 6)) $(($(at 'continue rows') + 9))"
+    for at in $want; do
+        said=$(cd "$work" && "$nazm" patch rename --root renamed.nz --file renamed.nz --byte "$at" --new-name line --json 2>&1 | grep -o '"end":[0-9]*,"expected":"rows","replacement":"line","start":[0-9]*\|"start":[0-9]*,"end":[0-9]*,"expected":"rows","replacement":"line"' | sed -E 's/.*"start":([0-9]+).*/\1/' | paste -s -d ' ' -)
+        [ "$said" = "$want" ] || echo "FAILED renames: from byte $at, the label is renamed at [$said] and not at [$want]"
+    done
+    (cd "$work" && "$nazm" patch rename --root renamed.nz --file renamed.nz --byte "$(at 'inner: loop')" --new-name outer --json 2>&1 | grep -q '"rejected"') || echo "FAILED renames: to the label of a loop around it was not refused"
+}
 names=("$@")
 [ $# -gt 0 ] || for f in "$here"/cases/*.nz; do names+=("$(basename "$f" .nz)"); done
 # Four at a time.
@@ -44,6 +56,7 @@ for name in "${names[@]}"; do
     ran=$((ran + 1)); [ $((ran % 4)) -ne 0 ] || wait
 done
 wait
+[ $# -gt 0 ] || { renames > "$work/renames.said" 2>&1; ran=$((ran + 1)); }
 cat "$work"/*.said
 failed=$(cat "$work"/*.said | grep -c '^FAILED')
 echo "language: $ran cases, $failed failures"

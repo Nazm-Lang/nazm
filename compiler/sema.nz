@@ -344,6 +344,11 @@ pub struct Ck {
     // `break`'s or `continue`'s label, how many loops out the one it names is.
     llabel: Strs,
     mout: Smap,
+    // Each label by its number: where its loop writes it, two numbers. The number a label's span has, at its loop, a
+    // `break` or a `continue`; and, beside `llabel`, those of the loops around, -1 for none.
+    labat: Ints,
+    mlab: Smap,
+    labnow: Ints,
     // Each name given to a task or a channel (`give`, `chan_give`), by its span; and how many there are in the
     // function being checked.
     mgive: Smap,
@@ -1810,7 +1815,7 @@ fn new_ck(t: Tree) -> Ck {
             imtrait: ints_new(), imty: ints_new(), immod: ints_new(), imis: ints_new(), imie: ints_new(), imff: ints_new(), imfn: ints_new(), imrf: ints_new(), imrc: ints_new(), imreq: ints_new(),
             hds: ints_new(), hde: ints_new(), htr: ints_new(), hty: ints_new(), fnmeth: ints_new(), tpbound: ints_new(),
             tsname: strs_new(), tsid: ints_new(), bfn: ints_new(), bty: ints_new(), bnm: strs_new(), bshr: ints_new(), sbid: ints_new(),
-            fnpb: ints_new(), capcl: ints_new(), capbd: ints_new(), capat: ints_new(), fbf: ints_new(), fbc: ints_new(), fbl: ints_new(), fcf: ints_new(), fcc: ints_new(), fcl: ints_new(), clid: ints_new(), clty: ints_new(), mvar: sm_new(), mclo: sm_new(), crfn: ints_new(), crb: ints_new(), mzero: sm_new(), mtyn: sm_new(), mwty: sm_new(), marr: sm_new(), mfor: sm_new(), llabel: strs_new(), mout: sm_new(), mgive: sm_new(), ngive: [0], mcons: sm_new(), msite: sm_new(),
+            fnpb: ints_new(), capcl: ints_new(), capbd: ints_new(), capat: ints_new(), fbf: ints_new(), fbc: ints_new(), fbl: ints_new(), fcf: ints_new(), fcc: ints_new(), fcl: ints_new(), clid: ints_new(), clty: ints_new(), mvar: sm_new(), mclo: sm_new(), crfn: ints_new(), crb: ints_new(), mzero: sm_new(), mtyn: sm_new(), mwty: sm_new(), marr: sm_new(), mfor: sm_new(), llabel: strs_new(), mout: sm_new(), labat: ints_new(), mlab: sm_new(), labnow: ints_new(), mgive: sm_new(), ngive: [0], mcons: sm_new(), msite: sm_new(),
             stm: ints_new(), starg: ints_new(), pan: strs_new(), pas: ints_new(), pae: ints_new(), epown: ints_new(), epnm: strs_new(),
             sbind: ints_new(), awty: ints_new(), aws: ints_new(), awe: ints_new(), rrepr: ints_new(), fnfor: ints_new(), fnexp: ints_new(), rx: rx_new(), fnreq: ints_new(), fnrs: Reasons(fnid: ints_new(), effect: ints_new(), start: ints_new(), end: ints_new(), source: ints_new(), which: ints_new()), bds: ints_new(), bde: ints_new(),
             bmut: ints_new(), mlit: sm_new(), mfld: sm_new(), mfldty: sm_new(), ipend: ints_new(), rlog: ints_new(), elog: ints_new(), mvty: sm_new(), mvix: sm_new(),
@@ -6319,17 +6324,26 @@ fn enter_loop(c: Ck, n: Int) -> Int {
     let mut lname = "";
     if fld(c, n, "label") >= 0 {
         lname = fname_of(c, n, "label");
+        let ls = fld(c, n, "label_span");
+        if sm_get(c.mlab, sps(c, ls), spe(c, ls)) < 0 {
+            sm_put(c.mlab, sps(c, ls), spe(c, ls), ints_len(c.labat) / 2);
+            ints_push(c.labat, sps(c, ls));
+            ints_push(c.labat, spe(c, ls));
+        }
+        ints_push(c.labnow, sm_get(c.mlab, sps(c, ls), spe(c, ls)));
         if loops_out(c, lname) >= 0 {
             err(c, "N0202", fld(c, n, "label_span"), cat3("`", lname, "` is already the label of a loop around this one"),
                     "a `break` or `continue` that names it would have two loops to choose from: give this loop another label");
         }
     }
+    if lname == "" { ints_push(c.labnow, 0 - 1); }
     strs_push(c.llabel, lname);
     ss(c, s_loop(), gs(c, s_loop()) + 1)
 }
 
 fn leave_loop(c: Ck) -> Int {
     strs_pop(c.llabel);
+    ints_pop(c.labnow);
     ss(c, s_loop(), gs(c, s_loop()) - 1)
 }
 
@@ -6402,6 +6416,7 @@ fn check_loop_control(c: Ck, word: Str, n: Int) -> Int {
             return 0;
         }
         sm_put(c.mout, sps(c, ls), spe(c, ls), out);
+        sm_put(c.mlab, sps(c, ls), spe(c, ls), ints_get(c.labnow, ints_len(c.labnow) - 1 - out));
     }
     // The loops a `defer` body is itself in are not its to leave.
     if gs(c, s_defer()) > 0 && gs(c, s_loop()) - out < gs(c, s_defer()) {
@@ -18044,7 +18059,8 @@ fn ix_build(c: Ck) -> Int {
     let btm = btr + ntr;
     let bcon = btm + ntm;
     let bref = bcon + nconst;
-    let total = bref + ints_len(c.rzb);
+    let blab = bref + ints_len(c.rzb);
+    let total = blab + ints_len(c.labat) / 2;
     let kind = ints_new();
     let ds = ints_new();
     let de = ints_new();
@@ -18094,6 +18110,12 @@ fn ix_build(c: Ck) -> Int {
     i = 0;
     while i < nb {
         if ints_get(c.bfn, i) >= 0 { ix_declare(at, ds, de, live, bloc + i, ints_get(c.bds, i), ints_get(c.bde, i)); }
+        i = i + 1;
+    }
+    // A loop's label is a local too.
+    i = 0;
+    while i < total - blab {
+        ix_declare(at, ds, de, live, blab + i, ints_get(c.labat, 2 * i), ints_get(c.labat, 2 * i + 1));
         i = i + 1;
     }
     i = 0;
@@ -18176,6 +18198,12 @@ fn ix_build(c: Ck) -> Int {
     i = 0;
     while i < ints_len(c.rx.xk) {
         if ints_get(c.rx.xk, i) == 1 { ix_use(at, live, ints_get(c.rx.xid, i), ints_get(c.rx.xs, i), ints_get(c.rx.xe, i)); }
+        i = i + 1;
+    }
+    let labs = c.mlab;
+    i = 0;
+    while i < ints_len(labs.ks) {
+        ix_use(at, live, blab + ints_get(labs.kv, i), ints_get(labs.ks, i), ints_get(labs.ke, i));
         i = i + 1;
     }
     let sites = c.msite;
@@ -18484,6 +18512,8 @@ pub fn ck_ref_binding(c: Ck, i: Int) -> Int {
     if b >= ints_len(c.bfn) { return 0 - 1; }
     b
 }
+// Whether a loop's label is at `s..e`: where the loop, a `break` or a `continue` writes it.
+pub fn ck_label_at(c: Ck, s: Int, e: Int) -> Bool { sm_get(c.mlab, s, e) >= 0 }
 // The function a function entity `i` is, else -1.
 pub fn ck_ref_function(c: Ck, i: Int) -> Int {
     if ints_get(c.rix.k, i) != 1 { return 0 - 1; }

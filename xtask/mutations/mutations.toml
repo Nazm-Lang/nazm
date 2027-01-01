@@ -22235,3 +22235,12 @@ find = '''  %r = call i64 @nz.os_away(ptr @nz.os_wait_for,'''
 replace = '''  %r = call i64 @nz.os_wait_for('''
 no_killer = "observed by `xtask/tests/nazm_tools.rs` (a_task_that_waits_for_standard_input_holds_up_no_other), online; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/stuck-tasks/tasks.md)"
 judged_by = "cargo test -p xtask --test nazm_tools a_task_that_waits_for_standard_input_holds_up_no_other"
+
+[[mutation]]
+name = "label-rename-nearest-loop"
+why = "A `break` that names an outer loop's label is a use of that label, not of the nearest loop's: a rename would miss it."
+file = "compiler/sema.nz"
+find = '''ints_get(c.labnow, ints_len(c.labnow) - 1 - out)'''
+replace = '''ints_get(c.labnow, ints_len(c.labnow) - 1)'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (the_language_the_seed_does_not_have), which runs `tests/language/run.sh`; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools the_language_the_seed_does_not_have"

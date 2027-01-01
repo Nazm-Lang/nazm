@@ -5,7 +5,9 @@
 - [x] 1.2 `tests/language`: interpreted and by both backends; refusals; `nazm fmt`
 - [x] 1.3 Five mutation entries, each applied by hand and caught, 2027-01-01
 - [x] 1.4 Specification, grammar, limitations, stability
-- [ ] 1.5 Editors: the tree-sitter grammar and the language server's rename of a label
+- [x] 1.5 Editors: a label is a local to the language server and `nazm patch`: found, renamed and coloured, from its loop
+  and from each `break` and `continue` (2027-01-01). No tree-sitter grammar exists yet (`Nazm-Lang/tree-sitter-nazm` is a plan),
+  so there is none to change
 
 ## 2. Moving into a task
 - [x] 2.1 `give` in `spawn`; refusals `N0640`, `N0641`
