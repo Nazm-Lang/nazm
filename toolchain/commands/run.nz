@@ -53,6 +53,12 @@ pub fn run_cli() -> Cli {
             + "`@cfg(feature = …)` sees its own", "")
     cli_option(c, "", "target", "TRIPLE", false, "", false, "Run the program built for this target: the host's, or `wasm32-wasip1`, linked with `wasm-ld` and run under `wasmtime` when it is "
             + "on `PATH`, else under `node` with the reference host (`wasm-toolchain` W5). Any other target is refused", "")
+    let sandbox = cli_flag(c, "", "sandbox", "Hold the running program to what `main` takes, by the system's own limits: without `IoCap` no file, without `NetCap` no "
+            + "socket, without `ProcessCap` no other program, for its C code and its child programs too. It does not start where the "
+            + "limits cannot be applied (`N0419`). macOS only so far; unstable", "")
+    cli_conflicts(c, sandbox, interpret)
+    // Hidden, as `nazm build`'s is: the help is held to the Rust reference's text.
+    cli_hidden(c, sandbox)
     c
 }
 
@@ -97,6 +103,7 @@ pub fn run_command(io: IoCap, out: OutCap, time: TimeCap, net: NetCap, proc: Pro
     // the object cache on, and `run` mode — nothing said of the build. The executable is run from the build's own work directory,
     // in the temporary directory, which is removed on every path out.
     o.run = true
+    o.sandbox = cli_present(c, 11)
     o.backend = "nazm"
     if cli_present(c, 10) {
         let t = cli_value(c, 10)

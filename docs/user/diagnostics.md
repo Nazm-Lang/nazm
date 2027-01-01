@@ -648,6 +648,7 @@ given another meaning.
 | --- | --- | --- |
 | `N0417` | `DEADLOCK` | Every task and `main` wait, and nothing — a timer, a socket, a child process, C code — could wake one; it names each waiter's wait and place, and the program ends with status 2 (supervision, `docs/user/spec.md`, *What this model does not promise*). Raised since 0.13.0; declared and never raised in 0.12.0 |
 | `N0418` | `TASK_FAILED` | A task, or `main`, failed on purpose: `fail_with(message)`, the message the program's (supervision, 0.12.0, *Supervision*) |
+| `N0419` | `SANDBOX_NOT_APPLIED` | A program built with `--sandbox` did not start, because the system did not apply its limits (*What the system enforces*). Nothing of `main` ran; exit status 2 |
 | `N0638` | `TASK_START_CALLEE` | `task_start`'s first argument is not a named function written by name — a binding, a closure, an expression, a built-in, a foreign, generic or effect-polymorphic function (supervision, 0.12.0, *Supervision*) |
 
 **Applied to supervision (0.12.0).** Three codes appeared, all compatible: `N0638`, a checker refusal

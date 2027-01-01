@@ -3488,6 +3488,19 @@ performing `io`, even one that only prints: across a call, authority is read fro
 authority, not the effect vocabulary. Inside a type — a `Vec[IoCap]` where a `Vec[OutCap]` is
 expected — nothing is converted, and that is `N0300`.
 
+#### What the system enforces
+
+Unstable, and macOS only so far. Capabilities are checked before a program runs; by themselves they hold neither
+the C it calls nor a child program. A program built with `--sandbox` (or run with `nazm run --sandbox`) is also held
+to them by the operating system: before `main`, the process gives up, for itself, its C code and its children, what
+`main`'s capability parameters do not name. Without `IoCap` it opens no file; without `NetCap`, no socket; without
+`ProcessCap` it starts no program. The streams it was started with stay open, and a `ForeignCap` gives C nothing
+more. `ProcessCap` alone lets a child read the system's own programs and libraries, and `NetCap` alone the files name
+resolution uses. Where the limits cannot be applied the program fails with `N0419` and nothing of `main` runs.
+
+It does not limit which host is reached, nor time, memory or processor use, and a C library's start-up code runs before
+the limits do. Without the option a program is as it was.
+
 #### Authority is a value in scope
 
 **A function that declares an effect set holds exactly the authority of the capability values

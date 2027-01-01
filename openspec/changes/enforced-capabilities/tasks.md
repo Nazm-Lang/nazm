@@ -1,7 +1,8 @@
 ## 1. macOS
-- [ ] 1.1 The `sandbox` unit, the entry's call, `main`'s capability set; `--sandbox` in `build` and `run`; `N0419`
-- [ ] 1.2 Attack tests from Nazm and from C, each also run without the option
-- [ ] 1.3 Every std module's tests under `--sandbox` with the capabilities it documents; name lookup and TLS among them
+- [x] 1.1 The `sandbox` unit, the entry's call, `main`'s capability set; `--sandbox` in `build` and `run`; `N0419`
+- [x] 1.2 Attack tests from Nazm and from C, each also run without the option (`toolchain/commands/tests/sandbox.sh`, 30 of 30, 2027-01-01)
+- [ ] 1.3 Every std module's tests under `--sandbox` with the capabilities it documents; name lookup and TLS among them. Name lookup and an `https` fetch done by hand, 2027-01-01; TLS has no offline case yet
+- [ ] 1.4 The option shown in `--help` (hidden while the help is held to the seed's text)
 
 ## 2. Linux (aarch64, x86_64)
 - [ ] 2.1 Landlock and seccomp in the unit, both architectures' call numbers

@@ -1,0 +1,79 @@
+// The runtime's `sandbox` unit (`openspec/changes/enforced-capabilities`): with `--sandbox`, a program gives up,
+// before `main`, every authority over files, sockets and other programs that `main`'s capabilities do not name. The
+// system holds it to that, and with it the C it calls and the programs it starts. It refuses to start where the limits
+// cannot be applied (`N0419`). Without the option there is no unit and the entry is as it was.
+
+use "@std/text"
+
+/// The systems with a unit: the others are refused by `nazm build` (`sandbox_target`).
+pub fn sandbox_target(triple: Str) -> Bool ! {} {
+    text_ends_with(triple, "-apple-darwin")
+}
+
+fn holds(caps: Strs, name: Str) -> Bool {
+    for c in caps { if c == name { return true } }
+    false
+}
+
+/// macOS: a Seatbelt profile, one clause for each authority. Everything not named is refused.
+fn seatbelt_profile(caps: Strs, tls: Bool) -> Str {
+    // What any program needs: the count of processors (the task pool's size) and ending itself by a signal.
+    let out = strs_new()
+    strs_push(out, "(version 1)(deny default)(allow sysctl-read)(allow signal (target self))")
+    if holds(caps, "IoCap") { strs_push(out, "(allow file-read*)(allow file-write*)(allow file-ioctl)") }
+    if holds(caps, "NetCap") {
+        // Sockets, and what resolving a name asks: the links its files and its socket are reached through, and the files.
+        strs_push(out, "(allow network*)(allow system-socket)(allow file-read-metadata (literal \"/var\")(literal \"/etc\"))")
+        strs_push(out, "(allow file-read* (literal \"/private/etc/hosts\")(literal \"/private/etc/resolv.conf\")(literal \"/private/var/run/resolv.conf\"))")
+        // A TLS session asks the system's trust service whether a certificate is good.
+        if tls { strs_push(out, "(allow mach-lookup (global-name \"com.apple.trustd\")(global-name \"com.apple.trustd.agent\"))") }
+    }
+    if holds(caps, "ProcessCap") {
+        // A child keeps every limit. Without `IoCap` it can read the system's own programs and libraries, to start.
+        strs_push(out, "(allow process-fork)(allow process-exec*)(allow signal (target children))(allow file-map-executable)")
+        strs_push(out, "(allow file-read* (literal \"/\")(subpath \"/usr\")(subpath \"/bin\")(subpath \"/sbin\")(subpath \"/System\")(subpath \"/private/var/db/dyld\")(subpath \"/private/var/select\"))")
+        strs_push(out, "(allow file-read* file-write-data (literal \"/dev/null\"))")
+    }
+    str_join(out, "")
+}
+
+fn sandbox_failure() -> Str {
+    "nazm: error[N0419]: this program was built with `--sandbox`, and the system did not apply its limits, so it did not start"
+}
+
+// `s` as an LLVM string's body: a quote is the only character here that needs an escape.
+fn quoted(s: Str) -> Str { text_replace(s, "\"", "\\22") }
+
+/// The unit for `caps`, the capability types `main` takes; `tls` when the program reaches a TLS session.
+pub fn sandbox_unit(caps: Strs, tls: Bool) -> Str ! {} {
+    let profile = seatbelt_profile(caps, tls)
+    let why = sandbox_failure()
+    let size = int_to_str(str_len(why) + 1)
+    str_join([
+        "; The process's limits (`enforced-capabilities`): applied by the entry before anything else runs.\n",
+        "@nz.sandbox_profile = private unnamed_addr constant [" + int_to_str(str_len(profile) + 1) + " x i8] c\"" + quoted(profile) + "\\00\"\n",
+        "@nz.sandbox_why = private unnamed_addr constant [" + size + " x i8] c\"" + why + "\\0A\"\n\n",
+        "declare i32 @sandbox_init(ptr, i64, ptr)\n",
+        "declare i64 @write(i32, ptr, i64)\n",
+        "declare void @_exit(i32) noreturn\n" + (if tls { "declare ptr @SecPolicyCreateSSL(i8 zeroext, ptr)\n" } else { "" }) + "\n",
+        "define hidden void @nz.sandbox_enter() {\nentry:\n",
+        "  %said = alloca ptr\n",
+        "  store ptr null, ptr %said\n",
+        // The Security framework finds its own files through the working directory the first time it makes a policy, and
+        // makes none where it cannot: once now, kept for the process, rather than every path's details allowed after.
+        if tls { "  %warm = call ptr @SecPolicyCreateSSL(i8 zeroext 1, ptr null)\n" } else { "" },
+        "  %r = call i32 @sandbox_init(ptr @nz.sandbox_profile, i64 0, ptr %said)\n",
+        "  %ok = icmp eq i32 %r, 0\n",
+        "  br i1 %ok, label %held, label %refused\n",
+        "held:\n  ret void\n",
+        "refused:\n",
+        "  %w = call i64 @write(i32 2, ptr @nz.sandbox_why, i64 " + size + ")\n",
+        "  call void @_exit(i32 2)\n  unreachable\n}\n",
+    ], "")
+}
+
+/// The entry, entering the sandbox first: no thread exists yet and nothing of the program has run.
+pub fn sandbox_entry(entry: Str) -> Str ! {} {
+    let start = "define i32 @main(i32 %argc, ptr %argv) {\nentry:\n"
+    text_replace(entry, start, "declare void @nz.sandbox_enter()\n\n" + start + "  call void @nz.sandbox_enter()\n")
+}

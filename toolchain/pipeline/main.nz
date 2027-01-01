@@ -76,6 +76,7 @@
 //
 // CORE.json is `nazm core-ir --json FILE`. `openspec/changes/r3-pipeline/` is the design.
 
+use "sandbox.nz"
 use "cir.nz"
 use "types.nz"
 use "program.nz"
@@ -137,7 +138,7 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
     // LLVM backend's flags (`--llvm`, `--debug`, `--release`, `--no-small`), which `build` reads.
     let mut target = "aarch64-apple-darwin"
     let mut from = 0
-    let mut fl = Flags(llvm: false, debug: false, release: false, small_ok: true, soa: false, prebuilt: false, lib: false, seed_boxes: false, seed_runtime: false, moves: false, no_moves: false, unroll: true, range: true, abi: "", gen_id: "", reached: false)
+    let mut fl = Flags(llvm: false, debug: false, release: false, small_ok: true, soa: false, prebuilt: false, lib: false, seed_boxes: false, seed_runtime: false, moves: false, no_moves: false, unroll: true, range: true, sandbox: false, abi: "", gen_id: "", reached: false)
     let mut more = true
     while more && from < strs_len(given) {
         let a = strs_get(given, from)
@@ -165,6 +166,9 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
             from += 1
         } else if a == "--release" {
             fl.release = true
+            from += 1
+        } else if a == "--sandbox" {
+            fl.sandbox = true
             from += 1
         } else if a == "--no-small" {
             fl.small_ok = false
@@ -464,6 +468,8 @@ struct Flags {
     /// Range analysis over each unit's LIR (`range.nz`): an overflow or bounds check proved never to fail
     /// is removed; on unless `--no-range-hoist`, which the comparisons with the seed pass (the seed has none).
     range: Bool,
+    /// `--sandbox`: the process is held to `main`'s capabilities by the system (`sandbox.nz`).
+    sandbox: Bool,
 }
 
 fn bytes_arg(a: Str) -> Int {
@@ -689,6 +695,14 @@ fn build(io: IoCap, v: VouchCap, c: Cir, tt: TypeTable, p: MirProgram, target: S
     let units = runtime_units(needs_of(wanted), target, entry_name, roots, calls_c, stack, heap, fl.small_ok && !fl.prebuilt && !fl.lib)
     let mut rt_names = vec_get(units, 0)
     let mut rt_texts = vec_get(units, 1)
+    // `--sandbox`: its unit, and the entry's first call.
+    if fl.sandbox {
+        for i in 0..strs_len(rt_names) {
+            if strs_get(rt_names, i) == "entry" { strs_set(rt_texts, i, sandbox_entry(strs_get(rt_texts, i))) }
+        }
+        strs_push(rt_names, "sandbox")
+        strs_push(rt_texts, sandbox_unit(main_params, tls))
+    }
     // A library has no process entry: C's `main` is the caller's.
     if fl.lib {
         let kept_names = strs_new()

@@ -18,7 +18,8 @@
 2. **What it is told.** The pipeline reads `main`'s capability types (it counts them today) into a set, with the
    paths and ports of SB3. They are constants in the executable, not environment variables: whoever starts the
    program cannot loosen it.
-3. **macOS.** `(deny default)` and one clause per authority; no `mach-lookup` except the resolver's with `NetCap`.
+3. **macOS.** `(deny default)` and one clause per authority; no `mach-lookup` but the trust service's, in a program that
+   reaches a TLS session: resolving a name needs none.
    Files are `file-read*` and `file-write*`, with `subpath` under SB3, the path canonicalised at start.
 4. **Linux.** `PR_SET_NO_NEW_PRIVS`; Landlock on every program, `IoCap` included, because a Landlock domain also
    stops `ptrace` and `/proc/PID/mem` on processes outside it, and its scopes stop signals and abstract sockets
@@ -32,6 +33,10 @@
    instead. That choice needs the trial of task 4.1 before any code.
 6. **Failure.** `N0419` is written to standard error and the status is 2, as other run-time failures. A refused
    action inside the program is the usual `IoError`, `PermissionDenied`.
+
+7. **Found on the way: a certificate judged without its name.** With no policy from `SecPolicyCreateSSL`, the macOS
+   verifier released a null and crashed; had it not, a trust made with no policy would have judged the chain and not
+   whose it is. It now refuses. The toolchain's text only: the frozen seed's has the defect still.
 
 ## Attacks the tests must make
 
