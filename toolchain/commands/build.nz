@@ -2017,6 +2017,7 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
     if !llvm && o.implicit { strs_push(pargs, "--reached") }
     if o.layout == "soa" { strs_push(pargs, "--soa") }
     if o.no_moves { strs_push(pargs, "--no-moves") }
+    if o.no_borrows { strs_push(pargs, "--no-borrows") }
     // The hints only matter when clang optimises: at -O0 (the default) the text stays the seed's.
     if o.no_unroll_hints || o.opt == 0 { strs_push(pargs, "--no-unroll-hints") }
     // The range analysis (`toolchain/pipeline/range.nz`) only when optimising, as the hints: at -O0 the text stays the seed's.
