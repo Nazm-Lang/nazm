@@ -87,8 +87,12 @@
 - [ ] 2.9b `build.sh`, now with `--no-regions` on the Nazm side, over its whole set, and the Windows and
       WASI self-builds: `NAZM=PATH/TO/nazm toolchain/commands/tests/build.sh`,
       `toolchain/selfbuild/windows-selfbuild.sh`, `cargo xtask contained wasi-run`
-- [ ] 2.10 A/B in a quiet window (section 6), `--no-regions` against the default, in both heap
-      configurations
+- [x] 2.10 A/B, `--no-regions` against the default, `--opt-level 2`, `bintrees` at depth 18, in random order, medians, with
+      a copy of the `--no-regions` program as the control; aarch64 macOS, 2027-01-01, load average 7.4 to 8.6, so not a
+      quiet machine (the instruction counts do not depend on it). No heap limit (7 rounds): time -44.7% (control +0.1%),
+      instructions -47.8%, **peak memory +30%** (44.3 to 57.7 MiB). With a 2 GiB limit (5 rounds): time -67.1% (control
+      -0.4%), instructions -75.1%, peak memory +2.4%. Output the same
+- [ ] 2.10b The same in a quiet window, with 6.1's counts; and why peak memory grows without a limit
 - [x] 2.11 `docs/internal/architecture.md` §7.124 (the law: what a region is, the two analyses, the
       sentinel, the configurations, tasks and FFI)
 
