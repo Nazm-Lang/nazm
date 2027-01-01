@@ -182,6 +182,8 @@ case_in() {
     for x in out err; do
         sed 's/^Build a program with Cranelift and run it,/Build a program and run it,/' "$W/ref.$x" > "$W/ref.$x.own"
         awk '/--target <TRIPLE>/ { skip = 1; next } skip == 1 && /Run the program built for this target/ { skip = 2; next } skip == 2 && /^$/ { skip = 0; next } { skip = 0; print }' "$W/got.$x" > "$W/got.$x.own"
+        # Intended difference 7 (0.14): `--sandbox` and its `--allow-` options, which the reference does not have.
+        perl -0pi -e 's/^ +--(?:sandbox|allow-[a-z]+ <[A-Z]+>)\n.*?\n\n//msg; s/^ +--(?:sandbox|allow-[a-z]+ <[A-Z]+>) .*\n//mg' "$W/got.$x.own"
     done
     # Intended difference 6 (0.13.3): the session prints a list, and says what to write in place of a `let`; the reference
     # answers both with an error about a `main` nobody wrote. Those lines alone are left out on both sides.

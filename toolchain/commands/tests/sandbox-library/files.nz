@@ -1,0 +1,34 @@
+// What `@std/file`, `fs`, `env`, `config` and `io` ask of the system, in the folder `lib` (`sandbox.sh`).
+use "@std/file";
+use "@std/fs";
+use "@std/env";
+use "@std/io";
+use "@std/process";
+fn ok[T, E](what: Str, r: Result[T, E]) -> Option[T] { match r { Ok(v) => { println(what + " ok"); Some(v) }, Err(_) => { println(what + " FAILED"); None } } }
+fn is(what: Str, b: Bool) { println(what + (if b { " ok" } else { " FAILED" })) }
+fn main(io: IoCap) -> Int ! { io } {
+    ok("dir_create_all", dir_create_all(io, "lib/a/b"));
+    ok("fs_write", fs_write(io, "lib/a/one.txt", "one\ntwo\n"));
+    is("fs_read", match fs_read(io, "lib/a/one.txt") { Ok(s) => s == "one\ntwo\n", Err(_) => false });
+    is("file_lines", strs_len(file_lines(io, "lib/a/one.txt")) == 2);
+    match ok("file_open_rw", file_open_rw(io, "lib/a/one.txt")) {
+        Some(f) => { ok("file_lock", file_lock(f, true)); ok("file_seek_end", file_seek_end(f, 0)); ok("file_write_str", file_write_str(f, "three\n"));
+            ok("file_sync", file_sync(f)); ok("file_unlock", file_unlock(f)); ok("file_close", file_close(f)); },
+        None => {},
+    }
+    ok("file_replace_atomic", file_replace_atomic(io, "lib/a/one.txt", bytes_from_str("new")));
+    ok("file_metadata", file_metadata(io, "lib/a/one.txt"));
+    ok("file_symlink_metadata", file_symlink_metadata(io, "lib/a/one.txt"));
+    ok("file_canonical", file_canonical(io, "lib/a/one.txt"));
+    ok("file_rename", file_rename(io, "lib/a/one.txt", "lib/a/b/two.txt"));
+    is("dir_list", match dir_list(io, "lib/a") { Ok(l) => strs_len(l) == 1, Err(_) => false });
+    is("file_walk", match file_walk(io, "lib") { Ok(l) => strs_len(l) > 0, Err(_) => false });
+    match ok("dir_create_temp", dir_create_temp(io, "lib")) { Some(d) => { ok("dir_remove", dir_remove(io, d)); }, None => {} }
+    ok("file_remove", file_remove(io, "lib/a/b/two.txt"));
+    ok("dir_remove", dir_remove(io, "lib/a/b"));
+    is("env_get", match env_get(io, "PATH") { Some(_) => true, None => false });
+    is("env_vars", strs_len(env_vars(io)) > 0);
+    is("process_id", process_id(io) > 0);
+    ok("io_stdin_read_all", io_stdin_read_all(io));
+    0
+}
