@@ -4,7 +4,8 @@
 - [x] A.1 Reproduced: 60 of 60 runs hang at 1, 2 and the default number of workers
 - [x] A.2 The parked read, the readers' wait, `nz_os_in_ready` on macOS, Linux and Windows; runtime ABI 70
 - [x] A.3 Test in the suite: silent, shared and ended input, under the pool and a thread per task
-- [ ] A.4 Run on Windows 10 and 11 (12 of 12 on each, 2027-01-01; the old runtime hangs there too), and Linux
+- [x] A.4 Run on Windows 10 and 11 (12 of 12 on each, 2027-01-01; the old runtime hangs there too), and Linux (CI, x86_64
+  and aarch64, 2027-01-01)
 - [x] A.5 Mutation entries: 4, each applied by hand and caught (2027-01-01)
 - [ ] A.7 Quiet timing of reading a large file from a task
 - [ ] A.6 Named pipes and devices opened by path
@@ -21,4 +22,4 @@
 - [x] B.6 Mutation entries: 10, each applied by hand and caught (2027-01-01). Without the look's check for a program that
   supervises nothing changes, as such a program's spawns list no channels: no entry; `quiet-supervised` holds the behaviour
 - [x] B.7 One worker and the interpreter: left out, documented (decisions log, 2027-01-01)
-- [ ] B.8 Windows and Linux
+- [x] B.8 Windows and Linux: in CI on macOS, Windows and Linux, x86_64 and aarch64 (2027-01-01)

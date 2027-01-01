@@ -116,7 +116,8 @@ compiler.
 A host archive is `nazm-TRIPLE.tar.gz`, made by `scripts/host-archive.sh`: `bin/nazm` with the
 standard library and runtime inside it, the licence, the README, the getting-started and support
 pages, and `INSTALL.txt`. `nazm run`, `check` and `fmt` need nothing else; `nazm build` needs a
-C toolchain (clang) on `PATH`. **Rust is never needed.** `scripts/clean-install-test.sh` unpacks an
+C toolchain (clang) on `PATH`; from the release after 0.13.2 the Windows archive carries its own, in
+`libexec\nazm\cc` (`openspec/changes/windows-linker`). **Rust is never needed.** `scripts/clean-install-test.sh` unpacks an
 archive where no `cargo` or `rustc` is reachable, then checks, runs, builds and runs a program.
 
 | Host | Archive built | Clean install | Where it ran |

@@ -769,21 +769,24 @@ fn a_sandboxed_program_keeps_to_what_main_takes() {
             .map(|name| s.spawn(move || shipped(dir, name)))
             .map(|t| t.join().unwrap())
     });
-    let ran = Command::new("bash")
-        .arg(root().join("toolchain/commands/tests/sandbox.sh"))
-        .arg(&built[0])
-        .arg(dir.join("out"))
-        .env("NAZM_LIBRARY", root().join("library"))
-        .env("NAZM_PIPELINE", &built[1])
-        .env("NAZM_NZCG", &built[2])
-        .output()
-        .unwrap();
-    let said = String::from_utf8_lossy(&ran.stdout);
-    assert!(
-        ran.status.success(),
-        "{said}{}",
-        String::from_utf8_lossy(&ran.stderr)
-    );
+    // `NAZM_CLANG` by the same tools, which take minutes to build (`openspec/changes/windows-linker`, D1).
+    for script in ["sandbox", "named-clang"] {
+        let ran = Command::new("bash")
+            .arg(root().join(format!("toolchain/commands/tests/{script}.sh")))
+            .arg(&built[0])
+            .arg(dir.join(script))
+            .env("NAZM_LIBRARY", root().join("library"))
+            .env("NAZM_PIPELINE", &built[1])
+            .env("NAZM_NZCG", &built[2])
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&ran.stdout);
+        assert!(
+            ran.status.success(),
+            "{said}{}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+    }
 }
 
 /// The same on Windows, whose cases are built by one script and run by another.
