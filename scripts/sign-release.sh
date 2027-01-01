@@ -20,15 +20,18 @@ command -v cosign >/dev/null || { echo "need cosign (brew install cosign)" >&2; 
 # Every archive in DIR is listed in SHA256SUMS, and every listed file is there with that digest,
 # before anything is signed: a signature over a stale list would vouch for the wrong files.
 (cd "$dir" && shasum -a 256 -c SHA256SUMS) >/dev/null || { echo "SHA256SUMS does not match $dir" >&2; exit 3; }
-for f in "$dir"/*.tar.gz "$dir"/*.zip; do
+for f in "$dir"/*.tar.gz "$dir"/*.zip "$dir"/*.intoto.json; do
   [ -e "$f" ] || continue
   grep -q " $(basename "$f")\$" "$dir/SHA256SUMS" || { echo "$(basename "$f") is not in SHA256SUMS" >&2; exit 3; }
 done
 
-# A Nazm-built archive (R8 slice 18) is signed only if it verifies as what its self-build made.
+# A Nazm-built archive (R8 slice 18) is signed only if it verifies as what its self-build made, and only
+# with the provenance statement its record gives (`release-trust` D2).
 for f in "$dir"/nazm-*.tar.gz; do
   [ -e "$f" ] || continue
   "$(dirname "$0")/verify-selfbuild.sh" "$f" >/dev/null || { echo "$(basename "$f") does not verify as a self-build's output" >&2; exit 3; }
+  [ -f "$f.intoto.json" ] || { echo "$(basename "$f") has no provenance statement" >&2; exit 3; }
+  python3 -I "$(dirname "$0")/release-provenance.py" check "$f" "$f.intoto.json" || { echo "$(basename "$f").intoto.json is refused" >&2; exit 3; }
 done
 
 cosign sign-blob --yes --bundle "$dir/SHA256SUMS.sigstore.json" "$dir/SHA256SUMS"

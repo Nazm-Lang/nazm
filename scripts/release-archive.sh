@@ -41,7 +41,8 @@
 # tagged or signed: signing is the copyright holder's step (scripts/sign-release.sh), after the gates.
 #
 # Writes OUTDIR/nazm-TRIPLE.tar.gz (scripts/reproducible-tar.py: the same bytes for the same inputs) and
-# rewrites OUTDIR/SHA256SUMS over every nazm-*.tar.gz there. Refuses, naming why, unless the record says
+# OUTDIR/nazm-TRIPLE.tar.gz.intoto.json (scripts/release-provenance.py), and
+# rewrites OUTDIR/SHA256SUMS over every archive and statement there. Refuses, naming why, unless the record says
 # `result passed`, names this commit and this tree's build-input digest, every digest in it is the file's
 # on disk, the stages agree byte for byte, and each shipped image is what the target needs (format,
 # architecture, the counted heap at 2 GiB, on macOS an ad hoc signature that verifies and no debug map, and
@@ -429,8 +430,10 @@ find "$dir" -type f ! -path '*/bin/*' ! -path '*/libexec/*' -exec chmod 0644 {} 
 find "$dir" -type d -exec chmod 0755 {} +
 
 python3 -I "$root/scripts/reproducible-tar.py" "$stage" "$top" "$outdir/$top.tar.gz" "$SOURCE_DATE_EPOCH"
-(cd "$outdir" && for a in nazm-*.tar.gz; do [ -e "$a" ] && shasum -a 256 "$a"; done) > "$outdir/SHA256SUMS.part"
+# The provenance statement, from the archive's own SELFBUILD.txt (`release-trust` D2): listed, so signed, with it.
+python3 -I "$root/scripts/release-provenance.py" make "$outdir/$top.tar.gz" || refuse no-provenance "the record gives no provenance statement"
+(cd "$outdir" && for a in nazm-*.tar.gz nazm-*.tar.gz.intoto.json; do [ -e "$a" ] && shasum -a 256 "$a"; done) > "$outdir/SHA256SUMS.part"
 mv "$outdir/SHA256SUMS.part" "$outdir/SHA256SUMS"
 say "$outdir/$top.tar.gz ($(sha256_of "$outdir/$top.tar.gz"))"
 printf '%s' "$lines" | sed 's/^/  /'
-say "SHA256SUMS lists $(grep -c . "$outdir/SHA256SUMS") archive(s). Nothing was uploaded, tagged or signed."
+say "SHA256SUMS lists $(grep -c . "$outdir/SHA256SUMS") file(s). Nothing was uploaded, tagged or signed."
