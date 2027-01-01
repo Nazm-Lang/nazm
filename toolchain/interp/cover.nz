@@ -1,0 +1,51 @@
+// Coverage (`openspec/changes/testing/design.md`, D): what a run counts, and the file `nazm test` reads it from.
+//
+// A counter is an operation (`OP_COUNT`) put in when the program is loaded, so a program loaded without them runs as it always did.
+// What is counted is a place of the source: a function, a statement, or one way of a branch. Copies of one place, as `settle.nz`
+// makes of a generic function and the front end of a `defer`, share its counter.
+
+use "types.nz"
+use "files.nz"
+use "@std/hash"
+use "@std/hashmap"
+use "@std/text"
+
+/// The counter of the place `what` of module `m`, a new one the first time it is asked for. `also` tells apart two places that
+/// are written alike.
+pub fn counter(t: Counters, m: Int, what: Str, also: Str) -> Int {
+    let key = f"{m} {what} {also}"
+    match hashmap_get(t.known, key) {
+        Some(i) => { return i },
+        None => { },
+    }
+    let i = ints_len(t.count)
+    hashmap_set(t.known, key, i)
+    ints_push(t.count, 0)
+    ints_push(t.module, m)
+    strs_push(t.what, what)
+    i
+}
+
+/// The file of module `key`. One outside the program's own directory has no key but its place in the order of reading, `#N`.
+fn file_of(t: Counters, key: Str, root_key: Str, root: Str) -> Str {
+    if str_len(key) > 1 && str_byte(key, 0) == 35 {
+        let n = match text_parse_int(str_slice(key, 1, str_len(key))) { Ok(n) => n, Err(_) => 0 - 1 }
+        if n >= 0 && n < strs_len(t.files) { return strs_get(t.files, n) }
+    }
+    display(key, root_key, root)
+}
+
+/// Write what was counted to the file `to`: a line `ran`, or `refused` for a program only a native build runs, then a line for each
+/// place, its fields apart by tabs: the file, what it is, and how often it was reached. `root` is the program's file as named.
+pub fn write_counts(io: IoCap, p: Prog, root: Str, to: Str, ran: Bool) {
+    let t = p.counters
+    let root_key = module_of(strs_get(p.fkey, p.entry))
+    let tab = str_from_byte(9)
+    let out = [if ran { "ran" } else { "refused" }
+    ]
+    for i in 0..ints_len(t.count) {
+        let file = file_of(t, strs_get(p.mods, ints_get(t.module, i)), root_key, root)
+        strs_push(out, file + tab + strs_get(t.what, i) + tab + int_to_str(ints_get(t.count, i)))
+    }
+    write_file(to, str_join(out, str_from_byte(10)) + str_from_byte(10));
+}

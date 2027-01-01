@@ -402,6 +402,12 @@ can, since R1.5 D11, from the system's libraries); one Nazm library per C progra
     named: a group whose channel is also held in a struct, a collection or a message, or by a frame that is not
     joining a scope; a wait in a select; a program that supervises or calls C; one worker, a thread per task
     (`NAZM_SCHEDULER=threads`), the interpreter; and a program with more than 4,096 tasks waiting at once.
+  - **Other orders of tasks** (`nazm test --schedules`, 0.14) are tried in the interpreter only, and not every order is tried:
+    a pass is no proof. What comes from outside (sockets, files, the date, random bytes) is not decided by the seed, so a
+    program that depends on it can behave differently under the same seed. With thousands of tasks waiting at once such a
+    run is slow.
+  - **Coverage** (`nazm test --coverage`, 0.14) is counted in the interpreter only, so a program that calls C is not measured. A
+    file no case imports is not in the report. A file's own `main` is counted only where a recorded case runs it.
   - **A failure cancels no plain task.** A scope whose body fails still waits for the tasks `spawn`
     started, which may hang forever (`sv.failure_joins_plain_children`); only linked and trapped
     children are killed, by a scope left by a failure, a cancellation or a kill. Holder's answer to

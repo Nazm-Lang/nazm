@@ -1,0 +1,43 @@
+use "@std/test"
+use "shapes.nz"
+
+@test
+fn sizes() -> Result[Int, Str] {
+    assert_eq_int("square", size(Shape.Square(side: 3)), 9)?
+    assert_eq_int("square", size(Shape.Square(side: 4)), 16)?
+    assert_eq_int("line", size(Shape.Line(from: 1, to: 4)), 3)
+}
+
+@test
+fn signs() -> Result[Int, Str] {
+    assert_eq_int("sign", sign(5), 1)?
+    assert_eq_int("sign", sign(0 - 5), 0 - 1)
+}
+
+@test
+fn loops() -> Result[Int, Str] {
+    assert_eq_int("even", first_even([1, 3, 4, 6]), 4)?
+    assert_eq_int("down", count_down(3), 3)
+}
+
+@test
+fn generic() -> Result[Int, Str] {
+    assert_eq_int("ints", same(1, 1), 1)?
+    assert_eq_int("strs", same("a", "b"), 0)
+}
+
+@test
+fn results() -> Result[Int, Str] {
+    assert_eq_int("quarter", quarter(8)?, 2)?
+    assert_eq_int("none", or_zero(None), 0)?
+    assert_eq_str("one", named(1), "one")?
+    assert_eq_str("many", named(9), "many")?
+    assert_eq_int("through", or_zero(through([])), 0)?
+    assert_eq_int("twice", twice_all([1, 2]), 1)
+}
+
+// One the tests use is not a test, and is counted.
+fn helper(n: Int) -> Int { n }
+
+@test
+fn helps() -> Result[Int, Str] { Ok(helper(1)) }

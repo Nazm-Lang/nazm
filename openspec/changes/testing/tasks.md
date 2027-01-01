@@ -12,14 +12,14 @@
 - [x] 2.2 Cases, mutants, user documents
 
 ## E. Schedules
-- [ ] 3.1 The interpreter's seeded order, at channels, atomics and the outside
-- [ ] 3.2 `--schedules`, `--schedule`
-- [ ] 3.3 Programs that fail in one order only; mutants; user documents
+- [x] 3.1 The interpreter's seeded order, at channels, atomics and the outside
+- [x] 3.2 `--schedules`, `--schedule`
+- [x] 3.3 Programs that fail in one order only; mutants; user documents
 
 ## D. Coverage
-- [ ] 4.1 Counters at load; lines, functions, branches
-- [ ] 4.2 The report, LCOV
-- [ ] 4.3 Cases, mutants, user documents
+- [x] 4.1 Counters at load; lines, functions, branches
+- [x] 4.2 The report, LCOV
+- [x] 4.3 Cases, mutants, user documents
 
 ## F. Sanitizers
 - [x] 5.1 The runtime and the scheduler suite; CI

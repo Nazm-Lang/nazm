@@ -37,6 +37,21 @@
 - **What:** functions, lines, and both ways of each branch. Code that no case can reach by the interpreter (it calls C) is listed as
   not measured, never as uncovered.
 
+### As built (2027-01-02)
+- **How.** `OP_COUNT` adds one to a counter. It is put in when the program is loaded, only when asked for (`toolchain/interp/load.nz`,
+  `cover.nz`). Each case leaves its counts in a file, and `toolchain/commands/coverage.nz` adds them up, the cases being processes of
+  their own.
+- **A place is its source span,** so the copies `settle.nz` makes of a generic function, and those of a `defer`, are one. A generic
+  function nobody calls has no copy there, and is listed all the same.
+- **A line** has the count of its most reached statement. A loop's line counts each time it asks whether to go on.
+- **A branch** is an `if`, a loop that asks, a `match` (a way for each arm), `&&` and `||`. A `?` is none: whether the call fails is the
+  called function's branch.
+- **Left out:** the standard library, packages the program depends on (each has its own tests), `@test`, `@fuzz` and `@bench`
+  functions, and the code the harness and `@derive` add.
+- **Not measured** is a whole program's: one that calls C anywhere is refused by the interpreter. Such a function is listed by name,
+  unless another case's program ran it, and LCOV, which has no word for it, leaves it out.
+- **One run of each case** is counted, not the runs of `--schedules`.
+
 ## E. Schedules
 `nazm test --schedules N`: each `@test` of a program with tasks is run N more times by the interpreter, each in another order.
 
@@ -44,6 +59,21 @@
 - **Where tasks change.** Tasks share nothing but channels, atomics and the outside, so changing anywhere else can't be observed. The
   interpreter changes tasks only there, which makes few runs worth many.
 - **Not claimed:** that every order was tried, or anything about the runtime's own locks, which are F's.
+
+### As built (2027-01-02)
+- **How.** `OP_TURN` is put before each operation another task can see, when the program is loaded for a seed
+  (`toolchain/interp/load.nz`, `orders.nz`); there the task hands over and the scheduler picks the next with `@std/random`. A program
+  loaded without a seed has none of them and runs as before.
+- **The end of a task** is such a place too: it is told later, so others may go on before it is seen. Without that, "it has sent
+  its answer, so it has ended" was never wrong.
+- **How often tasks change** differs by seed, from every chance to one in eight. Some mistakes need many changes, others one task
+  that runs to its end first.
+- **The clock** of a seeded run is its own: it stands still while any task can go on, apart from 10 µs for each reading, and goes to
+  the next deadline when all wait. So a sleep takes no time and the same seed gives the same run. A wait on a socket is real.
+- **Every kind of case** is tried, not only `@test`: a recorded output that depends on the order is a mistake as well.
+- **Seeds are 1 to N**, not drawn: the same command gives the same answer, in CI too. `--schedule SEED` runs the interpreter only.
+- **A case without tasks** is run once more, which finds that out, and not N times.
+- **What the seed doesn't decide:** what comes from sockets, files, the date and random bytes.
 
 ## F. Sanitizers
 - **The runtime:** every program of the scheduler and compatibility suites under address, and apart, thread: `toolchain/commands/tests/sanitize.sh NAZM OUT

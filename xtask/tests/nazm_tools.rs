@@ -960,6 +960,46 @@ fn a_sandboxed_program_keeps_to_what_main_takes_on_windows() {
     assert!(ran.status.success(), "{}", text(&ran));
 }
 
+/// `nazm test`'s other orders of tasks (`toolchain/commands/tests/schedules.sh`): programs that are wrong in one order only.
+#[cfg(unix)]
+#[test]
+fn a_test_is_tried_in_other_orders() {
+    let work = tempfile::tempdir().unwrap();
+    let nazm = shipped(work.path(), "nazm");
+    let ran = Command::new("bash")
+        .arg(root().join("toolchain/commands/tests/schedules.sh"))
+        .arg(&nazm)
+        .env("NAZM_LIBRARY", root().join("library"))
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
+}
+
+/// `nazm test --coverage` (`toolchain/commands/tests/coverage.sh`): programs whose counts were made by hand.
+#[cfg(unix)]
+#[test]
+fn coverage_is_what_was_counted_by_hand() {
+    let work = tempfile::tempdir().unwrap();
+    let nazm = shipped(work.path(), "nazm");
+    let ran = Command::new("bash")
+        .arg(root().join("toolchain/commands/tests/coverage.sh"))
+        .arg(&nazm)
+        .env("NAZM_LIBRARY", root().join("library"))
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
+}
+
 /// What the language gained after the seed was frozen: every case interpreted, built by each backend and compared with
 /// what it must write, or refused with exactly its errors (`tests/language`).
 #[cfg(unix)]

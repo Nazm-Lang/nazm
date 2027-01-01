@@ -12,6 +12,7 @@ use "heap.nz"
 use "diag.nz"
 use "files.nz"
 use "sched.nz"
+use "cover.nz"
 use "num.nz"
 use "@std/hash"
 use "@std/hashmap"
@@ -28,6 +29,21 @@ pub struct IeRun {
     memory: Str,
     sched: Str,
 }
+
+/// How a program is run beside the ordinary way: in the order of tasks `seed` gives (`orders.nz`), or their own where it is -1;
+/// whether to say, last on standard error, that it started no task (`ie_no_tasks`); and the file its coverage is written to
+/// (`cover.nz`), or "", and then the program's files in the order they were read.
+pub struct Watch {
+    seed: Int,
+    say_alone: Bool,
+    cover: Str,
+    files: Strs,
+}
+
+pub fn watch_none() -> Watch { Watch(seed: 0 - 1, say_alone: false, cover: "", files: strs_new()) }
+
+/// What is said of a program that started no task: one order is all it has.
+pub fn ie_no_tasks() -> Str { "nazm: no tasks" + nl() }
 
 fn nl() -> Str { str_from_byte(10) }
 
@@ -222,7 +238,12 @@ fn outcome(kind: Int, diag: Str) -> IeRun {
 /// root module's file when `has_over`.
 pub fn interp_exec(doc: Str, root: Str, std: Str, over: Str, has_over: Bool, max_iterations: Int, max_depth: Int,
         program_args: Strs, json: Bool, out: OutCap, io: IoCap, time: TimeCap, net: NetCap, proc: ProcessCap, rnd: RandomCap) -> IeRun {
-    let p = match load(doc) {
+    interp_watch(doc, root, std, over, has_over, max_iterations, max_depth, program_args, json, watch_none(), out, io, time, net, proc, rnd)
+}
+
+fn interp_watch(doc: Str, root: Str, std: Str, over: Str, has_over: Bool, max_iterations: Int, max_depth: Int,
+        program_args: Strs, json: Bool, w: Watch, out: OutCap, io: IoCap, time: TimeCap, net: NetCap, proc: ProcessCap, rnd: RandomCap) -> IeRun {
+    let p = match load_for(doc, w.seed >= 0, w.cover != "") {
         Ok(p) => p,
         Err(e) => { return outcome(3, e) },
     }
@@ -233,14 +254,18 @@ pub fn interp_exec(doc: Str, root: Str, std: Str, over: Str, has_over: Bool, max
     strs_set(vm.heap.ctx, 1, std)
     strs_set(vm.heap.ctx, 2, over)
     strs_set(vm.heap.ctx, 3, if has_over { "1" } else { "" })
+    strs_set(vm.heap.ctx, 5, w.cover)
+    for file in w.files { strs_push(p.counters.files, file) }
     if ints_get(p.refat, 0) < 99 {
+        if w.cover != "" { write_counts(io, p, root, w.cover, false) }
         // Refused before it starts (`nazm_core::pipeline`): the reports, with nothing counted,
         // the diagnostic and the count, and the check's status (`interpret.rs`).
         return IeRun(kind: 1, is_int: false, code: 0, value: "", diag: refused(io, p, root, std, over, has_over, json),
                 memory: memory_line(vm.heap), sched: "nazm-sched: spawned=0 joined=0 selects=0 timeouts=0" + nl())
     }
     let caps = Caps(out: out, io: io, time: time, net: net, proc: proc, rnd: rnd)
-    let ran = run_program(p, vm, caps)
+    let ran = run_order(p, vm, caps, w.seed)
+    if w.cover != "" { write_counts(io, p, root, w.cover, true) }
     // The Rust interpreter's threads would wait for ever here; this one says so, as the compiled program
     // does (`N0417`, supervision SV8).
     if ran == 2 {
@@ -262,9 +287,22 @@ pub fn interp_exec(doc: Str, root: Str, std: Str, over: Str, has_over: Bool, max
 /// did; the status it ends with. The report lines are asked for by the caller, which reads the
 /// environment variables (this process's own runtime answers them about itself).
 pub fn interp_run(doc: Str, root: Str, std: Str, over: Str, has_over: Bool, max_iterations: Int, max_depth: Int,
-        program_args: Strs, json: Bool, memory: Bool, sched_report: Bool, result_report: Bool,
+        program_args: Strs, json: Bool, memory: Bool, sched_report: Bool, result_report: Bool, w: Watch,
         out: OutCap, io: IoCap, time: TimeCap, net: NetCap, proc: ProcessCap, rnd: RandomCap) -> Int {
-    let r = interp_exec(doc, root, std, over, has_over, max_iterations, max_depth, program_args, json, out, io, time, net, proc, rnd)
+    let r = interp_watch(doc, root, std, over, has_over, max_iterations, max_depth, program_args, json, w, out, io, time, net, proc, rnd)
+    let status = said(r, memory, sched_report, result_report, out)
+    if w.say_alone && alone(r.sched) { eprint(ie_no_tasks()) }
+    status
+}
+
+/// Whether a run's report says that it started no task.
+fn alone(sched: Str) -> Bool {
+    let none = "nazm-sched: spawned=0 "
+    str_len(sched) > str_len(none) && str_slice(sched, 0, str_len(none)) == none
+}
+
+/// What a run writes of itself, and the status it ends with.
+fn said(r: IeRun, memory: Bool, sched_report: Bool, result_report: Bool, out: OutCap) -> Int {
     if r.kind == 3 {
         eprint(f"interp: {r.diag}" + nl())
         return 70

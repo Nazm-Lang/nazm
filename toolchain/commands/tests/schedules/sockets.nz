@@ -1,0 +1,66 @@
+// A server and its clients, which wait on sockets: outside the program, so the time they wait is real.
+
+use "@std/test"
+
+fn serve(l: OsHandle, n: Int) -> Int {
+    for _ in 0..n {
+        let c = os_tcp_accept(l)
+        let b = bytes_new(8)
+        let got = os_read(c, b)
+        os_write(c, bytes_slice(b, 0, got))
+        os_close(c)
+    }
+    0
+}
+
+fn ask(net: NetCap, to: Str, sum: Atomic) -> Int {
+    let c = os_tcp_connect(to, 5000)
+    os_write(c, bytes_from_str("abc"))
+    let b = bytes_new(8)
+    atomic_add(sum, os_read(c, b))
+    os_close(c)
+    0
+}
+
+@test
+fn echo(net: NetCap, sp: SpawnCap) -> Result[Int, Str] {
+    let l = os_tcp_listen("127.0.0.1:0")
+    assert_eq_int("listening", os_status(l), 0)?
+    let sum = atomic_new(0)
+    let to = os_local_addr(l)
+    scope {
+        spawn serve(l, 3)
+        for _ in 0..3 { spawn ask(net, to, sum) }
+    }
+    os_close(l)
+    assert_eq_int("read", atomic_load(sum), 9)
+}
+
+fn tell(net: NetCap, to: Str, done: Chan[Int]) -> Int {
+    let c = os_tcp_connect(to, 5000)
+    os_write(c, bytes_from_str("abc"))
+    os_close(c)
+    chan_send_of(done, 1)
+    0
+}
+
+// The client gives way before it closes what it wrote to, with nobody else able to go on then: that is no deadlock.
+@test
+fn close(net: NetCap, sp: SpawnCap) -> Result[Int, Str] {
+    let l = os_tcp_listen("127.0.0.1:0")
+    assert_eq_int("listening", os_status(l), 0)?
+    let done = chan_new_of[Int](1)
+    let got: Vec[Int] = []
+    let b = bytes_new(8)
+    let mut n = 0
+    let to = os_local_addr(l)
+    scope {
+        spawn tell(net, to, done)
+        let c = os_tcp_accept(l)
+        chan_recv_of(done, got);
+        n = os_read(c, b)
+        os_close(c);
+    }
+    os_close(l)
+    assert_eq_int("read", n, 3)
+}
