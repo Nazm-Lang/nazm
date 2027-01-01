@@ -43,8 +43,16 @@ carries the standard library inside it, so it needs no installation directory.
 
 `nazm run --interpret`, `check`, `fmt` and `test --interpret-only` need nothing beside `nazm.exe`.
 `nazm build`, and `run` and `test` without `--interpret`, need clang and a linker for MinGW-w64
-(`x86_64-pc-windows-gnu`); Microsoft's SDK and C runtime are not used. llvm-mingw provides both as a
-portable archive — no installer, no administrator, no licence to accept beyond its own Apache-2.0:
+(`x86_64-pc-windows-gnu`); Microsoft's SDK and C runtime are not used.
+
+**From the release after 0.13.2**, the archive carries both, in `libexec\nazm\cc`, taken from llvm-mingw. Unpack
+it, put its `bin` on `PATH`, and `nazm doctor` says which clang it uses. A clang that is on `PATH` is not used.
+To use another, set `NAZM_CLANG` to its absolute path. To call a Windows library from
+`extern "C"`, name its import library, which is there too: `--link
+C:\nazm\libexec\nazm\cc\x86_64-w64-mingw32\lib\libgdi32.a`, with the folder you unpacked into. There are no C
+headers: Nazm does not compile C.
+
+**With 0.13.2 and earlier, or a `nazm` you built yourself**, install llvm-mingw — no installer, no administrator:
 
 1. Download the `ucrt-x86_64` zip of the latest release from
    <https://github.com/mstorsjo/llvm-mingw/releases> (checked with 20261006, LLVM 23.1.3) and

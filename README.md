@@ -100,9 +100,9 @@ nazm --version                                # nazm 0.13.2
 ```
 
 On Windows x86_64 (`nazm.exe` built for `x86_64-pc-windows-gnu`; `nazm-x86_64-pc-windows-gnu.tar.gz` on the release page),
-`nazm build` needs llvm-mingw — a portable clang, lld and MinGW-w64 C runtime,
-unpacked from its release zip with no installer or administrator, its `bin` on `PATH`; Microsoft's
-SDK is not used. [`docs/user/getting-started.md`](docs/user/getting-started.md), *On Windows*, has the steps,
+`nazm build` needs a clang and a linker for MinGW-w64. From the release after 0.13.2 the archive carries its own; up to
+0.13.2 they are llvm-mingw's, unpacked from its release zip, its `bin` on `PATH`. Microsoft's SDK is not used.
+[`docs/user/getting-started.md`](docs/user/getting-started.md), *On Windows*, has the steps,
 and `nazm doctor` says what a native build still lacks on any machine.
 
 The binary carries the standard library inside it and needs no installation directory. Nothing

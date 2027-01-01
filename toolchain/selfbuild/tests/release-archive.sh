@@ -121,4 +121,50 @@ expect_refusal wrong-precompiled bash $RA --precompiled "$work/pre3" $T "$work/o
 mkpre "$work/pre4"; printf 'three' > "$work/pre4/native/ab/extra.nzo"
 expect_refusal tampered bash $RA --precompiled "$work/pre4" $T "$work/ok" "$work/o"
 expect_refusal no-precompiled bash $RA --precompiled "$work/none" $T "$work/ok" "$work/o"
-echo ok
+
+# The Windows archive's own clang and linker (`windows-linker` D3): needed there, for no other target, only the pinned file's.
+W=x86_64-pc-windows-gnu
+expect_refusal usage bash $RA --windows-cc "$work/stub" $T "$work/ok" "$work/o"
+expect_refusal no-windows-cc bash $RA $W "$work/ok" "$work/o"
+if ! command -v x86_64-w64-mingw32-gcc > /dev/null; then echo "ok (the Windows archive skipped: no MinGW-w64 gcc here)"; exit 0; fi
+x86_64-w64-mingw32-gcc -s -o "$work/stub.exe" "$work/stub.c" || fail "MinGW-w64's gcc"
+d="$work/win"; mkdir -p "$d/win" "$d/win2"
+for n in $(grep -v '^[[:space:]]*#' "$root/toolchain/selfbuild/programs.txt" | awk 'NF { print $2 }'); do cp "$work/stub.exe" "$d/win/$n.exe"; cp "$work/stub.exe" "$d/win2/$n.exe"; done
+echo "script: windows-selfbuild.sh (synthetic)" > "$d/environment.txt"
+{
+    sed -n '1p' "$work/ok/fixpoint.txt"; echo "script windows-selfbuild.sh"; echo "target $W"
+    grep -E '^(backend|heap-limit|source-commit|source-tree-clean|build-input-digest|seed-sha256) ' "$work/ok/fixpoint.txt"
+    echo "environment-sha256 $(sha "$d/environment.txt")"; echo "builder $work/ok/stage3/nazm"
+    echo "builder-sha256 $(sha "$work/ok/stage3/nazm")"; echo "builder-record-sha256 $(sha "$work/ok/fixpoint.txt")"
+    for f in "$d"/win/* "$d"/win2/*; do echo "sha256 $(basename "$(dirname "$f")") $(basename "$f") $(sha "$f")"; done
+    echo "result passed"
+} > "$d/fixpoint.txt"
+expect_refusal wrong-windows-cc bash $RA --windows-cc "$work/stub.exe" $W "$d" "$work/o"
+expect_refusal wrong-windows-cc bash $RA --windows-cc "$work/none.zip" $W "$d" "$work/o"
+# NAZM_WINDOWS_CC names llvm-mingw's release, which is not in this repository.
+if [ -z "${NAZM_WINDOWS_CC:-}" ]; then echo "ok (a whole Windows archive skipped: NAZM_WINDOWS_CC names no llvm-mingw release)"; exit 0; fi
+cp "$NAZM_WINDOWS_CC" "$work/changed.zip"; printf 'x' >> "$work/changed.zip"
+expect_refusal wrong-windows-cc bash $RA --windows-cc "$work/changed.zip" $W "$d" "$work/o"
+rm "$work/changed.zip"
+bash $RA --windows-cc "$NAZM_WINDOWS_CC" $W "$d" "$work/outw" > /dev/null || fail "a good Windows record was refused"
+bash $RA --windows-cc "$NAZM_WINDOWS_CC" $W "$d" "$work/outw2" > /dev/null || fail "second Windows archive"
+cmp -s "$work/outw/nazm-$W.tar.gz" "$work/outw2/nazm-$W.tar.gz" || fail "the Windows archive is not reproducible"
+bash "$root/scripts/verify-selfbuild.sh" "$work/outw/nazm-$W.tar.gz" "$d" > /dev/null || fail "verify-selfbuild refused the Windows archive"
+# Every listed file and the licences, nothing else, and each the release's own bytes.
+mkdir "$work/unw" && tar -C "$work/unw" -xzf "$work/outw/nazm-$W.tar.gz"
+cc="$work/unw/nazm-$W/libexec/nazm/cc"
+{ sed -n 's/^file //p' "$root/scripts/windows-cc/FILES.txt"; echo LICENSES.txt; } | LC_ALL=C sort > "$work/want"
+(cd "$cc" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) > "$work/have"
+cmp -s "$work/want" "$work/have" || fail "libexec/nazm/cc is not what FILES.txt lists: $(diff "$work/want" "$work/have" | head -5)"
+top=$(sed -n 's/^archive \(.*\)\.zip$/\1/p' "$root/scripts/windows-cc/FILES.txt")
+for f in bin/clang.exe bin/mingw32-common.cfg x86_64-w64-mingw32/lib/crt2.o; do
+    unzip -p "$NAZM_WINDOWS_CC" "$top/$f" | cmp -s - "$cc/$f" || fail "$f is not the release's"
+done
+# One file changed, and one added.
+for what in changed added; do
+    if [ $what = changed ]; then printf 'x' >> "$cc/bin/mingw32-common.cfg"; else printf 'x' > "$cc/bin/extra.cfg"; fi
+    python3 -I "$root/scripts/reproducible-tar.py" "$work/unw" "nazm-$W" "$work/badw.tar.gz" 1
+    bash "$root/scripts/verify-selfbuild.sh" "$work/badw.tar.gz" > /dev/null 2>&1 && fail "verify-selfbuild accepted a file $what in libexec/nazm/cc"
+    if [ $what = changed ]; then unzip -p "$NAZM_WINDOWS_CC" "$top/bin/mingw32-common.cfg" > "$cc/bin/mingw32-common.cfg"; fi
+done
+echo "ok, $(wc -c < "$work/outw/nazm-$W.tar.gz" | tr -d ' ') bytes in the synthetic Windows archive"

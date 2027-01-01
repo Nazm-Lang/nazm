@@ -29,6 +29,7 @@ use "util.nz"
 use "toolfront.nz"
 use "jsonin.nz"
 use "test.nz"
+use "cc.nz"
 use "accelc.nz"
 use "../interp/entry.nz"
 use "@std/blake3"
@@ -968,16 +969,23 @@ fn ac_js(rep: J, key: Str) -> Str {
 }
 
 // `program` compiled from `source` in `dir` with `flags`: 0 built, 1 `clang` could not be run, 2 it refused (`why` set); the time in `ns[0]`.
-fn ac_build(io: IoCap, tm: TimeCap, proc: ProcessCap, sp: SpawnCap, dir: Str, program: Str, source: Str, flags: Strs, ns: Ints, why: Strs) -> Int ! { io, spawn } {
+fn ac_build(io: IoCap, tm: TimeCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, dir: Str, program: Str, source: Str, flags: Strs, ns: Ints, why: Strs) -> Int ! { io, spawn } {
     let a = strs_new()
     for i in 0..strs_len(flags) { strs_push(a, strs_get(flags, i)) }
     strs_push(a, "-o")
     strs_push(a, dir + "/" + program)
     strs_push(a, dir + "/" + source)
+    let wrong = cc_wrong(io)
+    if wrong != "" {
+        strs_push(why, wrong)
+        return 2
+    }
+    // For this host, and so never the archive's own: no provider here compiles on Windows.
+    let cc = str_vouch(cc_driver(io, proc, sp, ""))
     let t0 = time_now_ns()
-    let r = tc_run_program(io, proc, sp, "clang", a, false)
+    let r = tc_run_program(io, proc, sp, cc, a, false)
     if !r.started {
-        strs_push(why, "`clang` could not be run: " + r.why)
+        strs_push(why, cc_shown(cc) + " could not be run: " + r.why)
         return 1
     }
     if r.status != 0 {
@@ -1016,7 +1024,7 @@ fn ac_launch(io: IoCap, proc: ProcessCap, sp: SpawnCap, dir: Str, program: Str, 
 
 fn ac_host_text(scalar: Bool) -> Str { ac_cpu_source() + "\n// scalar: " + ut_bool(scalar) + "\n" }
 
-fn ac_run_opencl(io: IoCap, tm: TimeCap, proc: ProcessCap, sp: SpawnCap, dir: Str, elem: Int, inputs: Int) -> Prov ! { io, spawn } {
+fn ac_run_opencl(io: IoCap, tm: TimeCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, dir: Str, elem: Int, inputs: Int) -> Prov ! { io, spawn } {
     if fe_host_os() != "macos" { return ac_not(1, "this host has no OpenCL: the OpenCL provider is macOS's") }
     if !ut_write_all(io, dir + "/host.c", ac_host_source()) { return ac_not(2, "cannot write " + dir + ": the file could not be written") }
     let flags = strs_new()
@@ -1029,7 +1037,7 @@ fn ac_run_opencl(io: IoCap, tm: TimeCap, proc: ProcessCap, sp: SpawnCap, dir: St
     let ns = ints_new()
     ints_push(ns, 0)
     let why = strs_new()
-    let built = ac_build(io, tm, proc, sp, dir, "host", "host.c", flags, ns, why)
+    let built = ac_build(io, tm, proc, sp, v, dir, "host", "host.c", flags, ns, why)
     if built != 0 { return ac_not(built, strs_get(why, 0)) }
     let code = ints_new()
     ints_push(code, 0)
@@ -1044,7 +1052,7 @@ fn ac_run_opencl(io: IoCap, tm: TimeCap, proc: ProcessCap, sp: SpawnCap, dir: St
     ac_not(2, text + "the accelerator could not run the kernel")
 }
 
-fn ac_run_cpu(io: IoCap, tm: TimeCap, proc: ProcessCap, sp: SpawnCap, dir: Str, elem: Int, arity: Int, scalar: Bool, inputs: Int) -> Prov ! { io, spawn } {
+fn ac_run_cpu(io: IoCap, tm: TimeCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, dir: Str, elem: Int, arity: Int, scalar: Bool, inputs: Int) -> Prov ! { io, spawn } {
     if fe_host_os() == "windows" { ac_refuse(io, "the CPU provider on Windows (its link libraries are not carried)") }
     if !ut_write_all(io, dir + "/cpu.c", ac_cpu_source()) { return ac_not(2, "cannot write " + dir + ": the file could not be written") }
     let flags = strs_new()
@@ -1065,7 +1073,7 @@ fn ac_run_cpu(io: IoCap, tm: TimeCap, proc: ProcessCap, sp: SpawnCap, dir: Str, 
     let ns = ints_new()
     ints_push(ns, 0)
     let why = strs_new()
-    let built = ac_build(io, tm, proc, sp, dir, "cpu", "cpu.c", flags, ns, why)
+    let built = ac_build(io, tm, proc, sp, v, dir, "cpu", "cpu.c", flags, ns, why)
     if built != 0 { return ac_not(2, strs_get(why, 0)) }
     let code = ints_new()
     ints_push(code, 0)
@@ -1185,7 +1193,7 @@ fn ac_place(g: Kg, at: Str) -> Ints {
 }
 
 
-pub fn accel_command(io: IoCap, out: OutCap, tm: TimeCap, net: NetCap, proc: ProcessCap, sp: SpawnCap, rnd: RandomCap, c: Cli) -> Int {
+pub fn accel_command(io: IoCap, out: OutCap, tm: TimeCap, net: NetCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, rnd: RandomCap, c: Cli) -> Int {
     cli_parse(io, c)
     let file = cli_value(c, 0)
     let name = cli_value(c, 1)
@@ -1295,15 +1303,15 @@ pub fn accel_command(io: IoCap, out: OutCap, tm: TimeCap, net: NetCap, proc: Pro
     let mut ran = ac_not(1, "")
     if choice == "opencl" {
         opencl = true
-        ran = ac_run_opencl(io, tm, proc, sp, dir, elem, n)
+        ran = ac_run_opencl(io, tm, proc, sp, v, dir, elem, n)
     } else {
         if choice == "cpu" {
-            ran = ac_run_cpu(io, tm, proc, sp, dir, elem, arity, scalar, n)
+            ran = ac_run_cpu(io, tm, proc, sp, v, dir, elem, arity, scalar, n)
         } else {
-            let first = ac_run_opencl(io, tm, proc, sp, dir, elem, n)
+            let first = ac_run_opencl(io, tm, proc, sp, v, dir, elem, n)
             if first.state == 1 {
                 eprint("nazm: " + first.why + "; the CPU provider runs the kernel" + nl())
-                ran = ac_run_cpu(io, tm, proc, sp, dir, elem, arity, scalar, n)
+                ran = ac_run_cpu(io, tm, proc, sp, v, dir, elem, arity, scalar, n)
                 reason = "auto: " + first.why
             } else {
                 opencl = true
@@ -1322,7 +1330,7 @@ pub fn accel_command(io: IoCap, out: OutCap, tm: TimeCap, net: NetCap, proc: Pro
     let mut cross = "null"
     let mut cross_differs = false
     if opencl && check {
-        let second = ac_run_cpu(io, tm, proc, sp, dir, elem, arity, scalar, n)
+        let second = ac_run_cpu(io, tm, proc, sp, v, dir, elem, arity, scalar, n)
         if second.state == 0 {
             if ac_same(second.res, ran.res, elem) && ac_fail_word(second.rep) == ac_fail_word(ran.rep) {
                 cross = ac_quote("agrees with the CPU provider")

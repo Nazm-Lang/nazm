@@ -167,10 +167,10 @@ fn pv_none(io: IoCap, why: Str) -> Int {
     4
 }
 
-// Writes the record, the SBOM and the attestation, as asked, after the build `o` made `output` for `target`: `root_dir` the
+// Writes the record, the SBOM and the attestation, as asked, after the build `o` made `output` for `target` with `driver`: `root_dir` the
 // root package's directory ("" for none), `abi` the runtime's ABI revision and digest, `nzcg` the code generator's
 // file. The exit status.
-pub fn bpv_write(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, o: Opts, target: Str, output: Str, root_dir: Str, abi: Strs, nzcg: Str, version: Str) -> Int ! { io, spawn } {
+pub fn bpv_write(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, o: Opts, driver: Str, target: Str, output: Str, root_dir: Str, abi: Strs, nzcg: Str, version: Str) -> Int ! { io, spawn } {
     let library = os_env_get("NAZM_LIBRARY")
     let abs = fe_prefix(io, o.file) + o.file
     let os = if ut_contains(target, "-apple-darwin") { "macos" } else if ut_contains(target, "-windows-") { "windows" } else { "linux" }
@@ -247,16 +247,19 @@ pub fn bpv_write(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, o: Opts
     }
     let profile_nodes = ints_new()
     for i in 0..strs_len(sorted) { ints_push(profile_nodes, json_add_str(doc, strs_get(sorted, i))) }
-    // The C compiler, by the first line of what it says it is.
-    let cc = pr_run(io, proc, sp, "clang", text_split_spaces_pv("--version"), strs_new(), false, "")
+    // The C compiler, by its name (the archive's own by its place there, so the record is the same wherever it is
+    // unpacked) and the first line of what it says it is.
+    let own = "libexec/nazm/cc/bin/clang.exe"
+    let named = if os_env_get("NAZM_CLANG") == "" && driver != "clang" { own } else { driver }
+    let cc = pr_run(io, proc, sp, driver, text_split_spaces_pv("--version"), strs_new(), false, "")
     let c_node = if cc.started && cc.status == 0 {
         let first = strs_get(text_split(cc.out, pv_nl()), 0)
         let p = pv_pairs()
-        pv_put(p, "driver", json_add_str(doc, "clang"))
+        pv_put(p, "driver", json_add_str(doc, named))
         pv_put(p, "version", json_add_str(doc, ut_trim(first)))
         pv_put(p, "report_digest", json_add_str(doc, pv_digest(cc.out)))
         r.has_c = true
-        r.c_driver = "clang"
+        r.c_driver = named
         r.c_version = ut_trim(first)
         pv_done(doc, p)
     } else {
