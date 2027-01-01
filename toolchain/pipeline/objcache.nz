@@ -82,7 +82,7 @@ fn everything(boxes: Bool) -> Needs {
     Needs(
         tasks: true, channels: true, sequences: true, io: true, join: true, strings: true,
         shims: true, stack: true, closures: true, foreign: true, numbers: true, files: true,
-        net: true, wide: true, tls: true, single: false, boxes: boxes, atomics: true, supervise: false, seed: !boxes,
+        net: true, wide: true, tls: true, single: false, boxes: boxes, regions: boxes, atomics: true, supervise: false, seed: !boxes,
     )
 }
 
@@ -92,8 +92,8 @@ fn everything(boxes: Bool) -> Needs {
 /// `Debug` writes it.
 pub fn runtime_digest() -> Str ! {} { runtime_digest_of(false) }
 
-/// `runtime_digest`, or with `seed` the frozen seed's: its revision (51), and neither the `box` unit
-/// nor the release queue's box path, which are the toolchain's (`rtbox.nz`).
+/// `runtime_digest`, or with `seed` the frozen seed's: its revision (51), and neither the `box` unit,
+/// the `region` unit nor the release queue's box path, which are the toolchain's (`rtbox.nz`).
 pub fn runtime_digest_of(seed: Bool) -> Str ! {} {
     let parts = strs_new()
     let r = if seed { rt_abi_revision() } else { rb_abi_revision() }
@@ -106,6 +106,9 @@ pub fn runtime_digest_of(seed: Bool) -> Str ! {} {
     if !seed {
         strs_push(parts, rb_box_unit(false, false))
         strs_push(parts, rb_box_unit(true, false))
+        strs_push(parts, rb_region_unit(false, false))
+        strs_push(parts, rb_region_unit(true, false))
+        strs_push(parts, rb_region_unit(true, true))
         strs_push(parts, rb_sv_unit(false))
         strs_push(parts, rb_sv_unit(true))
         strs_push(parts, rt_files_STDIN_PLAIN())

@@ -9,6 +9,8 @@
 //                                  what the profile rules read off MIR, one `KIND\tAT\tNOTE` line each (R8 slice 11)
 //     pipeline verify CORE.json    lower and validate, and say so
 //     pipeline mutants CORE.json   break one invariant at a time and check the validator says so
+//     pipeline regions CORE.json   print which functions make their results' boxes themselves, and which calls of
+//                                  them are given a region, each refusal with its reason (`regions.nz`)
 //     pipeline range CORE.json     print each unit's LIR as `build` hands it on after the range analysis
 //                                  (`range.nz`), and on standard error `range: N checks, M removed, K made plain; L loops,
 //                                  F with no check`
@@ -72,7 +74,10 @@
 // x86_64-apple-darwin), as `nazm lir --target` and `nazm build --target` do. `--no-unroll-hints` before
 // `build` leaves out the LLVM text's unroll hints on small counted loops (`unroll.nz`), as the seed has none;
 // `--no-range-hoist` leaves out the range analysis (`range.nz`), which the seed has not got either; `--llvm`
-// before `range` writes the plain operations as the LLVM backend reads them.
+// before `range` writes the plain operations as the LLVM backend reads them. `--no-moves` leaves out the
+// moves pass (`moves.nz`), `--no-borrows` the borrowed reads (`borrows.nz`) and `--no-regions` the regions
+// (`regions.nz`), which the seed has not got: `build` and `mutants` make all three, the modes that print only
+// with `--moves`, `--borrows` and `--regions`.
 //
 // CORE.json is `nazm core-ir --json FILE`. `openspec/changes/r3-pipeline/` is the design.
 
@@ -84,6 +89,8 @@ use "text.nz"
 use "verify.nz"
 use "mutants.nz"
 use "moves.nz"
+use "borrows.nz"
+use "regions.nz"
 use "lir.nz"
 use "ops.nz"
 use "rtgen.nz"
@@ -138,7 +145,7 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
     // LLVM backend's flags (`--llvm`, `--debug`, `--release`, `--no-small`), which `build` reads.
     let mut target = "aarch64-apple-darwin"
     let mut from = 0
-    let mut fl = Flags(llvm: false, debug: false, release: false, small_ok: true, soa: false, prebuilt: false, lib: false, seed_boxes: false, seed_runtime: false, moves: false, no_moves: false, unroll: true, range: true, sandbox: false, grants: no_grants(), abi: "", gen_id: "", reached: false)
+    let mut fl = Flags(llvm: false, debug: false, release: false, small_ok: true, soa: false, prebuilt: false, lib: false, seed_boxes: false, seed_runtime: false, moves: false, no_moves: false, borrows: false, no_borrows: false, regions: false, no_regions: false, unroll: true, range: true, sandbox: false, grants: no_grants(), abi: "", gen_id: "", reached: false)
     let mut more = true
     while more && from < strs_len(given) {
         let a = strs_get(given, from)
@@ -191,6 +198,18 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
             from += 1
         } else if a == "--no-moves" {
             fl.no_moves = true
+            from += 1
+        } else if a == "--borrows" {
+            fl.borrows = true
+            from += 1
+        } else if a == "--no-borrows" {
+            fl.no_borrows = true
+            from += 1
+        } else if a == "--regions" {
+            fl.regions = true
+            from += 1
+        } else if a == "--no-regions" {
+            fl.no_regions = true
             from += 1
         } else if a == "--no-unroll-hints" {
             fl.unroll = false
@@ -267,8 +286,8 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
     }
     let first = if strs_len(args) > 0 { strs_get(args, 0) } else { "" }
     let mode = if strs_len(args) == 2 || (first == "runtime" && strs_len(args) == 4) || (first == "build" && (strs_len(args) == 5 || strs_len(args) == 7)) { first } else { "" }
-    if mode != "mir" && mode != "mir-spans" && mode != "profile-facts" && mode != "cost" && mode != "cost-json" && mode != "verify" && mode != "mutants" && mode != "lir" && mode != "ops" && mode != "tables" && mode != "runtime" && mode != "ops-debug" && mode != "build" && mode != "range" {
-        eprint("usage: pipeline [--target TRIPLE] mir|mir-spans|cost|cost-json|profile-facts|lir|tables|ops|ops-debug|range|verify|mutants CORE.json | pipeline runtime CORE.json [STACK HEAP] | pipeline build CORE.json OUTDIR STACK HEAP\n")
+    if mode != "mir" && mode != "mir-spans" && mode != "profile-facts" && mode != "cost" && mode != "cost-json" && mode != "verify" && mode != "mutants" && mode != "regions" && mode != "lir" && mode != "ops" && mode != "tables" && mode != "runtime" && mode != "ops-debug" && mode != "build" && mode != "range" {
+        eprint("usage: pipeline [--target TRIPLE] mir|mir-spans|cost|cost-json|profile-facts|lir|tables|ops|ops-debug|range|regions|verify|mutants CORE.json | pipeline runtime CORE.json [STACK HEAP] | pipeline build CORE.json OUTDIR STACK HEAP\n")
         return 2
     }
     let text = match fs_read(io, strs_get(args, 1)) {
@@ -309,11 +328,20 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
         },
     }
     let tt = table_build(c)
-    let p = if (built || mode == "mutants" || fl.moves) && !fl.no_moves { moves(lowered, tt) } else { lowered }
+    let moved = if (built || mode == "mutants" || mode == "regions" || fl.moves) && !fl.no_moves { moves(lowered, tt) } else { lowered }
+    // Borrowed reads (`borrows.nz`), after the moves it must see; the seed has none, nor a borrowed read of its own boxes.
+    let lent = if (built || mode == "mutants" || mode == "regions" || fl.borrows) && !fl.no_borrows && !fl.seed_boxes { borrows(moved, tt) } else { moved }
+    if mode == "regions" {
+        for l in region_lines(lent, tt) { print(l + "\n") }
+        return 0
+    }
+    // Regions (`regions.nz`), after both: they decide by the drops that are left.
+    let p = if (built || mode == "mutants" || fl.regions) && !fl.no_regions && !fl.seed_boxes && !fl.soa { regions(lent, tt) } else { lent }
     if mode == "mutants" {
         let lines = mutants(p, tt)
         for l in lines { print(l + "\n") }
-        return if strs_len(lines) == 1 { 0 } else { 1 }
+        for l in lines { if text_starts_with(l, "missed: ") { return 1 } }
+        return 0
     }
     let errors = verify(p, tt)
     if strs_len(errors) > 0 {
@@ -463,6 +491,14 @@ struct Flags {
     /// and `--no-moves` off everywhere.
     moves: Bool,
     no_moves: Bool,
+    /// Borrowed reads in MIR (region-allocation, design *P1*, `borrows.nz`): on and off where the moves
+    /// are, by `--borrows` and `--no-borrows`, and never with `--seed-boxes`.
+    borrows: Bool,
+    no_borrows: Bool,
+    /// Regions in MIR (region-allocation, design *R1*, `regions.nz`): on and off as the borrows are, by
+    /// `--regions` and `--no-regions`, and never with `--seed-boxes` or `--soa`, where a box is no one block.
+    regions: Bool,
+    no_regions: Bool,
     /// `--abi` and `--generator-id`: the runtime's contract (`nazm-runtime-abi=R+DIGEST`, as `runtime-abi` says it) and
     /// the BLAKE3 hex of the code generator's image, when the driver already has them; "" for none, made here.
     abi: Str,
@@ -554,7 +590,7 @@ fn llvm_unit(t: Str, target: Str, single: Bool, renaming: Str, fl: Flags, defs: 
             let mut x = ir
             if fl.debug { x = ld_attach(x, llvm_files(t)) }
             if single { x = lp_single_state(x) }
-            x = lp_inline_counting(x, single, defs)
+            x = rb_inline_region_box(lp_inline_counting(x, single, defs), single)
             if renaming == "heap" { x = count_heap(x) } else if renaming == "small" { x = small_heap(x) }
             if fl.release { x = lp_stack_protected(x) }
             // A release build on Linux is a PIE (`nazm build` links it so), and its text says so to LLVM.
@@ -700,6 +736,8 @@ fn build(io: IoCap, v: VouchCap, c: Cir, tt: TypeTable, p: MirProgram, target: S
     if tls { hashmap_set(all, "tls", true) }
     // Supervision's unit only where the program reaches it: every other runtime is as it was.
     if hashmap_has(names, "supervise") { hashmap_set(all, "supervise", true) }
+    // So is the regions'.
+    if hashmap_has(names, "regions") { hashmap_set(all, "regions", true) }
     if single { hashmap_set(all, "single", true) }
     let small = fl.small_ok && !fl.lib && !fl.prebuilt && heap < 0 && switch_target(target) != "" && !calls_c
     let renaming = if heap >= 0 { "heap" } else if small { "small" } else { "" }
@@ -949,7 +987,7 @@ fn runtime_artifact(io: IoCap, v: VouchCap, target: Str, dir: Str) -> Int ! { io
     let all = Needs(
         tasks: true, channels: true, sequences: true, io: true, join: true, strings: true,
         shims: true, stack: true, closures: true, foreign: true, numbers: true, files: true,
-        net: true, wide: true, tls: engine != "", single: false, boxes: true, atomics: true, supervise: false, seed: false,
+        net: true, wide: true, tls: engine != "", single: false, boxes: true, regions: true, atomics: true, supervise: false, seed: false,
     )
     let mut text = emit_runtime(all)
     // Windows' C library: MinGW's own `snprintf` and `strtod` (`c_library_for`).
@@ -978,6 +1016,8 @@ fn runtime_artifact(io: IoCap, v: VouchCap, target: Str, dir: Str) -> Int ! { io
     // The one-block box's entries and the object allocator (C's: a prebuilt runtime has no small heap).
     strs_push(names, "box")
     strs_push(units, rb_box_unit(false, false))
+    strs_push(names, "region")
+    strs_push(units, rb_region_unit(false, false))
     // Windows (runtime ABI 63): every end of the process through `nz_os_exit` (`windows_exit`).
     if t == "x86_64-windows" {
         text = windows_paths(windows_exits(text))

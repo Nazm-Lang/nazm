@@ -34,6 +34,8 @@ pub struct Needs {
     single: Bool,
     /// A one-block box (`rtbox.nz`): the `box` unit and the release queue's box path.
     boxes: Bool,
+    /// Regions (`rtbox.nz`): the `region` unit, in a program with a call that is given one (`regions.nz`).
+    regions: Bool,
     /// The atomic built-ins (`nz.atomic_load` and the others), which a WASI runtime defines only where a
     /// program reaches them (the hosted runtime always does): not a name `needs_names` lists.
     atomics: Bool,
@@ -66,6 +68,7 @@ pub fn needs_of(names: HashMap[Str, Bool]) -> Needs ! {} {
         tls: hashmap_has(names, "tls"),
         single: hashmap_has(names, "single"),
         boxes: hashmap_has(names, "boxes"),
+        regions: hashmap_has(names, "regions"),
         atomics: hashmap_has(names, "atomics"),
         supervise: hashmap_has(names, "supervise"),
         seed: hashmap_has(names, "seed"),
@@ -78,11 +81,11 @@ pub fn settled(n: Needs) -> Needs ! {} {
         tasks: n.tasks || n.net || n.supervise,
         // A program that supervises delivers task ids on channels (`nz.chq_deliver`, SV4).
         channels: n.channels || n.supervise,
-        sequences: n.sequences || n.tasks || n.channels || n.net || n.boxes || n.supervise,
+        sequences: n.sequences || n.tasks || n.channels || n.net || n.boxes || n.regions || n.supervise,
         io: n.io || n.files || n.net,
         join: n.join,
         strings: n.strings || n.join || n.io || n.files || n.net || n.supervise,
-        shims: n.shims || n.boxes,
+        shims: n.shims || n.boxes || n.regions,
         stack: n.stack,
         closures: n.closures,
         foreign: n.foreign,
@@ -92,7 +95,8 @@ pub fn settled(n: Needs) -> Needs ! {} {
         wide: n.wide,
         tls: n.tls,
         single: n.single,
-        boxes: n.boxes,
+        boxes: n.boxes || n.regions,
+        regions: n.regions,
         atomics: n.atomics,
         supervise: n.supervise,
         seed: n.seed,
@@ -105,7 +109,7 @@ fn with_foreign(n: Needs, foreign: Bool) -> Needs {
         tasks: n.tasks, channels: n.channels, sequences: n.sequences, io: n.io, join: n.join,
         strings: n.strings, shims: n.shims, stack: n.stack, closures: n.closures,
         foreign: foreign, numbers: n.numbers, files: n.files, net: n.net, wide: n.wide,
-        tls: n.tls, single: n.single, boxes: n.boxes, atomics: n.atomics, supervise: n.supervise, seed: n.seed,
+        tls: n.tls, single: n.single, boxes: n.boxes, regions: n.regions, atomics: n.atomics, supervise: n.supervise, seed: n.seed,
     )
 }
 
@@ -1128,7 +1132,8 @@ pub fn wasi_unhosted(texts: Strs, foreign: Strs) -> Str ! {} {
 }
 
 /// WASI's units (`wasm-toolchain` W2), as `nazm build --target wasm32-wasip1` makes them: `runtime`, the
-/// `box` unit where the program has a box (the toolchain's; the seed's builds have none), and `entry`.
+/// `box` unit where the program has a box and `region` where it has a region (the toolchain's; the seed's
+/// builds have none), and `entry`.
 fn wasi_units(needs: Needs, entry: Str, roots: Int) -> Vec[Strs] !{} {
     let names = strs_new()
     let texts = strs_new()
@@ -1137,6 +1142,10 @@ fn wasi_units(needs: Needs, entry: Str, roots: Int) -> Vec[Strs] !{} {
     if needs.boxes {
         strs_push(names, "box")
         strs_push(texts, rb_box_unit(false, needs.single))
+    }
+    if needs.regions {
+        strs_push(names, "region")
+        strs_push(texts, rb_region_unit(false, needs.single))
     }
     strs_push(names, "entry")
     strs_push(texts, emit_wasi_entry(entry, roots))
@@ -1211,6 +1220,11 @@ pub fn runtime_units(needs: Needs, triple: Str, entry: Str, roots: Int, calls_c:
     if n.boxes {
         strs_push(names, "box")
         strs_push(texts, rb_box_unit(small, n.single))
+    }
+    // A program with a call that is given a region (region-allocation R1).
+    if n.regions {
+        strs_push(names, "region")
+        strs_push(texts, rb_region_unit(small, n.single))
     }
     // A program that supervises (0.12.0): its starts, handles and exit blocks.
     if n.supervise {

@@ -1,0 +1,42 @@
+// A failure under borrowed reads in a task, beside a task that finishes (region-allocation,
+// `toolchain/pipeline/borrows.nz`): each task builds its own tree, borrows its way down it and sends a
+// name it read, which takes a reference of its own; the scope's join fails `main`.
+
+enum Tree { Leaf, Node(name: Str, next: Box[Tree]) }
+
+fn make(depth: Int, tag: Str) -> Tree {
+    if depth > 0 { Tree.Node(name: tag + int_to_str(depth), next: box_new(make(depth - 1, tag))) } else { Tree.Leaf }
+}
+
+fn down(t: Tree, k: Int, results: Chan, tasks: SpawnCap) -> Int {
+    match t {
+        Tree.Leaf => 10 / k,
+        Tree.Node(name: n, next: x) => {
+            let below = down(box_get(x), k, results, tasks)
+            scope { spawn measure(n, results) }
+            below + str_len(n)
+        },
+    }
+}
+
+fn measure(s: Str, results: Chan) -> Int {
+    chan_send(results, str_len(s))
+    0
+}
+
+fn worker(depth: Int, k: Int, results: Chan, tasks: SpawnCap) -> Int {
+    chan_send(results, down(make(depth, "t"), k, results, tasks))
+    0
+}
+
+fn main(tasks: SpawnCap, out: OutCap) -> Int {
+    let results = chan_new(16)
+    scope { spawn worker(4, 5, results, tasks) }
+    let buf = ints_new()
+    let mut total = 0
+    for i in 0..5 { if chan_recv(results, buf) { total += ints_pop(buf) } }
+    println(total)
+    scope { spawn worker(60, 0, results, tasks) }
+    println(7)
+    0
+}
