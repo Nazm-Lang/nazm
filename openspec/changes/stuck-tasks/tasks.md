@@ -17,4 +17,5 @@
 - [x] B.5 Specification, diagnostics, limitations
 - [x] B.6 Mutation entries: 10, each applied by hand and caught (2027-01-01). Without the look's check for a program that
   supervises nothing changes, as such a program's spawns list no channels: no entry; `quiet-supervised` holds the behaviour
-- [ ] B.7 Windows and Linux; a pool of one worker; the interpreter
+- [x] B.7 One worker and the interpreter: left out, documented (decisions log, 2027-01-01)
+- [ ] B.8 Windows and Linux

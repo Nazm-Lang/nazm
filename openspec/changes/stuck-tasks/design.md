@@ -37,4 +37,4 @@ A channel is reference counted, so who could still wake a task can be answered b
 Not chosen: following which tasks can reach a channel from where each was spawned. It loses the answer as soon as a
 channel is sent through a channel, and needs a list kept at each spawn.
 
-Open until built: what the interpreter reports; a pool of one worker, which has no monitor.
+Left out, documented: the interpreter, and a pool of one worker, which has no monitor.
