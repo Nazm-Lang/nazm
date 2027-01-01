@@ -8,21 +8,25 @@
 - [x] 1.5 Windows kit: the libraries of `windows-linker`
 
 ## 2. The link
-- [ ] 2.1 `NAZM_LLD` and the choice of linker; `nazm doctor` names it and the kits
-- [ ] 2.2 `nazm build --target T` links with a kit, in every profile; refusals of D5
+- [x] 2.1a `NAZM_KITS`, `NAZM_LLD` and the choice of linker
+- [ ] 2.1b `nazm doctor` names them
+- [x] 2.2 `nazm build --target T` links with a kit; the refusals of D5
 - [ ] 2.3 The object cache key and the provenance record name the linker and the kit
 
 ## 3. Hosts
-- [ ] 3.1 From macOS
-- [ ] 3.2 From Linux, both architectures
+- [x] 3.1 From macOS
+- [x] 3.2 From aarch64 Linux
+- [ ] 3.2b From x86_64 Linux
 - [ ] 3.3 From Windows
 
 ## 4. Tests
-- [ ] 4.1 The corpus, tasks, files, sockets and child programs, built on one system and run on each other
-- [ ] 4.2 CI: build on each host, run on each target; x86_64 Linux on a real machine
-- [ ] 4.3 Nazm's own programs cross-linked and run
-- [ ] 4.4 Mutation entries
+- [x] 4.1 `cross-build.sh`: 59 programs of the corpus (tasks, failures, memory), and nine refusals. Run 2027-01-01: from macOS
+  on Debian 13 and x86_64 Debian (emulated), and by hand before the script on Debian 10 and Windows 10; from aarch64 Linux on both macOS architectures
+- [ ] 4.1b Programs that use files, sockets and child programs, run the same way
+- [ ] 4.2 CI: build on each host, run on each target; x86_64 Linux on a real machine (the jobs are written; not run yet)
+- [x] 4.3 Nazm's own `nazm`, `pl` and `cg`, cross-built on macOS for aarch64 Linux, ran `cross-build.sh` there
+- [x] 4.4 Mutation entries: 4, each applied by hand and caught (2027-01-01)
 
 ## 5. Closing
 - [ ] 5.1 Archives carry the kits and the linker; sizes; licences, for the copyright holder
-- [ ] 5.2 User documents, limitations, decisions log
+- [x] 5.2 User documents, limitations, decisions log; again when the archives carry the kits

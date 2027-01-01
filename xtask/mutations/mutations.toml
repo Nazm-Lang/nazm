@@ -21170,8 +21170,8 @@ judged_by = "toolchain/commands/tests/named-clang.sh NAZM OUT"
 name = "clang-link-by-path"
 why = "the objects are linked by the `clang` on `PATH`, whatever compiled them"
 file = "toolchain/commands/build.nz"
-find = '''linked = bd_link(io, proc, sp, cc,'''
-replace = '''linked = bd_link(io, proc, sp, "clang",'''
+find = '''bd_link(io, proc, sp, cc, target, cross, exe, objects, o.links, system,'''
+replace = '''bd_link(io, proc, sp, "clang", target, cross, exe, objects, o.links, system,'''
 no_killer = "observed by `toolchain/commands/tests/named-clang.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/windows-linker/tasks.md)"
 judged_by = "toolchain/commands/tests/named-clang.sh NAZM OUT"
 
@@ -21443,3 +21443,39 @@ find = '''[Text.Encoding]::UTF8.GetBytes('''
 replace = '''[Text.Encoding]::ASCII.GetBytes('''
 no_killer = "observed by `toolchain/commands/tests/bundled-windows.ps1` on a Windows PC with an unpacked archive, where the path as the console's code page had it failed the same way, 2027-01-01 (openspec/changes/windows-linker/tasks.md)"
 judged_by = "powershell -File toolchain/commands/tests/bundled-windows.ps1 DIR"
+
+[[mutation]]
+name = "cross-no-unwind-index"
+why = "a Linux program linked by a kit has no index of its unwind tables, and a failed task is not unwound"
+file = "toolchain/commands/crosslink.nz"
+find = '''-pie --eh-frame-hdr --gc-sections'''
+replace = '''-pie --gc-sections'''
+no_killer = "observed by `toolchain/commands/tests/cross-build.sh`, which CI runs (`cross-build` and `cross-run`); verified by applying the mutant by hand, 2027-01-01 (openspec/changes/cross-build/tasks.md)"
+judged_by = "toolchain/commands/tests/cross-build.sh"
+
+[[mutation]]
+name = "cross-kit-half"
+why = "a kit that lacks a file is linked with"
+file = "toolchain/commands/crosslink.nz"
+find = '''if ut_kind(io, dir + "/" + f) != 0 {'''
+replace = '''if false {'''
+no_killer = "observed by `toolchain/commands/tests/cross-build.sh`, which CI runs (`cross-build` and `cross-run`); verified by applying the mutant by hand, 2027-01-01 (openspec/changes/cross-build/tasks.md)"
+judged_by = "toolchain/commands/tests/cross-build.sh"
+
+[[mutation]]
+name = "cross-kits-relative"
+why = "`NAZM_KITS` may be relative, and so mean another folder from another directory"
+file = "toolchain/commands/crosslink.nz"
+find = '''if named != "" && !pk_absolute(ut_host_path(named)) {'''
+replace = '''if false {'''
+no_killer = "observed by `toolchain/commands/tests/cross-build.sh`, which CI runs (`cross-build` and `cross-run`); verified by applying the mutant by hand, 2027-01-01 (openspec/changes/cross-build/tasks.md)"
+judged_by = "toolchain/commands/tests/cross-build.sh"
+
+[[mutation]]
+name = "cross-lld-not-there"
+why = "an `NAZM_LLD` that is not there is not refused by name"
+file = "toolchain/commands/crosslink.nz"
+find = '''if linker != "" && ut_kind(io, linker) != 0 {'''
+replace = '''if false {'''
+no_killer = "observed by `toolchain/commands/tests/cross-build.sh`, which CI runs (`cross-build` and `cross-run`); verified by applying the mutant by hand, 2027-01-01 (openspec/changes/cross-build/tasks.md)"
+judged_by = "toolchain/commands/tests/cross-build.sh"

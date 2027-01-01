@@ -51,8 +51,8 @@ pub fn xl_find(io: IoCap, proc: ProcessCap, sp: SpawnCap, target: Str) -> XlKit 
     if linker != "" && !pk_absolute(ut_host_path(linker)) { return xl_none("`NAZM_LLD` names `" + linker + "`, which is not an absolute path to the `lld` to use") }
     if linker != "" && ut_kind(io, linker) != 0 { return xl_none("`NAZM_LLD` names `" + linker + "`, which is not a file; it is the absolute path of the `lld` to use") }
     let own = if named == "" || linker == "" { sr_libexec(io, proc, sp) } else { "" }
-    if named == "" && (own == "" || ut_kind(io, own + "/kits/" + target) < 0) { return xl_absent() }
     let dir = (if named != "" { named } else { own + "/kits" }) + "/" + target
+    if (named == "" && own == "") || ut_kind(io, dir) < 0 { return xl_absent() }
     for f in xl_files(target) {
         if ut_kind(io, dir + "/" + f) != 0 { return xl_none("its kit is not whole: `" + dir + "/" + f + "` is not there") }
     }

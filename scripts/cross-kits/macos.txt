@@ -435,4 +435,4 @@ _wait4
 _waitpid
 _write
 _writev
-dyld_stub_binder x86_64
+dyld_stub_binder
