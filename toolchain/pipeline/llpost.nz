@@ -185,12 +185,12 @@ fn lp_has(lines: Strs, needle: Str) -> Bool {
 
 // --- --release's stack canary ------------------------------------------------------------------------------------
 
-// One `define` line with `sspstrong` after its parameter list, or "" for any other line.
-fn lp_protect_line(line: Str) -> Str {
+// One `define` line with `attr` after its parameter list, or "" for any other line, and for one that has it.
+fn lp_attributed(line: Str, attr: Str) -> Str {
     if !text_starts_with(line, "define ") { return "" }
     let brace = match text_find(line, "{") { Some(i) => i, None => str_len(line) }
     let head = str_slice(line, 0, brace)
-    if text_contains(head, " ssp ") || text_contains(head, " sspstrong ") || text_contains(head, " sspreq ") { return "" }
+    if text_contains(head, " " + attr + " ") { return "" }
     let at = match text_find(line, "@") { Some(i) => i, None => 0 - 1 }
     if at < 0 { return "" }
     let mut open = at
@@ -204,7 +204,7 @@ fn lp_protect_line(line: Str) -> Str {
             depth += 1
         } else if b == 41 {
             if depth > 0 { depth -= 1 }
-            if depth == 0 { return str_slice(line, 0, i + 1) + " sspstrong" + str_slice(line, i + 1, str_len(line)) }
+            if depth == 0 { return str_slice(line, 0, i + 1) + " " + attr + str_slice(line, i + 1, str_len(line)) }
         }
         i += 1
     }
@@ -212,10 +212,18 @@ fn lp_protect_line(line: Str) -> Str {
 }
 
 // `text` with every function it defines protected by a stack canary (`sspstrong`).
-pub fn lp_stack_protected(text: Str) -> Str ! {} {
+pub fn lp_stack_protected(text: Str) -> Str ! {} { lp_with(text, "sspstrong") }
+
+// `text` with every function it defines checked by the sanitizer `kind`, `address` or `thread`: LLVM's passes look at no other.
+// Of the undefined-behaviour one there is nothing to add: its checks are put in from C's own text.
+pub fn lp_sanitized(text: Str, kind: Str) -> Str ! {} {
+    if kind == "address" || kind == "thread" { lp_with(text, "sanitize_" + kind) } else { text }
+}
+
+fn lp_with(text: Str, attr: Str) -> Str ! {} {
     let out = strs_new()
     for line in text_split(text, lp_nl()) {
-        let p = lp_protect_line(line)
+        let p = lp_attributed(line, attr)
         strs_push(out, if p == "" { line } else { p })
     }
     str_join(out, lp_nl())

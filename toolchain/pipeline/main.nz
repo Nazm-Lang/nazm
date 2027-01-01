@@ -146,7 +146,7 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
     // LLVM backend's flags (`--llvm`, `--debug`, `--release`, `--no-small`), which `build` reads.
     let mut target = "aarch64-apple-darwin"
     let mut from = 0
-    let mut fl = Flags(llvm: false, debug: false, release: false, small_ok: true, soa: false, prebuilt: false, lib: false, seed_boxes: false, seed_runtime: false, moves: false, no_moves: false, borrows: false, no_borrows: false, regions: false, no_regions: false, niche: false, no_niche: false, unroll: true, range: true, sandbox: false, grants: no_grants(), abi: "", gen_id: "", reached: false)
+    let mut fl = Flags(llvm: false, debug: false, release: false, sanitize: "", small_ok: true, soa: false, prebuilt: false, lib: false, seed_boxes: false, seed_runtime: false, moves: false, no_moves: false, borrows: false, no_borrows: false, regions: false, no_regions: false, niche: false, no_niche: false, unroll: true, range: true, sandbox: false, grants: no_grants(), abi: "", gen_id: "", reached: false)
     let mut more = true
     while more && from < strs_len(given) {
         let a = strs_get(given, from)
@@ -175,6 +175,9 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
         } else if a == "--release" {
             fl.release = true
             from += 1
+        } else if a == "--sanitize" && from + 1 < strs_len(given) {
+            fl.sanitize = strs_get(given, from + 1)
+            from += 2
         } else if a == "--sandbox" {
             fl.sandbox = true
             from += 1
@@ -484,6 +487,8 @@ struct Flags {
     llvm: Bool,
     debug: Bool,
     release: Bool,
+    /// `--sanitize KIND`: every function of the units and of the runtime checked by LLVM's sanitizer of that name.
+    sanitize: Str,
     small_ok: Bool,
     soa: Bool,
     prebuilt: Bool,
@@ -605,6 +610,7 @@ fn llvm_unit(t: Str, target: Str, single: Bool, renaming: Str, fl: Flags, defs: 
             x = rb_inline_region_box(lp_inline_counting(x, single, defs), single)
             if renaming == "heap" { x = count_heap(x) } else if renaming == "small" { x = small_heap(x) }
             if fl.release { x = lp_stack_protected(x) }
+            x = lp_sanitized(x, fl.sanitize)
             // A release build on Linux is a PIE (`nazm build` links it so), and its text says so to LLVM.
             if fl.release && text_contains(target, "-linux-") { x = lp_position_independent(x) }
             // Windows (runtime ABI 63): `exit_with` ends the process through the runtime's `nz_os_exit`
@@ -726,7 +732,9 @@ fn build(io: IoCap, v: VouchCap, c: Cir, tt: TypeTable, p: MirProgram, target: S
         }
         if t == "SpawnCap" || t == "NetCap" || t == "ForeignCap" { single = false }
     }
-    let mut calls_c = false
+    // A sanitizer sees C's `malloc` and a system thread for each task, as C itself does; not blocks the runtime hands out again,
+    // nor stacks it changes between. So its runtime is that of a program that calls C.
+    let mut calls_c = fl.sanitize != ""
     for f in p.fns {
         if f.foreign == "" {
             let cs = callees_of(f)
@@ -881,6 +889,7 @@ fn build(io: IoCap, v: VouchCap, c: Cir, tt: TypeTable, p: MirProgram, target: S
         }
         // A release build: every function the runtime defines carries a stack canary too.
         if fl.llvm && fl.release { text = lp_stack_protected(text) }
+        text = lp_sanitized(text, fl.sanitize)
         if fl.llvm && fl.release && text_contains(target, "-linux-") { text = lp_position_independent(text) }
         if write_file(str_vouch(dir + "/rt/" + name + ".ll"), text) < 0 {
             eprint("pipeline: cannot write " + dir + "/rt/" + name + ".ll" + nl())

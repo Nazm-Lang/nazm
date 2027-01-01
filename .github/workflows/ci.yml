@@ -320,6 +320,34 @@ jobs:
           NAZM_REQUIRE_HOST_TOOLS: "1"
         run: "cargo test -p nazm-cli --locked --test cli_s_z -- tls:: http:: service_ops::a_drain"
 
+  # Nazm's own runtime under LLVM's address and thread sanitizers, with every program of two suites.
+  sanitizers:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.98.1"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: platforms-ubuntu-latest
+          save-if: false
+      - name: the tools
+        run: |
+          cargo build --locked -p nazm-cli
+          export NAZM_LIBRARY="$PWD/library"
+          . toolchain/selfbuild/stack.sh
+          while read -r _ name source; do
+            case $name in nazm | pl | cg) target/debug/nazm build --heap-limit 2G --stack-size "$TOOL_STACK" "$source" -o "$PWD/made-$name" ;; esac
+          done < <(grep -v '^ *#' toolchain/selfbuild/programs.txt)
+      - name: the programs
+        run: |
+          export NAZM_LIBRARY="$PWD/library" NAZM_PIPELINE="$PWD/made-pl" NAZM_NZCG="$PWD/made-cg"
+          SANITIZE_JOBS=4 bash toolchain/commands/tests/sanitize.sh "$PWD/made-nazm" "$PWD/sanitized" faults quiet seen refused runtime
+
   # One command builds for every system (`openspec/changes/cross-build`): the kits, made once; every test program
   # built on each system for the others; and each of those run on its own system, x86_64 Linux on a real x86_64
   # machine. The Windows kit's files are llvm-mingw's, whose SHA-256 `scripts/windows-cc/FILES.txt` pins.

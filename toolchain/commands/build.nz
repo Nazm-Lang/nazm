@@ -327,6 +327,16 @@ fn bd_preflight(io: IoCap, proc: ProcessCap, sp: SpawnCap, o: Opts) -> Str {
         }
         if why != "" { bd_early(io, o, "nazm: `--release` hardens " + why, 5) }
     }
+    // A sanitizer is clang's, with a runtime of the system it runs on.
+    if o.sanitize != "" {
+        let mut why = ""
+        if o.backend != "llvm" {
+            why = "`--backend llvm`'s: Nazm's own code generator puts in no such checks"
+        } else if t != host || bd_os(t) == "windows" {
+            why = "for a program built for this machine, on macOS or Linux"
+        }
+        if why != "" { bd_early(io, o, "nazm: `--sanitize` is " + why, 5) }
+    }
     // A sandbox is the running system's: macOS's, Linux's and Windows' (`enforced-capabilities`).
     if o.sandbox && bd_os(t) != "macos" && !ut_ends(t, "-unknown-linux-gnu") && t != "x86_64-pc-windows-gnu" {
         bd_early(io, o, "nazm: `--sandbox` has no limits to apply on `" + t + "` yet: macOS, Linux and Windows only so far", 5)
@@ -1470,8 +1480,9 @@ fn bd_precompiled_root(io: IoCap, proc: ProcessCap, sp: SpawnCap) -> Str ! { io,
 }
 
 // The arguments that turn one LLVM file into one object (`compile_args`), without the file names.
-fn bd_compile_args(opt: Int, target: Str, cross: Str, whole: Bool) -> Strs {
+fn bd_compile_args(opt: Int, target: Str, cross: Str, whole: Bool, sanitize: Str) -> Strs {
     let a = strs_new()
+    if sanitize != "" { strs_push(a, "-fsanitize=" + sanitize) }
     strs_push(a, "-O" + int_to_str(opt))
     strs_push(a, "-Wno-override-module")
     strs_push(a, "-c")
@@ -1536,7 +1547,7 @@ fn bd_llvm_objects(io: IoCap, o: Opts, proc: ProcessCap, sp: SpawnCap, pipeline:
         write_file(probe, "")
         let a = strs_new()
         strs_push(a, "-###")
-        let flags = bd_compile_args(opt, target, cross, whole)
+        let flags = bd_compile_args(opt, target, cross, whole, o.sanitize)
         for i in 0..strs_len(flags) { strs_push(a, strs_get(flags, i)) }
         strs_push(a, "-o")
         strs_push(a, work + "/probe.o")
@@ -1557,7 +1568,7 @@ fn bd_llvm_objects(io: IoCap, o: Opts, proc: ProcessCap, sp: SpawnCap, pipeline:
             strs_push(b, work + "/probe.o")
             if wants_shipped {
                 strs_push(b, "--shipped")
-                let sf = bd_compile_args(opt, target, cross, whole)
+                let sf = bd_compile_args(opt, target, cross, whole, o.sanitize)
                 for i in 0..strs_len(sf) { strs_push(b, strs_get(sf, i)) }
             }
             let ran = bd_stage_run(io, o, proc, sp, pipeline, pipeline_limit, b)
@@ -1605,7 +1616,7 @@ fn bd_llvm_objects(io: IoCap, o: Opts, proc: ProcessCap, sp: SpawnCap, pipeline:
         strs_push(a, target)
         bd_push_memo(a, abi, "")
         strs_push(a, "shipped")
-        let flags = bd_compile_args(opt, target, cross, whole)
+        let flags = bd_compile_args(opt, target, cross, whole, o.sanitize)
         for i in 0..strs_len(flags) { strs_push(a, strs_get(flags, i)) }
         let r = bd_stage_run(io, o, proc, sp, pipeline, pipeline_limit, a)
         if r.started && r.status == 0 {
@@ -1648,7 +1659,7 @@ fn bd_llvm_objects(io: IoCap, o: Opts, proc: ProcessCap, sp: SpawnCap, pipeline:
             if instance { ints_set(tally, 5, ints_get(tally, 5) + 1) }
             continue
         }
-        let r = bd_compile(io, proc, sp, cc, opt, target, cross, whole, work + "/" + name + ".ll", work + "/" + name + ".o", env)
+        let r = bd_compile(io, proc, sp, cc, opt, target, cross, whole, o.sanitize, work + "/" + name + ".ll", work + "/" + name + ".o", env)
         if !r.started || r.status != 0 { bd_report_clang(io, o, cc, r, work + "/" + name + ".ll", work, true) }
         if target == "wasm32-wasip1" { sb_frames(r.err, frames) }
         ints_set(tally, 0, ints_get(tally, 0) + 1)
@@ -1788,14 +1799,14 @@ fn runtime_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, c: Cli) -> Int {
     strs_push(members, work + "/runtime.o")
     for i in 0..strs_len(units) {
         let name = strs_get(units, i)
-        let r = bd_compile(io, proc, sp, cc, opt, target, cross, false, work + "/" + name + ".ll", work + "/" + name + ".o", env)
+        let r = bd_compile(io, proc, sp, cc, opt, target, cross, false, "", work + "/" + name + ".ll", work + "/" + name + ".o", env)
         if !r.started || r.status != 0 {
             bd_remove(io, work)
             rt_refuse(io, "the toolchain refused the runtime's `" + name + "` unit", 4)
         }
         strs_push(members, work + "/" + name + ".o")
     }
-    let r = bd_compile(io, proc, sp, cc, opt, target, cross, false, work + "/runtime.ll", work + "/runtime.o", env)
+    let r = bd_compile(io, proc, sp, cc, opt, target, cross, false, "", work + "/runtime.ll", work + "/runtime.o", env)
     if !r.started {
         bd_remove(io, work)
         rt_refuse(io, if cc == "clang" { "`clang` was not found" } else { cc_shown(cc) + " could not be started: " + r.err }, 4)
@@ -1882,7 +1893,7 @@ fn bd_default_backend(io: IoCap, proc: ProcessCap, sp: SpawnCap, o: Opts) -> Str
         eprint("nazm: `NAZM_BACKEND=" + asked + "`: the backends are `llvm` and `nazm`" + nl())
         exit_with(5)
     }
-    if o.opt != 0 || o.debug || o.release || o.emit_ir || o.has_runtime || o.has_board || o.watermark || strs_len(o.links) > 0 { return "llvm" }
+    if o.opt != 0 || o.debug || o.release || o.emit_ir || o.has_runtime || o.has_board || o.watermark || o.sanitize != "" || strs_len(o.links) > 0 { return "llvm" }
     let t = if o.has_target { o.target } else { bd_host() }
     if !bd_carried(io, t) || bd_is_board(t) { return "llvm" }
     if !bd_nzcg_found(io, proc, sp) { return "llvm" }
@@ -2073,7 +2084,8 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
     if o.layout == "soa" { strs_push(pargs, "--soa") }
     if o.no_moves { strs_push(pargs, "--no-moves") }
     if o.no_borrows { strs_push(pargs, "--no-borrows") }
-    if o.no_regions { strs_push(pargs, "--no-regions") }
+    // A region hands out parts of one block, which a sanitizer sees as one.
+    if o.no_regions || o.sanitize != "" { strs_push(pargs, "--no-regions") }
     if o.no_niche { strs_push(pargs, "--no-niche") }
     // The hints only matter when clang optimises: at -O0 (the default) the text stays the seed's.
     if o.no_unroll_hints || o.opt == 0 { strs_push(pargs, "--no-unroll-hints") }
@@ -2083,6 +2095,10 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
     if o.seed_boxes { strs_push(pargs, "--seed-boxes") }
     if llvm && o.debug { strs_push(pargs, "--debug") }
     if llvm && o.release { strs_push(pargs, "--release") }
+    if llvm && o.sanitize != "" {
+        strs_push(pargs, "--sanitize")
+        strs_push(pargs, o.sanitize)
+    }
     if o.sandbox { strs_push(pargs, "--sandbox") }
     for d in o.allow_read {
         strs_push(pargs, "--allow-read")
@@ -2278,7 +2294,7 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
 
     // The LLVM backend's executable at `-O2` and above on macOS is linked from bitcode and
     // optimised as one program (R1.5 3.4): not objects for another linker, not a debug build.
-    let whole = llvm && !o.lib && !o.has_objects && !o.debug && bd_os(target) == "macos" && o.opt >= 2
+    let whole = llvm && o.sanitize == "" && !o.lib && !o.has_objects && !o.debug && bd_os(target) == "macos" && o.opt >= 2
     let env = bd_passed(io)
     // The LLVM units, program's and runtime's, in link order: each from the object stores or by clang.
     let tally = ints_new()
@@ -2431,7 +2447,7 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
         linked = if kit.lld != "" {
             bd_run(io, proc, sp, kit.lld, xl_args(target, kit.dir, exe, objects, o.links, system), true, strs_new())
         } else {
-            bd_link(io, proc, sp, cc, target, cross, exe, objects, o.links, system, o.opt, whole, lto, o.release)
+            bd_link(io, proc, sp, cc, target, cross, exe, objects, o.links, system, o.opt, whole, lto, o.release, o.sanitize)
         }
     }
     let mut result = linked
@@ -2441,7 +2457,7 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
         if other_linux && kit.lld != "" {
             let libs = bd_tls_args(io, target)
             for l in system { strs_push(libs, l) }
-            result = bd_link(io, proc, sp, cc, target, cross, exe, objects, o.links, libs, o.opt, whole, lto, o.release)
+            result = bd_link(io, proc, sp, cc, target, cross, exe, objects, o.links, libs, o.opt, whole, lto, o.release, o.sanitize)
         }
         if kit.lld != "" && bd_os(target) != "windows" && (!result.started || result.status != 0) {
             bd_remove(io, work)
@@ -2457,7 +2473,7 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
                 bd_link_shared(io, proc, sp, cc, target, cross, exe, objects, o.links, t, o.opt, ut_file_name(output))
             } else {
                 for l in system { strs_push(t, l) }
-                bd_link(io, proc, sp, cc, target, cross, exe, objects, o.links, t, o.opt, whole, lto, o.release)
+                bd_link(io, proc, sp, cc, target, cross, exe, objects, o.links, t, o.opt, whole, lto, o.release, o.sanitize)
             }
         }
     }
@@ -2653,8 +2669,9 @@ fn text_parse_count(s: Str) -> Int {
 // The link: `clang` with the build's arguments, the objects in order, the foreign inputs, the
 // system libraries, and the linker's dead-stripping (`Backend::link`); `extra` after the libraries
 // (TLS's, on the second attempt).
-fn bd_link(io: IoCap, proc: ProcessCap, sp: SpawnCap, cc: Str, target: Str, cross: Str, exe: Str, objects: Strs, links: Strs, extra: Strs, opt: Int, whole: Bool, lto: Str, release: Bool) -> Ran ! { io, spawn } {
+fn bd_link(io: IoCap, proc: ProcessCap, sp: SpawnCap, cc: Str, target: Str, cross: Str, exe: Str, objects: Strs, links: Strs, extra: Strs, opt: Int, whole: Bool, lto: Str, release: Bool, sanitize: Str) -> Ran ! { io, spawn } {
     let a = strs_new()
+    if sanitize != "" { strs_push(a, "-fsanitize=" + sanitize) }
     strs_push(a, "-O" + int_to_str(opt))
     strs_push(a, "-Wno-override-module")
     bd_target_args(cross, a)
@@ -2711,8 +2728,9 @@ fn bd_link_shared(io: IoCap, proc: ProcessCap, sp: SpawnCap, cc: Str, target: St
 
 // One unit's LLVM text to its object, as `Backend::compile` does: the optimisation level, no target
 // triple in the unit, a section per function and datum on ELF, and bitcode for a whole-program link.
-fn bd_compile(io: IoCap, proc: ProcessCap, sp: SpawnCap, cc: Str, opt: Int, target: Str, cross: Str, whole: Bool, ll: Str, obj: Str, env: Strs) -> Ran ! { io, spawn } {
+fn bd_compile(io: IoCap, proc: ProcessCap, sp: SpawnCap, cc: Str, opt: Int, target: Str, cross: Str, whole: Bool, sanitize: Str, ll: Str, obj: Str, env: Strs) -> Ran ! { io, spawn } {
     let a = strs_new()
+    if sanitize != "" { strs_push(a, "-fsanitize=" + sanitize) }
     strs_push(a, "-O" + int_to_str(opt))
     strs_push(a, "-Wno-override-module")
     strs_push(a, "-c")

@@ -3856,6 +3856,25 @@ derive one into), resource-specific authority, revocation, linear or affine capa
 capability polymorphism, user-defined capabilities, restriction profiles, and authority for a
 foreign function or unsafe code (*Open*, *Capabilities*).
 
+### Checks while a program runs
+
+`nazm build --sanitize KIND` (0.14, unstable) builds a program that LLVM's sanitizer of that kind checks while it runs: the
+program, Nazm's runtime, and the C it links when that C was compiled with the same `-fsanitize=KIND`.
+
+| Kind | What it reports |
+| --- | --- |
+| `address` | Memory used after it is freed, or outside its bounds. |
+| `thread` | Two threads that use one place at once, one of them writing, with no order between them. |
+| `undefined` | C's undefined behaviour. Only in C: Nazm's own code has nothing for it to check. |
+
+It is for testing C code called from Nazm, which the language's own rules do not reach. What is found is printed by the
+sanitizer, in its own words and with its own exit status; it is no `N` code. The program is slower and uses more memory, every
+task is a system thread, and `NAZM_SCHEDULER` does not change that. C that was compiled without the option is not
+checked, and a run finds only what that run does.
+
+It builds for the machine it runs on, macOS or Linux, with a `clang` that has the sanitizers, through the LLVM backend; with
+`--release`, `--lib`, `--objects`, `--runtime`, `--board`, another target or Nazm's own code generator it is refused.
+
 ### Foreign functions: calling C
 <!-- id: foreign -->
 

@@ -46,8 +46,10 @@
 - **Not claimed:** that every order was tried, or anything about the runtime's own locks, which are F's.
 
 ## F. Sanitizers
-- **The runtime:** its C and the scheduler suite's programs under address and undefined-behaviour, and apart, thread.
-  `cargo xtask contained sanitize`; in CI on Linux.
+- **The runtime:** every program of the scheduler and compatibility suites under address, and apart, thread: `toolchain/commands/tests/sanitize.sh NAZM OUT
+  runtime`; in CI on Linux. The runtime is LLVM text, not C, so the undefined-behaviour checks, which clang puts in from C's source, have nothing in it.
+- **Its shape:** a sanitized program takes the runtime of one that calls C: a system thread for each task, C's `malloc` for each block, no regions. The
+  pool's own stack changes stay unchecked.
 - **A program's C:** `nazm build --sanitize address|thread|undefined`, refused with `--release` and with the code generator that has none.
 
 ## G. Longer fuzzing
