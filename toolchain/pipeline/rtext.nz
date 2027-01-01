@@ -15978,12 +15978,22 @@ policy:
   %hn = load i64, ptr %hnp
   ; kCFStringEncodingUTF8.
   %hs = call ptr @CFStringCreateWithBytes(ptr null, ptr %h, i64 %hn, i32 134217984, i8 zeroext 0)
+  ; A host the framework cannot hold, or no policy for it: refused, since a trust made with no policy judges the
+  ; chain and not whose it is.
+  %nhs = icmp eq ptr %hs, null
+  br i1 %nhs, label %drop, label %named
+named:
   %pol = call ptr @SecPolicyCreateSSL(i8 zeroext 1, ptr %hs)
+  %npol = icmp eq ptr %pol, null
+  br i1 %npol, label %unnamed, label %create
+create:
   %tp = alloca ptr, align 8
   store ptr null, ptr %tp
   %made = call i32 @SecTrustCreateWithCertificates(ptr %certs, ptr %pol, ptr %tp)
   %t = load ptr, ptr %tp
-  %mok = icmp eq i32 %made, 0
+  %mst = icmp eq i32 %made, 0
+  %mnn = icmp ne ptr %t, null
+  %mok = and i1 %mst, %mnn
   br i1 %mok, label %anchored, label %release
 anchored:
   %ap = getelementptr i8, ptr %e, i64 8
@@ -16034,6 +16044,8 @@ freet:
   br label %release
 release:
   call void @CFRelease(ptr %pol)
+  br label %unnamed
+unnamed:
   call void @CFRelease(ptr %hs)
   br label %drop
 drop:

@@ -267,6 +267,9 @@ OWN = [
     # string equality (runtime ABI 64): `nz.str_eq`, the bytes of two strings of one length compared by
     # two overlapping loads where there are at most 16, `memcmp` past that; `==` on `Str` calls it.
     "rt_core_TEXT_RUNTIME",
+    # enforced-capabilities: a certificate judged with no host name or no policy for it is refused, where the
+    # crate's text released a null and, had it not, would have judged the chain without the name.
+    "rt_tls_SECTRUST",
 ]
 
 fresh = [(re.match(r"pub fn ([A-Za-z0-9_]+)\(", f).group(1), f) for f in fns]
