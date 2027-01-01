@@ -4,6 +4,7 @@
 use "types.nz"
 use "heap.nz"
 use "vm.nz"
+use "ops.nz"
 use "num.nz"
 use "numkinds.nz"
 use "shapes.nz"
@@ -228,6 +229,11 @@ fn fold(p: Prog, heap: Heap, start: UInt64, canon: Ints, xs: Vec[V]) -> (UInt64,
 
 /// The forms later slices fill in.
 pub fn other_op(p: Prog, vm: Vm, pc: Int, op: Int) -> V {
+    if op == OP_COUNT {
+        let i = ints_get(p.a, pc)
+        ints_set(p.counters.count, i, ints_get(p.counters.count, i) + 1)
+        return V.Unset
+    }
     fail(p, vm, pc, "N0900", f"the interpreter met an instruction it cannot run yet ({op})", "")
 }
 

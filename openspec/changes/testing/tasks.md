@@ -17,9 +17,9 @@
 - [x] 3.3 Programs that fail in one order only; mutants; user documents
 
 ## D. Coverage
-- [ ] 4.1 Counters at load; lines, functions, branches
-- [ ] 4.2 The report, LCOV
-- [ ] 4.3 Cases, mutants, user documents
+- [x] 4.1 Counters at load; lines, functions, branches
+- [x] 4.2 The report, LCOV
+- [x] 4.3 Cases, mutants, user documents
 
 ## F. Sanitizers
 - [ ] 5.1 The runtime and the scheduler suite; CI

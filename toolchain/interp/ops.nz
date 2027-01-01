@@ -96,3 +96,5 @@ pub const OP_DEFEND: Int = 43
 pub const OP_GIVE: Int = 44
 /// Give way: before an operation another task can see, in a program run in the order of a seed (`orders.nz`).
 pub const OP_TURN: Int = 45
+/// Add one to counter `a`: in a program whose coverage is asked for (`cover.nz`).
+pub const OP_COUNT: Int = 46

@@ -23,6 +23,7 @@ use "util.nz"
 use "front.nz"
 use "stagerun.nz"
 use "workspace.nz"
+use "coverage.nz"
 
 fn nl() -> Str { str_from_byte(10) }
 
@@ -57,6 +58,10 @@ pub fn test_cli() -> Cli {
             + "seed: the same run as the one that named it", "")
     cli_numeric(c, order)
     cli_conflicts(c, order, orders)
+    let coverage = cli_flag(c, "", "coverage", "Say which functions, lines and ways of each branch the cases reached, all together, in the interpreter. "
+            + "The standard library and the test functions themselves are left out", "")
+    cli_conflicts(c, coverage, summary)
+    cli_option(c, "", "coverage-out", "FILE", false, "", false, "Write the coverage to this file as LCOV, which editors and CI services read", "")
     c
 }
 
@@ -275,9 +280,19 @@ struct Results {
     // The seed of the order of tasks it failed in, 0 for none, and what it wrote there (`--schedules`).
     order: Ints,
     order_out: Strs,
+    // What the cases reached (`--coverage`), all together.
+    reached: Coverage,
 }
 
-fn run_case(proc: ProcessCap, sp: SpawnCap, io: IoCap, driver: Str, dir: Str, index: Int, p: Plan, i: Int, interpret_only: Bool, orders: Int,
+// What is asked of the interpreted leg besides its answer: how many other orders (`--schedules`), whether its coverage is counted,
+// and whether it is said (`--coverage`).
+struct Extra {
+    orders: Int,
+    counted: Bool,
+    said: Bool,
+}
+
+fn run_case(proc: ProcessCap, sp: SpawnCap, io: IoCap, driver: Str, dir: Str, index: Int, p: Plan, i: Int, interpret_only: Bool, extra: Extra,
         r: Results) -> Int ! { io, spawn } {
     let file = strs_get(p.file, i)
     let spec = strs_get(p.harness, i)
@@ -294,7 +309,17 @@ fn run_case(proc: ProcessCap, sp: SpawnCap, io: IoCap, driver: Str, dir: Str, in
     for i in 0..strs_len(p.limits) { strs_push(a, strs_get(p.limits, i)) }
     for k in 0..strs_len(harness) { strs_push(a, strs_get(harness, k)) }
     strs_push(a, file)
-    let ran = tc_run_program(io, proc, sp, driver, a, true)
+    let ran = if extra.counted {
+        let notes = dir + "/reached"
+        let b = ["run", "--coverage-to", notes]
+        for k in 1..strs_len(a) { strs_push(b, strs_get(a, k)) }
+        let counted = tc_run_program(io, proc, sp, driver, b, true)
+        cv_add(io, r.reached, notes)
+        os_unlink(notes)
+        counted
+    } else {
+        tc_run_program(io, proc, sp, driver, a, true)
+    }
     let got = tc_output_of(ran)
     let matched = met(expect, want, got, ran.status, ran.started)
     strs_push(r.interp_out, got)
@@ -336,7 +361,7 @@ fn run_case(proc: ProcessCap, sp: SpawnCap, io: IoCap, driver: Str, dir: Str, in
             native_ok = m2
         }
     }
-    let in_order = !matched || run_orders(proc, sp, io, driver, a, p, i, orders, r)
+    let in_order = !matched || run_orders(proc, sp, io, driver, a, p, i, extra.orders, r)
     if ints_len(r.order) <= i {
         ints_push(r.order, 0)
         strs_push(r.order_out, "")
@@ -406,7 +431,7 @@ fn summarized(io: IoCap, status: Str, code: Int, native: Bool, p: Plan, r: Resul
 
 fn empty_results() -> Results {
     Results(interp_out: strs_new(), interp_ok: ints_new(), native_run: ints_new(), native_out: strs_new(), native_ok: ints_new(),
-            passed: ints_new(), leg_i: ints_new(), leg_n: ints_new(), order: ints_new(), order_out: strs_new())
+            passed: ints_new(), leg_i: ints_new(), leg_n: ints_new(), order: ints_new(), order_out: strs_new(), reached: cv_new())
 }
 
 fn report(io: IoCap, p: Plan, r: Results, failed: Int, json: Bool) -> Int {
@@ -498,7 +523,9 @@ pub fn test_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, c: C
     let json = cli_present(c, 1)
     // One order of tasks is the interpreter's to run.
     let interpret_only = cli_present(c, 2) || cli_present(c, 10)
-    let orders = if cli_present(c, 9) { to_int(cli_value(c, 9)) } else { 0 }
+    let extra = Extra(orders: if cli_present(c, 9) { to_int(cli_value(c, 9)) } else { 0 }, counted: cli_present(c, 11) || cli_present(c, 12),
+            said: cli_present(c, 11))
+    let lcov = str_vouch(cli_value(c, 12))
     let summary = cli_present(c, 3)
     let has_filter = cli_present(c, 4)
     let filter = cli_value(c, 4)
@@ -548,12 +575,12 @@ pub fn test_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, c: C
                 ints_push(keep.kind, ints_get(p.kind, i))
             }
         }
-        return run_cases(io, proc, sp, driver, keep, json, interpret_only, orders, summary, has_filter, filter)
+        return run_cases(io, proc, sp, driver, keep, json, interpret_only, extra, lcov, summary, has_filter, filter)
     }
-    run_cases(io, proc, sp, driver, p, json, interpret_only, orders, summary, has_filter, filter)
+    run_cases(io, proc, sp, driver, p, json, interpret_only, extra, lcov, summary, has_filter, filter)
 }
 
-fn run_cases(io: IoCap, proc: ProcessCap, sp: SpawnCap, driver: Str, p: Plan, json: Bool, interpret_only: Bool, orders: Int, summary: Bool,
+fn run_cases(io: IoCap, proc: ProcessCap, sp: SpawnCap, driver: Str, p: Plan, json: Bool, interpret_only: Bool, extra: Extra, lcov: Str, summary: Bool,
         has_filter: Bool, filter: Str) -> Int ! { io, spawn } {
     let r = empty_results()
     if strs_len(p.name) == 0 {
@@ -570,7 +597,7 @@ fn run_cases(io: IoCap, proc: ProcessCap, sp: SpawnCap, driver: Str, p: Plan, js
         exit_with(4)
         return 4
     }
-    for i in 0..strs_len(p.name) { run_case(proc, sp, io, driver, dir, i, p, i, interpret_only, orders, r) }
+    for i in 0..strs_len(p.name) { run_case(proc, sp, io, driver, dir, i, p, i, interpret_only, extra, r) }
     tc_remove_tree(io, dir)
     let mut failed = 0
     for i in 0..ints_len(r.passed) { if ints_get(r.passed, i) == 0 { failed += 1 } }
@@ -579,6 +606,15 @@ fn run_cases(io: IoCap, proc: ProcessCap, sp: SpawnCap, driver: Str, p: Plan, js
         return summarized(io, "failed", 1, !interpret_only, p, r, strs_len(p.without))
     }
     report(io, p, r, failed, json)
+    if extra.said {
+        let said = cv_report(io, r.reached)
+        if json { eprint(said) } else { print(said) }
+    }
+    if lcov != "" && !ut_write_all(io, lcov, cv_lcov(io, r.reached)) {
+        eprint("nazm: " + lcov + " could not be written" + nl())
+        exit_with(3)
+        return 3
+    }
     if failed == 0 { 0 } else {
         exit_with(1)
         1

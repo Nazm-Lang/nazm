@@ -1,0 +1,3 @@
+use "../shared.nz"
+
+pub fn by_way(n: Int) -> Int { plus_one(n) }

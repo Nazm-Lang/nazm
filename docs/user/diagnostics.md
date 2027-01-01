@@ -808,6 +808,10 @@ orders of the seeds 1 to N. The first that fails is reported with its seed and t
 `--json` a case gains `order`, with the `seed` and the `output`; in `--summary-json` a failure gains `order`, the seed.
 `--schedule SEED` runs that one order, in the interpreter only.
 
+**Coverage.** `--coverage` writes its report after the cases, on standard output; with `--json`, on standard error. It
+does not go with `--summary-json`. `--coverage-out FILE` writes LCOV and says nothing; a file that cannot be written is
+status 3. Lowering the status for low coverage is left to the service that reads the file.
+
 ## The exit statuses
 
 | | |

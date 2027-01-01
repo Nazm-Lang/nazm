@@ -12,6 +12,7 @@ use "heap.nz"
 use "diag.nz"
 use "files.nz"
 use "sched.nz"
+use "cover.nz"
 use "num.nz"
 use "@std/hash"
 use "@std/hashmap"
@@ -30,13 +31,16 @@ pub struct IeRun {
 }
 
 /// How a program is run beside the ordinary way: in the order of tasks `seed` gives (`orders.nz`), or their own where it is -1;
-/// and whether to say, last on standard error, that it started no task (`ie_no_tasks`).
+/// whether to say, last on standard error, that it started no task (`ie_no_tasks`); and the file its coverage is written to
+/// (`cover.nz`), or "", and then the program's files in the order they were read.
 pub struct Watch {
     seed: Int,
     say_alone: Bool,
+    cover: Str,
+    files: Strs,
 }
 
-pub fn watch_none() -> Watch { Watch(seed: 0 - 1, say_alone: false) }
+pub fn watch_none() -> Watch { Watch(seed: 0 - 1, say_alone: false, cover: "", files: strs_new()) }
 
 /// What is said of a program that started no task: one order is all it has.
 pub fn ie_no_tasks() -> Str { "nazm: no tasks" + nl() }
@@ -239,7 +243,7 @@ pub fn interp_exec(doc: Str, root: Str, std: Str, over: Str, has_over: Bool, max
 
 fn interp_watch(doc: Str, root: Str, std: Str, over: Str, has_over: Bool, max_iterations: Int, max_depth: Int,
         program_args: Strs, json: Bool, w: Watch, out: OutCap, io: IoCap, time: TimeCap, net: NetCap, proc: ProcessCap, rnd: RandomCap) -> IeRun {
-    let p = match load_for(doc, w.seed >= 0) {
+    let p = match load_for(doc, w.seed >= 0, w.cover != "") {
         Ok(p) => p,
         Err(e) => { return outcome(3, e) },
     }
@@ -250,7 +254,10 @@ fn interp_watch(doc: Str, root: Str, std: Str, over: Str, has_over: Bool, max_it
     strs_set(vm.heap.ctx, 1, std)
     strs_set(vm.heap.ctx, 2, over)
     strs_set(vm.heap.ctx, 3, if has_over { "1" } else { "" })
+    strs_set(vm.heap.ctx, 5, w.cover)
+    for file in w.files { strs_push(p.counters.files, file) }
     if ints_get(p.refat, 0) < 99 {
+        if w.cover != "" { write_counts(io, p, root, w.cover, false) }
         // Refused before it starts (`nazm_core::pipeline`): the reports, with nothing counted,
         // the diagnostic and the count, and the check's status (`interpret.rs`).
         return IeRun(kind: 1, is_int: false, code: 0, value: "", diag: refused(io, p, root, std, over, has_over, json),
@@ -258,6 +265,7 @@ fn interp_watch(doc: Str, root: Str, std: Str, over: Str, has_over: Bool, max_it
     }
     let caps = Caps(out: out, io: io, time: time, net: net, proc: proc, rnd: rnd)
     let ran = run_order(p, vm, caps, w.seed)
+    if w.cover != "" { write_counts(io, p, root, w.cover, true) }
     // The Rust interpreter's threads would wait for ever here; this one says so, as the compiled program
     // does (`N0417`, supervision SV8).
     if ran == 2 {

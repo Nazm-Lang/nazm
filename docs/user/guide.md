@@ -633,6 +633,22 @@ FAIL  adds::adds  (adds.nz)
 Both tasks read 0 before either wrote. `atomic_add(a, 1)` puts it right. The last line runs that
 order again, as often as you need it.
 
+## Finding out what the tests reach
+
+`nazm test --coverage tests` ends with what the tests ran and what they did not:
+
+```text
+coverage:
+shapes.nz: 3 of 4 functions, 9 of 12 lines, 5 of 8 ways of a branch
+      never called: never, line 30
+      never reached: lines 14, 31-32
+      line 22: 1 of 2 ways taken
+all: 3 of 4 functions, 9 of 12 lines, 5 of 8 ways of a branch
+```
+
+`--coverage-out FILE` writes it as LCOV, which editors and CI services read. A line that was reached
+is not a line that was checked: coverage shows what no test can have noticed, not that the rest is right.
+
 ## Finding out what a build supports
 
 ```

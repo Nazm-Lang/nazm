@@ -100,6 +100,18 @@ pub struct Prog {
     // registered after it, again).
     defers: Ints,
     undefers: Ints,
+    // What its coverage counts; none when it is not asked for.
+    counters: Counters,
+}
+
+/// A program's counters (`cover.nz`): how often each place was reached, its module, and what it is; the place each was made for; and
+/// the program's files, in the order they were read, by which a module outside the program's own directory is known.
+pub struct Counters {
+    files: Strs,
+    count: Ints,
+    module: Ints,
+    what: Strs,
+    known: HashMap[Str, Int],
 }
 
 /// The heap: every object a handle names (D4). `kind` 0 is a free entry.
@@ -143,7 +155,8 @@ pub struct Heap {
     tmsg: Strs,
     terr: Ints,
     ctx: Strs,
-    // (`ctx` 4: the report of a program every task of which waits with nothing to wake one, SV8.)
+    // (`ctx` 4: the report of a program every task of which waits with nothing to wake one, SV8; 5: the file its coverage is
+    // written to, or "".)
     // Links and monitors (SV3 + SV4), per task: 0 not linked, 1 linked, 2 trapped; the task that spawned
     // it; a trapped child's channel (its object, a reference of its own; 0 none); the task whose end
     // killed it by a link (-1 none); and the failure that kill carries — code, message and help, and its

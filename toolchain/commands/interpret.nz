@@ -68,8 +68,9 @@ fn ip_emit(f: Facts, names: Strs, which: Ints, json: Bool) -> Int {
 // The program at `file` checked as `run` checks one, and its Core IR document: every refusal, load failure and
 // error ended as `run --interpret` ends it (status 3 for a root that cannot be read, else 1; `nazm: N error(s)`),
 // else the document. `spec` is `--harness`'s, `[]` for none; `over` the root's text when it is read through one.
-// The facts are this function's alone, and go when it returns.
-fn ip_document(io: IoCap, proc: ProcessCap, sp: SpawnCap, o: Opts, packages: Packages, json: Bool, harness: Strs, root_over: Strs) -> Str {
+// `files` takes the program's files in the order they were read. The facts are this function's alone, and go when it returns.
+fn ip_document(io: IoCap, proc: ProcessCap, sp: SpawnCap, o: Opts, packages: Packages, json: Bool, harness: Strs, root_over: Strs,
+        files: Strs) -> Str {
     let file = o.file
     let library = ip_library(io)
     let prefix = fe_prefix(io, file)
@@ -100,6 +101,7 @@ fn ip_document(io: IoCap, proc: ProcessCap, sp: SpawnCap, o: Opts, packages: Pac
     let d = fx_diags(f)
     fe_unprefix_diags(io, d, prefix, abs)
     let names = fe_names(f, prefix)
+    for name in names { strs_push(files, name) }
     if fe_load_failed(f) {
         if !fx_carried(f) { ip_refuse(io, fx_why(f)) }
         let all = ints_new()
@@ -142,14 +144,15 @@ fn ip_document(io: IoCap, proc: ProcessCap, sp: SpawnCap, o: Opts, packages: Pac
     doc
 }
 
-// What `nazm test` asks of a run (`Watch`): the seed of the order of its tasks, -1 for none, and whether to say that it has none.
-pub fn ip_watch(seed: Int, say_alone: Bool) -> Watch { Watch(seed: seed, say_alone: say_alone) }
+// What `nazm test` asks of a run (`Watch`): the seed of the order of its tasks, -1 for none; whether to say that it has none;
+// and the file its coverage is written to, or "".
+pub fn ip_watch(seed: Int, say_alone: Bool, cover: Str) -> Watch { Watch(seed: seed, say_alone: say_alone, cover: cover, files: strs_new()) }
 
 // `nazm run --interpret FILE [-- ARGS]`: the status it ends with.
 pub fn ip_run(io: IoCap, out: OutCap, time: TimeCap, net: NetCap, proc: ProcessCap, sp: SpawnCap, rnd: RandomCap, o: Opts, packages: Packages, json: Bool,
         program_args: Strs, max_iterations: Int, max_depth: Int, harness: Strs, w: Watch) -> Int {
     let over = strs_new()
-    let doc = ip_document(io, proc, sp, o, packages, json, harness, over)
+    let doc = ip_document(io, proc, sp, o, packages, json, harness, over, w.files)
     ip_run_with(doc, o.file, over, max_iterations, max_depth, program_args, json, w, out, io, time, net, proc, rnd)
 }
 

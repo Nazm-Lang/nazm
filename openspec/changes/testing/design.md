@@ -35,6 +35,21 @@
 - **What:** functions, lines, and both ways of each branch. Code that no case can reach by the interpreter (it calls C) is listed as
   not measured, never as uncovered.
 
+### As built (2027-01-02)
+- **How.** `OP_COUNT` adds one to a counter. It is put in when the program is loaded, only when asked for (`toolchain/interp/load.nz`,
+  `cover.nz`). Each case leaves its counts in a file, and `toolchain/commands/coverage.nz` adds them up, the cases being processes of
+  their own.
+- **A place is its source span,** so the copies `settle.nz` makes of a generic function, and those of a `defer`, are one. A generic
+  function nobody calls has no copy there, and is listed all the same.
+- **A line** has the count of its most reached statement. A loop's line counts each time it asks whether to go on.
+- **A branch** is an `if`, a loop that asks, a `match` (a way for each arm), `&&` and `||`. A `?` is none: whether the call fails is the
+  called function's branch.
+- **Left out:** the standard library, packages the program depends on (each has its own tests), `@test`, `@fuzz` and `@bench`
+  functions, and the code the harness and `@derive` add.
+- **Not measured** is a whole program's: one that calls C anywhere is refused by the interpreter. Such a function is listed by name,
+  unless another case's program ran it, and LCOV, which has no word for it, leaves it out.
+- **One run of each case** is counted, not the runs of `--schedules`.
+
 ## E. Schedules
 `nazm test --schedules N`: each `@test` of a program with tasks is run N more times by the interpreter, each in another order.
 

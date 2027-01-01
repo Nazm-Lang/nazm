@@ -15,6 +15,8 @@ use "num.nz"
 use "numkinds.nz"
 use "settle.nz"
 use "orders.nz"
+use "cover.nz"
+use "files.nz"
 
 /// What the lowering keeps while it walks: the document, the program being built, and the static
 /// shape of the code — how deep the operand stack is, which regions are open, which loops.
@@ -58,6 +60,11 @@ struct L {
     dids: HashMap[Int, Int],
     // Whether the order of tasks comes from a seed (`orders.nz`).
     seeded: Bool,
+    // Coverage (`cover.nz`): whether it is asked for; the function being lowered, as its places begin, or none where it is not
+    // counted; and the condition being lowered that is a `match` arm's guard, or -1.
+    covered: Bool,
+    within: Strs,
+    guard: Ints,
 }
 
 // --- JSON access --------------------------------------------------------------------------------
@@ -212,6 +219,95 @@ fn aux(l: L, v: Int) {
     ints_push(l.p.aux, v)
 }
 
+// --- coverage ----------------------------------------------------------------------------------
+
+/// Count the place `what` of the function being lowered, each time the program comes here.
+fn count(l: L, what: Str, also: Str, at: (Int, Int, Int)) {
+    if strs_len(l.within) == 0 { return }
+    let (m, lo, hi) = at
+    emit(l, OP_COUNT, counter(l.p.counters, m, strs_get(l.within, 0) + what, also), 0, 0, at);
+}
+
+/// Whether definition `key` is a closure's, `MODULE::fn outer#N`. A module outside the program's directory is itself named `#N`.
+fn is_closure(key: Str) -> Bool {
+    let module = str_len(module_of(key))
+    str_contains_byte(str_slice(key, module, str_len(key)), 35)
+}
+
+/// Whether module `key` is the program's own: a package's is `NAME@VERSION/PATH`, the standard library's `@std/PATH`.
+fn own_module(key: Str) -> Bool {
+    for i in 0..str_len(key) {
+        let b = str_byte(key, i)
+        if b == 64 { return false }
+        if b == 47 { return true }
+    }
+    true
+}
+
+/// Count what follows as function `f`'s: its own counter, or -1 for one that is not the program's to test.
+fn enter(l: L, f: Int) -> Int {
+    while strs_len(l.within) > 0 { strs_pop(l.within); }
+    let module = gs(l, f, "module")
+    if !own_module(module) { return 0 - 1 }
+    let (m, lo, hi) = here(l, f, (0 - 1, 0, 0))
+    let closure = if is_closure(gs(l, f, "def")) { 1 } else { 0 }
+    strs_push(l.within, f"{gs(l, f, "name")}\t{lo}\t{hi}\t{closure}\t")
+    counter(l.p.counters, m, strs_get(l.within, 0) + "function", "")
+}
+
+/// Whether two spans are one: what the front end made, not the author, has the span of what it was made for.
+fn same(a: (Int, Int, Int), b: (Int, Int, Int)) -> Bool {
+    let (am, alo, ahi) = a
+    let (bm, blo, bhi) = b
+    am == bm && alo == blo && ahi == bhi
+}
+
+/// Where the code of node `n` starts: the first of it in module `m`, no later than `lo`.
+fn starts(l: L, n: Int, m: Int, lo: Int) -> Int {
+    let kind = if n < 0 { "" } else { json_kind(l.doc, n) }
+    if kind != "object" && kind != "array" { return lo }
+    let mut first = lo
+    if kind == "object" {
+        let (am, alo, ahi) = here(l, n, (m, lo, lo))
+        if am == m && alo < first { first = alo }
+    }
+    for i in 0..len(l, n) {
+        let kid = if kind == "array" { nth(l, n, i) } else { match json_value_at(l.doc, n, i) { Some(v) => v, None => 0 - 1 } }
+        first = starts(l, kid, m, first)
+    }
+    first
+}
+
+/// Count a statement, or a block's value: one line more for each time it is reached. `block` is where its block is, `outer` what
+/// the block is part of. Nothing is counted for what the front end made.
+fn count_line(l: L, s: Int, op: Str, block: (Int, Int, Int), outer: (Int, Int, Int)) {
+    if strs_len(l.within) == 0 || op == "loop" { return }
+    let value = if op == "value" { s } else { g(l, s, "value") }
+    let own = op == "value" || g(l, s, "at") >= 0
+    if !own && value < 0 { return }
+    let at = here(l, if own { s } else { value }, block)
+    let (m, lo, hi) = at
+    let (bm, blo, bhi) = block
+    if m != bm || lo < blo || hi > bhi || lo == hi || (same(at, block) && same(block, outer)) { return }
+    let first = if own && op != "value" { lo } else { starts(l, value, m, lo) }
+    count(l, f"line\t{if first < blo { lo } else { first }}", f"{op} {lo} {hi}", at);
+}
+
+/// Count one way of the branch at `at`: into block `way`, or past it where it is -1.
+fn count_way(l: L, way: Int, at: (Int, Int, Int)) {
+    if strs_len(l.within) == 0 { return }
+    let (m, lo, hi) = at
+    let (_, to, _) = if way < 0 { (m, 0 - 1, 0) } else { here(l, way, at) }
+    let made = way >= 0 && same(here(l, way, at), at)
+    count(l, f"way\t{lo}\t{hi}\t{to}\t{if made { 1 } else { 0 }}", "", at);
+}
+
+/// Whether the `if` `n` at `at` is a guard's: the condition of another that the front end made of the same `match`.
+fn note_guard(l: L, n: Int, at: (Int, Int, Int)) {
+    let cond = g(l, n, "cond")
+    ints_set(l.guard, 0, if gs(l, cond, "op") == "if" && same(here(l, cond, at), at) { cond } else { 0 - 1 })
+}
+
 // --- regions -----------------------------------------------------------------------------------
 
 fn open(l: L, owns: Int) {
@@ -273,11 +369,14 @@ fn block(l: L, b: Int, value: Bool, outer: (Int, Int, Int)) {
     open(l, g(l, b, "owns"))
     let stmts = g(l, b, "stmts")
     for i in 0..len(l, stmts) {
-        stmt(l, nth(l, stmts, i), at)
+        let s = nth(l, stmts, i)
+        count_line(l, s, gs(l, s, "op"), at, outer)
+        stmt(l, s, at)
     }
     if value {
         let tail = g(l, b, "tail")
         if !is_null(l, tail) {
+            count_line(l, tail, "value", at, outer)
             expr(l, tail, at)
         } else {
             // Every path transferred: nothing arrives here, but the shape says a value did.
@@ -304,16 +403,26 @@ fn stmt(l: L, s: Int, outer: (Int, Int, Int)) {
     } else if op == "assign" {
         assign(l, s, at)
     } else if op == "if" {
+        note_guard(l, s, at)
         expr(l, g(l, s, "cond"), at)
         let jf = emit(l, OP_JF, 0, 0, 0, at)
         set_sp(l, sp(l) - 1)
+        count_way(l, g(l, s, "then"), at)
         block(l, g(l, s, "then"), false, at)
         let other = g(l, s, "else")
         if is_null(l, other) {
-            patch(l, jf, pc(l))
+            if strs_len(l.within) > 0 {
+                let j = emit(l, OP_JMP, 0, 0, 0, at)
+                patch(l, jf, pc(l))
+                count_way(l, 0 - 1, at)
+                patch(l, j, pc(l))
+            } else {
+                patch(l, jf, pc(l))
+            }
         } else {
             let j = emit(l, OP_JMP, 0, 0, 0, at)
             patch(l, jf, pc(l))
+            count_way(l, other, at)
             block(l, other, false, at)
             patch(l, j, pc(l))
         }
@@ -411,14 +520,20 @@ fn looping(l: L, s: Int, at: (Int, Int, Int)) {
     ints_set(l.lsp, id, sp(l))
     let mark = ints_len(l.brk)
     let cond = g(l, s, "cond")
+    // The loop's line once for each time it asks whether to go on. A `loop` never asks, so it is no branch.
+    let (_, lo, _) = at
+    count(l, f"line\t{lo}", "loop", at)
+    let asks = gs(l, cond, "op") != "const"
     expr(l, cond, at)
     let jf = emit(l, OP_JF, 0, 0, 0, here(l, cond, at))
     set_sp(l, sp(l) - 1)
     let i = emit(l, OP_ITER, 0, 0, 0, at)
+    if asks { count_way(l, g(l, s, "body"), at) }
     block(l, g(l, s, "body"), false, at)
     let back = emit(l, OP_JMP, head, 0, 0, at)
+    patch(l, jf, pc(l))
+    if asks { count_way(l, 0 - 1, at) }
     let end = pc(l)
-    patch(l, jf, end)
     // This loop's `break`s jump here; an enclosing loop's stay listed for it.
     let keep_at = ints_new()
     let keep_loop = ints_new()
@@ -540,7 +655,10 @@ fn matching(l: L, m: Int, value: Bool, at: (Int, Int, Int)) {
             let b = nth(l, bindings, k)
             let x = emit(l, OP_BIND, gi(l, b, "field"), gi(l, b, "local"), 0, arm_at)
         }
-        block(l, g(l, arm, "body"), value, arm_at)
+        // An arm the front end made for all that no arm names is not the author's. Nor are a `?`'s two, which `coverage.nz` leaves out.
+        let body = g(l, arm, "body")
+        if !same(here(l, body, arm_at), at) { count_way(l, body, at) }
+        block(l, body, value, arm_at)
         if value {
             let x = emit(l, OP_SWAPDROP, 0, 0, 0, arm_at)
         } else {
@@ -750,13 +868,17 @@ fn expr(l: L, e: Int, outer: (Int, Int, Int)) {
         expr(l, g(l, e, "operand"), at)
         let o = emit(l, OP_COMPLEMENT, 0, 0, 0, at)
     } else if op == "if" {
+        let asks = e != ints_get(l.guard, 0)
+        note_guard(l, e, at)
         expr(l, g(l, e, "cond"), at)
         let jf = emit(l, OP_JF, 0, 0, 0, at)
         set_sp(l, s0)
+        if asks { count_way(l, g(l, e, "then"), at) }
         block(l, g(l, e, "then"), true, at)
         let j = emit(l, OP_JMP, 0, 0, 0, at)
         patch(l, jf, pc(l))
         set_sp(l, s0)
+        if asks { count_way(l, g(l, e, "else"), at) }
         block(l, g(l, e, "else"), true, at)
         patch(l, j, pc(l))
     } else if op == "block" {
@@ -990,18 +1112,21 @@ fn function(l: L, f: Int, index: Int) {
             aux(l, json_int_or(l, nth(l, owns, i)))
         }
     }
+    let own = if l.covered { enter(l, f) } else { 0 - 1 }
+    if own >= 0 { emit(l, OP_COUNT, own, 0, 0, at); }
     set_sp(l, 0)
-    block(l, body, true, at)
+    // A body whose value was put aside for a `defer` has that as its last, made, expression.
+    block(l, body, true, if ints_get(p.fclosure, index) == 1 { at } else { here(l, body, at) })
     let o = emit(l, OP_RET, 0, 0, 0, at)
 }
 
 /// The program `text` spells, or what kept it from loading.
 pub fn load(text: Str) -> Result[Prog, Str] {
-    load_for(text, false)
+    load_for(text, false, false)
 }
 
-/// The same, to run in the order of a seed where `seeded`.
-pub fn load_for(text: Str, seeded: Bool) -> Result[Prog, Str] {
+/// The same, to run in the order of a seed where `seeded`, and with its coverage counted where `covered`.
+pub fn load_for(text: Str, seeded: Bool, covered: Bool) -> Result[Prog, Str] {
     let parsed = match json_parse_within(text, 10000) {
         Ok(d) => d,
         Err(e) => { return Err(f"the Core IR is not JSON: {e}") },
@@ -1016,7 +1141,8 @@ pub fn load_for(text: Str, seeded: Bool) -> Result[Prog, Str] {
             fparams: ints_new(), fclosure: ints_new(), fcapt: ints_new(),
             consts: vec_new[V](), names: strs_new(), mods: strs_new(), morder: strs_new(), entry: 0 - 1,
             fmap: hashmap_new[Str, Int](), shapes: shapes_new(), tcache: hashmap_new[Int, Int](), impls: hashmap_new[Str, Int](),
-            refusal: strs_new(), refat: [99, 0 - 1, 0, 0], defers: ints_new(), undefers: ints_new())
+            refusal: strs_new(), refat: [99, 0 - 1, 0, 0], defers: ints_new(), undefers: ints_new(),
+            counters: Counters(files: strs_new(), count: ints_new(), module: ints_new(), what: strs_new(), known: hashmap_new[Str, Int]()))
     let bmap = hashmap_new[Str, Int]()
     let bnames = builtin_names()
     for i in 0..strs_len(bnames) {
@@ -1041,7 +1167,8 @@ pub fn load_for(text: Str, seeded: Bool) -> Result[Prog, Str] {
             regs: ints_new(), rlocals: ints_new(), lreg: ints_new(), lsp: ints_new(),
             lhead: ints_new(), nscope: [0], lscope: ints_new(), brk: ints_new(), brkloop: ints_new(), errs: strs_new(),
             cells: hashmap_new[Str, Int](), inits: hashmap_new[Str, Int](),
-            foreign: hashmap_new[Str, Str](), dopen: ints_new(), xopen: ints_new(), dids: hashmap_new[Int, Int](), seeded: seeded)
+            foreign: hashmap_new[Str, Str](), dopen: ints_new(), xopen: ints_new(), dids: hashmap_new[Int, Int](), seeded: seeded,
+            covered: covered, within: strs_new(), guard: [0 - 1])
     let root = json_root(doc)
     // `/3` keeps every `/2` field where it was and adds tables this interpreter does not yet read.
     let schema = gs(l, root, "schema")
@@ -1079,7 +1206,7 @@ pub fn load_for(text: Str, seeded: Bool) -> Result[Prog, Str] {
         ints_push(p.flocals, len(l, g(l, f, "locals")))
         ints_push(p.fparams, gi(l, f, "params"))
         // A closure's body (N50) is named `outer#N`; its local 0 is the closure itself.
-        let closure = str_contains_byte(key, 35)
+        let closure = is_closure(key)
         ints_push(p.fclosure, if closure { 1 } else { 0 })
         ints_push(p.fcapt, 0)
     }
@@ -1119,6 +1246,12 @@ pub fn load_for(text: Str, seeded: Bool) -> Result[Prog, Str] {
         placements(l, nth(l, fs, i))
         function(l, nth(l, fs, i), i)
     }
+    // A generic function that `settle` copies and nobody calls has no copy, and is the author's all the same.
+    let written = g(l, json_root(parsed), "functions")
+    for i in 0..(if covered { len(l, written) } else { 0 }) {
+        let f = nth(l, written, i)
+        if g(l, f, "body") >= 0 && !is_closure(gs(l, f, "def")) { enter(l, f); }
+    }
     if strs_len(l.errs) > 0 {
         return Err(strs_get(l.errs, 0))
     }
@@ -1128,7 +1261,7 @@ pub fn load_for(text: Str, seeded: Bool) -> Result[Prog, Str] {
             fname: p.fname, fkey: p.fkey, fentry: p.fentry, flocals: p.flocals, fparams: p.fparams,
             fclosure: p.fclosure, fcapt: p.fcapt, consts: p.consts, names: p.names, mods: p.mods,
             morder: p.morder, entry: e, fmap: p.fmap, shapes: p.shapes, tcache: p.tcache, impls: p.impls,
-            refusal: p.refusal, refat: p.refat, defers: p.defers, undefers: p.undefers))
+            refusal: p.refusal, refat: p.refat, defers: p.defers, undefers: p.undefers, counters: p.counters))
 }
 
 /// A JSON array of integers.
