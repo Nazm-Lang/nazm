@@ -18,6 +18,10 @@
 - [x] 3.1 From macOS
 - [x] 3.2 From aarch64 Linux
 - [ ] 3.2b From x86_64 Linux
+- [x] 3.2c Between the two Linux architectures: a kit where there is one. CI's first run found that the host's `clang` was
+      asked, which links only where the distribution's cross tools are. Those are still used where there is no kit, and for
+      `--debug`, `--release` and TLS, which a kit does not do. Run from aarch64 to x86_64 in a container: 69 programs, all
+      as expected but one line of `children`, where the emulator says a program that is not there was started
 - [x] 3.3 From Windows: built in CI for the two Linux and the two macOS targets, 2027-01-01; running them there is 4.2
 
 ## 4. Tests

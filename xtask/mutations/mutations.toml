@@ -22458,3 +22458,21 @@ replace = '''if false { return false; }
 // `dyn Trait`'''
 no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
 judged_by = "tests/language/run.sh NAZM dyn-names"
+
+[[mutation]]
+name = "cross-other-linux-by-the-host"
+why = "a program for the other Linux architecture is linked by the host's linker, which cannot"
+file = "toolchain/commands/build.nz"
+find = '''if bd_needs_kit(o, target, host) || (other_linux && !o.debug && !o.release) {'''
+replace = '''if bd_needs_kit(o, target, host) {'''
+no_killer = "observed by `toolchain/commands/tests/cross-build.sh`, which CI runs (`cross-build` and `cross-run`) on Linux; the state before the fix, which that job failed on, 2027-01-01 (openspec/changes/cross-build/tasks.md)"
+judged_by = "toolchain/commands/tests/cross-build.sh"
+
+[[mutation]]
+name = "cross-release-by-a-kit"
+why = "a release build for the other Linux architecture is linked by a kit, without its hardening"
+file = "toolchain/commands/build.nz"
+find = '''if bd_needs_kit(o, target, host) || (other_linux && !o.debug && !o.release) {'''
+replace = '''if bd_needs_kit(o, target, host) || (other_linux && !o.debug) {'''
+no_killer = "observed by `toolchain/commands/tests/cross-build.sh`, which CI runs (`cross-build` and `cross-run`) on Linux; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/cross-build/tasks.md)"
+judged_by = "toolchain/commands/tests/cross-build.sh"

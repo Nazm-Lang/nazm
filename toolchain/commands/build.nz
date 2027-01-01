@@ -200,10 +200,16 @@ fn bd_os(t: Str) -> Str {
 }
 
 // Whether a build of `t` is linked on `host` by LLD and a kit (`crosslink.nz`): it makes a program, and the host's `clang`
-// links none for `t`. Linux links the other Linux architecture where its distribution's cross libraries are, as before.
+// links none for `t`.
 fn bd_needs_kit(o: Opts, t: Str, host: Str) -> Bool {
     let here = t == host || (bd_os(t) == "macos" && bd_os(host) == "macos") || (ut_contains(t, "-unknown-linux-gnu") && bd_os(host) == "linux")
     !here && !o.has_objects && !o.lib && t != "wasm32-wasip1"
+}
+
+// Whether `t` is the other Linux architecture on a Linux `host`. A kit links it where there is one. The host's `clang` does
+// with the distribution's cross libraries where there is none, and for what a kit cannot do: `--debug`, `--release`, TLS.
+fn bd_other_linux(o: Opts, t: Str, host: Str) -> Bool {
+    t != host && ut_ends(t, "-unknown-linux-gnu") && bd_os(host) == "linux" && !o.has_objects && !o.lib
 }
 
 // Whether a release build of `t` is hardened on `host`: macOS on macOS (stripped, signed), Linux on Linux
@@ -353,6 +359,10 @@ fn bd_preflight(io: IoCap, proc: ProcessCap, sp: SpawnCap, o: Opts) -> Str {
         }
         if kit.why != "" { bd_early(io, o, "nazm: `" + t + "` cannot be linked here: " + kit.why, 4) }
         if o.debug { bd_early(io, o, "nazm: `--debug` is for a program of this system; `" + t + "` is another's: build it there, or without `--debug`", 5) }
+    }
+    if bd_other_linux(o, t, host) && !o.debug && !o.release {
+        let kit = xl_find(io, proc, sp, t)
+        if !kit.absent && kit.why != "" { bd_early(io, o, "nazm: `" + t + "` cannot be linked here: " + kit.why, 4) }
     }
     // From here the Rust build builds; what this driver does not carry, it says so.
     if o.backend == "cranelift" {
@@ -2007,7 +2017,8 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
     let cc = cc_driver(io, proc, sp, target)
     let host = bd_host()
     let cross = bd_cross(target, host)
-    let kit = if bd_needs_kit(o, target, host) { xl_find(io, proc, sp, target) } else { xl_none("") }
+    let other_linux = bd_other_linux(o, target, host)
+    let kit = if bd_needs_kit(o, target, host) || (other_linux && !o.debug && !o.release) { xl_find(io, proc, sp, target) } else { xl_none("") }
     // A backend the driver is to choose by the program's size (`bd_default_backend`) is settled after the front end, below;
     // until then the generator is not looked for, and its image not scanned.
     let sized = o.sized
@@ -2426,13 +2437,18 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
     let engine_libs = tls || (o.has_runtime && bd_os(target) == "windows")
     if (!linked.started || linked.status != 0) && engine_libs && !(o.lib && !o.shared) {
         let t = if kit.lld != "" && bd_os(target) != "windows" { strs_new() } else { bd_tls_args(io, target) }
-        if kit.lld != "" && bd_os(target) != "windows" {
+        if other_linux && kit.lld != "" {
+            let libs = bd_tls_args(io, target)
+            for l in system { strs_push(libs, l) }
+            result = bd_link(io, proc, sp, cc, target, cross, exe, objects, o.links, libs, o.opt, whole, lto, o.release)
+        }
+        if kit.lld != "" && bd_os(target) != "windows" && (!result.started || result.status != 0) {
             bd_remove(io, work)
             bd_fail(io, o, "nazm: this program uses TLS, and the kit for `" + target + "` has not that system's TLS libraries yet: build it there, or with `--objects DIR`", 4)
         }
         if strs_len(t) > 0 && ut_starts(strs_get(t, 0), "!") {
             eprint("nazm: " + str_slice(strs_get(t, 0), 1, str_len(strs_get(t, 0))) + nl())
-        } else {
+        } else if !other_linux || kit.lld == "" {
             result = if kit.lld != "" {
                 for l in system { strs_push(t, l) }
                 bd_run(io, proc, sp, kit.lld, xl_args(target, kit.dir, exe, objects, o.links, t), true, strs_new())

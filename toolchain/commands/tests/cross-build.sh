@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # A program built here for another system (`openspec/changes/cross-build`), in two halves, since it runs elsewhere:
 #
-#   cross-build.sh build NAZM KITS OUT TARGET...   builds every program for each TARGET, and the refusals; OUT is made
+#   cross-build.sh build NAZM KITS OUT TARGET...   builds every program for each TARGET, and the refusals; OUT is made.
+#                                                  The first TARGET is of another system, which only a kit links
 #   cross-build.sh run OUT TARGET                  on TARGET's own system: runs them, and compares with what is expected
 #
 # `build` needs NAZM_PIPELINE, NAZM_NZCG and NAZM_LIBRARY as for any checkout, and `lld` on PATH or NAZM_LLD. What is
 # expected is what the same program, built for this system by the same `nazm`, wrote and ended with here.
 set -u
-usage() { sed -n '4,5s/^# *//p' "$0" >&2; exit 5; }
+usage() { sed -n '4,6s/^# *//p' "$0" >&2; exit 5; }
 mode=${1:-}; bad=0; ran=0
 failed() { bad=$((bad + 1)); echo "FAILED $*"; }
 # One program: its output, then its status. `CROSS_SELF` is for `tests/cross/children.nz`, which starts itself.
@@ -75,6 +76,16 @@ build)
     check "a linker that fails" 4 "the linker failed (.*false.*, for .$t.)" env NAZM_LLD="$false" "${b[@]}"
     check "--debug" 5 '.--debug. is for a program of this system' "${b[@]}" --debug
     check "--release" 5 'another target is not hardened yet' "${b[@]}" --release
+    # Between the two Linux architectures, `--release` and `--debug` are the distribution's tools' work, not a kit's, which
+    # would leave out the hardening and the debug information.
+    other=$(uname -s -m); case $other in "Linux x86_64") other=aarch64 ;; "Linux aarch64") other=x86_64 ;; *) other= ;; esac
+    case " $* " in *" ${other:-none}-unknown-linux-gnu "*)
+        for how in --release --debug; do
+            ran=$((ran + 1))
+            said=$(NAZM_LLD="$false" "$nazm" build --target "$other-unknown-linux-gnu" "$how" "$out.work/hi.nz" --out "$out.work/hi" 2>&1)
+            case $said in *"the linker failed"*) failed "$how for the other Linux was linked by a kit" ;; esac
+        done ;;
+    esac
     rm -rf "$out.work" "$out.user" "$out.store" "$out.failed"
     ;;
 *) usage ;;
