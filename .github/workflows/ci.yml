@@ -405,6 +405,15 @@ jobs:
             x=.exe
             curl -fsSL --proto '=https' --retry 3 -o "$RUNNER_TEMP/cc.zip" "$(sed -n 's/^url //p' scripts/windows-cc/FILES.txt | tr -d '\r')"
             python3 -I scripts/windows-cc/copy.py "$RUNNER_TEMP/cc.zip" "$cc"
+            # Once more, by themselves: what the seed built has the seed's runtime, which cannot open a path with a letter
+            # outside ASCII. A release archive's are built so too.
+            here=$(pwd -W); export NAZM_LIBRARY="$here/library" NAZM_PIPELINE="$here/made-pl$x" NAZM_NZCG="$here/made-cg$x"
+            . toolchain/selfbuild/stack.sh
+            while read -r _ name source; do
+              case $name in nazm | pl | cg) "$here/made-nazm$x" build --heap-limit 2G --stack-size "$TOOL_STACK" "$source" -o "$here/own-$name$x" ;; esac
+            done < <(grep -v '^ *#' toolchain/selfbuild/programs.txt | tr -d '\r')
+            for name in nazm pl cg; do mv -f "own-$name$x" "made-$name$x"; done
+            unset NAZM_LIBRARY NAZM_PIPELINE NAZM_NZCG
           fi
           bash toolchain/commands/tests/archive-layout.sh "made-nazm$x" "made-pl$x" "made-cg$x" "$cc" kits laid-out ${{ matrix.targets }}
       - name: the Windows archive's own clang and linker
