@@ -376,7 +376,7 @@ online() {
     for k in root pub1 stranger; do ssh-keygen -q -t ed25519 -N '' -C '' -f $k; done
     # `/moved/` sends on to `/site/`, `/huge/` never ends; every request is written down.
     cat > serve.py <<'PY'
-import http.server, sys
+import http.server, socketserver, sys
 class H(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
         with open("asked", "a") as f: f.write(self.path + "\n")
@@ -387,14 +387,20 @@ class H(http.server.SimpleHTTPRequestHandler):
             self.wfile.write(b"x" * 100000)
         else: super().do_GET()
     def log_message(self, *a): pass
-s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+class S(http.server.ThreadingHTTPServer):
+    # Without the library's own look-up of the address's name, which can take a minute on a machine whose name server is slow.
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+s = S(("127.0.0.1", 0), H)
 with open("port.tmp", "w") as f: f.write(str(s.server_address[1]))
 import os; os.rename("port.tmp", "port")
 s.serve_forever()
 PY
     python3 serve.py & server=$!
     trap 'kill "$server" 2> /dev/null' EXIT
-    for _ in $(seq 100); do [ -s port ] && break; sleep 0.1; done
+    for _ in $(seq 600); do [ ! -s port ] && kill -0 "$server" 2> /dev/null || break; sleep 0.1; done
+    [ -s port ] || { echo "FAILED the test's own web server did not start"; exit 1; }
     base=http://127.0.0.1:$(cat port)
     names() { { printf 'schema = "nazm.trust/1"\nname = "demo"\nroots = ["%s"]\n' "$(cut -d' ' -f1,2 root.pub)"; [ -z "$1" ] || printf 'url = "%s"\n' "$1"; } > app/nazm-trust.toml; }
     fresh() { rm -rf site; cp -R "$1" site; }
