@@ -76,6 +76,52 @@ about a dozen count steps and four helper calls per inner node. This is an estim
 removed fewer pairs and measured 0.7–2.2%. No runtime change and no ABI bump. The seed comparison
 is taken with `--no-borrows`.
 
+**As built (tasks 1.1–1.5, `toolchain/pipeline/borrows.nz`).** Where the code differs from the rule
+above, and what the rule left out:
+
+- **One assignment.** The rule does not say that the read must be all that assigns `d`. It must be: a
+  local read from a box on one arm of an `if` and built on the other owns the built value, and with
+  its drops deleted that value leaks. The pass takes a local with exactly one assignment, and the
+  validator refuses a borrowed local that anything but a borrow assigns.
+- **Every link, not only the root.** A borrow is refused when *anything* it was read through is
+  dropped, moved, assigned or written into while it is live, field borrows included. So
+  `box_get(p.first)` is borrowed from `p`, and `p.first = ...` ends it: a write into a field is a write
+  of the root. A read refused for this becomes an owner itself, whose drop then ends what is borrowed
+  from it, so the rest are checked again until nothing changes.
+- **Every edge.** Liveness follows failure edges and loops' back edges. On a failure edge the
+  statement's own write or move is taken to have happened, which refuses a little more than needed.
+  A `defer` that reads through a borrow on the way out of a failing task is covered this way
+  (`sched/cases/sv.borrowed_reads`).
+- **Payloads have their own reason.** "Written once by `box_fill`" is about boxes. A payload is sound
+  for another reason: it is read from a local of this frame, which no other handle can reach, and
+  which the pass has checked nothing writes. A `Vec` or a `Cell` read through a borrowed handle is
+  still read by its own primitive, which takes a reference, so what another handle writes into
+  it is never borrowed.
+- **Strings do cross tasks**, by their atomic count, so "no other thread touches the root" is not
+  quite the reason. The reference the root holds is this frame's, and no other task can give it back.
+- **Append in place** is the one operation that reads a count (`str_append`, count 1). It is only ever
+  `s = str_append(s, ...)` on a local that holds a reference of its own, and a borrow's root holds
+  another, so the count it sees is above 1 with the borrow as without it. The choice, and the
+  strings the memory report counts, are the same. P2's reuse test needs the same argument.
+- **Condition 3 against condition 2.** The base of a `FieldBorrow` is a borrow use in condition 2 and
+  excluded in condition 3. It is accepted: the exclusion is the move pass's, where a move clears the
+  base. Here nothing clears it, and the field borrow is one more link that is checked.
+- **Copies.** A copy of `d` into a local that does not itself meet the rule keeps `d` owned, as the
+  rule says. Soundness does not need this, since the copy takes a reference of its own.
+- **A read that owns nothing** (an `Int` payload) is left as it is.
+- **The scrutinee's own copy stays.** `match t` on a parameter first copies `t` (`_s = copy _t`), and
+  the payloads are borrowed from that copy. In `check` this is the one retain and release that is left
+  per node. The pass rewrites two kinds of read, and a copy is neither.
+- **The validator works forwards**, not backwards as written above: a borrow stands from its read
+  until something it was read through is gone, and a read after that is refused. It shares no code
+  and no direction with the pass, so a mistake in one is not repeated in the other. It follows field
+  borrows too, which nothing checked before.
+- **Mutant 8** puts a drop of the root before the use and leaves the root's own drop where it was: a
+  drop of an empty local is no fault, so the borrow check alone can catch it. Kinds 7 to 10 count as
+  caught only when the validator says the sentence of the check they are for, and `pipeline mutants`
+  says for each kind how many were made.
+- `--seed-boxes` turns the pass off, since the seed's box has another layout.
+
 ## R1: regions for values that die together
 
 ### The idea
