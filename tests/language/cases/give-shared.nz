@@ -1,5 +1,6 @@
 // What else may hold a value that is given (`N0421`), case by case: the interpreter and both backends say the same.
 use "@std/hashmap"
+use "@std/option"
 use "@std/supervise"
 
 struct R { xs: Ints, n: Int }
@@ -12,6 +13,10 @@ fn mk() -> Ints { [1, 2] }
 fn keep(v: Vec[Ints], xs: Ints) { vec_push(v, xs); }
 fn read(xs: Ints) -> Int { ints_len(xs) }
 fn pick(c: Chan[R], n: Int) -> Chan[R] { c }
+fn swallow(v: Vec[Ints]) { }
+fn cells(k: Cell[Ints]) { }
+fn counted(a: Ints) -> fn(Int) -> Int { fn(n: Int) -> Int { n + ints_len(a) } }
+fn vec_copy(a: Ints) -> Ints { let o: Ints = []; for x in a { ints_push(o, x); } o }
 fn inner(xs: Ints) { let own = xs; let c: Chan[Ints] = chan_new_of(1); chan_give(c, own); }
 fn str_or(r: Str) -> Str { r }
 fn t_fresh(out: OutCap) ! { io } { let a = [1]; let c: Chan[Ints] = chan_new_of(1); chan_give(c, a); }
@@ -81,6 +86,27 @@ fn t_bytes_of_empty(out: OutCap) ! { io } { let b = bytes_from_str(""); let d = 
 fn t_two_gives(out: OutCap) ! { io } { let a = [1]; let b = a; let c: Chan[Ints] = chan_new_of(3); let v: Vec[Ints] = []; chan_give(c, a); chan_give(c, b); }
 fn t_wide(out: OutCap) ! { io } { let v: Vec[Vec[Vec[Ints]]] = [[[[1], [2]], [[3]]], []]; let q = vec_get(vec_get(vec_get(v, 0), 1), 0); ints_push(q, 1); let c: Chan[Vec[Vec[Vec[Ints]]]] = chan_new_of(1); chan_give(c, v); }
 fn t_opt(out: OutCap) ! { io } { let o = Option[Ints].Some(value: [1]); let c: Chan[Option[Ints]] = chan_new_of(1); chan_give(c, o); }
+fn t_in_list_passed(out: OutCap) ! { io } { let a = [1]; let v: Vec[Ints] = [a]; swallow(v); let c: Chan[Ints] = chan_new_of(1); chan_give(c, a); }
+fn t_in_cell(out: OutCap) ! { io } { let a = [1]; let k = cell_new(a); let c: Chan[Ints] = chan_new_of(1); chan_give(c, a); }
+fn t_in_cell_passed(out: OutCap) ! { io } { let a = [1]; let k = cell_new(a); cells(k); let c: Chan[Ints] = chan_new_of(1); chan_give(c, a); }
+fn t_in_cell_renamed(out: OutCap) ! { io } { let a = [1]; if true { let k = cell_new(a); let l = k; cells(l); } let c: Chan[Ints] = chan_new_of(1); chan_give(c, a); }
+fn t_in_box(out: OutCap) ! { io } { let a = [1]; let k = box_new(a); let l = k; let c: Chan[Ints] = chan_new_of(1); chan_give(c, a); }
+fn t_out_of_box(out: OutCap) ! { io } { let k = box_new([1]); let a = box_get(k); let c: Chan[Ints] = chan_new_of(1); chan_give(c, a); }
+fn t_in_closure(out: OutCap) ! { io } { let a = [1]; let f = counted(a); let c: Chan[Ints] = chan_new_of(1); chan_give(c, a); }
+fn t_in_closure_gone(out: OutCap) ! { io } { let a = [1]; if true { let f = counted(a); println(int_to_str(f(1))); } let c: Chan[Ints] = chan_new_of(1); chan_give(c, a); }
+fn t_in_option(out: OutCap) ! { io } { let a = [1]; let o = Option[Ints].Some(value: a); let c: Chan[Ints] = chan_new_of(1); chan_give(c, a); }
+fn t_unwrapped(out: OutCap) ! { io } { let o = Option[Ints].Some(value: [1]); let a = option_unwrap_or(o, [2]); let c: Chan[Ints] = chan_new_of(1); chan_give(c, a); }
+fn t_sorted_copy(out: OutCap) ! { io } { let a = [3, 1]; let b = vec_copy(a); let c: Chan[Ints] = chan_new_of(1); chan_give(c, a); println(int_to_str(ints_len(b))); }
+fn t_strs_alias(out: OutCap) ! { io } { let a: Strs = ["x"]; let b = a; let c: Chan[Strs] = chan_new_of(1); chan_give(c, a); println(strs_get(b, 0)); }
+fn t_while_alias(out: OutCap) ! { io } { let a = [1]; let mut n = 0; while n < 2 { let b = a; n += ints_len(b); } let c: Chan[Ints] = chan_new_of(1); chan_give(c, a); }
+fn t_early_alias(out: OutCap) ! { io } { let a = [1]; for i in 0..2 { let b = a; if i == 1 { break } } let c: Chan[Ints] = chan_new_of(1); chan_give(c, a); }
+fn t_assigned_over(out: OutCap) ! { io } { let a = [1]; let mut b = a; b = [2]; let c: Chan[Ints] = chan_new_of(1); chan_give(c, a); println(int_to_str(ints_len(b))); }
+fn t_recv_vec_drop(out: OutCap) ! { io } { let c: Chan[Ints] = chan_new_of(2); let a = [1]; chan_give(c, a); let b = [2]; chan_give(c, b); let o: Vec[Ints] = []; chan_recv_of(c, o); chan_recv_of(c, o); let x = vec_pop(o); chan_give(c, x); }
+fn t_rec_field_used(out: OutCap) ! { io } { let r = R(xs: [1], n: 2); let f = r.xs; let c: Chan[R] = chan_new_of(1); chan_give(c, r); println(int_to_str(ints_len(f))); }
+fn t_rec_field_read(out: OutCap) ! { io } { let r = R(xs: [1], n: 2); let f = r.xs; println(int_to_str(ints_len(f))); let c: Chan[R] = chan_new_of(1); chan_give(c, r); }
+fn t_enum_part_used(out: OutCap) ! { io } { let e = E.A(r: R(xs: [1], n: 2)); let p = match e { E.A(r: r) => r.xs, _ => [], }; let c: Chan[E] = chan_new_of(1); chan_give(c, e); println(int_to_str(ints_len(p))); }
+fn t_box_part(out: OutCap) ! { io } { let k = box_new(R(xs: [1], n: 2)); let a = box_get(k).xs; let c: Chan[Ints] = chan_new_of(1); chan_give(c, a); }
+fn t_box_replaced(out: OutCap) ! { io } { let z = [1]; let mut k = box_new(R(xs: z, n: 2)); let a = box_get(k); println(int_to_str(read(a.xs))); k = box_new(R(xs: [2], n: 1)); let c: Chan[Ints] = chan_new_of(1); chan_give(c, z); }
 fn t_queued_drop(out: OutCap) ! { io } { let c: Chan[Vec[Ints]] = chan_new_of(4); let v: Vec[Ints] = [[1], [2]]; chan_give(c, v); let w: Vec[Ints] = [[1], [2]]; chan_give(c, w); }
 fn main(out: OutCap, sp: SpawnCap) ! { io, spawn } {
     let ends: Chan[Int] = chan_new_of(100)
@@ -151,5 +177,26 @@ fn main(out: OutCap, sp: SpawnCap) ! { io, spawn } {
     scope { let s = task_start(t_two_gives, out); let e = sup_await(task_spawn_trapped(sp, s, ends)); println("two_gives: " + sup_exit_show(e)); }
     scope { let s = task_start(t_wide, out); let e = sup_await(task_spawn_trapped(sp, s, ends)); println("wide: " + sup_exit_show(e)); }
     scope { let s = task_start(t_opt, out); let e = sup_await(task_spawn_trapped(sp, s, ends)); println("opt: " + sup_exit_show(e)); }
+    scope { let s = task_start(t_in_list_passed, out); let e = sup_await(task_spawn_trapped(sp, s, ends)); println("in_list_passed: " + sup_exit_show(e)); }
+    scope { let s = task_start(t_in_cell, out); let e = sup_await(task_spawn_trapped(sp, s, ends)); println("in_cell: " + sup_exit_show(e)); }
+    scope { let s = task_start(t_in_cell_passed, out); let e = sup_await(task_spawn_trapped(sp, s, ends)); println("in_cell_passed: " + sup_exit_show(e)); }
+    scope { let s = task_start(t_in_cell_renamed, out); let e = sup_await(task_spawn_trapped(sp, s, ends)); println("in_cell_renamed: " + sup_exit_show(e)); }
+    scope { let s = task_start(t_in_box, out); let e = sup_await(task_spawn_trapped(sp, s, ends)); println("in_box: " + sup_exit_show(e)); }
+    scope { let s = task_start(t_out_of_box, out); let e = sup_await(task_spawn_trapped(sp, s, ends)); println("out_of_box: " + sup_exit_show(e)); }
+    scope { let s = task_start(t_in_closure, out); let e = sup_await(task_spawn_trapped(sp, s, ends)); println("in_closure: " + sup_exit_show(e)); }
+    scope { let s = task_start(t_in_closure_gone, out); let e = sup_await(task_spawn_trapped(sp, s, ends)); println("in_closure_gone: " + sup_exit_show(e)); }
+    scope { let s = task_start(t_in_option, out); let e = sup_await(task_spawn_trapped(sp, s, ends)); println("in_option: " + sup_exit_show(e)); }
+    scope { let s = task_start(t_unwrapped, out); let e = sup_await(task_spawn_trapped(sp, s, ends)); println("unwrapped: " + sup_exit_show(e)); }
+    scope { let s = task_start(t_sorted_copy, out); let e = sup_await(task_spawn_trapped(sp, s, ends)); println("sorted_copy: " + sup_exit_show(e)); }
+    scope { let s = task_start(t_strs_alias, out); let e = sup_await(task_spawn_trapped(sp, s, ends)); println("strs_alias: " + sup_exit_show(e)); }
+    scope { let s = task_start(t_while_alias, out); let e = sup_await(task_spawn_trapped(sp, s, ends)); println("while_alias: " + sup_exit_show(e)); }
+    scope { let s = task_start(t_early_alias, out); let e = sup_await(task_spawn_trapped(sp, s, ends)); println("early_alias: " + sup_exit_show(e)); }
+    scope { let s = task_start(t_assigned_over, out); let e = sup_await(task_spawn_trapped(sp, s, ends)); println("assigned_over: " + sup_exit_show(e)); }
+    scope { let s = task_start(t_recv_vec_drop, out); let e = sup_await(task_spawn_trapped(sp, s, ends)); println("recv_vec_drop: " + sup_exit_show(e)); }
+    scope { let s = task_start(t_rec_field_used, out); let e = sup_await(task_spawn_trapped(sp, s, ends)); println("rec_field_used: " + sup_exit_show(e)); }
+    scope { let s = task_start(t_rec_field_read, out); let e = sup_await(task_spawn_trapped(sp, s, ends)); println("rec_field_read: " + sup_exit_show(e)); }
+    scope { let s = task_start(t_enum_part_used, out); let e = sup_await(task_spawn_trapped(sp, s, ends)); println("enum_part_used: " + sup_exit_show(e)); }
+    scope { let s = task_start(t_box_part, out); let e = sup_await(task_spawn_trapped(sp, s, ends)); println("box_part: " + sup_exit_show(e)); }
+    scope { let s = task_start(t_box_replaced, out); let e = sup_await(task_spawn_trapped(sp, s, ends)); println("box_replaced: " + sup_exit_show(e)); }
     scope { let s = task_start(t_queued_drop, out); let e = sup_await(task_spawn_trapped(sp, s, ends)); println("queued_drop: " + sup_exit_show(e)); }
 }

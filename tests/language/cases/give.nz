@@ -22,6 +22,8 @@ fn size(load: Load) -> Int {
     }
 }
 
+fn both(out: Chan[Int], a: Str, b: Str) { chan_send_of(out, str_len(a) * 10 + str_len(b)); }
+
 fn weigh(out: Chan[Int], load: Load) { chan_send_of(out, size(load)); }
 
 fn sum(xs: Ints) -> Int {
@@ -112,6 +114,11 @@ fn main(out: OutCap, sp: SpawnCap) ! { io, spawn } {
     scope { spawn take(sums, job.id, give job) }
     chan_recv_of(sums, got);
     println(f"took {ints_get(got, 0)}")
+    // An argument before the given one is read before it is gone.
+    let word = f"w{ints_len(got)}"
+    scope { spawn both(sums, word, give word) }
+    chan_recv_of(sums, got);
+    println(f"both {ints_pop(got)}")
 
     let many = Load.Many(batch: Batch(name: "b", rows: [[1, 2], [3]], words: ["x", "y"]))
     scope { spawn weigh(sums, give many) }

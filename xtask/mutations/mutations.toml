@@ -21869,7 +21869,7 @@ judged_by = "tests/language/run.sh NAZM give-shared"
 
 [[mutation]]
 name = "give-alias-borrowed"
-why = "an alias read without a count is not seen, so a list still read is given"
+why = "an alias read without a count is not counted, so the compiled program gives what the interpreter refuses"
 file = "toolchain/pipeline/borrows.nz"
 find = ''' && !may_hold(tt, vec_get(f.locals, d).ty, gives)'''
 replace = ''''''

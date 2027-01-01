@@ -25,10 +25,10 @@ the giver has it no more.
 ### As built
 - **Codes:** `N0640` what may not be given, `N0641` used after it, `N0421` shared when running; `N0321` and `N0390` for the
   type. `compiler/sema.nz` (`give_safety`, `check_gives`).
-- **Found unsound: "the count must be 1" alone.** The compiled program's counts are not the language's: `moves.nz` turns
-  a last copy into a move and `borrows.nz` reads without counting, so an alias that is never used again, or one read by
-  borrow, had no count. The first made the engines differ; the second would have given away what is still read. So in a
-  program with a `give`, both passes leave alone every local that may hold a type given anywhere (`moves.nz`, `given`).
+- **"The count must be 1" was not one rule.** The compiled program's counts are not the language's: `moves.nz` turns a
+  last copy into a move and `borrows.nz` reads without counting, so an alias that is not used again had a count in the
+  interpreter and none when compiled, and the same program failed in one and ran in the other. So in a program with a `give`,
+  both passes leave alone every local that may hold a type given anywhere (`moves.nz`, `given`).
   Programs without one are compiled as before, byte for byte.
 - **Found unsound: a copy and a release around the hand-over.** A `spawn` retains for its block and releases the
   argument after it starts the task; for a count that is not atomic that is a race. What is given is never counted up or
