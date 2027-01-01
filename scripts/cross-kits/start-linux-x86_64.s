@@ -73,6 +73,10 @@ own atexit
     xorl %esi, %esi
     xorl %edx, %edx
     jmp *__cxa_atexit@GOTPCREL(%rip)
+# A word of data that stays. Without any, `.bss` is a segment with nothing of it in the file, and Apple's Rosetta, which
+# runs x86_64 containers on a Mac, refuses such a program ("bss_size overflow", 2027-01-01). Linux does not mind.
+.section .data.nz_kept,"awR",@progbits
+    .quad 0
 .hidden __init_array_start
 .hidden __init_array_end
 .section .note.GNU-stack,"",@progbits

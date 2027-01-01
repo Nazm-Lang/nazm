@@ -1,0 +1,122 @@
+// The link of a program for another system (`openspec/changes/cross-build/design.md`): LLD, started directly, with the
+// target's kit, which holds what its programs need beside their objects (`scripts/cross-kits/make.py`). A program for
+// this system is linked by `clang`, as ever (`build.nz`).
+
+use "../../compiler/package.nz"
+use "stagerun.nz"
+use "util.nz"
+
+// What links for a target: the linker and its kit's folder; or why it cannot be done, and whether that is only that
+// there is no kit here.
+pub struct XlKit {
+    lld: Str,
+    dir: Str,
+    why: Str,
+    absent: Bool,
+}
+
+pub fn xl_none(why: Str) -> XlKit { XlKit(lld: "", dir: "", why: why, absent: false) }
+fn xl_absent() -> XlKit { XlKit(lld: "", dir: "", why: "there is no kit for it here", absent: true) }
+
+// The targets there are kits for.
+pub fn xl_targets() -> Strs {
+    let t = strs_new()
+    strs_push(t, "aarch64-apple-darwin")
+    strs_push(t, "x86_64-apple-darwin")
+    strs_push(t, "aarch64-unknown-linux-gnu")
+    strs_push(t, "x86_64-unknown-linux-gnu")
+    strs_push(t, "x86_64-pc-windows-gnu")
+    t
+}
+
+// The files of a kit that the link names. A kit that lacks one is not used.
+fn xl_files(target: Str) -> Strs {
+    if ut_contains(target, "-apple-darwin") { return text_split("libSystem.tbd", " ") }
+    if target == "x86_64-pc-windows-gnu" { return text_split("crt2.o crtbegin.o crtend.o libclang_rt.builtins-x86_64.a", " ") }
+    let libs = text_split("start.o libc.so.6 libm.so.6 libpthread.so.0 libdl.so.2 libgcc_s.so.1", " ")
+    if target == "x86_64-unknown-linux-gnu" { strs_push(libs, "ld-linux-x86-64.so.2") }
+    libs
+}
+
+// The linker and the kit for `target`. `NAZM_KITS` names the folder of kits and `NAZM_LLD` the linker, each an absolute
+// path, and one that is wrong is an error: nothing is put in its place. Else both are where the stages are, in
+// `libexec/nazm/kits` and `libexec/nazm/cc/bin`, and the linker may also be `lld` on `PATH`.
+pub fn xl_find(io: IoCap, proc: ProcessCap, sp: SpawnCap, target: Str) -> XlKit ! { io, spawn } {
+    let mut known = false
+    for t in xl_targets() { if t == target { known = true } }
+    if !known { return xl_absent() }
+    let named = os_env_get("NAZM_KITS")
+    if named != "" && !pk_absolute(ut_host_path(named)) { return xl_none("`NAZM_KITS` names `" + named + "`, which is not an absolute path to the folder of kits") }
+    let linker = os_env_get("NAZM_LLD")
+    if linker != "" && !pk_absolute(ut_host_path(linker)) { return xl_none("`NAZM_LLD` names `" + linker + "`, which is not an absolute path to the `lld` to use") }
+    if linker != "" && ut_kind(io, linker) != 0 { return xl_none("`NAZM_LLD` names `" + linker + "`, which is not a file; it is the absolute path of the `lld` to use") }
+    let own = if named == "" || linker == "" { sr_libexec(io, proc, sp) } else { "" }
+    if named == "" && (own == "" || ut_kind(io, own + "/kits/" + target) < 0) { return xl_absent() }
+    let dir = (if named != "" { named } else { own + "/kits" }) + "/" + target
+    for f in xl_files(target) {
+        if ut_kind(io, dir + "/" + f) != 0 { return xl_none("its kit is not whole: `" + dir + "/" + f + "` is not there") }
+    }
+    if linker != "" { return XlKit(lld: linker, dir: dir, why: "", absent: false) }
+    if own != "" {
+        for name in text_split("ld.lld lld", " ") {
+            let at = own + "/cc/bin/" + ut_exe_name(name)
+            if ut_kind(io, at) == 0 { return XlKit(lld: ut_host_path(at), dir: dir, why: "", absent: false) }
+        }
+    }
+    let args = strs_new()
+    strs_push(args, "-flavor")
+    strs_push(args, "gnu")
+    strs_push(args, "--version")
+    let r = sr_run(io, proc, sp, "lld", args, true, strs_new())
+    if r.started && r.status == 0 { return XlKit(lld: "lld", dir: dir, why: "", absent: false) }
+    xl_none("no linker for it was found: install LLVM's `lld` and put it on `PATH`, or name it in `NAZM_LLD`")
+}
+
+// LLD's arguments for a program `exe` of `objects`, then `links`, the user's own, then `extra`, system libraries.
+pub fn xl_args(target: Str, dir: Str, exe: Str, objects: Strs, links: Strs, extra: Strs) -> Strs {
+    let a = strs_new()
+    if ut_contains(target, "-apple-darwin") {
+        // macOS 11 is the first on Apple silicon. LLD signs the program ad hoc, as macOS asks of an arm64 one.
+        xl_words(a, "-flavor darwin -arch " + (if ut_starts(target, "aarch64") { "arm64" } else { "x86_64" }) + " -platform_version macos 11.0 11.0 -dead_strip")
+        xl_inputs(a, exe, objects, links)
+        for e in extra { strs_push(a, e) }
+        strs_push(a, dir + "/libSystem.tbd")
+        return a
+    }
+    if target == "x86_64-pc-windows-gnu" {
+        // What MinGW-w64's `clang` tells LLD for a console program with everything of its own inside.
+        xl_words(a, "-flavor gnu -m i386pep -Bstatic --stack 8388608 --no-insert-timestamp")
+        strs_push(a, "-L" + dir)
+        strs_push(a, dir + "/crt2.o")
+        strs_push(a, dir + "/crtbegin.o")
+        xl_inputs(a, exe, objects, links)
+        strs_push(a, "--start-group")
+        for e in extra { strs_push(a, e) }
+        xl_words(a, "-lws2_32 -lbcrypt -lmingw32")
+        strs_push(a, dir + "/libclang_rt.builtins-x86_64.a")
+        xl_words(a, "-lunwind -lmoldname -lmingwex -lmsvcrt -lpthread -ladvapi32 -lshell32 -luser32 -lkernel32 --end-group")
+        strs_push(a, dir + "/crtend.o")
+        return a
+    }
+    // `--eh-frame-hdr`: the unwinder finds a program's tables by it, and a failed task is unwound.
+    xl_words(a, "-flavor gnu -pie --eh-frame-hdr --gc-sections --as-needed -z relro -z now -z noexecstack")
+    xl_words(a, if ut_starts(target, "aarch64") { "-m aarch64linux -dynamic-linker /lib/ld-linux-aarch64.so.1" } else { "-m elf_x86_64 -dynamic-linker /lib64/ld-linux-x86-64.so.2" })
+    strs_push(a, dir + "/start.o")
+    xl_inputs(a, exe, objects, links)
+    for e in extra { strs_push(a, e) }
+    for f in xl_files(target) { if f != "start.o" { strs_push(a, dir + "/" + f) } }
+    a
+}
+
+fn xl_inputs(a: Strs, exe: Str, objects: Strs, links: Strs) -> Int {
+    strs_push(a, "-o")
+    strs_push(a, exe)
+    for f in objects { strs_push(a, f) }
+    for f in links { strs_push(a, f) }
+    0
+}
+
+fn xl_words(a: Strs, words: Str) -> Int {
+    for w in text_split(words, " ") { strs_push(a, w) }
+    0
+}
