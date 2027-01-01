@@ -116,12 +116,25 @@
 
 ## 3. H: smaller nodes
 
-- [ ] 3.1 `rtbox.nz`: classes of 16, 24, …, 64 bytes, then 16-byte steps to 256; the shared list
+- [x] 3.1 `rtbox.nz`: classes of 8-byte steps from 16 to 256 (design.md, *H*, As built); the shared list
       still links through a block's second word
-- [ ] 3.2 `lir.nz` `lay` and `ops.nz`: the niche layout (design.md, *H*), `--no-niche` for the seed
-      comparison; `lldebug.nz`'s enum description
-- [ ] 3.3 Corpus: enums of the niche shape in boxes, vectors, records and tasks, compared and
-      hashed, under `--layout soa` and on wasm32 (4-byte handles); every self-build
+- [x] 3.2 `lir.nz` `lay` and `ops.nz`: the niche layout (design.md, *H*), `--no-niche` for the seed
+      comparison; `lldebug.nz` describes no enum and did not change
+- [x] 3.3 Corpus: enums of the niche shape in boxes, vectors, records and tasks, compared (none can be
+      hashed), under `--layout soa` and on wasm32 (4-byte handles); every self-build
+      2027-01-01. `cargo xtask contained --profile p4t4 linux-selfbuild` (llvm, `--release`): stages 1 = 2 = 3
+      (9 of 9), 115 corpus programs agree with the seed's builds, `boxes.sh` 28 of 28, `runtime-abi.sh` at 73.
+      On macOS the nine programs, built by themselves twice, are the same bytes (llvm), and the three builders
+      with the nazm backend. `sched sv.niches sv.regions sv.borrowed_reads`: 75 of 75. On macOS 23 programs,
+      each in 36 builds (tag or none; llvm at 0 and 2, nazm; with and without a heap limit; regions, no
+      regions, `--layout soa`): one output, status and balanced memory report each. WASI under wasmtime, 6
+      programs in 5 builds each, as natively. `run.sh` over 36 files: every seed comparison agrees, 5,820
+      mutants caught of 5,820. Ten mutation entries, each applied by hand and caught. Under the address
+      sanitizer's heap checks (no regions, a heap limit) 10 programs report nothing with and without the tag;
+      its stack checks do not survive a task's failure, in either layout
+- [ ] 3.3b The other self-builds with the new layout: `cargo xtask contained selfbuild`,
+      `toolchain/selfbuild/windows-selfbuild.sh`, `cargo xtask contained wasi-run`; and `build.sh`, now with
+      `--no-niche` on the Nazm side, over its whole set
 - [ ] 3.4 A/B in a quiet window (section 6), `--no-niche` and the previous classes against the default
 
 ## 4. P2: in-place reuse (only after 0.3 and 5.1)
