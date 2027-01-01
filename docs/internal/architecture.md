@@ -2363,7 +2363,8 @@ first line is `check_program(…)?`, with `main` taking the result apart once. M
   on `Result`: each needs a protocol, and traits do not exist.
 - **No `main` returning `Result`**: mapping a typed error to a process status is a separate
   contract.
-- **No niche layout**: `Option[Str]` and `Result[A, B]` are enums, one slot per variant.
+- **No niche layout**: `Option[Str]` and `Result[A, B]` are enums, one slot per variant. *(Superseded in part
+  by §7.125: an enum of one never-null handle has no tag. `Option[Str]` still has one.)*
 - **Every module depends on the whole prelude**, not on the names it uses. With two
   declarations that over-invalidates nothing.
 
@@ -9906,7 +9907,9 @@ generated `rtext.nz`.
 - **A box is one block** `{ i64 count, T value }` of `8 + size(T)` bytes, the value at 8 (no Nazm
   layout is aligned past 8), for every `Box[T]` but one of a record laid out field by field
   (`--layout soa`), which stays a `Vec` of one. `nz.box_new(n)` makes it with a count of 1 and counts
-  one sequence allocated; `nz.box_retain` and `nz.box_release` keep the count at 0, plainly (a box
+  one sequence allocated. The block is taken before the value is made, and what makes it may fail, so the value
+  starts as a local does, owning nothing (from 2027-01-01; until then a failure there released what the last box
+  of the block had held). `nz.box_retain` and `nz.box_release` keep the count at 0, plainly (a box
   never crosses a task, `N0321`). A box's helpers are keyed `box.T`.
 - **A box is freed through the release queue.** After its last reference `nz.box_release` calls
   `nz.vec_free(h, f, -(8 + size(T)), q)`; a negative stride is a box, and `nz.vec_drain` releases its
@@ -9914,7 +9917,7 @@ generated `rtext.nz`.
   counts one sequence reclaimed. Only a program with a box (`Needs.boxes`) has that path.
 - **The object allocator** (`box` unit): `nz.obj_alloc(n)` and `nz.obj_free(p, n)`, the size stated
   at both ends, no header. Where the small-block heap is (§7.119), blocks of up to 256 bytes come from
-  per-thread lists of sixteen 16-byte classes, refilled from a shared list of batches or a new 16 KiB
+  per-thread lists of classes 8 bytes apart (16 bytes apart until §7.125), refilled from a shared list of batches or a new 16 KiB
   chunk; with more than one thread a list of two batches (256 blocks) gives one to the shared list
   under a spin lock, and the functions are `noinline`. Chunks are never given back to C. Under a heap
   limit the pair is `malloc`/`free` renamed to the counted heap, so the limit and `N0406` are
@@ -10227,3 +10230,32 @@ and its memory report are those of the same program without it. The seed has no 
   which prints every decision with its reason and is held for its programs in
   `toolchain/pipeline/tests/expected.txt`; `toolchain/selfbuild/boxes.sh`, with and without a heap limit
   against the seed; and the scheduler suite's `sv.regions`. `--no-regions` (hidden) turns the pass off.
+
+## 7.125 Enums without a tag, and blocks 8 bytes apart — region-allocation (H), 2027-01-01
+
+The toolchain's own (`openspec/changes/region-allocation/`, design *H*); the seed keeps the tag.
+
+**What is settled.**
+
+- **Which enums.** At most two variants; exactly one has fields; one of its fields is itself a handle that is
+  never null: `Box`, `Vec`, a list, `Ints`, `Strs`, a channel. It may be any field. A handle inside a record or
+  an enum that the payload holds does not count, nor do a string, a function value, a `Select` or a task's
+  handle. `niche` (`toolchain/pipeline/lir.nz`) decides it, and nothing else does.
+- **The layout** is the payload's alone, from offset 0, with its own size and alignment. The handle being null is
+  the empty variant; the other bytes of an empty value are not written and never read. An enum of a single
+  variant has no test at all. Every other enum is `{ i64 tag, payload at 8 }` as before.
+- **Never null.** Every operation that makes such a handle fails with `N0406` before a null is handed on. Only a
+  local not yet written, or moved out of, holds null. Those are all zero, which is now the empty variant, so a
+  failure block's drop of one releases nothing, whatever the variants are called. A box whose value is not made
+  yet has the handle written null (§7.121). With a tag, all zero is the
+  first variant by name, whose null handles release nothing either.
+- **What a program can see.** Nothing but its memory. Order goes by the variants' names as before. No enum
+  crosses into C (`N0381`), no operation of the runtime reads one, and the debug information describes none.
+- **Small blocks** (§7.121) come in classes 8 bytes apart up to 256, so a box of a node of two boxes takes 24
+  bytes, not 32. The smallest is still 16. No block is promised more than 8-byte alignment, which is all a Nazm
+  layout asks: 128-bit integers are laid out, loaded and stored at 8.
+- **The contract with the runtime is unchanged**: the revision stays 73, and only its digest moves.
+- **Held by** `tests/language/cases/niches.nz` (every backend against the interpreter, and its mutants);
+  `niches*.nz` and `fail_niches*.nz` in `toolchain/selfbuild/boxes.sh` against the seed; the scheduler suite's
+  `sv.niches`; the digests in `toolchain/pipeline/tests/expected.txt`; and `no-moves.sh` for the switch.
+  `--no-niche` (hidden) keeps the tag.

@@ -77,7 +77,8 @@
 // before `range` writes the plain operations as the LLVM backend reads them. `--no-moves` leaves out the
 // moves pass (`moves.nz`), `--no-borrows` the borrowed reads (`borrows.nz`) and `--no-regions` the regions
 // (`regions.nz`), which the seed has not got: `build` and `mutants` make all three, the modes that print only
-// with `--moves`, `--borrows` and `--regions`.
+// with `--moves`, `--borrows` and `--regions`. So it is with the enums laid out without a tag (`lir.nz`, `niche`):
+// `build` has them unless `--no-niche`, the modes that print only with `--niche`.
 //
 // CORE.json is `nazm core-ir --json FILE`. `openspec/changes/r3-pipeline/` is the design.
 
@@ -145,7 +146,7 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
     // LLVM backend's flags (`--llvm`, `--debug`, `--release`, `--no-small`), which `build` reads.
     let mut target = "aarch64-apple-darwin"
     let mut from = 0
-    let mut fl = Flags(llvm: false, debug: false, release: false, small_ok: true, soa: false, prebuilt: false, lib: false, seed_boxes: false, seed_runtime: false, moves: false, no_moves: false, borrows: false, no_borrows: false, regions: false, no_regions: false, unroll: true, range: true, sandbox: false, grants: no_grants(), abi: "", gen_id: "", reached: false)
+    let mut fl = Flags(llvm: false, debug: false, release: false, small_ok: true, soa: false, prebuilt: false, lib: false, seed_boxes: false, seed_runtime: false, moves: false, no_moves: false, borrows: false, no_borrows: false, regions: false, no_regions: false, niche: false, no_niche: false, unroll: true, range: true, sandbox: false, grants: no_grants(), abi: "", gen_id: "", reached: false)
     let mut more = true
     while more && from < strs_len(given) {
         let a = strs_get(given, from)
@@ -210,6 +211,12 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
             from += 1
         } else if a == "--no-regions" {
             fl.no_regions = true
+            from += 1
+        } else if a == "--niche" {
+            fl.niche = true
+            from += 1
+        } else if a == "--no-niche" {
+            fl.no_niche = true
             from += 1
         } else if a == "--no-unroll-hints" {
             fl.unroll = false
@@ -321,7 +328,8 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
     // The byte scan (runtime ABI 66): the toolchain's own, never in a build compared with the seed's.
     if built && !fl.seed_boxes { scan_bytes(c) }
     let lowered = match lower_program(c) {
-        Ok(p) => MirProgram(fns: p.fns, entry: p.entry, seed_boxes: fl.seed_boxes, index_seed: fl.seed_boxes || (!built && mode != "runtime"), pointer: target_pointer(target)),
+        Ok(p) => MirProgram(fns: p.fns, entry: p.entry, seed_boxes: fl.seed_boxes, index_seed: fl.seed_boxes || (!built && mode != "runtime"), pointer: target_pointer(target),
+            niche: (built || fl.niche) && !fl.no_niche && !fl.seed_boxes),
         Err(e) => {
             eprint("pipeline: " + e + "\n")
             return 1
@@ -499,6 +507,10 @@ struct Flags {
     /// `--regions` and `--no-regions`, and never with `--seed-boxes` or `--soa`, where a box is no one block.
     regions: Bool,
     no_regions: Bool,
+    /// Enums without a tag (region-allocation, design *H*, `lir.nz`'s `niche`): on in `build`, in the other
+    /// modes with `--niche`; off with `--no-niche`, and always with `--seed-boxes`.
+    niche: Bool,
+    no_niche: Bool,
     /// `--abi` and `--generator-id`: the runtime's contract (`nazm-runtime-abi=R+DIGEST`, as `runtime-abi` says it) and
     /// the BLAKE3 hex of the code generator's image, when the driver already has them; "" for none, made here.
     abi: Str,

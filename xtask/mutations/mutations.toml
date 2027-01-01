@@ -22800,3 +22800,180 @@ find = '''    if count(c, hidden) == 0 { return given }'''
 replace = '''    if true { return given }'''
 no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
 judged_by = "tests/language/run.sh NAZM assoc assoc-modules"
+
+[[mutation]]
+name = "capture-generic-not-asked"
+why = "a closure in a generic function captures a list of function values, and owns itself"
+file = "compiler/sema.nz"
+find = '''        gc_ask(c, g, ints_get(c.gcty, i), 1 + ints_get(c.gcmut, i), ints_get(c.gcs, i), ints_get(c.gce, i));'''
+replace = ''''''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (docs/internal/decisions-log.md)"
+judged_by = "tests/language/run.sh NAZM capture-generic"
+
+[[mutation]]
+name = "capture-generic-shared"
+why = "a `let mut` binding a closure shares may be a function value, through a type parameter"
+file = "compiler/sema.nz"
+find = '''1 + ints_get(c.gcmut, i), ints_get(c.gcs'''
+replace = '''1, ints_get(c.gcs'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (docs/internal/decisions-log.md)"
+judged_by = "tests/language/run.sh NAZM capture-generic"
+
+[[mutation]]
+name = "capture-generic-not-passed-on"
+why = "a generic function that calls another is not held to what the other captures"
+file = "compiler/sema.nz"
+find = '''if judge == false { gc_ask(c, g, t, how'''
+replace = '''if false { gc_ask(c, g, t, how'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (docs/internal/decisions-log.md)"
+judged_by = "tests/language/run.sh NAZM capture-generic"
+
+[[mutation]]
+name = "capture-generic-behind"
+why = "a type parameter behind a list may be a function value"
+file = "compiler/sema.nz"
+find = '''                ints_push(how, 1 + held);'''
+replace = '''                ints_push(how, 1);'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (docs/internal/decisions-log.md)"
+judged_by = "tests/language/run.sh NAZM capture-generic"
+
+[[mutation]]
+name = "capture-generic-by-bound"
+why = "a method called through a bound captures what it may not"
+file = "compiler/sema.nz"
+find = '''if ints_get(c.stm, i) >= 0 { gc_method('''
+replace = '''if false { gc_method('''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (docs/internal/decisions-log.md)"
+judged_by = "tests/language/run.sh NAZM capture-generic"
+
+[[mutation]]
+name = "capture-generic-default"
+why = "a trait's default method captures what it may not, called through a bound"
+file = "compiler/sema.nz"
+find = '''args = trait_binding(c, ints_get(refs, k), t);'''
+replace = '''args = ints_new();'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (docs/internal/decisions-log.md)"
+judged_by = "tests/language/run.sh NAZM capture-generic"
+
+[[mutation]]
+name = "niche-the-variants-are-the-other-way-round"
+why = "a `match` on, and a drop of, an enum without a tag takes the null handle for the full variant"
+file = "toolchain/pipeline/ops.nz"
+find = '''else { branch(fx, is_null(fx, load(fx, "ptr", a, n.at)), empty, full) }'''
+replace = '''else { branch(fx, is_null(fx, load(fx, "ptr", a, n.at)), full, empty) }'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/region-allocation/tasks.md)"
+judged_by = "tests/language/run.sh NAZM niches"
+
+[[mutation]]
+name = "niche-the-fields-lie-where-the-tag-was"
+why = "the fields of an enum without a tag are 8 bytes further than its layout has room for"
+file = "toolchain/pipeline/lir.nz"
+find = '''if niche(lx, t).full >= 0 { 0 } else { 8 }'''
+replace = '''8'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/region-allocation/tasks.md)"
+judged_by = "tests/language/run.sh NAZM niches"
+
+[[mutation]]
+name = "niche-two-full-variants"
+why = "an enum of two variants with fields is laid out without a tag, and each is its second"
+file = "toolchain/pipeline/lir.nz"
+find = '''if full >= 0 { return none }
+'''
+replace = ''''''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/region-allocation/tasks.md)"
+judged_by = "tests/language/run.sh NAZM niches"
+
+[[mutation]]
+name = "niche-two-empty-variants"
+why = "an enum of three variants, two of them without fields, is laid out without a tag, which cannot tell those apart"
+file = "toolchain/pipeline/lir.nz"
+find = '''if ints_len(order) > 2 { return none }'''
+replace = '''if ints_len(order) > 3 { return none }'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/region-allocation/tasks.md)"
+judged_by = "tests/language/run.sh NAZM niches"
+
+[[mutation]]
+name = "niche-the-handle-is-the-first-field"
+why = "the handle that says which variant it is is looked for at the first field, whatever lies there"
+file = "toolchain/pipeline/lir.nz"
+find = '''at: ints_get(structure(lx, fs), i)'''
+replace = '''at: 0'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/region-allocation/tasks.md)"
+judged_by = "tests/language/run.sh NAZM niches"
+
+[[mutation]]
+name = "niche-equality-takes-every-value-for-full"
+why = "`==` on an enum without a tag compares the fields of an empty one"
+file = "toolchain/pipeline/ops.nz"
+find = '''select(fx, is_null(fx, load(fx, "ptr", a, n.at)), empty, full)'''
+replace = '''select(fx, is_null(fx, load(fx, "ptr", a, n.at)), full, full)'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/region-allocation/tasks.md)"
+judged_by = "tests/language/run.sh NAZM niches"
+
+[[mutation]]
+name = "small-block-class-rounds-down"
+why = "a block of 17 bytes is given from the class of 16-byte blocks, and its last byte is the next block"
+file = "toolchain/pipeline/rtbox.nz"
+find = '''%n7 = add i64 %n, 7\n'''
+replace = '''%n7 = add i64 %n, 0\n'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/region-allocation/tasks.md)"
+judged_by = "tests/language/run.sh NAZM niches"
+
+[[mutation]]
+name = "niche-a-value-is-given-unlooked-at"
+why = "`give` does not look inside an enum, so one whose storage another name holds is given all the same"
+file = "toolchain/pipeline/ops.nz"
+find = '''variant_switch(fx, t, a, order, arms, done);'''
+replace = '''jump(fx, done);'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/region-allocation/tasks.md)"
+judged_by = "tests/language/run.sh NAZM niches"
+
+[[mutation]]
+name = "niche-the-switch-does-nothing"
+why = "`--no-niche` leaves the tag out all the same, and the comparisons with the seed and the A/B compare two other things"
+file = "toolchain/pipeline/main.nz"
+find = '''&& !fl.no_niche &&'''
+replace = '''&&'''
+no_killer = "observed by `toolchain/commands/tests/no-moves.sh`, which the contained self-build runs; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/region-allocation/tasks.md)"
+judged_by = "toolchain/commands/tests/no-moves.sh BIN WORK"
+
+[[mutation]]
+name = "box-unfilled-owns-what-was-there"
+why = "a box dropped before its value was made releases what the last box of its block held"
+file = "toolchain/pipeline/ops.nz"
+find = '''if owns_ty(fx, t) {
+        let c = class(t)'''
+replace = '''if false {
+        let c = class(t)'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/region-allocation/tasks.md)"
+judged_by = "tests/language/run.sh NAZM boxes-unfilled"
+
+[[mutation]]
+name = "capture-generic-by-object"
+why = "a method called through a trait object captures what it may not"
+file = "compiler/sema.nz"
+find = '''while i < ints_len(c.dumod) {
+        let def'''
+replace = '''while false {
+        let def'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (docs/internal/decisions-log.md)"
+judged_by = "tests/language/run.sh NAZM capture-generic"
+
+[[mutation]]
+name = "capture-generic-one-impl"
+why = "only the first impl of a generic trait is looked at for what its method captures"
+file = "compiler/sema.nz"
+find = '''        k = k + 1;
+    }
+    0
+}
+
+// Every function's provenance'''
+replace = '''        k = ints_len(refs);
+    }
+    0
+}
+
+// Every function's provenance'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (docs/internal/decisions-log.md)"
+judged_by = "tests/language/run.sh NAZM capture-generic"

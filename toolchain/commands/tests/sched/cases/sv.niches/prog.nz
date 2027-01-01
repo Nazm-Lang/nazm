@@ -1,0 +1,96 @@
+// Enums laid out without a tag (region-allocation, design *H*) in tasks that fail, are killed or end: in every
+// frame values made, moved out of and not yet made, and a tree half made. Then such a value given to a task
+// and through a channel: moved, where one name holds it, and refused (N0421) where two do.
+
+enum Tree { Leaf, Node(left: Box[Tree], right: Box[Tree], value: Int) }
+
+// The empty variant is last by name: had it a tag, a value all zero would be `Full`.
+enum Load { Full(data: Vec[Int], name: Str), Nothing }
+
+fn make(depth: Int, k: Int) -> Tree {
+    if depth == 0 { return Tree.Leaf }
+    Tree.Node(left: box_new(make(depth - 1, k + 1)), right: box_new(make(depth - 1, k)), value: 60 / k)
+}
+
+fn add(t: Tree) -> Int {
+    match t { Tree.Leaf => 1, Tree.Node(left: l, right: r, value: v) => v + add(box_get(l)) + add(box_get(r)) }
+}
+
+fn down(n: Int, k: Int, seen: Chan, hold: Chan[Load]) -> Int {
+    let mut t = make(3, 2)
+    let held = [Some(box_new(t)), None]
+    if n % 2 == 0 { t = Tree.Leaf }
+    if n > 0 { return down(n - 1, k, seen, hold) + add(t) + vec_len(held) }
+    let got: Vec[Load] = []
+    if k == 1 {
+        chan_send(seen, add(t))
+        chan_recv_of(hold, got)
+    }
+    let late = make(4, k)
+    add(late) + add(t) + vec_len(got)
+}
+
+fn worker(n: Int, k: Int, seen: Chan, hold: Chan[Load]) -> Int {
+    chan_send(seen, down(n, k, seen, hold))
+    0
+}
+
+fn size(l: Load) -> Int { match l { Load.Full(data: d, name: n) => vec_len(d) * 10 + str_len(n), Load.Nothing => 0 } }
+
+fn taken(l: Load, more: Option[Vec[Int]], out: Chan[Load]) -> Int {
+    let mut back = Load.Nothing
+    match l {
+        Load.Full(data: d, name: n) => {
+            vec_push(d, 1)
+            back = Load.Full(data: [vec_len(d), (match more { Some(m) => vec_len(m), None => -1 })], name: n + "!")
+        },
+        Load.Nothing => {},
+    }
+    chan_give(out, back)
+    0
+}
+
+fn twice(out: Chan[Load]) -> Int {
+    let l = Load.Full(data: [1], name: "two")
+    let other = l
+    chan_give(out, l)
+    size(other)
+}
+
+fn main(tasks: SpawnCap, out: OutCap) -> Int {
+    for k in 0..3 {
+        let seen = chan_new(4)
+        let hold: Chan[Load] = chan_new_of(1)
+        let buf = ints_new()
+        scope {
+            let t = task_spawn(tasks, task_start(worker, 5, k, seen, hold))
+            if k == 1 {
+                chan_recv(seen, buf)
+                task_kill(t)
+            }
+            println(f"k {k} ended {task_wait(t)}");
+        }
+        chan_close(seen)
+        let mut sum = 0
+        while chan_recv(seen, buf) { sum = sum * 3 + ints_pop(buf) }
+        println(f"seen {sum}")
+    }
+    let back: Chan[Load] = chan_new_of(4)
+    scope {
+        let l = Load.Full(data: [1, 2], name: "given")
+        let m: Option[Vec[Int]] = Some([5])
+        spawn taken(give l, give m, back)
+        let e = Load.Nothing
+        let none: Option[Vec[Int]] = None
+        spawn taken(give e, give none, back)
+    }
+    let got: Vec[Load] = []
+    for i in 0..2 { chan_recv_of(back, got) }
+    println(f"given {size(vec_pop(got)) + size(vec_pop(got))}")
+    scope {
+        let t = task_spawn(tasks, task_start(twice, back))
+        println(f"two names ended {task_wait(t)}");
+        println(task_exit_message(t));
+    }
+    0
+}

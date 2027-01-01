@@ -2667,6 +2667,11 @@ the ownership rule refuses every definition cycle that runs through a mutable ha
 and the release that takes no stack per level, are in *Immutable indirection: `Box[T]` and
 `Chain[T]`*, below.
 
+**In a generic function** the captured type may name a type parameter, and only a call says what it is:
+`fn keep[T](x: T) -> fn() -> Int`, whose closure captures `x`, called with a list of function values. Such a call is
+refused, `N0616` at the call, through any number of generic functions, and through a trait's methods where the value is of
+a type parameter that requires the trait. Until 0.14 it was accepted, and the closure could own itself.
+
 The rule is decided by the captured binding's **type**, where the closure is written: not by
 names, aliases or what the program later does with either value. `let alias = fs;` captured
 instead of `fs` is refused the same way, two vectors each meant to hold a closure capturing the

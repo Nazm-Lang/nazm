@@ -319,6 +319,52 @@ pub fn structure(lx: Lx, fields: Strs) -> Ints ! {} {
     out
 }
 
+/// How enum `t` says which variant it is where it has no tag (region-allocation, design *H*): `full` is the
+/// one variant with fields and `empty` the one without, by declaration (-1 when there is none); `at` is
+/// where, in the payload, the handle is that is null for `empty` and never for `full`. `full` is -1 when `t`
+/// has a tag.
+pub struct Niche {
+    full: Int,
+    empty: Int,
+    at: Int,
+}
+
+/// Whether a value of `t` is a handle that is never null: every place that makes one fails with `N0406`
+/// before it hands a null over, and only a local moved out of or not yet written holds null. A function
+/// value, a `Select` and a task's start or handle are left out: nobody boxes them.
+fn never_null(t: Str) -> Bool {
+    spell(t).kind == "vec" || t == "Ints" || t == "Strs" || t == "Chan"
+}
+
+/// The niche of enum `t`: one variant has fields, a handle among them, and at most one other is there, with
+/// none. Any field's place will do, since the order they lie in is their names'. A niche is not looked for
+/// inside a record or an enum the payload holds.
+pub fn niche(lx: Lx, t: Str) -> Niche ! {} {
+    let none = Niche(full: 0 - 1, empty: 0 - 1, at: 0)
+    if !lx.p.niche { return none }
+    let order = enum_variants(lx, t)
+    if ints_len(order) > 2 { return none }
+    let mut full = 0 - 1
+    let mut empty = 0 - 1
+    for v in order {
+        if strs_len(variant_fields(lx, t, v)) == 0 {
+            empty = v
+        } else {
+            if full >= 0 { return none }
+            full = v
+        }
+    }
+    if full < 0 { return none }
+    let fs = variant_fields(lx, t, full)
+    for i in 0..strs_len(fs) {
+        if never_null(strs_get(fs, i)) { return Niche(full: full, empty: empty, at: ints_get(structure(lx, fs), i)) }
+    }
+    none
+}
+
+/// Where an enum's payload starts: after its tag, or at 0 where it has none.
+pub fn payload_at(lx: Lx, t: Str) -> Int ! {} { if niche(lx, t).full >= 0 { 0 } else { 8 } }
+
 pub fn lay(lx: Lx, t: Str) -> Lay ! {} {
     let k = class(t)
     if k == "int" { return Lay(size: 8, align: 8) }
@@ -341,6 +387,12 @@ pub fn lay(lx: Lx, t: Str) -> Lay ! {} {
         let st = structure(lx, record_fields(lx, t))
         let n = ints_len(st)
         return Lay(size: ints_get(st, n - 2), align: ints_get(st, n - 1))
+    }
+    let n = niche(lx, t)
+    if n.full >= 0 {
+        let st = structure(lx, variant_fields(lx, t, n.full))
+        let k = ints_len(st)
+        return Lay(size: ints_get(st, k - 2), align: ints_get(st, k - 1))
     }
     let mut area = 0
     let mut align = 8
@@ -418,6 +470,7 @@ fn record_json(lx: Lx, t: Str) -> Str {
 
 fn enum_json(lx: Lx, t: Str) -> Str {
     let l = lay(lx, t)
+    let h = niche(lx, t)
     let vs = strs_new()
     for v in ints_iter_of(enum_variants(lx, t)) {
         let fs = variant_fields(lx, t, v)
@@ -426,7 +479,10 @@ fn enum_json(lx: Lx, t: Str) -> Str {
         strs_push(vs, "{\"align\":" + int_to_str(ints_get(st, n - 1)) + ",\"fields\":" + fields_json(lx, fs) + ",\"name\":" + js(variant_name(lx, t, v)) + ",\"size\":" + int_to_str(ints_get(st, n - 2)) + "}")
     }
     "{\"align\":" + int_to_str(l.align) + ",\"name\":" + js(show(lx, t)) + ",\"owns\":" + (if owns(lx, t, 0) { "true" } else { "false" })
-        + ",\"payload\":8,\"size\":" + int_to_str(l.size) + ",\"tag\":0,\"variants\":[" + str_join(vs, ",") + "]}"
+        + (if h.full < 0 { ",\"payload\":8,\"size\":" + int_to_str(l.size) + ",\"tag\":0" } else {
+            ",\"niche\":" + int_to_str(h.at) + ",\"payload\":0,\"size\":" + int_to_str(l.size) + ",\"tag\":null"
+        })
+        + ",\"variants\":[" + str_join(vs, ",") + "]}"
 }
 
 // --- units --------------------------------------------------------------------------------------

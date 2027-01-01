@@ -1,0 +1,67 @@
+// A failure between a box's block and its value (region-allocation, design *H*): `box_new(f())` takes the block
+// first, so where `f` fails the box is dropped with nothing in it yet. Its block is one an earlier box gave back,
+// and holds what that box held: a drop that read it would release that a second time. In a task, a failure leaves
+// the rest of the program running, which goes on making boxes. The memory report counts nothing live, and nothing
+// released twice.
+
+use "@std/supervise"
+
+enum Tree { Leaf, Node(left: Box[Tree], right: Box[Tree]) }
+
+enum Shape { Circle(at: Strs), Square(at: Strs) }
+
+fn make(depth: Int, k: Int) -> Tree {
+    if depth == 0 { if 60 / k > 0 { return Tree.Leaf } }
+    Tree.Node(left: box_new(make(depth - 1, k)), right: box_new(make(depth - 1, k - 1)))
+}
+
+fn count(t: Tree) -> Int {
+    match t { Tree.Leaf => 1, Tree.Node(left: l, right: r) => 1 + count(box_get(l)) + count(box_get(r)) }
+}
+
+fn words(n: Int, k: Int) -> Strs {
+    let all = strs_new()
+    for i in 0..n { strs_push(all, int_to_str(i * 60 / k)) }
+    all
+}
+
+fn shape(n: Int, k: Int) -> Shape { if n % 2 == 0 { Shape.Circle(at: words(n, k)) } else { Shape.Square(at: words(n, k)) } }
+
+fn text(n: Int, k: Int) -> Str { int_to_str(n) + "/" + int_to_str(60 / k) }
+
+// Boxes of each kind made and given back, so that their blocks are the next ones taken; kept ones beside them.
+fn worker(k: Int, out: Chan) -> Int {
+    let kept = vec_new[Box[Tree]]()
+    let mut sum = 0
+    for i in 0..6 {
+        let t = box_new(make(3, 9))
+        let s = box_new(shape(i, 1))
+        let w = box_new(words(i, 2))
+        let x = box_new(text(i, 3))
+        sum += count(box_get(t)) + strs_len(box_get(w)) + str_len(box_get(x))
+        match box_get(s) { Shape.Circle(at: a) => { sum += strs_len(a) }, Shape.Square(at: a) => { sum -= strs_len(a) } }
+        if i % 2 == 0 { vec_push(kept, t) }
+    }
+    chan_send(out, sum)
+    let a = box_new(text(1, k + 3))
+    let b = box_new(words(2, k + 2))
+    let c = box_new(shape(3, k + 1))
+    let t = box_new(make(3, k + 3))
+    for b in kept { sum += count(box_get(b)) }
+    chan_send(out, sum + strs_len(box_get(b)) + str_len(box_get(a)) + count(box_get(t)) + (match box_get(c) { Shape.Circle(at: _) => 0, Shape.Square(at: q) => strs_len(q) }))
+    0
+}
+
+fn main(tasks: SpawnCap, out: OutCap) {
+    let sums = chan_new(16)
+    for k in 0..4 {
+        let ends: Chan[Int] = chan_new_of(4)
+        scope { println(f"k {k}: " + sup_exit_show(sup_await(task_spawn_trapped(tasks, task_start(worker, 0 - k, sums), ends)))); }
+    }
+    chan_close(sums)
+    let got = ints_new()
+    while chan_recv(sums, got) { }
+    let mut all = 0
+    for g in got { all = all * 7 % 1000003 + g }
+    println(f"{ints_len(got)} {all}")
+}

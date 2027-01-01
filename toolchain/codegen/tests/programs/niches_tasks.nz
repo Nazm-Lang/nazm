@@ -1,0 +1,88 @@
+// Enums laid out without a tag in tasks (region-allocation, design *H*): the handle that says which variant
+// one is can be a channel, and such a value goes to a task, through channels of their own type and through
+// a select; the boxed ones stay in the task that made them (N0321).
+
+enum Tree { Leaf, Node(left: Box[Tree], right: Box[Tree]) }
+
+// Nothing more, or a number and where its answer goes. The empty variant is the last by name.
+enum Ask { Of(number: Int, reply: Chan[Int]), Stop }
+
+fn make(depth: Int) -> Tree {
+    if depth > 0 { Tree.Node(left: box_new(make(depth - 1)), right: box_new(make(depth - 2))) } else { Tree.Leaf }
+}
+
+fn count(t: Tree) -> Int {
+    match t {
+        Tree.Leaf => 1,
+        Tree.Node(left: l, right: r) => 1 + count(box_get(l)) + count(box_get(r)),
+    }
+}
+
+// Answers until it is told to stop, a tree of its own alive at every wait.
+fn answer(asks: Chan[Ask]) -> Int {
+    let got: Vec[Ask] = vec_new()
+    let keep = make(5)
+    while chan_recv_of(asks, got) {
+        match vec_pop(got) {
+            Ask.Of(number: n, reply: r) => { chan_send_of(r, count(make(n % 6)) * 100 + count(keep)) },
+            Ask.Stop => { return n_of(keep) },
+        }
+    }
+    0
+}
+
+fn n_of(t: Tree) -> Int { match t { Tree.Leaf => 0, Tree.Node(left: l, right: _) => count(box_get(l)) } }
+
+// A task given one, or none.
+fn tell(to: Option[Chan[Int]], n: Int) -> Int {
+    match to {
+        Some(c) => { chan_send_of(c, n) },
+        None => {},
+    }
+    0
+}
+
+fn ask(asks: Chan[Ask], from: Int, sums: Chan) -> Int {
+    let reply: Chan[Int] = chan_new_of(1)
+    let back: Vec[Int] = vec_new()
+    let mut sum = 0
+    for i in 0..50 {
+        chan_send_of(asks, Ask.Of(number: from + i, reply: reply))
+        if chan_recv_of(reply, back) { sum += vec_pop(back) }
+    }
+    chan_send(sums, sum)
+    0
+}
+
+fn main(out: OutCap, tasks: SpawnCap) -> Int {
+    let asks: Chan[Ask] = chan_new_of(3)
+    let sums = chan_new(8)
+    scope {
+        for w in 0..3 { spawn answer(asks) }
+        scope { for a in 0..6 { spawn ask(asks, a, sums) } }
+        for w in 0..3 { chan_send_of(asks, Ask.Stop) }
+    }
+    let got = ints_new()
+    let mut total = 0
+    for a in 0..6 { if chan_recv(sums, got) { total += ints_pop(got) } }
+    println(f"total {total}")
+
+    let some: Chan[Int] = chan_new_of(16)
+    scope { for i in 0..10 { spawn tell(if i % 3 == 0 { None } else { Some(some) }, i) } }
+    chan_close_of(some)
+    let back: Vec[Int] = vec_new()
+    while chan_recv_of(some, back) {}
+    let mut told = 0
+    for x in back { told += x }
+    println(f"told {vec_len(back)} {told}")
+
+    // Left in a channel when it goes.
+    let left: Chan[Option[Chan[Int]]] = chan_new_of(4)
+    chan_send_of(left, Some(some))
+    chan_send_of(left, None)
+    chan_send_of(left, Some(chan_new_of(1)))
+    let first: Vec[Option[Chan[Int]]] = vec_new()
+    chan_recv_of(left, first)
+    println(match vec_pop(first) { Some(c) => "some", None => "none" })
+    0
+}

@@ -18,7 +18,8 @@
 # (region-allocation, design *P1*): `--moves --borrows verify`, the mutants on what it makes, and, in
 # `tests/expected.txt`, the reads of its own programs that are borrows and those that are not; and the
 # regions (design *R1*): `--moves --borrows --regions verify`, the mutants, and in `tests/expected.txt` what
-# `pipeline regions` decides of their programs, with the units a program with one gets. A kind
+# `pipeline regions` decides of their programs, with the units a program with one gets. The enums without a
+# tag (design *H*) are off in the printing modes too, and `tests/expected.txt` holds what `--niche` gives. A kind
 # of mutant made nowhere over the inputs is said, since none caught of none made shows nothing.
 #
 #     NAZM=PATH/TO/main/nazm [TARGET=TRIPLE] toolchain/pipeline/tests/run.sh [-v] [-j N] [FILE.nz ...]
@@ -217,7 +218,7 @@ one() {
         # runtime's units (W2); without the unroll hints (`unroll.nz`), which the seed has not got.
         if [ "$TARGET" = wasm32-wasip1 ]; then
             rm -rf "$o.ll"; mkdir -p "$o.ll/rt"
-            if sr 300 "$OUT/pipeline" $TFLAG --llvm --no-moves --no-borrows --no-regions --no-unroll-hints --no-range-hoist $SEED build "$o.cir" "$o.ll" - - > /dev/null 2> "$o.llerr"; then
+            if sr 300 "$OUT/pipeline" $TFLAG --llvm --no-moves --no-borrows --no-regions --no-niche --no-unroll-hints --no-range-hoist $SEED build "$o.cir" "$o.ll" - - > /dev/null 2> "$o.llerr"; then
                 v=agree; n=0
                 for u in "$o.ll"/*.ll; do
                     n=$((n + 1))
@@ -400,6 +401,18 @@ for kind in ops runtime runtime-limited runtime-wasi; do
     else v="failed: $(head -c 200 "$o.$kind" | tr '\n' ' ')"; fi
     echo "$f $kind $v" >> "$OUT/expected.got"
 done
+# The enums without a tag (design *H*): the layouts and the text of their programs, natively and for WASI, whose
+# handles are 4 bytes. The `ops` and the units above keep the tag, as every printing mode does without `--niche`.
+for f in toolchain/codegen/tests/programs/niches.nz toolchain/codegen/tests/programs/niches_tasks.nz toolchain/codegen/tests/programs/fail_niches.nz bench/compare/nazm/bintrees.nz; do
+    o="$OUT/cmp/own_$(basename "$f" .nz)"
+    "$NAZM" core-ir --json --with-sources "$f" > "$o.cir" 2> /dev/null
+    for kind in niche niche-wasi; do
+        a=(--niche lir "$o.cir"); [ $kind = niche ] || a=(--target wasm32-wasip1 "${a[@]}")
+        if sr 300 "$OUT/pipeline" "${a[@]}" > "$o.$kind" 2>&1; then v=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$o.$kind")
+        else v="failed: $(head -c 200 "$o.$kind" | tr '\n' ' ')"; fi
+        echo "$f $kind $v" >> "$OUT/expected.got"
+    done
+done
 if [ -n "$TARGET" ]; then
     echo "the toolchain's own (tests/expected.txt): unexecuted for TARGET=$TARGET (held for the host's default target)"
 elif [ "${EXPECT:-}" = write ]; then
@@ -409,7 +422,7 @@ else
     n=$(wc -l < "$OUT/expected.got" | tr -d ' ')
     d=$(diff "$EXPECTED" "$OUT/expected.got" | grep -c '^>')
     if cmp -s "$EXPECTED" "$OUT/expected.got"; then
-        echo "the toolchain's own (tests/expected.txt): $n of $n agree (the runtime identity, each box program's text and runtime units, the borrowed reads and the regions)"
+        echo "the toolchain's own (tests/expected.txt): $n of $n agree (the runtime identity, each box program's text and runtime units, the borrowed reads, the regions and the enums without a tag)"
     else
         echo "the toolchain's own (tests/expected.txt): $d of $n differ"
         diff "$EXPECTED" "$OUT/expected.got" | grep '^>' | sed 's/^> /  now: /'

@@ -438,16 +438,17 @@ can, since R1.5 D11, from the system's libraries); one Nazm library per C progra
   API, whose importers are other packages; the language server offers its edit only when every file
   it touches is open, and MCP neither plans it nor applies a plan (area 25). *Narrowed in N89:* until
   then, every exported rename was refused.
-- Reproducibility is verified on one host. Across toolchains it is measured, not claimed: Apple
-  clang 21 and clang 19 give the same program objects and a different runtime object (N73, area 32).
-  A provenance record is evidence of what a build read and wrote, not a proof. `nazm attest` signs and
-  verifies in-toto statements of it with OpenSSH keys the user holds — no transparency log, no keyless
-  signing, no SLSA level claimed — and reproducibility is verified on one host and one image, not on
-  independent machines (N94). Releases up to 0.13.2 are unsigned. The next one will carry an in-toto statement for
-  each archive, with no SLSA level claimed, and a script that builds its two Linux toolchains again on another machine and
-  compares the bytes; that comparison has not run yet. The macOS and Windows toolchains cannot be compared so, because
-  their compiler and linker are not pinned. The compiler's bill of materials is what `Cargo.lock` claims; nothing
-  checks a crate against its upstream.
+- Reproducibility of your programs is verified on one host. Across toolchains it is measured, not claimed: Apple
+  clang 21 and clang 19 give the same program objects and a different runtime object (N73, area 32). A provenance
+  record is evidence of what a build read and wrote, not a proof. `nazm attest` signs and verifies in-toto
+  statements of it with OpenSSH keys the user holds — no transparency log, no keyless signing, no SLSA level claimed
+  (N94). Releases up to 0.13.2 are unsigned. The next one will carry an in-toto statement for each archive, with no
+  SLSA level claimed, and a script that builds its two Linux toolchains again on another machine and compares the
+  bytes. It has run for 0.13.2, on one of GitHub's machines, 2027-01-01: every program and file of both archives was
+  the same. That shows the archives are what the sources make with that compiler, not that the sources or the
+  compiler are sound, and nobody but the project has repeated it. The macOS and Windows toolchains cannot be
+  compared so, because their compiler and linker are not pinned. The compiler's bill of materials is what
+  `Cargo.lock` claims; nothing checks a crate against its upstream.
 - Coverage-guided fuzzing covers five targets — the front end, lowering with MIR's validator, the
   interpreter, package manifests and LIR — at 300 s each per campaign; no sanitizer, Miri or Loom run,
   no backend, FFI or registry-archive fuzzing, and the differential generator writes `Int` and
