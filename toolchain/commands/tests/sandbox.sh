@@ -9,6 +9,8 @@ set -u
 [ $# -eq 2 ] || { echo "usage: sandbox.sh NAZM OUT" >&2; exit 5; }
 os=$(uname -s)
 case $os in Darwin | Linux) ;; *) echo "skipped: macOS and Linux only so far"; exit 0 ;; esac
+# Cargo's settings here ask for `main`'s result as a line of its own.
+unset NAZM_RESULT_REPORT
 nazm=$1; mkdir -p "$2"; out=$(cd "$2" && pwd -P); cd "$out" || exit 1
 ran=0; bad=0
 fail() { bad=$((bad + 1)); echo "FAILED $*"; }
@@ -23,7 +25,22 @@ def serve(l):
     while True: l.accept()[0].close()
 threading.Thread(target=serve,args=(u,),daemon=True).start(); serve(s)
 PY
-server=$!; sleep 300 & victim=$!
+server=$!
+# A program of the same user that lets any other trace it: only the sandbox stands between.
+cat > victim.c <<'C'
+#include <unistd.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
+int main(void) {
+#ifdef __linux__
+    prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY, 0, 0, 0);
+#endif
+    return (int)sleep(300);
+}
+C
+clang -o victim victim.c || exit 1
+./victim & victim=$!
 trap 'kill $server $victim 2> /dev/null' EXIT
 for _ in $(seq 50); do [ -s port.txt ] && break; sleep 0.1; done
 port=$(cat port.txt); [ -n "$port" ] || { echo "no listener"; exit 1; }
@@ -129,6 +146,11 @@ attack() {
     done
     a=$(PORT=$port VICTIM=$victim ./open 2> open.err | tail -1); rm -f made.txt late.txt link.txt hard.txt sock
     b=$(PORT=$port VICTIM=$victim ./held 2> held.err | tail -1)
+    # What this system refuses every program of this user proves nothing either way: said, and not counted as passed.
+    case $kind in
+        19) [ "$(cat /proc/sys/kernel/io_uring_disabled 2> /dev/null || echo 0)" = 0 ] || [ "$a" = got ] || { echo "skipped $name: io_uring is switched off here"; return; } ;;
+        22 | 24) [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2> /dev/null || echo 0)" = 0 ] || [ "$a" = got ] || { echo "skipped $name: namespaces are refused here"; return; } ;;
+    esac
     [ "$a" = got ] || { echo "FAILED $name: without the sandbox it must succeed, and said '$a'"; return; }
     [ "$b" = "$want" ] || { echo "FAILED $name: sandboxed, wanted $want, and it said '$b'"; return; }
     echo "ok $name"
@@ -182,8 +204,11 @@ LIST
 mkdir -p said; rm -f said/*
 lane() { local n=0 a b c d; while read -r a b c d; do [ $((n % 4)) -eq "$1" ] && (attack "$a" "$b" "$c" "$d") < /dev/null > "said/$a" 2>&1; n=$((n + 1)); done < <(list); }
 for k in 0 1 2 3; do lane $k & lanes[$k]=$!; done; wait "${lanes[@]}"
-ran=$(list | grep -c .)
-while read -r a _; do grep -q "^ok $a\$" "said/$a" 2> /dev/null || { bad=$((bad + 1)); cat "said/$a" 2> /dev/null || echo "FAILED $a: said nothing"; }; done < <(list)
+ran=$(list | grep -c .); skipped=0
+while read -r a _; do
+    grep -q "^skipped $a:" "said/$a" 2> /dev/null && { skipped=$((skipped + 1)); cat "said/$a"; continue; }
+    grep -q "^ok $a\$" "said/$a" 2> /dev/null || { bad=$((bad + 1)); cat "said/$a" 2> /dev/null || echo "FAILED $a: said nothing"; }
+done < <(list)
 
 # Typing into the terminal the program was started from, with every capability.
 ran=$((ran + 1)); cat > typed.py <<'PY'
@@ -235,5 +260,5 @@ C
 fi
 case "$s $said" in "2 "*"nazm: error[N0419]: this program was built"*) ;; *) fail "limits that cannot be applied: wanted N0419 and 2, got $s '$said'" ;; esac
 
-echo "sandbox: $ran ran, $bad failed"
+echo "sandbox: $((ran - skipped)) ran, $skipped skipped, $bad failed"
 [ $bad -eq 0 ] && [ "$ran" -ge $([ "$os" = Linux ] && echo 41 || echo 35) ]

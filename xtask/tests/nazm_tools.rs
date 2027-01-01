@@ -567,3 +567,32 @@ fn the_shipped_compiler_builds_a_large_function_and_a_run_ends_with_its_reader()
     child.kill().unwrap();
     panic!("the run did not end when its reader had gone");
 }
+
+/// `--sandbox`: each attack gets through without it and is stopped with it, from Nazm, from C and from a
+/// child program (`toolchain/commands/tests/sandbox.sh`).
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn a_sandboxed_program_keeps_to_what_main_takes() {
+    let work = tempfile::tempdir().unwrap();
+    let dir = work.path();
+    let built = std::thread::scope(|s| {
+        ["nazm", "pl", "cg"]
+            .map(|name| s.spawn(move || shipped(dir, name)))
+            .map(|t| t.join().unwrap())
+    });
+    let ran = Command::new("bash")
+        .arg(root().join("toolchain/commands/tests/sandbox.sh"))
+        .arg(&built[0])
+        .arg(dir.join("out"))
+        .env("NAZM_LIBRARY", root().join("library"))
+        .env("NAZM_PIPELINE", &built[1])
+        .env("NAZM_NZCG", &built[2])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&ran.stdout);
+    assert!(
+        ran.status.success(),
+        "{said}{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+}

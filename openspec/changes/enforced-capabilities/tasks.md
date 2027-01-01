@@ -8,7 +8,7 @@
 - [x] 2.1 Landlock and seccomp in the unit, both architectures' call numbers
 - [x] 2.2 The same attacks in an aarch64 container, `io_uring`, `ptrace` and namespaces added; a kernel without Landlock is `N0419` (41 of 41, 2027-01-01)
 - [ ] 2.3 x86_64 on a real kernel, the x32 calls with it: an emulated container shows the filter the other architecture's calls, so only CI can
-- [ ] 2.4 `sandbox.sh` in CI on macOS and Linux
+- [x] 2.4 `sandbox.sh` in CI on macOS and Linux (`xtask/tests/nazm_tools.rs`)
 
 ## 3. Narrower grants
 - [ ] 3.1 `--allow-read`, `--allow-write`, `--allow-port` on macOS and Linux
