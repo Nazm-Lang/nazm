@@ -2357,7 +2357,7 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
                 print(bd_report(how, modules, tally_units, compiled, reused, rejected, stored, instances, compiled_instances, reused_instances, false) + nl())
             }
             if !o.summary { eprint("nazm: wrote " + int_to_str(strs_len(all)) + " objects for " + target + " to " + o.objects + "; link them as " + o.objects + "/link.txt says" + nl()) }
-            return bd_provenance(io, proc, sp, v, o, target, output, packages, nzcg)
+            return bd_provenance(io, proc, sp, v, o, kit, target, output, packages, nzcg)
         }
         wasi_libs = libs
         for i in 0..strs_len(listed) { strs_push(wasi_objects, ut_join(objdir, strs_get(listed, i))) }
@@ -2497,7 +2497,7 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
     let after = o.has_provenance || o.has_sbom
     if o.summary {
         bd_summary_then(io, o, "success", 0, true, "{\"path\":" + bd_json_str(output) + "}", !after)
-        return bd_provenance(io, proc, sp, v, o, target, output, packages, nzcg)
+        return bd_provenance(io, proc, sp, v, o, kit, target, output, packages, nzcg)
     }
     bd_mark(tm, clock, "link")
     if o.report {
@@ -2506,15 +2506,15 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
     if o.timings { eprint(bd_timings(tm, clock) + nl()) }
     if authority != "" { eprint(authority + nl()) }
     print(output + nl())
-    bd_provenance(io, proc, sp, v, o, target, output, packages, nzcg)
+    bd_provenance(io, proc, sp, v, o, kit, target, output, packages, nzcg)
 }
 
 // `provenance::write`: the record, the SBOM and the attestation, as asked, after a build that succeeded.
-fn bd_provenance(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, o: Opts, target: Str, output: Str, packages: Packages, nzcg: Str) -> Int {
+fn bd_provenance(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, o: Opts, kit: XlKit, target: Str, output: Str, packages: Packages, nzcg: Str) -> Int {
     if !o.has_provenance && !o.has_sbom { return 0 }
     let root = if pk_packages_state(packages) == 1 { fe_canonical(io, strs_get(packages.dirs, pk_root_package(packages))) } else { "" }
     let abi = bd_runtime_abi(io, o, proc, sp)
-    let code = bpv_write(io, proc, sp, v, o, cc_driver(io, proc, sp, target), target, output, root, abi, nzcg, version_text())
+    let code = bpv_write(io, proc, sp, v, o, cc_driver(io, proc, sp, target), kit, target, output, root, abi, nzcg, version_text())
     if code != 0 { exit_with(code) }
     0
 }

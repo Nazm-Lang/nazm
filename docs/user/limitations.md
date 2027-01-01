@@ -244,7 +244,7 @@ found only by reading all of it.
   and, since Gate 3, a Cortex-M3 board, with no floating point and no 64-bit device access); no
   32-bit hosted target and no CPU-feature selection; the Cortex-M board has no heap in 1.0 (the
   arena's runtime is a 64-bit board's); a program for another of macOS, Linux and Windows is linked with LLD and a kit
-  (`NAZM_KITS`; 0.14, `openspec/changes/cross-build`), which the archives do not carry yet, and without one is built to
+  (0.14, `openspec/changes/cross-build`), which the archives carry, and without one is built to
   objects (`--objects`) for its own toolchain; so linked, no `--debug`, `--release` or `--shared`, no TLS but for
   Windows, and on Linux glibc 2.28 or later, 2.29 for a program that starts others; `x86_64-unknown-linux-gnu` has run only under emulation (Rosetta amd64 in a Linux container), never on an x86_64 Linux machine,
   Windows is run-verified on one Windows 10 host (the differential set, `scripts/windows-host.sh`)

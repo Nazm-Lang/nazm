@@ -16,6 +16,7 @@
 // writes it, so the two records agree byte for byte until the cut-over (the record's schema, `nazm.provenance/1`,
 // has the field).
 
+use "crosslink.nz"
 use "../../compiler/facts.nz"
 use "../../compiler/builtins.nz"
 use "front.nz"
@@ -167,10 +168,11 @@ fn pv_none(io: IoCap, why: Str) -> Int {
     4
 }
 
-// Writes the record, the SBOM and the attestation, as asked, after the build `o` made `output` for `target` with `driver`: `root_dir` the
+// Writes the record, the SBOM and the attestation, as asked, after the build `o` made `output` for `target` with `driver`, and with `kit` for another
+// system: `root_dir` the
 // root package's directory ("" for none), `abi` the runtime's ABI revision and digest, `nzcg` the code generator's
 // file. The exit status.
-pub fn bpv_write(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, o: Opts, driver: Str, target: Str, output: Str, root_dir: Str, abi: Strs, nzcg: Str, version: Str) -> Int ! { io, spawn } {
+pub fn bpv_write(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, o: Opts, driver: Str, kit: XlKit, target: Str, output: Str, root_dir: Str, abi: Strs, nzcg: Str, version: Str) -> Int ! { io, spawn } {
     let library = os_env_get("NAZM_LIBRARY")
     let abs = fe_prefix(io, o.file) + o.file
     let os = if ut_contains(target, "-apple-darwin") { "macos" } else if ut_contains(target, "-windows-") { "windows" } else { "linux" }
@@ -340,6 +342,15 @@ pub fn bpv_write(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, o: Opts
     pv_put(top, "runtime", pv_done(doc, rt))
     pv_put(top, "backend", pv_done(doc, be))
     pv_put(top, "linked", pv_array(doc, linked))
+    // Another system's program: the linker that made it and the kit it was given (`cross-build`).
+    if kit.lld != "" {
+        let cl = pv_pairs()
+        let said = xl_banner(io, proc, sp, str_vouch(kit.lld))
+        pv_put(cl, "linker", json_add_str(doc, strs_get(text_split(said, pv_nl()), 0)))
+        pv_put(cl, "report_digest", json_add_str(doc, pv_digest(said)))
+        pv_put(cl, "kit", pv_named_digest(io, doc, "kit.txt", kit.dir + "/kit.txt"))
+        pv_put(top, "cross_link", pv_done(doc, cl))
+    }
     pv_put(top, "profiles", pv_array(doc, profile_nodes))
     pv_put(top, "output", pv_done(doc, out))
     let record = json_with_root(doc, pv_done(doc, top))

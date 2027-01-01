@@ -40,7 +40,8 @@ mkrec() { # DIR: a passed aarch64 record of this tree, stages 1-3 identical
     } > "$d/fixpoint.txt"
 }
 T=aarch64-apple-darwin
-RA="$root/scripts/release-archive.sh --allow-dirty"
+RB="$root/scripts/release-archive.sh --allow-dirty"
+RA="$RB --no-cross"
 expect_refusal() { # WHY CMD... : the command must exit 2 naming [WHY]
     why=$1; shift
     err=$("$@" 2>&1 > /dev/null); rc=$?
@@ -86,7 +87,7 @@ expect_refusal not-passed bash $RA $T "$work/b5" "$work/o"
 mkrec "$work/b6"; sed -i '' 's/^target .*/target x86_64-apple-darwin/' "$work/b6/fixpoint.txt"
 expect_refusal wrong-target bash $RA $T "$work/b6" "$work/o"
 # A dirty tree is refused without --allow-dirty (this tree may be clean: then the refusal is not reachable, say so).
-if [ -n "$(git -C "$root" status --porcelain)" ]; then expect_refusal dirty bash "$root/scripts/release-archive.sh" $T "$work/ok" "$work/o"; fi
+if [ -n "$(git -C "$root" status --porcelain)" ]; then expect_refusal dirty bash "$root/scripts/release-archive.sh" --no-cross $T "$work/ok" "$work/o"; fi
 # An image with a debug map is refused.
 mkrec "$work/b7"; clang -g -O0 -o "$work/stubg" "$work/stub.c" 2> /dev/null && codesign -f -s - "$work/stubg" 2> /dev/null
 cp "$work/stubg" "$work/b7/stage3/nazm"; cp "$work/stubg" "$work/b7/stage2/nazm"; cp "$work/stubg" "$work/b7/stage1/nazm"
@@ -124,6 +125,42 @@ mkpre "$work/pre4"; printf 'three' > "$work/pre4/native/ab/extra.nzo"
 expect_refusal tampered bash $RA --precompiled "$work/pre4" $T "$work/ok" "$work/o"
 expect_refusal no-precompiled bash $RA --precompiled "$work/none" $T "$work/ok" "$work/o"
 
+# The kits and the linker for other systems' programs (`cross-build`): needed unless `--no-cross`, each file checked, shipped
+# and verified.
+mkkits() { # DIR: a kit of one file for every target
+    for t in aarch64-apple-darwin aarch64-unknown-linux-gnu x86_64-apple-darwin x86_64-pc-windows-gnu x86_64-unknown-linux-gnu; do
+        mkdir -p "$1/$t"; echo "names of $t" > "$1/$t/names"
+        printf 'schema nazm.cross-kit/1\ntarget %s\nfile %s names\n' $t "$(sha "$1/$t/names")" > "$1/$t/kit.txt"
+    done
+}
+mkkits "$work/kits"
+expect_refusal no-kits bash $RB $T "$work/ok" "$work/o"
+expect_refusal no-cross-lld bash $RB --kits "$work/kits" $T "$work/ok" "$work/o"
+expect_refusal usage bash $RA --kits "$work/kits" $T "$work/ok" "$work/o"
+expect_refusal wrong-cross-lld bash $RB --kits "$work/kits" --cross-lld "$work/stub" $T "$work/ok" "$work/o"
+mkkits "$work/kits2"; echo x >> "$work/kits2/x86_64-unknown-linux-gnu/names"
+expect_refusal tampered bash $RB --kits "$work/kits2" --cross-lld "$work/stub" $T "$work/ok" "$work/o"
+mkkits "$work/kits3"; rm -r "$work/kits3/x86_64-pc-windows-gnu"
+expect_refusal no-kits bash $RB --kits "$work/kits3" --cross-lld "$work/stub" $T "$work/ok" "$work/o"
+mkkits "$work/kits4"; echo "file $(sha "$work/stub") ../names" >> "$work/kits4/x86_64-pc-windows-gnu/kit.txt"
+expect_refusal bad-kit bash $RB --kits "$work/kits4" --cross-lld "$work/stub" $T "$work/ok" "$work/o"
+# NAZM_CROSS_LLD names llvm-mingw's release for this Mac, which is not in this repository.
+if [ -n "${NAZM_CROSS_LLD:-}" ]; then
+    bash $RB --kits "$work/kits" --cross-lld "$NAZM_CROSS_LLD" $T "$work/ok" "$work/outk" > /dev/null || fail "good kits and a good linker were refused"
+    bash "$root/scripts/verify-selfbuild.sh" "$work/outk/nazm-$T.tar.gz" > /dev/null || fail "verify-selfbuild refused an archive with kits"
+    grep -q "$(sed -n "s/^$T [^ ]* \([^ ]*\) .*/\1/p" "$root/scripts/cross-kits/LLD.txt")" "$work/outk/nazm-$T.tar.gz.intoto.json" || fail "the provenance does not name the linker's release"
+    mkdir "$work/unk" && tar -C "$work/unk" -xzf "$work/outk/nazm-$T.tar.gz"; k="$work/unk/nazm-$T/libexec/nazm"
+    [ "$(ls "$k/kits" | tr '\n' ' ')" = "aarch64-unknown-linux-gnu x86_64-apple-darwin x86_64-pc-windows-gnu x86_64-unknown-linux-gnu " ] || fail "the kits shipped are not the four others"
+    "$k/cc/bin/lld" -flavor gnu --version | grep -q '^LLD ' || fail "the shipped linker does not run"
+    for what in changed added; do
+        if [ $what = changed ]; then echo x >> "$k/kits/x86_64-apple-darwin/names"; else echo x > "$k/kits/extra"; fi
+        python3 -I "$root/scripts/reproducible-tar.py" "$work/unk" "nazm-$T" "$work/badk.tar.gz" 1
+        bash "$root/scripts/verify-selfbuild.sh" "$work/badk.tar.gz" > /dev/null 2>&1 && fail "verify-selfbuild accepted a kit with a file $what"
+        echo "names of x86_64-apple-darwin" > "$k/kits/x86_64-apple-darwin/names"
+    done
+    rm -rf "$work/unk" "$work/badk.tar.gz"
+else echo "the archive with kits skipped: NAZM_CROSS_LLD names no llvm-mingw release"; fi
+
 # The Windows archive's own clang and linker (`windows-linker` D3): needed there, for no other target, only the pinned file's.
 W=x86_64-pc-windows-gnu
 expect_refusal usage bash $RA --windows-cc "$work/stub" $T "$work/ok" "$work/o"
@@ -143,6 +180,7 @@ echo "script: windows-selfbuild.sh (synthetic)" > "$d/environment.txt"
 } > "$d/fixpoint.txt"
 expect_refusal wrong-windows-cc bash $RA --windows-cc "$work/stub.exe" $W "$d" "$work/o"
 expect_refusal wrong-windows-cc bash $RA --windows-cc "$work/none.zip" $W "$d" "$work/o"
+expect_refusal usage bash $RB --windows-cc "$work/stub.exe" --kits "$work/kits" --cross-lld "$work/stub" $W "$d" "$work/o"
 # NAZM_WINDOWS_CC names llvm-mingw's release, which is not in this repository.
 if [ -z "${NAZM_WINDOWS_CC:-}" ]; then echo "ok (a whole Windows archive skipped: NAZM_WINDOWS_CC names no llvm-mingw release)"; exit 0; fi
 cp "$NAZM_WINDOWS_CC" "$work/changed.zip"; printf 'x' >> "$work/changed.zip"

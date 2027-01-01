@@ -1,0 +1,84 @@
+// A server and its clients over this machine's own address, each in a task, and a datagram; see `files.nz`.
+use "@std/net"
+use "@std/ioerror"
+
+fn client(net: NetCap, addr: Str, n: Int, out: Chan[Int]) -> Int {
+    let mut sum = 0 - 1
+    match tcp_connect(net, addr, 20000) {
+        Result.Ok(value: s) => {
+            let b = bytes_new(1000)
+            for i in 0..1000 { bytes_set(b, i, UInt8((i * n) % 251)) }
+            tcp_write(s, b)
+            tcp_shutdown(s, 1)
+            let back = bytes_new(1000)
+            match tcp_read_exact(s, back) {
+                Result.Ok(value: _) => {
+                    sum = 0
+                    for i in 0..1000 { sum += Int(bytes_get(back, i)) }
+                }
+                Result.Err(error: _) => println("the answer is cut short"),
+            }
+            tcp_close(s)
+            0
+        }
+        Result.Err(error: _) => println("not connected"),
+    }
+    chan_send_of(out, sum)
+    0
+}
+
+// Each byte back, turned over.
+fn serve(s: TcpStream) -> Int {
+    let b = bytes_new(1000)
+    match tcp_read_exact(s, b) {
+        Result.Ok(value: _) => {
+            for i in 0..1000 { bytes_set(b, i, UInt8(255 - Int(bytes_get(b, i)))) }
+            tcp_write(s, b)
+            0
+        }
+        Result.Err(error: _) => println("the question is cut short"),
+    }
+    tcp_close(s)
+    0
+}
+
+fn main(net: NetCap, sp: SpawnCap) -> Int ! { io, spawn } {
+    match tcp_listen(net, "127.0.0.1:0") {
+        Result.Ok(value: l) => {
+            tcp_listener_set_timeout(l, 20000)
+            let out = chan_new_of[Int](8)
+            let got = vec_new[Int]()
+            scope {
+                for n in 1..9 { spawn client(net, tcp_listener_addr(l), n, out) }
+                for _ in 0..8 {
+                    match tcp_accept(l) {
+                        Result.Ok(value: s) => { spawn serve(s) }
+                        Result.Err(error: _) => println("nobody came"),
+                    }
+                }
+                for _ in 0..8 { chan_recv_of(out, got) }
+            }
+            let mut all = 0
+            for v in got { all += v }
+            println("eight answers, " + int_to_str(all))
+            tcp_listener_close(l)
+            0
+        }
+        Result.Err(error: _) => println("no server"),
+    }
+    match udp_bind(net, "127.0.0.1:0") {
+        Result.Ok(value: u) => {
+            udp_set_timeout(u, 20000)
+            udp_send_to(net, u, bytes_from_str("a datagram"), udp_local_addr(u))
+            let b = bytes_new(64)
+            match udp_recv_from(u, b) {
+                Result.Ok(value: _) => println("heard " + bytes_to_str(bytes_slice(b, 0, 10))),
+                Result.Err(error: _) => println("heard nothing"),
+            }
+            udp_close(u)
+            0
+        }
+        Result.Err(error: _) => println("no datagrams"),
+    }
+    0
+}

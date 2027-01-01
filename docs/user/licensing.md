@@ -83,6 +83,12 @@ LLVM-exception`), MinGW-w64's C runtime and winpthreads (`ZPL-2.1`, `MIT`, `BSD-
 llvm-mingw's own starter (`ISC`). `LICENSES.txt` beside them has every text. `nazm` starts them as programs; nothing of them is in
 `bin/nazm`.
 
+From 0.14 the macOS and Linux archives carry LLD in `libexec/nazm/cc/` too, for programs of other systems: `lld` and the
+LLVM library it loads, unchanged from the same llvm-mingw release (`Apache-2.0 WITH LLVM-exception`; `LICENSE.TXT` beside them).
+Every archive carries `libexec/nazm/kits/`, which those programs are linked with. The Linux and macOS kits are Nazm's own:
+lists of the names and versions in glibc and `libSystem`, and a start file, with none of their code. The Windows kit is
+the MinGW-w64 and LLVM runtime libraries above, with their `LICENSES.txt`.
+
 ## What a human must decide
 
 **Decided (2026-10-11, the copyright holder):**
