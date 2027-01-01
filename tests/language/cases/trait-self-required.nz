@@ -1,0 +1,8 @@
+trait Into[T] { fn into(self: Self) -> T; }
+trait Size { fn size(self: Self) -> Int; }
+struct W[T] { v: T }
+struct P { n: Int }
+impl Into[W[P]] for P { fn into(self: P) -> W[P] { W[P](v: self) } }
+impl [T: Into[Self]] Size for W[T] { fn size(self: W[T]) -> Int { 7 } }
+fn of[S: Size](s: S) -> Int { s.size() }
+fn main() -> Int { of(W[P](v: P(n: 1))) }
