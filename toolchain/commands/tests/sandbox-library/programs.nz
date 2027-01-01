@@ -1,0 +1,17 @@
+// What `@std/process` asks of the system (`sandbox.sh`).
+use "@std/process";
+use "@std/time";
+fn ok[T, E](what: Str, r: Result[T, E]) -> Option[T] { match r { Ok(v) => { println(what + " ok"); Some(v) }, Err(_) => { println(what + " FAILED"); None } } }
+fn is(what: Str, b: Bool) { println(what + (if b { " ok" } else { " FAILED" })) }
+fn main(p: ProcessCap, sp: SpawnCap, t: TimeCap) -> Int ! { io, spawn } {
+    is("process_run", match process_run(p, sp, "cat", strs_new(), bytes_from_str("in")) { Ok(o) => o.status == 0 && o.stdout == "in", Err(_) => false });
+    match ok("process_spawn", process_spawn(p, "/bin/sleep", ["30"])) {
+        Some(c) => { is("process_wait_until", match process_wait_until(c, time_deadline(t, 20)) { Ok(None) => true, _ => false }); ok("process_kill", process_kill(c)); ok("process_wait", process_wait(c)); ok("process_peak_memory", process_peak_memory(c)); },
+        None => {},
+    }
+    match ok("process_spawn_with", process_spawn_with(p, "/bin/sleep", ["30"], "/", ["A=b"], true, true)) {
+        Some(c) => { ok("process_kill_group", process_kill_group(p, process_child_id(c), 9)); ok("process_wait group", process_wait(c)); },
+        None => {},
+    }
+    0
+}

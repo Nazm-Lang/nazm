@@ -1,0 +1,34 @@
+// What `@std/net` and `http` ask of the system, on this machine's own address (`sandbox.sh`).
+use "@std/net";
+use "@std/http";
+fn ok[T, E](what: Str, r: Result[T, E]) -> Option[T] { match r { Ok(v) => { println(what + " ok"); Some(v) }, Err(_) => { println(what + " FAILED"); None } } }
+fn is(what: Str, b: Bool) { println(what + (if b { " ok" } else { " FAILED" })) }
+fn hello(r: Request) -> Response ! { io } { http_text(200, "hello") }
+fn answer(s: HttpServer) -> Int ! { io } { match http_accept(s) { Ok(c) => http_serve_conn(s, c, hello), Err(_) => 0 - 1 } }
+fn echo(l: TcpListener) -> Int ! { io } { match tcp_accept(l) { Ok(s) => { let b = bytes_new(4); tcp_read_exact(s, b); tcp_write(s, b); tcp_close(s); 0 }, Err(_) => 0 - 1 } }
+fn main(net: NetCap, sp: SpawnCap) -> Int ! { io, spawn } {
+    ok("net_resolve", net_resolve(net, "localhost", 80));
+    match ok("tcp_listen", tcp_listen(net, "127.0.0.1:0")) {
+        Some(l) => { scope {
+            spawn echo(l);
+            match ok("tcp_connect", tcp_connect(net, tcp_listener_addr(l), 5000)) {
+                Some(s) => { ok("tcp_set_timeout", tcp_set_timeout(s, 5000)); ok("tcp_write_str", tcp_write_str(s, "ping")); ok("tcp_read_exact", tcp_read_exact(s, bytes_new(4)));
+                    is("tcp_peer_addr", str_len(tcp_peer_addr(s)) > 0); ok("tcp_close", tcp_close(s)); },
+                None => { tcp_listener_close(l); },
+            }
+        } },
+        None => {},
+    }
+    match ok("udp_bind", udp_bind(net, "127.0.0.1:0")) {
+        Some(u) => { udp_set_timeout(u, 5000); ok("udp_send_to", udp_send_to(net, u, bytes_from_str("x"), udp_local_addr(u))); ok("udp_recv_from", udp_recv_from(u, bytes_new(8))); udp_close(u); },
+        None => {},
+    }
+    match ok("http_listen", http_listen(net, "127.0.0.1:0", http_serve_options())) {
+        Some(s) => { scope {
+            spawn answer(s);
+            is("http_get", match http_get(net, "http://" + http_server_addr(s) + "/", http_client_options()) { Ok(r) => r.status == 200, Err(_) => false });
+        } },
+        None => {},
+    }
+    0
+}

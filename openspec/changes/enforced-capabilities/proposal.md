@@ -21,8 +21,8 @@ Outside reviews of 2026-12 name this first among Nazm's gaps. The operating syst
 
 - **SB2 — refusal.** Where the system cannot apply the limits, the program does not start: a new failure,
   `N0419`, naming what is missing. There is no "best effort" form.
-- **SB3 — narrower files and ports**, given to the command and kept in the executable: `--allow-read DIR`,
-  `--allow-write DIR`, `--allow-port PORT`. Each implies `--sandbox`; none grants what `main` does not take.
+- **SB3 — narrower files, ports and programs**, given to the command and kept in the executable: `--allow-read DIR`,
+  `--allow-write DIR`, `--allow-port PORT`, `--allow-run PROGRAM`. Each implies `--sandbox`; none grants what `main` does not take.
 - **SB4 — a target that cannot** (WebAssembly, boards, mobile) or a library refuses `--sandbox` by name, and
   so does `nazm run --interpret`.
 
@@ -39,4 +39,4 @@ Outside reviews of 2026-12 name this first among Nazm's gaps. The operating syst
 
 `docs/user/spec.md` (*The capabilities*, *Ending*), `guide.md`, `diagnostics.md`, `stability.md`,
 `limitations.md`, `support.md`. Runtime ABI: the next free revision, taken at merge. Epoch: none, since no program
-changes meaning without the option. Seed: none. Option surface: four options, **unstable** in 0.14.
+changes meaning without the option. Seed: none. Option surface: five options, **unstable** in 0.14.
