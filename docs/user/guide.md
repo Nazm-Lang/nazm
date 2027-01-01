@@ -596,6 +596,43 @@ predictable:
 pass and one allocation. That is now a performance note rather than the memory warning it
 used to be.
 
+## Finding a mistake that needs another order of tasks
+
+A test of a program with tasks usually sees one order: the one its tasks happen to run in. This one
+passes, and is wrong:
+
+```nazm
+use "@std/test"
+
+fn add(a: Atomic) -> Int {
+    let v = atomic_load(a)
+    atomic_store(a, v + 1)
+    0
+}
+
+@test
+fn adds(sp: SpawnCap) -> Result[Int, Str] {
+    let a = atomic_new(0)
+    scope {
+        spawn add(a)
+        spawn add(a)
+    }
+    assert_eq_int("sum", atomic_load(a), 2)
+}
+```
+
+`nazm test --schedules 50` runs it in up to 50 other orders and stops at the first that fails:
+
+```text
+FAIL  adds::adds  (adds.nz)
+      expected: passes
+      order 6: sum: expected 2, found 1
+      again:    nazm test --schedule 6 --filter adds::adds adds.nz
+```
+
+Both tasks read 0 before either wrote. `atomic_add(a, 1)` puts it right. The last line runs that
+order again, as often as you need it.
+
 ## Finding out what a build supports
 
 ```

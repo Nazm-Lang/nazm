@@ -803,6 +803,11 @@ name the same code and the same place, which is the part that is specified. A co
 case that is meant to fail should therefore test one leg, with `--interpret-only`, or
 assert on the code rather than the rendering.
 
+**Other orders of tasks.** `--schedules N` runs each case that starts tasks N more times in the interpreter, in the
+orders of the seeds 1 to N. The first that fails is reported with its seed and the command that runs it again. In
+`--json` a case gains `order`, with the `seed` and the `output`; in `--summary-json` a failure gains `order`, the seed.
+`--schedule SEED` runs that one order, in the interpreter only.
+
 ## The exit statuses
 
 | | |

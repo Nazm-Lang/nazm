@@ -50,6 +50,13 @@ pub fn test_cli() -> Cli {
     let depth = cli_option(c, "", "max-depth", "N", false, "512", true, "Stop an interpreted case after this many nested calls", "")
     cli_vkind(c, depth, 7)
     cli_list(c, "", "member", "NAME", ",", ws_member_help(), "")
+    let orders = cli_option(c, "", "schedules", "N", false, "", false, "Run each case that starts tasks N more times in the interpreter, its "
+            + "tasks in another order each time: the orders of seeds 1 to N, the same ones every run. A failure names its seed", "")
+    cli_numeric(c, orders)
+    let order = cli_option(c, "", "schedule", "SEED", false, "", false, "Run each case once, in the interpreter, its tasks in the order of this "
+            + "seed: the same run as the one that named it", "")
+    cli_numeric(c, order)
+    cli_conflicts(c, order, orders)
     c
 }
 
@@ -265,9 +272,13 @@ struct Results {
     passed: Ints,
     leg_i: Ints,
     leg_n: Ints,
+    // The seed of the order of tasks it failed in, 0 for none, and what it wrote there (`--schedules`).
+    order: Ints,
+    order_out: Strs,
 }
 
-fn run_case(proc: ProcessCap, sp: SpawnCap, io: IoCap, driver: Str, dir: Str, index: Int, p: Plan, i: Int, interpret_only: Bool, r: Results) -> Int ! { io, spawn } {
+fn run_case(proc: ProcessCap, sp: SpawnCap, io: IoCap, driver: Str, dir: Str, index: Int, p: Plan, i: Int, interpret_only: Bool, orders: Int,
+        r: Results) -> Int ! { io, spawn } {
     let file = strs_get(p.file, i)
     let spec = strs_get(p.harness, i)
     let expect = ints_get(p.expect, i)
@@ -325,8 +336,31 @@ fn run_case(proc: ProcessCap, sp: SpawnCap, io: IoCap, driver: Str, dir: Str, in
             native_ok = m2
         }
     }
-    ints_push(r.passed, if matched && native_ok { 1 } else { 0 })
+    let in_order = !matched || run_orders(proc, sp, io, driver, a, p, i, orders, r)
+    if ints_len(r.order) <= i {
+        ints_push(r.order, 0)
+        strs_push(r.order_out, "")
+    }
+    ints_push(r.passed, if matched && native_ok && in_order { 1 } else { 0 })
     0
+}
+
+// `--schedules`: case `i`, run as `a` runs it, in the order of each seed from 1 to `orders` until one fails, which `r` is told.
+fn run_orders(proc: ProcessCap, sp: SpawnCap, io: IoCap, driver: Str, a: Strs, p: Plan, i: Int, orders: Int, r: Results) -> Bool ! { io, spawn } {
+    for seed in 1..orders + 1 {
+        let b = ["run", "--say-no-tasks", "--schedule", int_to_str(seed)]
+        for k in 1..strs_len(a) { strs_push(b, strs_get(a, k)) }
+        let ran = tc_run_program(io, proc, sp, driver, b, true)
+        // It started no task, so there is no other order.
+        if ut_ends(ran.err, "nazm: no tasks" + nl()) { return true }
+        let got = tc_output_of(ran)
+        if !met(ints_get(p.expect, i), strs_get(p.want, i), got, ran.status, ran.started) {
+            ints_push(r.order, seed)
+            strs_push(r.order_out, got)
+            return false
+        }
+    }
+    true
 }
 
 // --- the report -----------------------------------------------------------------------------------
@@ -356,7 +390,9 @@ fn summary_line(status: Str, code: Int, native: Bool, p: Plan, r: Results, witho
         if !first { strs_push(out, ",") }
         first = false
         strs_push(out, "{\"name\":" + json_str(strs_get(p.name, i)) + ",\"file\":" + json_str(strs_get(p.file, i)))
-        strs_push(out, ",\"interpreted\":" + json_str(leg_name(ints_get(r.leg_i, i))) + ",\"native\":" + json_str(leg_name(ints_get(r.leg_n, i))) + "}")
+        strs_push(out, ",\"interpreted\":" + json_str(leg_name(ints_get(r.leg_i, i))) + ",\"native\":" + json_str(leg_name(ints_get(r.leg_n, i))))
+        let seed = ints_get(r.order, i)
+        strs_push(out, (if seed > 0 { ",\"order\":" + int_to_str(seed) } else { "" }) + "}")
     }
     strs_push(out, "]}")
     str_join(out, "")
@@ -370,7 +406,7 @@ fn summarized(io: IoCap, status: Str, code: Int, native: Bool, p: Plan, r: Resul
 
 fn empty_results() -> Results {
     Results(interp_out: strs_new(), interp_ok: ints_new(), native_run: ints_new(), native_out: strs_new(), native_ok: ints_new(),
-            passed: ints_new(), leg_i: ints_new(), leg_n: ints_new())
+            passed: ints_new(), leg_i: ints_new(), leg_n: ints_new(), order: ints_new(), order_out: strs_new())
 }
 
 fn report(io: IoCap, p: Plan, r: Results, failed: Int, json: Bool) -> Int {
@@ -388,6 +424,8 @@ fn report(io: IoCap, p: Plan, r: Results, failed: Int, json: Bool) -> Int {
             } else {
                 strs_push(out, ",\"native\":null")
             }
+            let seed = ints_get(r.order, i)
+            if seed > 0 { strs_push(out, ",\"order\":{\"seed\":" + int_to_str(seed) + ",\"output\":" + json_str(strs_get(r.order_out, i)) + "}") }
             strs_push(out, ",\"passed\":" + ut_bool(ok) + "}" + nl())
             continue
         }
@@ -400,6 +438,11 @@ fn report(io: IoCap, p: Plan, r: Results, failed: Int, json: Bool) -> Int {
         if ints_get(r.interp_ok, i) == 0 { strs_push(out, "      nazm run: " + strs_get(r.interp_out, i) + nl()) }
         if ints_get(r.native_run, i) == 1 && ints_get(r.native_ok, i) == 0 {
             strs_push(out, "      native:   " + strs_get(r.native_out, i) + nl())
+        }
+        let seed = ints_get(r.order, i)
+        if seed > 0 {
+            strs_push(out, "      order " + int_to_str(seed) + ": " + strs_get(r.order_out, i) + nl())
+            strs_push(out, "      again:    nazm test --schedule " + int_to_str(seed) + " --filter " + name + " " + strs_get(p.file, i) + nl())
         }
     }
     print(str_join(out, ""))
@@ -453,7 +496,9 @@ pub fn test_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, c: C
     cli_parse(io, c)
     let paths = tc_members(io, cli_values(c, 0), cli_values(c, 8))
     let json = cli_present(c, 1)
-    let interpret_only = cli_present(c, 2)
+    // One order of tasks is the interpreter's to run.
+    let interpret_only = cli_present(c, 2) || cli_present(c, 10)
+    let orders = if cli_present(c, 9) { to_int(cli_value(c, 9)) } else { 0 }
     let summary = cli_present(c, 3)
     let has_filter = cli_present(c, 4)
     let filter = cli_value(c, 4)
@@ -462,6 +507,7 @@ pub fn test_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, c: C
     let limits = strs_new()
     if cli_present(c, 6) { strs_push(limits, "--max-iterations"); strs_push(limits, cli_value(c, 6)) }
     if cli_present(c, 7) { strs_push(limits, "--max-depth"); strs_push(limits, cli_value(c, 7)) }
+    if cli_present(c, 10) { strs_push(limits, "--schedule"); strs_push(limits, cli_value(c, 10)) }
     // The driver is `NAZM_TEST_DRIVER` when it is set (the seam), else this executable.
     let mut driver = os_env_get("NAZM_TEST_DRIVER")
     if driver == "" && !tc_env_has(io, "NAZM_TEST_DRIVER") {
@@ -502,12 +548,12 @@ pub fn test_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, c: C
                 ints_push(keep.kind, ints_get(p.kind, i))
             }
         }
-        return run_cases(io, proc, sp, driver, keep, json, interpret_only, summary, has_filter, filter)
+        return run_cases(io, proc, sp, driver, keep, json, interpret_only, orders, summary, has_filter, filter)
     }
-    run_cases(io, proc, sp, driver, p, json, interpret_only, summary, has_filter, filter)
+    run_cases(io, proc, sp, driver, p, json, interpret_only, orders, summary, has_filter, filter)
 }
 
-fn run_cases(io: IoCap, proc: ProcessCap, sp: SpawnCap, driver: Str, p: Plan, json: Bool, interpret_only: Bool, summary: Bool,
+fn run_cases(io: IoCap, proc: ProcessCap, sp: SpawnCap, driver: Str, p: Plan, json: Bool, interpret_only: Bool, orders: Int, summary: Bool,
         has_filter: Bool, filter: Str) -> Int ! { io, spawn } {
     let r = empty_results()
     if strs_len(p.name) == 0 {
@@ -524,7 +570,7 @@ fn run_cases(io: IoCap, proc: ProcessCap, sp: SpawnCap, driver: Str, p: Plan, js
         exit_with(4)
         return 4
     }
-    for i in 0..strs_len(p.name) { run_case(proc, sp, io, driver, dir, i, p, i, interpret_only, r) }
+    for i in 0..strs_len(p.name) { run_case(proc, sp, io, driver, dir, i, p, i, interpret_only, orders, r) }
     tc_remove_tree(io, dir)
     let mut failed = 0
     for i in 0..ints_len(r.passed) { if ints_get(r.passed, i) == 0 { failed += 1 } }

@@ -43,6 +43,21 @@
   interpreter changes tasks only there, which makes few runs worth many.
 - **Not claimed:** that every order was tried, or anything about the runtime's own locks, which are F's.
 
+### As built (2027-01-02)
+- **How.** `OP_TURN` is put before each operation another task can see, when the program is loaded for a seed
+  (`toolchain/interp/load.nz`, `orders.nz`); there the task hands over and the scheduler picks the next with `@std/random`. A program
+  loaded without a seed has none of them and runs as before.
+- **The end of a task** is such a place too: it is told later, so others may go on before it is seen. Without that, "it has sent
+  its answer, so it has ended" was never wrong.
+- **How often tasks change** differs by seed, from every chance to one in eight. Some mistakes need many changes, others one task
+  that runs to its end first.
+- **The clock** of a seeded run is its own: it stands still while any task can go on, apart from 10 µs for each reading, and goes to
+  the next deadline when all wait. So a sleep takes no time and the same seed gives the same run. A wait on a socket is real.
+- **Every kind of case** is tried, not only `@test`: a recorded output that depends on the order is a mistake as well.
+- **Seeds are 1 to N**, not drawn: the same command gives the same answer, in CI too. `--schedule SEED` runs the interpreter only.
+- **A case without tasks** is run once more, which finds that out, and not N times.
+- **What the seed doesn't decide:** what comes from sockets, files, the date and random bytes.
+
 ## F. Sanitizers
 - **The runtime:** its C and the scheduler suite's programs under address and undefined-behaviour, and apart, thread.
   `cargo xtask contained sanitize`; in CI on Linux.

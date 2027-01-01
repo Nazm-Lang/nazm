@@ -12,9 +12,9 @@
 - [ ] 2.2 Cases, mutants, user documents
 
 ## E. Schedules
-- [ ] 3.1 The interpreter's seeded order, at channels, atomics and the outside
-- [ ] 3.2 `--schedules`, `--schedule`
-- [ ] 3.3 Programs that fail in one order only; mutants; user documents
+- [x] 3.1 The interpreter's seeded order, at channels, atomics and the outside
+- [x] 3.2 `--schedules`, `--schedule`
+- [x] 3.3 Programs that fail in one order only; mutants; user documents
 
 ## D. Coverage
 - [ ] 4.1 Counters at load; lines, functions, branches

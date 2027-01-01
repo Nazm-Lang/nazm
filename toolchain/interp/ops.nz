@@ -94,3 +94,5 @@ pub const OP_TSPAWN: Int = 42
 pub const OP_DEFEND: Int = 43
 /// Move slot `a`'s value out of it (`give`, `language-step-9` D2), or fail where something else holds part of it.
 pub const OP_GIVE: Int = 44
+/// Give way: before an operation another task can see, in a program run in the order of a seed (`orders.nz`).
+pub const OP_TURN: Int = 45

@@ -256,3 +256,6 @@ pub const SC_TIMEOUTS: Int = 3
 pub const SC_LIVE: Int = 4
 // Connections the program has made: a task waiting on a socket tries again at once after one.
 pub const SC_CONNECTS: Int = 5
+// 1 where the order of tasks comes from a seed (`orders.nz`), and that run's own clock, in nanoseconds.
+pub const SC_SEEDED: Int = 6
+pub const SC_CLOCK: Int = 7

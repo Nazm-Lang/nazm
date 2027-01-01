@@ -142,19 +142,22 @@ fn ip_document(io: IoCap, proc: ProcessCap, sp: SpawnCap, o: Opts, packages: Pac
     doc
 }
 
+// What `nazm test` asks of a run (`Watch`): the seed of the order of its tasks, -1 for none, and whether to say that it has none.
+pub fn ip_watch(seed: Int, say_alone: Bool) -> Watch { Watch(seed: seed, say_alone: say_alone) }
+
 // `nazm run --interpret FILE [-- ARGS]`: the status it ends with.
 pub fn ip_run(io: IoCap, out: OutCap, time: TimeCap, net: NetCap, proc: ProcessCap, sp: SpawnCap, rnd: RandomCap, o: Opts, packages: Packages, json: Bool,
-        program_args: Strs, max_iterations: Int, max_depth: Int, harness: Strs) -> Int {
+        program_args: Strs, max_iterations: Int, max_depth: Int, harness: Strs, w: Watch) -> Int {
     let over = strs_new()
     let doc = ip_document(io, proc, sp, o, packages, json, harness, over)
-    ip_run_with(doc, o.file, over, max_iterations, max_depth, program_args, json, out, io, time, net, proc, rnd)
+    ip_run_with(doc, o.file, over, max_iterations, max_depth, program_args, json, w, out, io, time, net, proc, rnd)
 }
 
-fn ip_run_with(doc: Str, file: Str, over: Strs, max_iterations: Int, max_depth: Int, program_args: Strs, json: Bool,
+fn ip_run_with(doc: Str, file: Str, over: Strs, max_iterations: Int, max_depth: Int, program_args: Strs, json: Bool, w: Watch,
         out: OutCap, io: IoCap, time: TimeCap, net: NetCap, proc: ProcessCap, rnd: RandomCap) -> Int {
     interp_run(doc, file, os_env_get("NAZM_LIBRARY"), if strs_len(over) > 0 { strs_get(over, 0) } else { "" }, strs_len(over) > 0,
             max_iterations, max_depth, program_args, json,
-            ip_env_set(io, "NAZM_MEMORY_REPORT"), ip_env_set(io, "NAZM_SCHED_REPORT"), ip_env_set(io, "NAZM_RESULT_REPORT"),
+            ip_env_set(io, "NAZM_MEMORY_REPORT"), ip_env_set(io, "NAZM_SCHED_REPORT"), ip_env_set(io, "NAZM_RESULT_REPORT"), w,
             out, io, time, net, proc, rnd)
 }
 

@@ -722,6 +722,10 @@ pub fn exec(p: Prog, vm: Vm, caps: Caps) -> Int {
             }
             base = nb
             pc = ints_get(p.fentry, f)
+        } else if op == OP_TURN {
+            pc += 1
+            status = X_YIELD
+            break
         } else {
             let x = other_op(p, vm, pc, op)
             if failed(vm) { break }

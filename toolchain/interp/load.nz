@@ -14,6 +14,7 @@ use "shapes.nz"
 use "num.nz"
 use "numkinds.nz"
 use "settle.nz"
+use "orders.nz"
 
 /// What the lowering keeps while it walks: the document, the program being built, and the static
 /// shape of the code — how deep the operand stack is, which regions are open, which loops.
@@ -55,6 +56,8 @@ struct L {
     dopen: Ints,
     xopen: Ints,
     dids: HashMap[Int, Int],
+    // Whether the order of tasks comes from a seed (`orders.nz`).
+    seeded: Bool,
 }
 
 // --- JSON access --------------------------------------------------------------------------------
@@ -184,6 +187,11 @@ fn emit(l: L, op: Int, a: Int, b: Int, c: Int, at: (Int, Int, Int)) -> Int {
     ints_len(p.op) - 1
 }
 
+/// The next instruction is an operation another task can see: in a seeded run the task gives way before it.
+fn turn(l: L, at: (Int, Int, Int)) {
+    if l.seeded { emit(l, OP_TURN, 0, 0, 0, at); }
+}
+
 fn pc(l: L) -> Int {
     ints_len(l.p.op)
 }
@@ -250,6 +258,7 @@ fn leave(l: L, depth: Int, at: (Int, Int, Int)) {
 /// of them does before it goes.
 fn joins(l: L, depth: Int, at: (Int, Int, Int)) {
     for i in depth..ints_get(l.nscope, 0) {
+        turn(l, at)
         let o = emit(l, OP_JOIN, 0, 0, 0, at)
     }
 }
@@ -367,12 +376,14 @@ fn stmt(l: L, s: Int, outer: (Int, Int, Int)) {
         block(l, g(l, s, "body"), false, at)
         ints_set(l.nscope, 0, ints_get(l.nscope, 0) - 1)
         // At the body, where the compiled join is (`N0417`'s site, SV8).
+        turn(l, at)
         let j = emit(l, OP_JOIN, 0, 0, 0, here(l, g(l, s, "body"), at))
     } else if op == "spawn" {
         let args = g(l, s, "args")
         for i in 0..len(l, args) {
             expr(l, nth(l, args, i), at)
         }
+        turn(l, at)
         let o = emit(l, OP_SPAWN, callee(l, gs(l, s, "callee")), len(l, args), 0, at)
         set_sp(l, sp(l) - len(l, args))
     } else {
@@ -681,6 +692,7 @@ fn expr(l: L, e: Int, outer: (Int, Int, Int)) {
         for i in 0..len(l, args) {
             expr(l, nth(l, args, i), at)
         }
+        turn(l, at)
         let o = emit(l, OP_TSPAWN, spawn_kind(gs(l, e, "builtin")), len(l, args), 0, at)
     } else if op == "builtin" {
         let args = g(l, e, "args")
@@ -716,6 +728,7 @@ fn expr(l: L, e: Int, outer: (Int, Int, Int)) {
                 0
             },
         }
+        if is_shared(canonical(id)) { turn(l, at) }
         let o = emit(l, OP_BUILTIN, canonical(id), len(l, args), name(l, gs(l, e, "type")), at)
         ints_set(l.p.d, o, lent)
     } else if arith_op(op) >= 0 && g(l, e, "lhs") >= 0 {
@@ -984,6 +997,11 @@ fn function(l: L, f: Int, index: Int) {
 
 /// The program `text` spells, or what kept it from loading.
 pub fn load(text: Str) -> Result[Prog, Str] {
+    load_for(text, false)
+}
+
+/// The same, to run in the order of a seed where `seeded`.
+pub fn load_for(text: Str, seeded: Bool) -> Result[Prog, Str] {
     let parsed = match json_parse_within(text, 10000) {
         Ok(d) => d,
         Err(e) => { return Err(f"the Core IR is not JSON: {e}") },
@@ -1023,7 +1041,7 @@ pub fn load(text: Str) -> Result[Prog, Str] {
             regs: ints_new(), rlocals: ints_new(), lreg: ints_new(), lsp: ints_new(),
             lhead: ints_new(), nscope: [0], lscope: ints_new(), brk: ints_new(), brkloop: ints_new(), errs: strs_new(),
             cells: hashmap_new[Str, Int](), inits: hashmap_new[Str, Int](),
-            foreign: hashmap_new[Str, Str](), dopen: ints_new(), xopen: ints_new(), dids: hashmap_new[Int, Int]())
+            foreign: hashmap_new[Str, Str](), dopen: ints_new(), xopen: ints_new(), dids: hashmap_new[Int, Int](), seeded: seeded)
     let root = json_root(doc)
     // `/3` keeps every `/2` field where it was and adds tables this interpreter does not yet read.
     let schema = gs(l, root, "schema")

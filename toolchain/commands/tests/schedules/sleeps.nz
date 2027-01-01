@@ -1,0 +1,26 @@
+// To be run in the order of a seed only, where an hour takes no time: the shorter sleep ends first in every order.
+
+use "@std/test"
+
+fn late(c: Chan[Int], tc: TimeCap, ms: Int) -> Int {
+    time_sleep_ms(ms)
+    chan_send_of(c, ms)
+    0
+}
+
+@test
+fn hour(sp: SpawnCap, tc: TimeCap) -> Result[Int, Str] {
+    let from = time_now_ms()
+    let c = chan_new_of[Int](1)
+    let got: Vec[Int] = []
+    scope {
+        spawn late(c, tc, 3600002)
+        spawn late(c, tc, 3600001)
+        spawn late(c, tc, 3600000)
+        for _ in 0..3 { chan_recv_of(c, got); }
+    }
+    assert_eq_int("first", got[0], 3600000)?
+    assert_eq_int("last", got[2], 3600002)?
+    while time_now_ms() < from + 3600010 { }
+    assert_true("the clock went on", time_now_ms() - from >= 3600010)
+}

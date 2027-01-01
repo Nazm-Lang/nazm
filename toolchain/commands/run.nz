@@ -66,6 +66,11 @@ pub fn run_cli() -> Cli {
         cli_conflicts(c, a, interpret)
     }
     cli_option(c, "", "member", "NAME", false, "", false, "In a workspace's directory, the member to run, by its package's name; needed where more than one has a `main`", "")
+    // For `nazm test` (`--schedules`): the seed of the order of tasks, and whether to say that the program started none.
+    for a in [cli_option(c, "", "schedule", "SEED", false, "", false, "", ""), cli_flag(c, "", "say-no-tasks", "", "")] {
+        cli_requires(c, a, interpret)
+        cli_hidden(c, a)
+    }
     c
 }
 
@@ -105,7 +110,8 @@ pub fn run_command(io: IoCap, out: OutCap, time: TimeCap, net: NetCap, proc: Pro
     if cli_present(c, 3) {
         let max_iterations = ru_int(cli_value(c, 4))
         let max_depth = ru_int(cli_value(c, 5))
-        exit_with(ip_run(io, out, time, net, proc, sp, rnd, o, packages, o.json, cli_values(c, 1), max_iterations, max_depth, harness))
+        let w = ip_watch(if cli_present(c, 17) { ru_int(cli_value(c, 17)) } else { 0 - 1 }, cli_present(c, 18))
+        exit_with(ip_run(io, out, time, net, proc, sp, rnd, o, packages, o.json, cli_values(c, 1), max_iterations, max_depth, harness, w))
         return 0
     }
     // The build: for the host, with Nazm's own code generator (the fast-to-compile backend; Cranelift is not carried), no heap limit,
