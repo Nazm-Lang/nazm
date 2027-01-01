@@ -516,9 +516,14 @@ pub fn ob_line(text: Str, at: Int) -> Int {
     line
 }
 
+// Where the first line of `text` begins: after the byte-order mark that may begin a file, which is no character of the line.
+fn ob_first_byte(text: Str) -> Int {
+    if str_len(text) >= 3 && str_byte(text, 0) == 239 && str_byte(text, 1) == 187 && str_byte(text, 2) == 191 { 3 } else { 0 }
+}
+
 pub fn ob_column(text: Str, at: Int) -> Int {
     let n = if at < str_len(text) { at } else { str_len(text) }
-    let mut begin = 0
+    let mut begin = ob_first_byte(text)
     for i in 0..n { if str_byte(text, i) == 10 { begin = i + 1 } }
     let mut col = 1
     for i in begin..n { if str_byte(text, i) < 128 || str_byte(text, i) >= 192 { col += 1 } }
@@ -593,7 +598,7 @@ pub fn ob_text_column(t: ObTexts, k: Int, at: Int) -> Int {
     let source = strs_get(t.source, k)
     let n = if at < str_len(source) { at } else { str_len(source) }
     let before = ob_text_newlines(t, k, at)
-    let begin = if before > 0 { ints_get(t.nls, ints_get(t.nlf, k) + before - 1) + 1 } else { 0 }
+    let begin = if before > 0 { ints_get(t.nls, ints_get(t.nlf, k) + before - 1) + 1 } else { ob_first_byte(source) }
     let mut col = 1
     for i in begin..n { if str_byte(source, i) < 128 || str_byte(source, i) >= 192 { col += 1 } }
     col

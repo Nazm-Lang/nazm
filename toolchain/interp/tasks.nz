@@ -39,7 +39,9 @@ fn place_at(io: IoCap, p: Prog, h: Heap, m: Int, lo: Int) -> Str {
     let stop = if lo > str_len(text) { str_len(text) } else { lo }
     let mut line = 1
     let mut col = 1
-    for i in 0..stop {
+    // A byte-order mark that begins the file is no character of its first line.
+    let first = if str_len(text) >= 3 && str_byte(text, 0) == 239 && str_byte(text, 1) == 187 && str_byte(text, 2) == 191 { 3 } else { 0 }
+    for i in first..stop {
         let b = str_byte(text, i)
         if b == 10 {
             line += 1

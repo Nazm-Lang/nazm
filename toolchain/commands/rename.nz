@@ -253,6 +253,25 @@ fn part_of(io: IoCap, f: Facts) -> Part {
 // replacement length, ordered within a file): sorted, each once.
 fn part_groups(p: Part, e_id: Strs, e_start: Ints, e_end: Ints, e_len: Ints) -> Strs {
     let groups = strs_new()
+    // Each file's edits are one run of the lists, in order: where the run begins and ends, and how much every edit before each one grew the text. A place is then
+    // found among its file's edits by halving, where a name has thousands of uses.
+    let files = strs_new()
+    let from = ints_new()
+    let to = ints_new()
+    let moved = ints_new()
+    let mut sum = 0
+    for k in 0..ints_len(e_start) {
+        if k == 0 || strs_get(e_id, k) != strs_get(e_id, k - 1) {
+            strs_push(files, strs_get(e_id, k))
+            ints_push(from, k)
+            ints_push(to, k)
+            sum = 0
+        }
+        ints_push(moved, sum)
+        sum += ints_get(e_len, k) - ints_get(e_end, k) + ints_get(e_start, k)
+        ints_set(to, ints_len(to) - 1, k + 1)
+    }
+    let mut last = 0
     for i in 0..strs_len(p.kind) {
         let places = strs_new()
         for q in 0..ints_get(p.count, i) {
@@ -260,23 +279,32 @@ fn part_groups(p: Part, e_id: Strs, e_start: Ints, e_end: Ints, e_len: Ints) -> 
             let id = strs_get(p.pid, at)
             let mut s = ints_get(p.ps, at)
             let mut e = ints_get(p.pe, at)
-            let mut delta = 0
-            let mut done = false
-            for k in 0..ints_len(e_start) {
-                if !done && strs_get(e_id, k) == id {
-                    let grew = ints_get(e_len, k) - ints_get(e_end, k) + ints_get(e_start, k)
-                    if ints_get(e_start, k) == s && ints_get(e_end, k) == e {
-                        s = s + delta
-                        e = s + ints_get(e_len, k)
-                        done = true
-                    } else if ints_get(e_end, k) <= s {
-                        delta += grew
+            if strs_len(files) > 0 {
+                if strs_get(files, last) != id {
+                    for z in 0..strs_len(files) {
+                        if strs_get(files, z) == id { last = z }
                     }
                 }
-            }
-            if !done {
-                s = s + delta
-                e = e + delta
+                if strs_get(files, last) == id {
+                    // The first edit that does not end at or before the place.
+                    let mut lo = ints_get(from, last)
+                    let end = ints_get(to, last)
+                    let mut hi = end
+                    while lo < hi {
+                        let mid = (lo + hi) / 2
+                        if ints_get(e_end, mid) <= s { lo = mid + 1 } else { hi = mid }
+                    }
+                    if lo < end && ints_get(e_start, lo) == s && ints_get(e_end, lo) == e {
+                        s = s + ints_get(moved, lo)
+                        e = s + ints_get(e_len, lo)
+                    } else {
+                        let delta = if lo < end { ints_get(moved, lo) } else {
+                            ints_get(moved, end - 1) + ints_get(e_len, end - 1) - ints_get(e_end, end - 1) + ints_get(e_start, end - 1)
+                        }
+                        s = s + delta
+                        e = e + delta
+                    }
+                }
             }
             strs_push(places, id + str_from_byte(0) + pad(s) + "-" + pad(e))
         }
@@ -513,6 +541,28 @@ pub fn rn_renameable(io: IoCap, d: Docs, k: Int, st: Int, en: Int) -> Rn {
 }
 
 // `text` with the edits `from..from+n` of (`starts`, `ends`) replaced by `new_name`.
+// Put the place `s..e` among `starts` and `ends`, a set kept in order; whether it was not there yet.
+fn place_in(starts: Ints, ends: Ints, s: Int, e: Int) -> Bool {
+    let mut lo = 0
+    let mut hi = ints_len(starts)
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if ints_get(starts, mid) < s || (ints_get(starts, mid) == s && ints_get(ends, mid) < e) { lo = mid + 1 } else { hi = mid }
+    }
+    if lo < ints_len(starts) && ints_get(starts, lo) == s && ints_get(ends, lo) == e { return false }
+    ints_push(starts, 0)
+    ints_push(ends, 0)
+    let mut w = ints_len(starts) - 1
+    while w > lo {
+        ints_set(starts, w, ints_get(starts, w - 1))
+        ints_set(ends, w, ints_get(ends, w - 1))
+        w -= 1
+    }
+    ints_set(starts, lo, s)
+    ints_set(ends, lo, e)
+    true
+}
+
 fn apply_edits(text: Str, starts: Ints, ends: Ints, from: Int, n: Int, new_name: Str) -> Str {
     let parts = strs_new()
     let mut at = 0
@@ -698,6 +748,8 @@ fn workspace_plan(io: IoCap, d: Docs, k: Int, p: Rn, f: Facts, m: Int, ds: Int, 
         let ge = entity_at(g, abs_s, abs_e)
         if ge < 0 { return rn_fail_all(p, "refused: the declaration is no entity in a compilation that contains it") }
         holding += 1
+        let same_text = ints_new()
+        for q in 0..strs_len(ids) { ints_push(same_text, 0) }
         // The declaration, then the uses.
         for u in 0..fx_ref_use_count(g, ge) + 1 {
             let a = if u == 0 { fx_ref_decl_start(g, ge) } else { fx_ref_use_start(g, ge, u - 1) }
@@ -717,30 +769,16 @@ fn workspace_plan(io: IoCap, d: Docs, k: Int, p: Rn, f: Facts, m: Int, ds: Int, 
                 vec_push(per_es, ints_new())
                 slot = strs_len(per_ids) - 1
             }
-            if strs_get(per_texts, slot) != fx_module_text(g, um) { return rn_fail_all(p, "the document is not at the version asked about") }
+            // Once for each module of this compilation: a text is long, and its uses are many.
+            if ints_get(same_text, um) == 0 {
+                if strs_get(per_texts, slot) != fx_module_text(g, um) { return rn_fail_all(p, "the document is not at the version asked about") }
+                ints_set(same_text, um, 1)
+            }
             let st = vec_get(per_ss, slot)
             let en = vec_get(per_es, slot)
             let ls = a - fx_module_base(g, um)
             let le = b - fx_module_base(g, um)
-            let mut dup = false
-            for z in 0..ints_len(st) {
-                if ints_get(st, z) == ls && ints_get(en, z) == le { dup = true }
-            }
-            if !dup {
-                // A set kept in order.
-                let mut pos = ints_len(st)
-                while pos > 0 && (ints_get(st, pos - 1) > ls || (ints_get(st, pos - 1) == ls && ints_get(en, pos - 1) > le)) { pos -= 1 }
-                ints_push(st, 0)
-                ints_push(en, 0)
-                let mut w = ints_len(st) - 1
-                while w > pos {
-                    ints_set(st, w, ints_get(st, w - 1))
-                    ints_set(en, w, ints_get(en, w - 1))
-                    w -= 1
-                }
-                ints_set(st, pos, ls)
-                ints_set(en, pos, le)
-            }
+            place_in(st, en, ls, le)
         }
     }
     if holding == 0 { return rn_fail_all(p, "refused: no compilation of the workspace contains it") }

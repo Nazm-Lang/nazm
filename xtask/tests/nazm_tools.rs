@@ -343,6 +343,69 @@ fn the_shipped_nazm_runs_what_the_language_allows_and_explains_what_it_does_not(
         Some(0)
     );
 
+    // The mark is no character of the first line, in a front end's error and in a failed run's place.
+    std::fs::write(&file, "\u{feff}fn main() { let xs = [1]; print(xs[7]) }\n").unwrap();
+    let ran = run(&nazm, &["run", "--interpret", path], "");
+    let err = String::from_utf8_lossy(&ran.stderr);
+    assert!(err.contains(":1:35"), "{err}");
+    std::fs::write(&file, "\u{feff}fn main() { print(zz) }\n").unwrap();
+    let checked = run(&nazm, &["check", path], "");
+    let err = String::from_utf8_lossy(&checked.stderr);
+    assert!(err.contains(":1:19\n"), "{err}");
+    // The frozen `nazm` writes a path on Windows as it is typed, this one with `/`.
+    let kept = run(&seed(), &["check", path], "").stderr;
+    assert_eq!(
+        err.replace('\\', "/"),
+        String::from_utf8_lossy(&kept).replace('\\', "/")
+    );
+
+    // A comment's space, and a list a `for` goes over.
+    std::fs::write(
+        &file,
+        "fn main() {\nfor x in[1, 2] { print(x) } /* a */ }\n",
+    )
+    .unwrap();
+    assert_eq!(run(&nazm, &["fmt", path], "").status.code(), Some(0));
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "fn main() {\n    for x in [1, 2] { print(x) } /* a */\n}\n"
+    );
+
+    // A package's file under its package's own source root, given: its dependency is found, as without the option.
+    for (at, text) in [
+        ("geo/nazm.toml", "schema = \"nazm.package/1\"\n\n[package]\nname = \"geo\"\nversion = \"0.1.0\"\n"),
+        ("geo/src/lib.nz", "pub fn area(w: Int, h: Int) -> Int { w * h }\n"),
+        (
+            "app/nazm.toml",
+            "schema = \"nazm.package/1\"\n\n[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"main.nz\"\n\n\
+             [dependencies]\ngeo = { path = \"../geo\", version = \"0.1.0\" }\n",
+        ),
+        ("app/src/main.nz", "use \"geo:lib.nz\"\nfn main() { print(area(2, 3)) }\n"),
+    ] {
+        let to = work.path().join(at);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::write(to, text).unwrap();
+    }
+    let main = work.path().join("app/src/main.nz");
+    let main = main.to_str().unwrap();
+    let src = work.path().join("app/src");
+    let src = src.to_str().unwrap();
+    for args in [
+        vec!["snapshot", "--json", "--root", main],
+        vec!["diagnostics", "--json", "--root", main],
+        vec!["core-ir", main],
+        vec!["check", "--no-cache", main],
+    ] {
+        let given = [&args[..], &["--source-root", src]].concat();
+        let own = run(&nazm, &given, "");
+        let err = String::from_utf8_lossy(&own.stderr);
+        assert_eq!(own.status.code(), Some(0), "{given:?}: {err}");
+        if cfg!(unix) && !args.contains(&"core-ir") {
+            assert_eq!(own.stdout, run(&seed(), &given, "").stdout, "{given:?}");
+        }
+        assert_eq!(own.stdout, run(&nazm, &args, "").stdout, "{given:?}");
+    }
+
     // The help names no compiler this `nazm` does not have.
     let ran = run(&nazm, &["--help"], "");
     let out = String::from_utf8_lossy(&ran.stdout);

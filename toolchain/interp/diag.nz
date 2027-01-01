@@ -32,7 +32,8 @@ pub fn render_labelled(code: Str, message: Str, lab: Str, help: Str, file: Str, 
     let start = if lo > n { n } else { lo }
     // The line the span starts on, from 1, and where it begins.
     let mut line = 1
-    let mut line_start = 0
+    // A byte-order mark that begins the file is no character of its first line.
+    let mut line_start = if str_len(text) >= 3 && str_byte(text, 0) == 239 && str_byte(text, 1) == 187 && str_byte(text, 2) == 191 { 3 } else { 0 }
     for i in 0..start {
         if str_byte(text, i) == 10 {
             line += 1
