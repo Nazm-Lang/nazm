@@ -1,0 +1,24 @@
+// What `@std/time`, `random` and `log` ask of the system, with no file, socket or program (`sandbox.sh`).
+use "@std/time";
+use "@std/random";
+use "@std/log";
+use "@std/hash";
+fn ok[T, E](what: Str, r: Result[T, E]) -> Option[T] { match r { Ok(v) => { println(what + " ok"); Some(v) }, Err(_) => { println(what + " FAILED"); None } } }
+fn is(what: Str, b: Bool) { println(what + (if b { " ok" } else { " FAILED" })) }
+fn twice(back: Chan[Int], n: Int) { chan_send_of(back, n * 2); }
+fn main(out: OutCap, t: TimeCap, r: RandomCap, sp: SpawnCap) -> Int ! { io, spawn } {
+    let start = time_now(t);
+    time_sleep(t, time_duration_ms(5));
+    is("time_elapsed", time_duration_to_ms(time_elapsed(t, start)) >= 5);
+    is("time_wall", str_len(time_format_rfc3339(time_utc(time_wall(t)))) > 0);
+    ok("random_bytes", random_bytes(r, bytes_new(64)));
+    is("random_seed", random_seed(r) != random_seed(r));
+    is("log_info", log_info(out, log_new(LogLevel.Info), "said", log_fields()) >= 0);
+    let back = chan_new_of[Int](64);
+    scope { for i in 0..64 { spawn twice(back, i); } }
+    chan_close_of(back);
+    let all: Vec[Int] = vec_new();
+    while chan_recv_of(back, all) {}
+    is("spawn", vec_len(all) == 64);
+    0
+}

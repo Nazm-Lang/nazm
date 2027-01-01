@@ -212,7 +212,11 @@ found only by reading all of it.
 
 - Capabilities are coarse: an `IoCap` authorises every file alike, and the one narrower kind is
   `OutCap`, the standard streams. No per-file or per-directory kind exists, and revocation is
-  outside the model by design (area 6). *Narrowed in N79.*
+  outside the model by design (area 6). *Narrowed in N79.* *Narrowed in 0.14:* `--sandbox` has the operating system
+  hold the whole program to `main`'s capabilities, and `--allow-read`, `--allow-write`, `--allow-port` and `--allow-run`
+  narrow them to folders, ports and programs (`spec.md`, *What the system enforces*). Off unless asked for, and new.
+  Not held: which host is reached (the systems limit ports, not names), time, memory and processor use; on Windows
+  neither ports nor single programs; on Linux, a file's being there and its size can still be asked.
 - An undeclared function in another module is assumed to have every effect, `{ io, spawn }`: its
   interface publishes no set. That is an effect assumption and grants nothing — since N104 no
   function inherits authority — but it makes such a call count against a caller's declared set

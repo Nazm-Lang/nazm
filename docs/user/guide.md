@@ -436,8 +436,48 @@ authority is threaded from `main`'s parameters to every function that needs it.
 Hand a function less than everything: an `OutCap` authorises `print` and `eprint` and nothing
 else, and an `IoCap` is accepted wherever one is expected —
 `fn log(o: OutCap, n: Int) -> Int ! { io }`, called as `log(io, 42)`, cannot read or write a file. The checking
-is static: a capability costs nothing at runtime, and it does not sandbox the program.
-`docs/user/spec.md`, *Effects* and *Capabilities*, is the law.
+is static and costs nothing at runtime; to have the operating system hold the running program to it as well, build
+with `--sandbox`. `docs/user/spec.md`, *Effects* and *Capabilities*, is the law.
+
+### A command runner the system holds to its word
+
+A program that starts other programs is the kind a mistake turns into a hole. This one takes a `ProcessCap` and no
+`IoCap` or `NetCap`, so the checker already refuses any line of it that opens a file or a socket:
+
+```nazm
+use "@std/ioerror";
+use "@std/process";
+use "@std/text";
+
+fn run(p: ProcessCap, sp: SpawnCap, program: Str, args: Strs) -> Str ! { io, spawn } {
+    match process_run(p, sp, program, args, bytes_new(0)) {
+        Ok(out) => if out.status == 0 { text_trim(out.stdout) } else { "failed: " + int_to_str(out.status) },
+        Err(e) => "not started: " + io_error_show(e),
+    }
+}
+
+fn main(out: OutCap, p: ProcessCap, sp: SpawnCap) -> Int ! { io, spawn } {
+    println(run(p, sp, "/bin/echo", ["hello; cat /etc/passwd"]));
+    println(run(p, sp, "/bin/cat", ["/etc/passwd"]));
+    0
+}
+```
+
+There is no shell in between: the arguments reach `echo` as they are written, so the `;` in the first starts nothing.
+What the checker cannot see is what the *other* program does. On macOS and Linux, build it so that the system allows
+one program and nothing else:
+
+```sh
+nazm build --allow-run /bin/echo runner.nz
+```
+
+Now the first line prints its text and the second says `not started`, whatever the program asks for. What it does start
+is held to the same limits: it opens no file of yours and no socket, and starts nothing that was not named. Without the
+option, both commands run.
+
+`--allow-read DIR`, `--allow-write DIR` and `--allow-port PORT` narrow an `IoCap` and a `NetCap` the same way, and
+`nazm run` takes the same options. The options are new and may still change. What they hold on each system, and what they
+do not, is in `docs/user/spec.md`, *What the system enforces*.
 
 ## Where values come from
 

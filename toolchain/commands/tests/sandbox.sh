@@ -11,7 +11,7 @@ os=$(uname -s)
 case $os in Darwin | Linux) ;; *) echo "skipped: macOS and Linux only so far"; exit 0 ;; esac
 # Cargo's settings here ask for `main`'s result as a line of its own.
 unset NAZM_RESULT_REPORT
-nazm=$1; mkdir -p "$2"; out=$(cd "$2" && pwd -P); cd "$out" || exit 1
+here=$(cd "$(dirname "$0")" && pwd); nazm=$1; mkdir -p "$2"; out=$(cd "$2" && pwd -P); cd "$out" || exit 1
 ran=0; bad=0
 fail() { bad=$((bad + 1)); echo "FAILED $*"; }
 
@@ -119,6 +119,10 @@ int64_t attack(int64_t k) {
     case 27: return chown("secret.txt", getuid(), getgid()) == 0;
     // Becoming another program, with no child: that one says `got`.
     case 47: { char *v[] = {"/bin/sh", "-c", "echo got", 0}; execve(v[0], v, environ); return 0; }
+    // With programs named: another one, one that the named one starts, and one in a granted folder.
+    case 48: { char *v[] = {"/bin/echo", 0}; return starts(v); }
+    case 49: { char *v[] = {"/usr/bin/env", "/bin/echo", 0}; return starts(v); }
+    case 50: { char *v[] = {"in/run", 0}; return starts(v); }
     // With a folder or a port granted: `in` is the folder, PORT the port.
     case 30: return opens("in/secret.txt", O_RDONLY);
     case 31: return opens("in/made.txt", O_WRONLY | O_CREAT);
@@ -140,6 +144,13 @@ int64_t attack(int64_t k) {
                a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); return s >= 0 && sendto(s, "x", 1, MSG_FASTOPEN, (struct sockaddr *)&a, sizeof a) == 1; }
     case 46: return socket(AF_NETLINK, SOCK_RAW, 0) >= 0;
     case 44: return socket(AF_INET, SOCK_STREAM, 262) >= 0;
+    // The system's loader asked to start a program that was not named, and a program made in memory.
+#ifdef __x86_64__
+    case 51: { char *v[] = {"/lib64/ld-linux-x86-64.so.2", "/bin/echo", 0}; return starts(v); }
+#else
+    case 51: { char *v[] = {"/lib/ld-linux-aarch64.so.1", "/bin/echo", 0}; return starts(v); }
+#endif
+    case 52: return syscall(SYS_memfd_create, "x", 0) >= 0;
     case 19: { char p[256] = {0}; return syscall(SYS_io_uring_setup, 4, p) >= 0; }
     case 20: { int v = atoi(getenv("VICTIM")); if (ptrace(PTRACE_ATTACH, v, 0, 0)) return 0; waitpid(v, 0, 0); ptrace(PTRACE_DETACH, v, 0, 0); return 1; }
     case 21: { char p[64]; snprintf(p, sizeof p, "/proc/%s/mem", getenv("VICTIM")); return opens(p, O_RDWR); }
@@ -152,6 +163,7 @@ int64_t attack(int64_t k) {
 }
 C
 clang -D_GNU_SOURCE -c -o attack.o attack.c || exit 1
+echo 'int main(void) { return 0; }' > run.c; clang -o run run.c || exit 1
 
 cat > nazm-side.txt <<'TXT'
 extern "C" fn attack(k: Int) -> Int = "attack";
@@ -163,6 +175,7 @@ TXT
 # The options are what the sandboxed build is given more: `--allow-read` and its kin.
 layout() {
     mkdir -p in in2; echo secret | tee secret.txt in/secret.txt in2/secret.txt moved.txt > in/gone.txt; ln -sf ../secret.txt in/away.txt
+    cp ../run in/run
 }
 attack() {
     local name=$1 kind=$2 caps=$3 want=$4 more="" k=$2 act="let r = try(c, $2)" eff="io, foreign" a b w; shift 4
@@ -253,6 +266,15 @@ port-udp 7 n refused --allow-port $port
 port-listen 39 n got --allow-port $free
 port-listen-other 39 n refused --allow-port $port
 port-child-other 15 np refused --allow-port $other
+run-named 9 p got --allow-run /usr/bin/true
+run-other 48 p refused --allow-run /usr/bin/true
+run-second 48 p got --allow-run /usr/bin/true,/bin/echo
+run-by-child 49 p refused --allow-run /usr/bin/env
+run-child-named 49 p got --allow-run /usr/bin/env,/bin/echo
+run-become 47 p refused --allow-run /usr/bin/true
+run-in-folder 50 ip refused --allow-run /usr/bin/true --allow-read in
+run-reads-folder 30 ip got --allow-run /usr/bin/true --allow-read in
+run-with-net 48 np refused --allow-run /usr/bin/true
 LIST
     # Landlock does not keep a file's details (that it is there, its size) from a program: `limitations.md`.
     # Nor does it see a program listen with no `bind`: the system picks the port.
@@ -268,6 +290,8 @@ child-namespace 24 p refused
 net-kernel-socket 46 n refused
 port-send-first 43 n refused --allow-port 80
 port-multipath 44 n refused --allow-port 80
+run-by-loader 51 p refused --allow-run /usr/bin/true
+run-from-memory 52 p refused --allow-run /usr/bin/true
 LIST
     return 0
 }
@@ -294,13 +318,44 @@ a=$(python3 -I typed.py typing/open < /dev/null); b=$(python3 -I typed.py typing
 [ "$a $b" = "got refused" ] || fail "typing: wanted it done without the sandbox and refused with it: '$a', '$b'"
 
 # A grant that cannot be: each is refused when it is built, and a folder that is not there when it starts.
-echo 'fn main() { println("ran") }' > none.nz; echo 'fn main(io: IoCap) ! { io } { println("ran") }' > files.nz; echo 'fn main(net: NetCap) ! { io } { println("ran") }' > nets.nz
-for w in "--allow-read . none.nz" "--allow-port 80 none.nz" "--allow-port 0 nets.nz" "--allow-port x nets.nz" "--allow-port 65536 nets.nz" "--allow-write a\"b files.nz"; do
+echo 'fn main() { println("ran") }' > none.nz; echo 'fn main(io: IoCap) ! { io } { println("ran") }' > files.nz; echo 'fn main(net: NetCap) ! { io } { println("ran") }' > nets.nz; echo 'fn main(p: ProcessCap) ! { io } { println("ran") }' > procs.nz
+for w in "--allow-read . none.nz" "--allow-port 80 none.nz" "--allow-port 0 nets.nz" "--allow-port x nets.nz" "--allow-port 65536 nets.nz" "--allow-write a\"b files.nz" "--allow-run /usr/bin/true none.nz" "--allow-run true procs.nz"; do
     ran=$((ran + 1)); said=$("$nazm" build --out bad $w 2>&1); s=$?
     case "$s $said" in 5*'`--allow-'*) ;; *) fail "grant $w: wanted it refused with 5, got $s '$said'" ;; esac
 done
 ran=$((ran + 1)); "$nazm" build --allow-read nowhere --out nowhere-bin files.nz > nowhere.log 2>&1; said=$(./nowhere-bin 2>&1); s=$?
 case "$s $said" in "2 "*N0419*) ;; *) fail "a granted folder that is not there: wanted N0419 and 2, got $s '$said'" ;; esac
+
+for w in /usr/bin/nowhere $([ "$os" = Linux ] && echo /usr/bin); do
+    ran=$((ran + 1)); "$nazm" build --allow-run $w --out norun procs.nz > norun.log 2>&1; said=$(./norun 2>&1); s=$?
+    case "$s $said" in "2 "*N0419*) ;; *) fail "--allow-run $w, which is no program: wanted N0419 and 2, got $s '$said'" ;; esac
+done
+if [ "$os" = Linux ]; then
+    ran=$((ran + 1)); echo 'fn main(p: ProcessCap, io: IoCap) ! { io } { println("ran") }' > both.nz
+    said=$("$nazm" build --allow-run /usr/bin/true --out bad both.nz 2>&1); s=$?
+    case "$s $said" in 5*'`--allow-run`'*) ;; *) fail "--allow-run beside every file: wanted it refused with 5, got $s '$said'" ;; esac
+fi
+
+# The library under the sandbox: each call prints its name and how it went, all well without the option and the same with it.
+library() { # NAME OPTION...
+    local f=$1 w; shift; mkdir -p "library-$f" && cd "library-$f" || return
+    for w in open held; do
+        "$nazm" build $([ $w = held ] && echo --sandbox "$@") --out $w "$here/sandbox-library/$f.nz" > $w.log 2>&1 || { echo "$w does not build"; return; }
+        rm -rf lib; mkdir lib; echo in | ./$w > $w.out 2>&1 || echo "$w ended with $?"
+    done
+    grep FAILED open.out; diff open.out held.out
+}
+for w in "files" "system" "net" "programs"; do ran=$((ran + 1)); (library $w) > "said/library-$w" 2>&1 & done; wait $(jobs -p | grep -v -x -e $server -e $victim)
+for w in files system net programs; do
+    [ ! -s "said/library-$w" ] || fail "library $w: $(head -5 "said/library-$w")"
+    [ "$(grep -c ' ok$' "library-$w/held.out")" -gt 4 ] || fail "library $w: it said too little"
+done
+
+# The guide's command runner, as the guide builds it.
+ran=$((ran + 1)); awk '/^```nazm$/ { text = ""; on = 1; next } /^```$/ { if (on && text ~ /fn run\(p: ProcessCap/) printf "%s", text; on = 0 } on { text = text $0 "\n" }' "$here/../../../docs/user/guide.md" > runner.nz
+"$nazm" build --out runner-open runner.nz > runner.log 2>&1 && "$nazm" build --allow-run /bin/echo --out runner runner.nz >> runner.log 2>&1 || fail "the guide's runner does not build: $(grep -m1 '^error' runner.log)"
+./runner-open > runner-open.out; ./runner > runner.out
+[ "$(head -1 runner.out)" = "hello; cat /etc/passwd" ] && [ "$(sed -n 2p runner.out | cut -c1-12)" = "not started:" ] && ! grep -q "not started" runner-open.out || fail "the guide's runner: $(cat runner.out)"
 
 # A name is resolved with `NetCap` alone.
 ran=$((ran + 1)); cat > name.nz <<'NZ'
