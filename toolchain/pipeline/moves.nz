@@ -16,7 +16,12 @@
 //     local releases nothing, as it does for one never assigned).
 //
 // Those `drop _l` on the source's paths are deleted; the failure blocks' are kept. Anything else is
-// left as it is: no conditional drop is introduced. The validator (`verify.nz`) checks the result,
+// left as it is: no conditional drop is introduced.
+//
+// A program that gives values away (`give`, `language-step-9` D2) sees counts: a value another name still holds is
+// not given. So a local that may hold what the program gives keeps its reference to the end of its scope, as the
+// language and the interpreter have it: neither this pass nor `borrows.nz` takes it (`given`).
+// The validator (`verify.nz`) checks the result,
 // and `mutants.nz` holds the validator to a drop after a move and a move of a local used later.
 
 use "mir.nz"
@@ -28,17 +33,40 @@ use "@std/text"
 /// changed.
 pub fn moves(p: MirProgram, tt: TypeTable) -> MirProgram ! {} {
     let fns: Vec[MirFn] = vec_new()
-    for f in p.fns { vec_push(fns, if f.foreign == "" { moves_fn(f, tt) } else { f }) }
+    let gives = given(p, tt)
+    for f in p.fns { vec_push(fns, if f.foreign == "" { moves_fn(f, tt, gives) } else { f }) }
     MirProgram(fns: fns, entry: p.entry, seed_boxes: p.seed_boxes, index_seed: p.index_seed, pointer: p.pointer)
+}
+
+/// The types of storage the program gives away somewhere: the sequences and `Bytes` in what each `give` gives.
+pub fn given(p: MirProgram, tt: TypeTable) -> Strs ! {} {
+    let out = strs_new()
+    for f in p.fns {
+        for b in f.blocks {
+            for s in b.stmts {
+                match s {
+                    Stmt.Assign(dst: _, value: Rvalue.Primitive(op: op, elem: e, args: _), unwind: _) => {
+                        if op == "give" {
+                            let all = strs_new()
+                            held_types(tt, e, all)
+                            for x in all { if stores(tt, x) { strs_push(out, x) } }
+                        }
+                    },
+                    _ => {},
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The locals the pass may move: owning, not parameters, not a closure's captures, not task lists,
 /// not borrowed into.
-fn movable(f: MirFn, tt: TypeTable) -> Ints {
+fn movable(f: MirFn, tt: TypeTable, gives: Strs) -> Ints {
     let ok = ints_new()
     for i in 0..vec_len(f.locals) {
         let t = vec_get(f.locals, i).ty
-        ints_push(ok, if i >= f.params && t != "Tasks" && managed(tt, t) { 1 } else { 0 })
+        ints_push(ok, if i >= f.params && t != "Tasks" && managed(tt, t) && !may_hold(tt, t, gives) { 1 } else { 0 })
     }
     for c in f.captures { if c >= 0 && c < ints_len(ok) { ints_set(ok, c, 0) } }
     for b in f.blocks {
@@ -59,8 +87,8 @@ fn movable(f: MirFn, tt: TypeTable) -> Ints {
     ok
 }
 
-fn moves_fn(f: MirFn, tt: TypeTable) -> MirFn {
-    let ok = movable(f, tt)
+fn moves_fn(f: MirFn, tt: TypeTable, gives: Strs) -> MirFn {
+    let ok = movable(f, tt, gives)
     // A copy of the blocks, whose copies become moves as the pass goes; `gone` marks the drops
     // deleted so far (removed at the end, so positions stay put meanwhile).
     let blocks: Vec[Block] = vec_new()

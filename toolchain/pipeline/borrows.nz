@@ -24,6 +24,7 @@
 use "mir.nz"
 use "types.nz"
 use "ops.nz"
+use "moves.nz"
 use "@std/hashmap"
 use "@std/text"
 
@@ -31,7 +32,9 @@ use "@std/text"
 /// changed.
 pub fn borrows(p: MirProgram, tt: TypeTable) -> MirProgram ! {} {
     let fns: Vec[MirFn] = vec_new()
-    for f in p.fns { vec_push(fns, if f.foreign == "" { borrows_fn(f, tt) } else { f }) }
+    // What the program gives keeps every reference (`moves.nz`, `given`).
+    let gives = given(p, tt)
+    for f in p.fns { vec_push(fns, if f.foreign == "" { borrows_fn(f, tt, gives) } else { f }) }
     MirProgram(fns: fns, entry: p.entry, seed_boxes: p.seed_boxes, index_seed: p.index_seed, pointer: p.pointer)
 }
 
@@ -66,7 +69,7 @@ fn read_base(v: Rvalue) -> Int {
     }
 }
 
-fn borrows_fn(f: MirFn, tt: TypeTable) -> MirFn {
+fn borrows_fn(f: MirFn, tt: TypeTable, gives: Strs) -> MirFn {
     let n = vec_len(f.locals)
     let kind = ints_new()
     let defs = ints_new()
@@ -83,7 +86,7 @@ fn borrows_fn(f: MirFn, tt: TypeTable) -> MirFn {
                 Stmt.Assign(dst: d, value: v, unwind: _) => {
                     ints_set(defs, d, ints_get(defs, d) + 1)
                     let from = read_base(v)
-                    if from >= 0 && d >= f.params && managed(tt, vec_get(f.locals, d).ty) {
+                    if from >= 0 && d >= f.params && managed(tt, vec_get(f.locals, d).ty) && !may_hold(tt, vec_get(f.locals, d).ty, gives) {
                         ints_set(kind, d, 1)
                         ints_push(vec_get(bases, d), from)
                         any = true

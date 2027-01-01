@@ -648,7 +648,7 @@ accepts.
 | `continue_statement` | `"continue" , [ IDENT ] , ";"` |
 | `scope_statement` | `"scope" , block` |
 | `defer_statement` | `"defer" , block` |
-| `spawn_statement` | `"spawn" , IDENT , "(" , [ arguments ] , ")" , ";"` |
+| `spawn_statement` | `"spawn" , IDENT , "(" , [ [ "give" ] , expression , { "," , [ "give" ] , expression } ] , ")" , ";"` |
 | `expression_statement` | `expression , ";"` |
 | `expression` | `disjunction` |
 | `disjunction` | `conjunction , { "\|\|" , conjunction }` |
@@ -1539,8 +1539,11 @@ fn main() -> Int { let mut n = 0; { defer { n = n + 1; } n = 10; } n }
 ### `spawn_statement`
 
 ```ebnf
-spawn_statement = "spawn" , IDENT , "(" , [ arguments ] , ")" , ";" ;
+spawn_statement = "spawn" , IDENT , "(" , [ [ "give" ] , expression , { "," , [ "give" ] , expression } ] , ")" , ";" ;
 ```
+
+`give` is a word only here, before a local's name: the local's value moves into the task
+(`N0640`, `N0641`).
 
 ```nazm
 fn w(c: Chan, n: Int) -> Int { 0 } fn main(t: SpawnCap) -> Int { let c = chan_new(1); scope { spawn w(c, 1); } 0 }

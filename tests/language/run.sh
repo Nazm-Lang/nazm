@@ -17,13 +17,21 @@ one() {
         diff "$here/cases/$name.err" "$got.errors" || echo "FAILED $name: other errors (above)"
         return
     fi
+    "$nazm" core-ir --json --with-sources "$source" > "$got.cir" 2> /dev/null
+    if [ -n "${NAZM_PIPELINE:-}" ]; then
+        # The MIR validator against its mutants (`toolchain/pipeline/mutants.nz`), which hold what only these programs have.
+        "$NAZM_PIPELINE" mutants "$got.cir" > "$got.mutants" 2>&1 || { echo "FAILED $name: the validator misses a mutant"; grep '^missed' "$got.mutants" | head -5; }
+    fi
     "$nazm" fmt --check "$source" > "$got.fmt" 2>&1 || echo "FAILED $name: not as \`nazm fmt\` writes it"
     for how in interpret llvm nazm; do
+        if [ $how != interpret ]; then export NAZM_MEMORY_REPORT=1; else unset NAZM_MEMORY_REPORT; fi
         if [ $how = interpret ]; then
             "$nazm" run --interpret "$source" > "$got.$how" 2> "$got.$how.err" < /dev/null
         else
             "$nazm" build --backend $how "$source" -o "$got-$how.exe" > /dev/null 2> "$got.$how.err" && "$got-$how.exe" > "$got.$how" 2>> "$got.$how.err" < /dev/null
         fi || { echo "FAILED $name, $how: ended with a failure"; head -5 "$got.$how.err"; }
+        # What the program allocated it gave back, when it counted that.
+        grep '^nazm-memory:' "$got.$how.err" | grep -qE 'live=[1-9]' && { echo "FAILED $name, $how: storage never given back"; grep '^nazm-memory:' "$got.$how.err"; }
         tr -d '\r' < "$got.$how" | diff "$here/cases/$name.out" - || echo "FAILED $name, $how: wrote something else (above)"
     done
 }

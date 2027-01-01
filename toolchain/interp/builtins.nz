@@ -76,6 +76,9 @@ pub fn canonical(id: Int) -> Int {
         B_VEC_PUSH
     } else if id == B_INTS_POP || id == B_STRS_POP {
         B_VEC_POP
+    } else if id == B_CHAN_GIVE {
+        // The value was moved out of its local (`OP_GIVE`): the channel's reference is the only one left.
+        B_CHAN_SEND_OF
     } else {
         id
     }

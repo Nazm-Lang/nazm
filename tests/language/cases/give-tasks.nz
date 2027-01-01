@@ -1,0 +1,88 @@
+// Many tasks at once: given to tasks and through channels, and killed with values queued. Also the thread
+// sanitizer's program (`tests/language/README.md`).
+use "@std/supervise"
+
+struct Job { id: Int, data: Ints, words: Strs }
+
+fn work(from: Chan[Job], to: Chan[Job]) {
+    let got: Vec[Job] = []
+    while chan_recv_of(from, got) {
+        let job = vec_pop(got)
+        ints_push(job.data, job.id);
+        strs_push(job.words, f"w{job.id}");
+        chan_give(to, job);
+    }
+}
+
+fn feed(to: Chan[Job], n: Int) {
+    for i in 0..n {
+        let job = Job(id: i, data: [i, i + 1], words: [f"a{i}"])
+        chan_give(to, job);
+    }
+}
+
+fn own(out: Chan[Int], job: Job) {
+    for i in 0..20 { ints_push(job.data, i); }
+    strs_push(job.words, "own");
+    chan_send_of(out, ints_len(job.data) + strs_len(job.words));
+}
+
+fn slow(to: Chan[Job], job: Job) {
+    ints_push(job.data, 1);
+    feed(to, 1000);
+}
+
+fn cut(sp: SpawnCap, ready: Chan[Int]) ! { spawn } {
+    let small: Chan[Job] = chan_new_of(2)
+    scope {
+        for k in 0..3 {
+            let job = Job(id: k, data: [k], words: ["s"])
+            spawn slow(small, give job)
+        }
+        let got: Vec[Job] = []
+        for i in 0..10 { chan_recv_of(small, got); }
+        chan_send_of(ready, 1);
+    }
+}
+
+fn main(out: OutCap, sp: SpawnCap) ! { io, spawn } {
+    let a: Chan[Job] = chan_new_of(4)
+    let b: Chan[Job] = chan_new_of(4)
+    let n = 400
+    let mut total = 0
+    scope {
+        spawn feed(a, n)
+        for w in 0..4 { spawn work(a, b) }
+        let back: Vec[Job] = []
+        for i in 0..n {
+            chan_recv_of(b, back);
+            let job = vec_pop(back)
+            total += ints_len(job.data) + strs_len(job.words) + job.id
+        }
+        chan_close_of(a);
+    }
+    println(f"{total}")
+    let sums: Chan[Int] = chan_new_of(200)
+    scope {
+        for i in 0..200 {
+            let job = Job(id: i, data: [i], words: [])
+            spawn own(sums, give job)
+        }
+    }
+    chan_close_of(sums);
+    let got: Ints = []
+    while chan_recv_of(sums, got) { }
+    let mut all = 0
+    for x in got { all += x }
+    println(f"{all}")
+    let ends: Chan[Int] = chan_new_of(20)
+    scope {
+        for i in 0..5 {
+            let ready: Chan[Int] = chan_new_of(1)
+            let t = task_spawn_trapped(sp, task_start(cut, sp, ready), ends)
+            chan_recv_of(ready, got);
+            task_kill(t);
+            println("cut: " + sup_exit_show(sup_await(t)));
+        }
+    }
+}

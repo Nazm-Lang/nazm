@@ -258,6 +258,48 @@ pub fn unique(h: Heap, obj: Int) -> Bool {
     ints_get(h.rc, obj) == 1
 }
 
+/// Whether every sequence and `Bytes` in `v` has one reference, the one that holds it there, so that `v` can be
+/// given to a task (`give`, `language-step-9` D2). The compiled program counts a record's sequences once for each copy
+/// of the record; here the copies share its fields' object, so a shared one shares what storage it holds.
+pub fn sole(h: Heap, v: V) -> Bool {
+    match v {
+        V.Byt(b: _, obj: o) => unique(h, o),
+        V.Ref(obj: o) => ints_get(h.kind, o) != K_SEQ || unique(h, o) && all_sole(h, vec_get(h.items, o)),
+        V.Rec(def: _, obj: o) => o == 0 || all_sole(h, vec_get(h.items, o)) && (unique(h, o) || !stores(h, v)),
+        V.Enm(def: _, variant: _, obj: o) => o == 0 || all_sole(h, vec_get(h.items, o)) && (unique(h, o) || !stores(h, v)),
+        V.Arr(items: fs) => {
+            for f in fs { if !sole(h, f) { return false } }
+            true
+        },
+        _ => true,
+    }
+}
+
+fn all_sole(h: Heap, xs: Vec[V]) -> Bool {
+    for x in xs { if !sole(h, x) { return false } }
+    true
+}
+
+/// Whether `v` holds a sequence or a `Bytes`.
+fn stores(h: Heap, v: V) -> Bool {
+    match v {
+        V.Byt(b: _, obj: _) => true,
+        V.Ref(obj: o) => ints_get(h.kind, o) == K_SEQ,
+        V.Rec(def: _, obj: o) => o > 0 && any_stores(h, vec_get(h.items, o)),
+        V.Enm(def: _, variant: _, obj: o) => o > 0 && any_stores(h, vec_get(h.items, o)),
+        V.Arr(items: fs) => {
+            for f in fs { if stores(h, f) { return true } }
+            false
+        },
+        _ => false,
+    }
+}
+
+fn any_stores(h: Heap, xs: Vec[V]) -> Bool {
+    for x in xs { if stores(h, x) { return true } }
+    false
+}
+
 /// `time_now_ms` as the program reads it: milliseconds since its first reading.
 pub fn clock_ms(h: Heap, time: TimeCap) -> Int {
     let now = time_now_ms()

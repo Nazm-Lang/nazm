@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Takes the toolchain's own built-ins and type names out of `nazm capabilities` (text or `--json`) so what is
-left can be compared byte for byte with the frozen seed's (supervision, 0.12.0): the fifteen of `bi_own_rows`
+left can be compared byte for byte with the frozen seed's (supervision, 0.12.0): the sixteen of `bi_own_rows`
 in `compiler/builtins.nz` and the types `TaskHandle` and `TaskStart`. The text's table is padded to its longest
-signature, so it is padded again to the seed's. Prints the answer unchanged when it does not list all fifteen
+signature, so it is padded again to the seed's. Prints the answer unchanged when it does not list all sixteen
 (so the comparison then differs: the table must list them).
 
     cap-repoint.py REPO_ROOT < got > repointed

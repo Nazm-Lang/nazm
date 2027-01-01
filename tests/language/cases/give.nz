@@ -1,0 +1,177 @@
+// `give` and `chan_give`: storage handed to another task, out of every way a task can end.
+use "@std/hashmap"
+use "@std/supervise"
+
+struct Job { id: Int, data: Ints }
+
+struct Batch { name: Str, rows: Vec[Ints], words: Strs }
+
+enum Load {
+    Nothing,
+    Many(batch: Batch),
+    Raw(data: Bytes),
+    Table(at: HashMap[Str, Ints]),
+}
+
+fn size(load: Load) -> Int {
+    match load {
+        Load.Nothing => 0,
+        Load.Many(batch: b) => vec_len(b.rows) * 10 + strs_len(b.words),
+        Load.Raw(data: d) => bytes_len(d),
+        Load.Table(at: m) => hashmap_len(m) + 1000,
+    }
+}
+
+fn both(out: Chan[Int], a: Str, b: Str) { chan_send_of(out, str_len(a) * 10 + str_len(b)); }
+
+fn weigh(out: Chan[Int], load: Load) { chan_send_of(out, size(load)); }
+
+fn sum(xs: Ints) -> Int {
+    let mut n = 0
+    for x in xs { n += x }
+    n
+}
+
+fn table_of(n: Int) -> HashMap[Str, Ints] {
+    let m: HashMap[Str, Ints] = hashmap_new()
+    for i in 0..n { hashmap_set(m, f"{i}", [i]); }
+    m
+}
+
+fn take(out: Chan[Int], first: Int, job: Job) { chan_send_of(out, first * 1000 + sum(job.data)); }
+
+fn refine(from: Chan[Ints], to: Chan[Ints]) {
+    let got: Vec[Ints] = []
+    while chan_recv_of(from, got) {
+        let xs = vec_pop(got)
+        ints_push(xs, 7)
+        chan_give(to, xs);
+    }
+    chan_close_of(to);
+}
+
+fn pick(c: Chan[Ints], limit: Int) -> Int {
+    let mut made = 0
+    let mut xs = [0]
+    rows: for i in 0..10 {
+        for j in 0..2 {
+            if i * j == limit { chan_give(c, xs); break rows }
+            if i == 1 { continue rows }
+        }
+        ints_push(xs, i);
+        if i == 3 { chan_give(c, xs); xs = [i]; made += 1 }
+    }
+    made
+}
+
+fn early(c: Chan[Ints], go: Bool) -> Int {
+    let xs = [5]
+    if go { chan_give(c, xs); return 0 }
+    ints_len(xs)
+}
+
+fn bump() -> Int ! {} { ints_get([1], 3) }
+
+fn shared(c: Chan[Ints]) {
+    let xs = [1]
+    let rows: Vec[Ints] = [xs]
+    chan_give(c, xs);
+}
+
+fn late(sp: SpawnCap, c: Chan[Int]) ! { spawn } {
+    let job = Job(id: 1, data: [1, 2])
+    scope { spawn take(c, give_first(), give job) }
+}
+
+fn give_first() -> Int { let give = 3; give }
+
+fn fails_after(sp: SpawnCap, c: Chan[Int]) ! { spawn } {
+    let job = Job(id: 1, data: [1, 2])
+    let other = Job(id: 2, data: [3])
+    scope { spawn two(give job, bump(), give other) }
+}
+
+fn two(a: Job, n: Int, b: Job) { }
+
+fn dies(job: Job) { ints_push(job.data, 1); let n = ints_get(job.data, 99); }
+
+fn child_fails(sp: SpawnCap) ! { spawn } {
+    let job = Job(id: 1, data: [1, 2])
+    scope { spawn dies(give job) }
+}
+
+fn waits(c: Chan[Ints]) {
+    let xs = [1]
+    chan_give(c, xs);
+    let ys = [2]
+    chan_give(c, ys);
+}
+
+fn main(out: OutCap, sp: SpawnCap) ! { io, spawn } {
+    let sums: Chan[Int] = chan_new_of(8)
+    let got: Ints = []
+    let job = Job(id: 4, data: [1, 2, 3])
+    scope { spawn take(sums, job.id, give job) }
+    chan_recv_of(sums, got);
+    println(f"took {ints_get(got, 0)}")
+    // An argument before the given one is read before it is gone.
+    let word = f"w{ints_len(got)}"
+    scope { spawn both(sums, word, give word) }
+    chan_recv_of(sums, got);
+    println(f"both {ints_pop(got)}")
+
+    let many = Load.Many(batch: Batch(name: "b", rows: [[1, 2], [3]], words: ["x", "y"]))
+    scope { spawn weigh(sums, give many) }
+    let raw = Load.Raw(data: bytes_from_str("hello"))
+    scope { spawn weigh(sums, give raw) }
+    let none = Load.Nothing
+    scope { spawn weigh(sums, give none) }
+    let table = Load.Table(at: table_of(2))
+    scope { spawn weigh(sums, give table) }
+    while ints_len(got) < 5 { chan_recv_of(sums, got); }
+    println(f"weighed {ints_get(got, 1)} {ints_get(got, 2)} {ints_get(got, 3)} {ints_get(got, 4)}")
+
+    let a: Chan[Ints] = chan_new_of(1)
+    let b: Chan[Ints] = chan_new_of(1)
+    scope {
+        spawn refine(a, b)
+        for i in 0..3 {
+            let xs = [i]
+            a.give(xs);
+        }
+        chan_close_of(a);
+        let back: Vec[Ints] = []
+        while chan_recv_of(b, back) { println(f"back {ints_len(vec_get(back, vec_len(back) - 1))}") }
+    }
+
+    let c: Chan[Ints] = chan_new_of(8)
+    println(f"picked {pick(c, 5)} {early(c, true)} {early(c, false)}")
+
+    // A select hands on what was given, and it may be given again.
+    let s = sel_new()
+    let taken: Vec[Ints] = []
+    sel_recv(s, c, taken);
+    sel_wait(s);
+    let again = vec_pop(taken)
+    println(f"again {ints_len(again)} {chan_give(c, again)}")
+    chan_close_of(c);
+    let more = [1]
+    println(f"closed {chan_give(c, more)}")
+
+    let ends: Chan[Int] = chan_new_of(20)
+    let d: Chan[Ints] = chan_new_of(1)
+    scope {
+        println("shared: " + sup_exit_show(sup_await(task_spawn_trapped(sp, task_start(shared, d), ends))))
+        println("first: " + sup_exit_show(sup_await(task_spawn_trapped(sp, task_start(late, sp, sums), ends))))
+        println("argument: " + sup_exit_show(sup_await(task_spawn_trapped(sp, task_start(fails_after, sp, sums), ends))))
+        println("child: " + sup_exit_show(sup_await(task_spawn_trapped(sp, task_start(child_fails, sp), ends))))
+        let held = task_spawn_trapped(sp, task_start(waits, d), ends)
+        let first: Vec[Ints] = []
+        while vec_len(first) < 1 { chan_recv_of(d, first); }
+        println("waiting: " + sup_exit_show(sup_await(held)))
+        let e: Chan[Ints] = chan_new_of(1)
+        let killed = task_spawn_trapped(sp, task_start(waits, e), ends)
+        task_kill(killed);
+        println("killed: " + sup_exit_show(sup_await(killed)));
+    }
+}

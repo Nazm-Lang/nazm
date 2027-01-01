@@ -21407,16 +21407,10 @@ judged_by = "cargo test -p xtask --test nazm_tools a_task_that_waits_for_standar
 name = "stdin-task-read-live-for-ever"
 why = "a program stuck after its input ended is not told so"
 file = "toolchain/pipeline/rtext.nz"
-find = '''store i64 1, ptr @nz.os_in_done
-  %cv = getelementptr i8, ptr %s, i64 128
-  call void @nz.cwake(ptr %cv)
-  %u = call i32 @pthread_mutex_unlock(ptr %s)
+find = '''call i32 @pthread_mutex_unlock(ptr %s)
   call void @nz.dl_dec()
   ret ptr null'''
-replace = '''store i64 1, ptr @nz.os_in_done
-  %cv = getelementptr i8, ptr %s, i64 128
-  call void @nz.cwake(ptr %cv)
-  %u = call i32 @pthread_mutex_unlock(ptr %s)
+replace = '''call i32 @pthread_mutex_unlock(ptr %s)
   ret ptr null'''
 no_killer = "observed by `xtask/tests/nazm_tools.rs` (a_task_that_waits_for_standard_input_holds_up_no_other), which builds the programs of `toolchain/commands/tests/stdin-tasks` with the tools it builds; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/stuck-tasks/tasks.md)"
 judged_by = "cargo test -p xtask --test nazm_tools a_task_that_waits_for_standard_input_holds_up_no_other"
@@ -21669,6 +21663,238 @@ no_killer = "observed by `toolchain/commands/tests/bundled-windows.ps1` on a Win
 judged_by = "powershell -File toolchain/commands/tests/bundled-windows.ps1 DIR"
 
 [[mutation]]
+name = "label-nearest-loop"
+why = "a labelled `break` leaves the innermost loop, whatever it names"
+file = "compiler/core.nz"
+find = '''inside = inside - out;'''
+replace = '''inside = inside;'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM labels labels-refused"
+
+[[mutation]]
+name = "label-past-a-defer"
+why = "a labelled `break` may leave the `defer` body it is in"
+file = "compiler/sema.nz"
+find = '''gs(c, s_loop()) - out < gs(c, s_defer())'''
+replace = '''gs(c, s_loop()) < gs(c, s_defer())'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM labels labels-refused"
+
+[[mutation]]
+name = "label-seen-from-a-closure"
+why = "a closure's `break` finds the labels of the function around it"
+file = "compiler/sema.nz"
+find = '''    while i < gs(c, s_loop()) {
+        if strs_get(c.llabel'''
+replace = '''    while i < n {
+        if strs_get(c.llabel'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM labels labels-refused"
+
+[[mutation]]
+name = "label-twice"
+why = "two loops, one inside the other, may share a label"
+file = "compiler/sema.nz"
+find = '''if loops_out(c, lname) >= 0 {'''
+replace = '''if false {'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM labels labels-refused"
+
+[[mutation]]
+name = "label-on-the-next-line"
+why = "a name on the line after `break` is taken for its label"
+file = "compiler/syntax.nz"
+find = '''if at(p, k_ident()) && line_break_before(p) == false {
+        lname'''
+replace = '''if at(p, k_ident()) {
+        lname'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM labels labels-refused"
+
+[[mutation]]
+name = "give-later-round"
+why = "a local given in one round of a loop may be used in the next"
+file = "compiler/sema.nz"
+find = '''        more = ints_len(top) > known;'''
+replace = '''        more = false;'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give-refused"
+
+[[mutation]]
+name = "give-one-branch"
+why = "a local given in one branch of an `if` may be used after it"
+file = "compiler/sema.nz"
+find = '''    gv_add(g.given, xs);
+    ints_set(g.st, 0, 0)
+'''
+replace = '''    ints_set(g.st, 0, 0)
+'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give-refused"
+
+[[mutation]]
+name = "give-before-a-break"
+why = "a local given before a `break` may be used after the loop"
+file = "compiler/sema.nz"
+find = '''        gv_add(after, breaks);
+'''
+replace = ''''''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give-refused"
+
+[[mutation]]
+name = "give-a-parameter"
+why = "a parameter, or what a pattern bound, may be given"
+file = "compiler/sema.nz"
+find = '''if at < 0 || at < ints_get(g.st, 1) {'''
+replace = '''if false {'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give-refused"
+
+[[mutation]]
+name = "give-captured"
+why = "a local that a closure holds may be given"
+file = "compiler/sema.nz"
+find = '''if gv_named(c.capbd, b) {'''
+replace = '''if false {'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give-refused"
+
+[[mutation]]
+name = "give-deferred"
+why = "a local that a pending `defer` uses may be given"
+file = "compiler/sema.nz"
+find = '''if gv_named(g.later, b) {'''
+replace = '''if false {'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give-refused"
+
+[[mutation]]
+name = "give-while-read"
+why = "a list may be given by the loop that reads it"
+file = "compiler/sema.nz"
+find = '''if gv_named(g.held, b) {'''
+replace = '''if false {'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give-refused"
+
+[[mutation]]
+name = "give-select-copies"
+why = "`sel_send` copies a list into a channel, so two tasks hold it"
+file = "compiler/sema.nz"
+find = '''if (bn == "chan_send_of" || bn == "sel_send") && must_give(c, t) {'''
+replace = '''if bn == "chan_send_of" && must_give(c, t) {'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give-refused"
+
+[[mutation]]
+name = "give-list-of-anything"
+why = "a list of boxes may be given, as a list of numbers"
+file = "compiler/sema.nz"
+find = '''return give_safety(c, targ(c, t, 0)) == "";'''
+replace = '''return true;'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give-refused"
+
+[[mutation]]
+name = "give-shared-interpreted"
+why = "the interpreter gives a list another name still holds"
+file = "toolchain/interp/heap.nz"
+find = '''!= K_SEQ || unique(h, o) && all_sole('''
+replace = '''!= K_SEQ || all_sole('''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give-shared"
+
+[[mutation]]
+name = "give-shared-record-interpreted"
+why = "the interpreter gives a record whose copy is still held"
+file = "toolchain/interp/heap.nz"
+find = '''V.Rec(def: _, obj: o) => o == 0 || all_sole(h, vec_get(h.items, o)) && (unique(h, o) || !stores(h, v)),'''
+replace = '''V.Rec(def: _, obj: o) => o == 0 || all_sole(h, vec_get(h.items, o)),'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give-shared"
+
+[[mutation]]
+name = "give-shared-compiled"
+why = "a compiled program gives a list another name still holds"
+file = "toolchain/pipeline/ops.nz"
+find = '''        next_if(fx, cmp_imm(fx, "eq", n, "i64", 1), shared);
+'''
+replace = ''''''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give-shared"
+
+[[mutation]]
+name = "give-parts-compiled"
+why = "a compiled program gives a list of lists when one of them is still held"
+file = "toolchain/pipeline/ops.nz"
+find = '''            each_sole(fx, load(fx, "ptr", h, 16), load(fx, "i64", h, 0), strs_get(parts, 0), shared);
+'''
+replace = ''''''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give-shared"
+
+[[mutation]]
+name = "give-local-keeps-it"
+why = "the local still holds what it gave, and releases it again"
+file = "toolchain/pipeline/ops.nz"
+find = '''    if owns_ty(fx, t) { emptied(fx, l) }
+}
+'''
+replace = '''}
+'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give"
+
+[[mutation]]
+name = "give-sender-keeps-it"
+why = "the sender still holds what the channel took, and releases it while the receiver uses it"
+file = "toolchain/pipeline/ops.nz"
+find = '''            emptied(fx, from);
+            jump(fx, cont);
+'''
+replace = '''            jump(fx, cont);
+'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give"
+
+[[mutation]]
+name = "give-alias-moved"
+why = "an alias that is not used again is not counted, so the compiled program gives what the interpreter refuses"
+file = "toolchain/pipeline/moves.nz"
+find = ''' && !may_hold(tt, t, gives)'''
+replace = ''''''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give-shared"
+
+[[mutation]]
+name = "give-alias-borrowed"
+why = "an alias read without a count is not counted, so the compiled program gives what the interpreter refuses"
+file = "toolchain/pipeline/borrows.nz"
+find = ''' && !may_hold(tt, vec_get(f.locals, d).ty, gives)'''
+replace = ''''''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give-shared"
+
+[[mutation]]
+name = "give-operand-read-late"
+why = "an operand before the given one is read after it is gone"
+file = "toolchain/pipeline/lower.nz"
+find = '''if o == "builtin" && sval(c, e, "builtin") == "give" { return true }'''
+replace = '''if false { return true }'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give"
+
+[[mutation]]
+name = "give-unverified"
+why = "the MIR validator accepts a copy where a value is given to a channel"
+file = "toolchain/pipeline/verify.nz"
+find = '''if op == "chan_give" { crossing('''
+replace = '''if false { crossing('''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give"
+
+[[mutation]]
 name = "cross-no-unwind-index"
 why = "a Linux program linked by a kit has no index of its unwind tables, and a failed task is not unwound"
 file = "toolchain/commands/crosslink.nz"
@@ -21721,55 +21947,6 @@ find = '''if kit.lld != "" {'''
 replace = '''if false {'''
 no_killer = "observed by `toolchain/commands/tests/cross-build.sh`, which CI runs (`cross-build` and `cross-run`); verified by applying the mutant by hand, 2027-01-01 (openspec/changes/cross-build/tasks.md)"
 judged_by = "toolchain/commands/tests/cross-build.sh"
-
-[[mutation]]
-name = "label-nearest-loop"
-why = "a labelled `break` leaves the innermost loop, whatever it names"
-file = "compiler/core.nz"
-find = '''inside = inside - out;'''
-replace = '''inside = inside;'''
-no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
-judged_by = "tests/language/run.sh NAZM labels labels-refused"
-
-[[mutation]]
-name = "label-past-a-defer"
-why = "a labelled `break` may leave the `defer` body it is in"
-file = "compiler/sema.nz"
-find = '''gs(c, s_loop()) - out < gs(c, s_defer())'''
-replace = '''gs(c, s_loop()) < gs(c, s_defer())'''
-no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
-judged_by = "tests/language/run.sh NAZM labels labels-refused"
-
-[[mutation]]
-name = "label-seen-from-a-closure"
-why = "a closure's `break` finds the labels of the function around it"
-file = "compiler/sema.nz"
-find = '''    while i < gs(c, s_loop()) {
-        if strs_get(c.llabel'''
-replace = '''    while i < n {
-        if strs_get(c.llabel'''
-no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
-judged_by = "tests/language/run.sh NAZM labels labels-refused"
-
-[[mutation]]
-name = "label-twice"
-why = "two loops, one inside the other, may share a label"
-file = "compiler/sema.nz"
-find = '''if loops_out(c, lname) >= 0 {'''
-replace = '''if false {'''
-no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
-judged_by = "tests/language/run.sh NAZM labels labels-refused"
-
-[[mutation]]
-name = "label-on-the-next-line"
-why = "a name on the line after `break` is taken for its label"
-file = "compiler/syntax.nz"
-find = '''if at(p, k_ident()) && line_break_before(p) == false {
-        lname'''
-replace = '''if at(p, k_ident()) {
-        lname'''
-no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
-judged_by = "tests/language/run.sh NAZM labels labels-refused"
 
 [[mutation]]
 name = "workspace-member-outside-root"

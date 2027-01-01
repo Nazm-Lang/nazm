@@ -840,6 +840,8 @@ fn hazardous(c: Cir, e: Int) -> Bool {
     if o == "array" { return any_hazard(c, kid(c, e, "elems")) }
     if o == "index" { return hazardous(c, kid(c, e, "base")) || hazardous(c, kid(c, e, "index")) }
     if is_arith(o) || is_bits(o) || is_compare(o) { return hazardous(c, kid(c, e, "lhs")) || hazardous(c, kid(c, e, "rhs")) }
+    // What is given leaves its local (`language-step-9`, D2): an operand read from it before is a copy.
+    if o == "builtin" && sval(c, e, "builtin") == "give" { return true }
     if o == "call" || o == "builtin" || o == "call_trait" { return any_hazard(c, kid(c, e, "args")) }
     if o == "record" || o == "variant" {
         let fs = kid(c, e, "fields")
