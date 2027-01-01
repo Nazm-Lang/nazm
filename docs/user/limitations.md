@@ -364,9 +364,12 @@ can, since R1.5 D11, from the system's libraries); one Nazm library per C progra
     (`sv.cancel_at_every_wait` holds the waits that are observed). Not observed: a child process's
     exit (`os_wait`), a read of standard input or of a file, and a wait in C. A pool task in one of
     those stays there until the system answers.
-  - **Only a whole-program deadlock is detected** (0.13.0). `N0417` ends a program whose every task
-    and `main` wait with nothing to wake them. Some tasks waiting on each other while others run, or
-    while a timer, a socket, a child process or C code is pending, still wait forever.
+  - **A deadlock among some of the tasks is named, not ended, and not always.** `N0417` ends a program
+    whose every task and `main` wait with nothing to wake them. Tasks that wait on each other while others
+    run still wait forever; the pool names them with `N0420` within about a second. It names only what is certain. Not
+    named: a group whose channel is also held in a struct, a collection or a message, or by a frame that is not
+    joining a scope; a wait in a select; a program that supervises or calls C; one worker, a thread per task
+    (`NAZM_SCHEDULER=threads`), the interpreter; and a program with more than 4,096 tasks waiting at once.
   - **A failure cancels no plain task.** A scope whose body fails still waits for the tasks `spawn`
     started, which may hang forever (`sv.failure_joins_plain_children`); only linked and trapped
     children are killed, by a scope left by a failure, a cancellation or a kill. Holder's answer to
@@ -393,9 +396,6 @@ can, since R1.5 D11, from the system's libraries); one Nazm library per C progra
 - The Windows archive's own clang and linker (`libexec\nazm\cc`, the release after 0.13.2) are for programs Nazm builds for
   Windows: no C or C++ headers, no C++ library, no debugger, no other target, and only the usual Windows import
   libraries (`scripts/windows-cc/FILES.txt`). `NAZM_CLANG` names a fuller one. `nazm build --shared` builds no DLL.
-- On Windows a program opens no file whose path has a letter outside ASCII through `read_file`, `write_file` or
-  `file_exists` (C's `fopen`, which reads the system's code page; the `@std/fs` and `os_` calls open it). `nazm` itself is
-  such a program, so neither it nor what it builds may stand in such a path, a user's folder named so included.
 - A local registry and four requirement forms (N56); no remote registry or network source, no
   signatures, no features or pre-releases, one version per package, no multi-root workspaces
   (area 26). *Narrowed in N56:* until then, path dependencies only. *Narrowed in N90:* resolution

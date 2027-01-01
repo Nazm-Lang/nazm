@@ -177,7 +177,9 @@ pub fn sr_own_path(io: IoCap, proc: ProcessCap, sp: SpawnCap) -> Str ! { io, spa
         strs_push(args, "-NoProfile")
         strs_push(args, "-NonInteractive")
         strs_push(args, "-Command")
-        strs_push(args, "(Get-Process -Id " + int_to_str(os_pid()) + ").Path")
+        // As UTF-8 bytes: what PowerShell prints is in the console's code page, which has no place for every letter.
+        strs_push(args, "$b = [Text.Encoding]::UTF8.GetBytes((Get-Process -Id " + int_to_str(os_pid()) + ").Path); "
+                + "$o = [Console]::OpenStandardOutput(); $o.Write($b, 0, $b.Length)")
     } else {
         strs_push(args, "-p")
         strs_push(args, int_to_str(os_pid()))

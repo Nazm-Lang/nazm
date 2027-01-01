@@ -979,7 +979,7 @@ fn runtime_artifact(io: IoCap, v: VouchCap, target: Str, dir: Str) -> Int ! { io
     strs_push(units, rb_box_unit(false, false))
     // Windows (runtime ABI 63): every end of the process through `nz_os_exit` (`windows_exit`).
     if t == "x86_64-windows" {
-        text = windows_exits(text)
+        text = windows_paths(windows_exits(text))
         for i in 0..strs_len(units) {
             if strs_get(names, i) != "init" { strs_set(units, i, windows_exits(strs_get(units, i))) }
         }

@@ -17,5 +17,5 @@
 
 ## 4. Closing
 - [x] 4.1 README, getting started, support, limitations, licensing
-- [ ] 4.2 The runtime opens files by wide names on Windows (`toolchain/pipeline/rtext.nz`), and `bundled-windows.ps1` counts that case
+- [x] 4.2 The runtime opens files by wide names on Windows (`windows_paths`, `toolchain/pipeline/rtgen.nz`), and `bundled-windows.ps1` counts that case
 - [ ] 4.3 The licence points of D4, for the copyright holder

@@ -41,6 +41,15 @@ fn main(net: NetCap) ! { io } {
     }
 }
 '@
+    names   = @'
+fn main(io: IoCap) {
+    for n in ["caf\u{e9}.txt", "\u{9ac}\u{9be}\u{982}\u{9b2}\u{9be}.txt", "\u{65e5}\u{672c}.txt", "\u{1f600}.txt"] {
+        let before = file_exists(n)
+        let wrote = write_file(n, n)
+        println(if !before && wrote >= 0 && file_exists(n) && read_file(n) == n { "ok" } else { "no" })
+    }
+}
+'@
     gdi     = "extern `"C`" fn batch() -> Int = `"GdiGetBatchLimit`"`nfn main(c: ForeignCap) ! { io, foreign } { println(if batch() > 0 { `"gdi32`" } else { `"none`" }) }`n"
     lib     = "pub extern `"C`" fn twice(n: Int) -> Int ! {} = `"twice`" { n * 2 }`n"
     tested  = "use `"@std/test`"`nfn add(a: Int, b: Int) -> Int ! {} { a + b }`nfn main() { println(add(1, 2)) }`n@test`nfn adds() -> Result[Int, Str] { assert_eq_int(`"add`", add(1, 2), 3) }`n"
@@ -97,13 +106,17 @@ try {
     Check "provenance names it" ((Run "$nazm\bin\nazm.exe" "build hello.nz -o hello.exe --provenance p.json") + [IO.File]::ReadAllText("$work\p.json")) '0:*"driver": "libexec/nazm/cc/bin/clang.exe"*'
     Check "a broken clang earlier on Path is not used" (Made "hello" "" "$root\broken;$nazm\bin;$system") "0:hi|"
 
-    # The same with a letter outside ASCII in every path. Until the runtime opens files by their wide names there
-    # (`read_file` is C's `fopen`, which reads the code page), no program of Nazm's reads one: said, and not counted.
-    $there = "$root\$([char]0xE9)"; New-Item -ItemType Directory $there | Out-Null
+    # Files named in Latin, Bengali, Japanese and an emoji: by these names in the folder, not by others.
+    Check "files with letters outside ASCII in their names" (Made "names") "0:ok|ok|ok|ok|"
+    Check "... as Windows lists them" "$(@([char]0xE9, [char]0x9AC, [char]0x65E5, [char]::ConvertFromUtf32(0x1F600)) | ForEach-Object { $c = $_; @([IO.Directory]::GetFiles($work, '*.txt') | Where-Object { $_.Contains($c) }).Count })" "1 1 1 1"
+
+    # The same with letters outside ASCII in every path.
+    $there = "$root\$([char]0xE9) $([char]0x9AC)$([char]0x65E5)"; New-Item -ItemType Directory $there | Out-Null
     Move-Item -LiteralPath $nazm "$there\nazm"; Move-Item -LiteralPath $work "$there\work"
     $ascii = $nazm, $work; $nazm = "$there\nazm"; $work = "$there\work"
-    $letters = Made "hello"
-    if ($letters -like "*N0407*could not be read*") { "skipped  a letter outside ASCII in the path: the runtime's read_file does not open it (docs/user/limitations.md)" } else { Check "a letter outside ASCII in the path" $letters "0:hi|" }
+    Check "letters outside ASCII in the path" (Made "hello") "0:hi|"
+    Check "... a cached build, and doctor" ((Run "$nazm\bin\nazm.exe" "build hello.nz -o hello.exe") + (Run "$nazm\bin\nazm.exe" "doctor")) "0:*0:*has what it needs here.|"
+    Check "... and nazm test" (Run "$nazm\bin\nazm.exe" "test tested.nz") "0:*"
     Move-Item -LiteralPath $nazm $ascii[0]; Move-Item -LiteralPath $work $ascii[1]; $nazm, $work = $ascii
 
     Remove-Item "$work\hello.exe" -ErrorAction SilentlyContinue

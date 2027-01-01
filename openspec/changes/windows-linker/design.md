@@ -62,7 +62,7 @@ For the copyright holder:
 - `toolchain/commands/tests/named-clang.sh`, on macOS and Linux: `NAZM_CLANG`.
 - `toolchain/selfbuild/tests/release-archive.sh`: the archive and its refusals.
 
-**Not reached: a path with a letter outside ASCII.** `read_file`, `write_file` and `file_exists` in the runtime
-(`toolchain/pipeline/rtext.nz`) call C's `fopen`, which on Windows reads the system's code page and not UTF-8. `nazm` reads its
-files so, and stops with `N0407`. It is older than this change and needs the wide call there, as the `os_` calls have.
-The test says it is skipped until then, and will count it once it works.
+**A path with a letter outside ASCII.** `read_file`, `write_file` and `file_exists` called C's `fopen`, which on Windows
+reads a path in the machine's code page, so no program of Nazm's opened such a file, `nazm` itself included (`N0407`); every
+Windows release so far has it. `windows_paths` (`toolchain/pipeline/rtgen.nz`) makes the call one that widens the path and
+calls `_wfopen`, as the `os_` calls do. Only the Windows runtime's text changes.

@@ -19,3 +19,20 @@ can wake a task.
 #### Scenario: The input ends
 - **WHEN** every task but the reader waits on a channel nobody will use, and the input ends
 - **THEN** the program ends with `N0417` and status 2 then, and not before
+
+### Requirement: A stuck group is named
+On the task pool, with more than one worker and no supervision, tasks that wait for each other and that nothing else can
+wake SHALL be named with `N0420` on standard error, once, where every reference to their channels is accounted for. The
+program SHALL go on. A task that could still be woken SHALL NOT be named.
+
+#### Scenario: Two tasks wait for each other while a third runs
+- **WHEN** each of two tasks receives from a channel only the other would send on
+- **THEN** both are named, with the place of each wait, while the third runs
+
+#### Scenario: A late sender
+- **WHEN** a task waits longer than a second for a value another task sends later
+- **THEN** nothing is reported
+
+#### Scenario: A channel whose holder is not known
+- **WHEN** a waiting task's channel is also held in a message or a struct
+- **THEN** nothing is reported
