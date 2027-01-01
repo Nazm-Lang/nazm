@@ -617,8 +617,8 @@ fn foreign_call(l: L, name: Str, at: (Int, Int, Int)) -> Bool {
 
 fn machine_only(b: Str) -> Bool {
     b == "mmio_read32" || b == "mmio_write32" || b == "mmio_read8" || b == "mmio_write8" ||
-        b == "mmio_read16" || b == "mmio_write16" || b == "mmio_read64" || b == "mmio_write64" ||
-        b == "watchdog_feed"
+            b == "mmio_read16" || b == "mmio_write16" || b == "mmio_read64" || b == "mmio_write64" ||
+            b == "watchdog_feed"
 }
 
 /// A placement only a board's image has: `what`, at the name `find` from `at`'s start.
@@ -662,6 +662,10 @@ fn expr(l: L, e: Int, outer: (Int, Int, Int)) {
             None => { },
         }
         let o = emit(l, OP_CALL, callee(l, key), len(l, args), 0, at)
+    } else if op == "builtin" && gs(l, e, "builtin") == "give" {
+        let x = nth(l, g(l, e, "args"), 0)
+        if gs(l, x, "op") != "local" { defect(l, "a `give` of something that is not a local") }
+        let o = emit(l, OP_GIVE, gi(l, x, "local"), 0, 0, at)
     } else if op == "builtin" && gs(l, e, "builtin") == "task_start" {
         // A start (supervision): its function, named, and its arguments, which it takes.
         let args = g(l, e, "args")

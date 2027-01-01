@@ -91,6 +91,7 @@ case $src_clean in yes | no) ;; *) stage_fail "refused [no-tree-state]: NAZM_SOU
 src_digest=$(sh "$root/scripts/source-digest.sh" --root "$root" 2> /dev/null) || stage_fail "the build-input digest could not be taken"
 sha256_of() { sha256sum "$1" 2> /dev/null | cut -d' ' -f1; }
 seed=${NAZM:-$(stage_checkout_nazm "$root")}
+. "$root/toolchain/selfbuild/stack.sh"
 [ -x "$seed" ] || stage_fail "build the Rust seed first: cargo build -p nazm-cli"
 
 mkdir -p "$out" || stage_fail "cannot create $out"
@@ -135,13 +136,13 @@ if [ -z "$builder" ]; then
     mkdir -p "$out/stage0" "$out/stage1"
     for p in $progs; do
         name=${p%%:*} src=${p#*:}
-        timeout 1800 "$seed" build --backend llvm --no-cache --target "$target" --heap-limit "$heap" "$root/$src" -o "$out/stage0/$name" \
+        timeout 1800 "$seed" build --backend llvm --no-cache --target "$target" --heap-limit "$heap" $(tool_stack "$src") "$root/$src" -o "$out/stage0/$name" \
             > "$out/stage0/$name.log" 2>&1 < /dev/null || fail "stage 0: the seed did not build $src: $(tail -5 "$out/stage0/$name.log")"
     done
     for p in $progs; do
         name=${p%%:*} src=${p#*:}
         NAZM_LIBRARY="$root/library" NAZM_PIPELINE="$out/stage0/pl" NAZM_NZCG="$out/stage0/cg" \
-            timeout 1800 "$out/stage0/nazm" build --release --backend llvm --no-cache --target "$target" --heap-limit "$heap" "$root/$src" -o "$out/stage1/$name" \
+            timeout 1800 "$out/stage0/nazm" build --release --backend llvm --no-cache --target "$target" --heap-limit "$heap" $(tool_stack "$src") "$root/$src" -o "$out/stage1/$name" \
             > "$out/stage1/$name.log" 2>&1 < /dev/null || fail "stage 1: stage 0 did not build $src: $(tail -5 "$out/stage1/$name.log")"
     done
     builder="$out/stage1"

@@ -32,11 +32,11 @@ fn cs_retains(op: Str) -> Bool {
 }
 
 fn cs_channel(op: Str) -> Bool {
-    text_contains(" chan_new chan_send chan_recv chan_close chan_new_of chan_send_of chan_recv_of chan_close_of chan_select_of chan_select_until sel_new sel_recv sel_send sel_wait sel_wait_until ", " " + op + " ")
+    text_contains(" chan_new chan_send chan_recv chan_close chan_new_of chan_send_of chan_recv_of chan_give chan_close_of chan_select_of chan_select_until sel_new sel_recv sel_send sel_wait sel_wait_until ", " " + op + " ")
 }
 
 fn cs_blocks(op: Str) -> Bool {
-    text_contains(" chan_send chan_recv chan_send_of chan_recv_of chan_select_of chan_select_until sel_wait sel_wait_until task_wait ", " " + op + " ")
+    text_contains(" chan_send chan_recv chan_send_of chan_give chan_recv_of chan_select_of chan_select_until sel_wait sel_wait_until task_wait ", " " + op + " ")
 }
 
 /// The blocks a block may transfer to: its statements' failure edges, then its terminator's.

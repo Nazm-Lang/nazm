@@ -8,7 +8,8 @@
   and aarch64, 2027-01-01)
 - [x] A.5 Mutation entries: 4, each applied by hand and caught (2027-01-01)
 - [ ] A.7 Quiet timing of reading a large file from a task
-- [ ] A.6 Named pipes and devices opened by path
+- [x] A.6 Named pipes and devices opened by path; also a file's lock, a child's end and a name's look-up (ABI 73,
+  2027-01-01): 108 runs on macOS, 180 on Linux arm64, 45 on emulated x86_64, none wrong
 
 ## B. A stuck group
 - [x] B.1 The table of a spawn site's channels; the channels a frame owns at a join
@@ -23,3 +24,6 @@
   supervises nothing changes, as such a program's spawns list no channels: no entry; `quiet-supervised` holds the behaviour
 - [x] B.7 One worker and the interpreter: left out, documented (decisions log, 2027-01-01)
 - [x] B.8 Windows and Linux: in CI on macOS, Windows and Linux, x86_64 and aarch64 (2027-01-01)
+- [x] B.9 A look that finds a lock taken is made again 10 ms later, not a second later, and by the clock after the nap
+  (2027-01-01). Found by reading, after one unexplained miss of the test; the miss was not reproduced in 480 runs of the old
+  runtime, so whether this was its cause is not known. The test now says how long the run took

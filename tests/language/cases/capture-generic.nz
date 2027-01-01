@@ -1,0 +1,58 @@
+// A closure in a generic function captures a value of a type parameter: refused where that is given a type which can hold
+// function values, since the closure could then own itself (`N0616`).
+fn keep[T](x: T) -> fn() -> Int {
+    fn() -> Int {
+        let y = x;
+        0
+    }
+}
+
+fn pass[U](x: U) -> fn() -> Int { keep([x]) }
+
+fn shared[T](x: T) -> fn() -> Int {
+    let mut y = x;
+    fn() -> Int {
+        let z = y;
+        0
+    }
+}
+
+struct Pair[A, B] { a: A, b: B }
+
+fn second[A, B](p: Pair[A, B]) -> fn() -> Int { keep(p.b) }
+
+trait Later {
+    fn later(self: Self) -> fn() -> Int;
+    fn twice(self: Self) -> fn() -> Int { keep(self) }
+}
+
+struct Held[T] { xs: Vec[T] }
+
+impl[T] Later for Held[T] {
+    fn later(self: Held[T]) -> fn() -> Int { keep(self.xs) }
+}
+
+fn by_bound[L: Later](x: L) -> fn() -> Int { x.later() }
+
+fn by_default[L: Later](x: L) -> fn() -> Int { x.twice() }
+
+fn main() -> Int {
+    let fs = vec_new[fn() -> Int]();
+    vec_push(fs, keep(fs));
+    vec_push(fs, pass(fs[0]));
+    vec_push(fs, shared(fs[0]));
+    vec_push(fs, second(Pair[Int, Vec[fn() -> Int]](a: 1, b: fs)));
+    let h = Held[fn() -> Int](xs: fs);
+    vec_push(fs, h.later());
+    vec_push(fs, by_bound(h));
+    vec_push(fs, by_default(h));
+    vec_push(fs, h.twice());
+    // None of these can: a function value is no handle, and the lists hold none.
+    vec_push(fs, keep(fs[0]));
+    vec_push(fs, pass([1, 2]));
+    vec_push(fs, shared([1, 2]));
+    vec_push(fs, second(Pair[Vec[fn() -> Int], Int](a: fs, b: 1)));
+    vec_push(fs, by_bound(Held[Str](xs: ["a"])));
+    vec_push(fs, by_default(Held[Str](xs: ["a"])));
+    vec_len(fs)
+}

@@ -5741,8 +5741,7 @@ fn sd_m_io() -> Str {
     strs_push(l, "    }");
     strs_push(l, "}");
     strs_push(l, "");
-    strs_push(l, "/// Everything on standard input, to its end (Gate 2). On the task pool the read holds the task's");
-    strs_push(l, "/// worker until the system answers.");
+    strs_push(l, "/// Everything on standard input, to its end (Gate 2). A task that waits for more of it is parked.");
     strs_push(l, "pub fn io_stdin_read_all(io: IoCap) -> Result[Bytes, IoError] ! { io } {");
     strs_push(l, "    let h = os_stdin();");
     strs_push(l, "    let chunk = bytes_new(65536);");

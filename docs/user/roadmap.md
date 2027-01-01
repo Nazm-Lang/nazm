@@ -469,12 +469,12 @@ repository, or a deliberate non-goal; none is promised, and none blocks the rele
 | A verified optimizer, more proof systems | blocked / research | no proof assistant here; formal evidence is bounded model checking (area 19) |
 | New architectures and platform ports | post-release track | each needs a machine or emulator to run on; x86_64 Linux first (`support.md`) |
 | Database and HTTP frameworks, networking | post-release track | the standard library has no network authority yet (area 16) |
-| A public package registry | post-release track | the registry is local; signatures and a remote source come first (area 26) |
+| A public package registry | post-release track | the registry may be signed and fetched from a web server; no public one exists (`openspec/changes/packages`, D.3) |
 | Multi-agent semantic collaboration, deterministic replay | research | the semantic tooling (snapshots, deltas, patches) is the substrate; neither is designed |
 | A second GPU provider | blocked | no Metal or SPIR-V toolchain here (area 21) |
 | sBPF / Solana execution | blocked | no sBPF toolchain or validator (area 34) |
 | An in-process JIT | blocked | needs `unsafe`, which the workspace forbids (area 12) |
-| Trait objects, effect handlers, user effects, implicit-flow tracking | research | N107 checked each and found none a defect or a requirement of the core (`audit-n107.md`) |
+| Effect handlers, user effects, implicit-flow tracking (trait objects, listed here until 0.14, are built) | research | N107 checked each and found none a defect or a requirement of the core (`audit-n107.md`) |
 | Windows, 32-bit hosted, big-endian targets | non-goal | stated reasons in `support.md` |
 
 ### V1 Gate 1 — core stability and the 1.x constitution — **2026-10-07; awaiting review**

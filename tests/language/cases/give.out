@@ -1,0 +1,15 @@
+took 4006
+both 22
+weighed 22 5 0 1002
+back 2
+back 2
+back 2
+picked 1 0 1
+again 4 true
+closed false
+shared: failed N0421: this value cannot be given: something else still holds it, or part of it at give.nz:78:18
+first: normal
+argument: failed N0405: this index is outside the sequence (index 3, length 1) at give.nz:73:25
+child: failed N0405: this index is outside the sequence (index 99, length 3) at give.nz:96:53
+waiting: normal
+killed: cancelled

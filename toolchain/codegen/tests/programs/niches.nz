@@ -1,0 +1,211 @@
+// Enums laid out without a tag (region-allocation, design *H*; `niche` in `toolchain/pipeline/lir.nz`): one
+// variant with fields, a handle among them, and at most one without, which is that handle null. Beside them
+// the enums that keep their tag. Each is made, matched, copied, moved, written over, compared, and kept in
+// boxes, vectors, records, tuples, maps and closures; the memory report says nothing was lost on the way.
+
+use "@std/hashmap"
+use "@std/text"
+
+// The handle is first, and the empty variant too.
+enum Tree { Leaf, Node(left: Box[Tree], right: Box[Tree]) }
+
+// The handle after a number, and the empty variant last by name: all zero would be `Cons`, had it a tag.
+enum List { Cons(head: Int, tail: Box[List]), Nil }
+
+// The handle among fields of every size.
+enum Mixed { Empty, Full(a: Bool, b: Int128, c: Str, d: Int8, e: Vec[Str], f: Float32, g: [Int; 3], h: Bool) }
+
+// No variant without fields: there is nothing to tell apart.
+enum Only { One(value: Box[Int], label: Str) }
+
+// These keep a tag: two variants without fields, two with, no handle, and a handle inside something else.
+enum Three { Free, Held(by: Box[Int]), Shut }
+
+enum Either { Left(of: Box[Int]), Right(of: Box[Int]) }
+
+enum Word { Blank, Some(text: Str) }
+
+enum Within { Blank, Some(pair: Pair) }
+
+struct Pair { first: Box[Int], second: Int }
+
+struct Slots { a: Bool, tree: Tree, b: Bool, list: List, c: Bool, more: Option[Strs] }
+
+// --- makers and readers ---------------------------------------------------------------------------
+
+fn make(depth: Int) -> Tree {
+    if depth > 0 { Tree.Node(left: box_new(make(depth - 1)), right: box_new(make(depth - 2))) } else { Tree.Leaf }
+}
+
+fn count(t: Tree) -> Int {
+    match t {
+        Tree.Leaf => 1,
+        Tree.Node(left: l, right: r) => 1 + count(box_get(l)) + count(box_get(r)),
+    }
+}
+
+fn upto(n: Int) -> List {
+    let mut l = List.Nil
+    for i in 0..n { l = List.Cons(head: i, tail: box_new(l)) }
+    l
+}
+
+fn total(l: List) -> Int {
+    let mut at = l
+    let mut sum = 0
+    while true {
+        match at {
+            List.Nil => { break },
+            List.Cons(head: h, tail: t) => {
+                sum += h
+                at = box_get(t)
+            },
+        }
+    }
+    sum
+}
+
+fn mixed(n: Int) -> Mixed {
+    if n % 3 == 0 { return Mixed.Empty }
+    let words = strs_new()
+    for i in 0..n { strs_push(words, "w" + int_to_str(i)) }
+    Mixed.Full(a: n % 2 == 0, b: Int128(n) - 9, c: "c" + int_to_str(n), d: wrap_convert[Int8](n), e: words, f: 0.5, g: [n, n + 1, n + 2], h: n % 2 == 1)
+}
+
+fn said(m: Mixed) -> Str {
+    match m {
+        Mixed.Empty => "empty",
+        Mixed.Full(a: a, b: b, c: c, d: d, e: e, f: f, g: g, h: h) => f"{a} {wrap_convert[Int](b)} {c} {d} {str_join(e, "+")} {f} {g[0] + g[1] + g[2]} {h}",
+    }
+}
+
+fn opened(o: Option[Box[Int]]) -> Int { match o { Some(b) => box_get(b), None => -1 } }
+
+fn nested(o: Option[Option[Box[Int]]]) -> Int { match o { Some(i) => opened(i), None => -2 } }
+
+fn inner(o: Option[Tree]) -> Int { match o { Some(t) => count(t), None => 0 } }
+
+fn three(t: Three) -> Int { match t { Three.Free => 1, Three.Held(by: b) => box_get(b), Three.Shut => 3 } }
+
+fn either(e: Either) -> Int { match e { Either.Left(of: b) => box_get(b), Either.Right(of: b) => 0 - box_get(b) } }
+
+fn word(w: Word) -> Str { match w { Word.Blank => "(blank)", Word.Some(text: t) => t } }
+
+fn within(w: Within) -> Int { match w { Within.Blank => 0, Within.Some(pair: p) => box_get(p.first) + p.second } }
+
+fn only(o: Only) -> Str { match o { Only.One(value: v, label: l) => l + int_to_str(box_get(v)) } }
+
+// A generic one: a niche where it is of a box or a vector, and a tag where it is of a number or a string.
+fn last[T](xs: Vec[T]) -> Option[T] { if vec_len(xs) == 0 { None } else { Some(vec_get(xs, vec_len(xs) - 1)) } }
+
+fn first_of(s: Str) -> Option[Strs] {
+    let parts = text_split(s, ",")
+    if strs_len(parts) < 2 { None } else { Some(parts) }
+}
+
+// `?` on one, out of a function with others alive.
+fn joined(a: Str, b: Str) -> Option[Str] {
+    let t = make(2)
+    let x = first_of(a)?
+    let l = upto(3)
+    let y = first_of(b)?
+    Some(strs_get(x, 0) + strs_get(y, 1) + int_to_str(count(t) + total(l)))
+}
+
+// --- moving and writing over ------------------------------------------------------------------------
+
+// Written over by turns, moved into a vector and back out: each value goes once.
+fn turns(n: Int) -> Int {
+    let mut t = Tree.Leaf
+    let mut l = List.Nil
+    let mut o: Option[Box[Int]] = None
+    let all: Vec[Option[Box[Int]]] = vec_new()
+    let mut sum = 0
+    for i in 0..n {
+        t = if i % 3 == 0 { Tree.Leaf } else { make(i % 4) }
+        l = if i % 4 == 0 { List.Nil } else { List.Cons(head: i, tail: box_new(l)) }
+        vec_push(all, o)
+        o = if i % 2 == 0 { Some(box_new(i)) } else { None }
+        if i % 5 == 4 { vec_set(all, i / 2, o) }
+        if i % 7 == 6 { sum += opened(vec_pop(all)) }
+        sum += count(t) + total(l) + opened(o)
+    }
+    for x in all { sum = sum * 3 % 1000003 + opened(x) }
+    sum
+}
+
+fn fields(n: Int) -> Int {
+    let mut s = Slots(a: true, tree: Tree.Leaf, b: false, list: List.Nil, c: true, more: None)
+    let mut sum = 0
+    for i in 0..n {
+        if i % 2 == 0 { s.tree = make(i % 4) } else { s.list = upto(i) }
+        if i % 3 == 1 { s.more = first_of("a,b,c") }
+        if i % 3 == 2 { s.more = None }
+        if i == 5 { s.tree = Tree.Leaf }
+        let kept = s
+        sum = sum * 2 + count(kept.tree) + total(kept.list) + (match kept.more { Some(x) => strs_len(x), None => 0 })
+        if kept.a && !kept.b && kept.c { sum += 1 }
+    }
+    sum
+}
+
+// In tuples in a vector, where the next element starts right after.
+fn tuples() -> Int {
+    let xs: Vec[(Option[Box[Int]], Int)] = vec_new()
+    for i in 0..5 { vec_push(xs, (if i % 2 == 0 { None } else { Some(box_new(i)) }, i)) }
+    vec_set(xs, 1, (None, 7))
+    vec_set(xs, 2, vec_get(xs, 3))
+    let mut sum = 0
+    for (o, n) in xs { sum = sum * 10 + opened(o) + n }
+    sum
+}
+
+fn closures(n: Int) -> Int {
+    let t = make(n)
+    let o: Option[Vec[Int]] = if n > 1 { Some([n, n]) } else { None }
+    let f = fn(k: Int) -> Int { count(t) * k + (match o { Some(v) => vec_len(v), None => 0 }) }
+    let g = fn(w: Int) -> Option[Box[Int]] { if w > 0 { Some(box_new(w)) } else { None } }
+    f(1) + f(2) * opened(g(n)) + opened(g(0))
+}
+
+fn main(out: OutCap) -> Int ! {io} {
+    println(f"trees {count(make(6))} {count(make(0))} lists {total(upto(100))} {total(upto(0))}")
+    for n in 0..5 { println(said(mixed(n))) }
+    println(f"options {opened(Some(box_new(4)))} {opened(None)} {nested(Some(Some(box_new(6))))} {nested(Some(None))} {nested(None)}")
+    println(f"of trees {inner(Some(make(3)))} {inner(Some(Tree.Leaf))} {inner(None)}")
+    println(f"tagged {three(Three.Free)} {three(Three.Held(by: box_new(2)))} {three(Three.Shut)} {either(Either.Left(of: box_new(7)))} {either(Either.Right(of: box_new(7)))}")
+    println(f"tagged {word(Word.Blank)} {word(Word.Some(text: ""))} {within(Within.Blank)} {within(Within.Some(pair: Pair(first: box_new(3), second: 4)))}")
+    println(only(Only.One(value: box_new(9), label: "only ")))
+
+    // Of one generic function, each with the layout its type gets.
+    let boxes: Vec[Box[Int]] = [box_new(1), box_new(8)]
+    let lists: Vec[Vec[Int]] = [[1], [2, 3, 4]]
+    println(f"last {opened(last(boxes))} {(match last(lists) { Some(v) => vec_len(v), None => 0 })} {(match last([5, 6]) { Some(n) => n, None => 0 })} {(match last(["x", "y"]) { Some(s) => s, None => "" })}")
+    println(f"joined {(match joined("a,b", "c,d") { Some(s) => s, None => "none" })} {(match joined("a,b", "c") { Some(s) => s, None => "none" })} {(match joined("a", "c,d") { Some(s) => s, None => "none" })}")
+
+    // Equality by what they hold, the empty one equal to itself alone.
+    println(f"same {make(4) == make(4)} {make(4) == make(3)} {make(0) == Tree.Leaf} {make(1) == Tree.Leaf} {Tree.Leaf != make(2)}")
+    println(f"same {upto(9) == upto(9)} {upto(9) == upto(8)} {List.Nil == upto(0)}")
+    let five = Some(box_new(5))
+    let no: Option[Box[Int]] = None
+    println(f"same {five == Some(box_new(5))} {five == Some(box_new(6))} {five == no} {no == no} {Some(no) != Some(five)} {Some(no) == Some(no)}")
+    println(f"same {Only.One(value: box_new(1), label: "a") == Only.One(value: box_new(1), label: "a")} {Only.One(value: box_new(1), label: "a") == Only.One(value: box_new(2), label: "a")}")
+
+    println(f"turns {turns(60)} fields {fields(14)} tuples {tuples()} closures {closures(3)} {closures(1)}")
+
+    let m: HashMap[Str, Option[Strs]] = hashmap_new()
+    for k in ["a,b", "c", "d,e,f", "c"] { hashmap_set(m, k, first_of(k)) }
+    let mut parts = 0
+    for k in ["a,b", "c", "d,e,f", "g"] {
+        match hashmap_get(m, k) {
+            Some(Some(v)) => { parts = parts * 10 + strs_len(v) },
+            Some(None) => { parts = parts * 10 + 9 },
+            None => { parts = parts * 10 },
+        }
+    }
+    println(f"map {parts} {hashmap_len(m)}")
+
+    // A list long enough that a release by recursion would use up the stack.
+    println(f"long {total(upto(300000))}")
+    0
+}

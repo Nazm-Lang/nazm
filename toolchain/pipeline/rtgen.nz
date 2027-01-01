@@ -378,10 +378,10 @@ pub fn emit_runtime(needs: Needs) -> Str ! {} {
     if n.tasks { strs_push(out, if n.seed { rt_seed_core_SLEEP_RUNTIME() } else { rt_core_SLEEP_RUNTIME() }) }
     if n.files {
         strs_push(out, files_text(n.seed, n.tasks))
-        strs_push(out, rt_files_FS_RUNTIME())
+        strs_push(out, (if n.seed { rt_seed_files_FS_RUNTIME() } else { rt_files_FS_RUNTIME() }))
         if n.net {
             strs_push(out, if n.seed { rt_seed_net_NET_RUNTIME() } else { rt_net_NET_RUNTIME() })
-            strs_push(out, rt_net_PROCESS_RUNTIME())
+            strs_push(out, if n.seed { rt_seed_net_PROCESS_RUNTIME() } else { rt_net_PROCESS_RUNTIME() })
         } else {
             strs_push(out, rt_files_NET_STUBS())
         }
@@ -985,7 +985,7 @@ pub fn emit_wasi_runtime(n: Needs) -> Str ! {} {
     if n.io || n.files { strs_push(out, rt_wasi_IO()) }
     if n.files {
         strs_push(out, files_text(n.seed, false))
-        strs_push(out, rt_files_FS_RUNTIME())
+        strs_push(out, (if n.seed { rt_seed_files_FS_RUNTIME() } else { rt_files_FS_RUNTIME() }))
         strs_push(out, rt_files_NET_STUBS())
         strs_push(out, rt_wasi_OS())
     }
@@ -1145,7 +1145,7 @@ fn wasi_units(needs: Needs, entry: Str, roots: Int) -> Vec[Strs] !{} {
     }
     if needs.regions {
         strs_push(names, "region")
-        strs_push(texts, rb_region_unit(false, needs.single))
+        strs_push(texts, rb_region_unit(false, needs.single, false))
     }
     strs_push(names, "entry")
     strs_push(texts, emit_wasi_entry(entry, roots))
@@ -1224,7 +1224,7 @@ pub fn runtime_units(needs: Needs, triple: Str, entry: Str, roots: Int, calls_c:
     // A program with a call that is given a region (region-allocation R1).
     if n.regions {
         strs_push(names, "region")
-        strs_push(texts, rb_region_unit(small, n.single))
+        strs_push(texts, rb_region_unit(small, n.single, darwin(t)))
     }
     // A program that supervises (0.12.0): its starts, handles and exit blocks.
     if n.supervise {

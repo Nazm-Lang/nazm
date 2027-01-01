@@ -1,0 +1,530 @@
+// A signed registry, checked and signed (`openspec/changes/packages/design.md`, C).
+//
+// The project's `nazm-trust.toml` names a registry and its root keys. A root key signs the registry's `keys.toml`, the
+// list of signing keys; a live signing key signs its `registry.toml`, which records every index file's digest; an index
+// records every package's. So each thing read is held to something signed, and nothing is read before its signature
+// is good. OpenSSH makes and checks the signatures (`ssh-keygen -Y`), as it does for `nazm attest`.
+
+use "@std/time"
+use "pkg.nz"
+use "proc.nz"
+use "stagerun.nz"
+use "toml.nz"
+use "util.nz"
+
+fn nl() -> Str { str_from_byte(10) }
+
+pub fn trust_file() -> Str { "nazm-trust.toml" }
+pub fn keys_file() -> Str { "keys.toml" }
+pub fn state_file() -> Str { "registry.toml" }
+fn keys_space() -> Str { "nazm-registry-keys" }
+fn state_space() -> Str { "nazm-registry" }
+
+// The project's word: the registry's name, the root keys it takes, and where its copy is fetched from ("" where that is not said). `ok` 1
+// where it was read.
+pub struct Trust {
+    ok: Ints,
+    name: Strs,
+    roots: Strs,
+    url: Strs,
+}
+
+// The registry's keys: its name, the list's version, and each signing key with whether it is revoked.
+pub struct Keys {
+    ok: Ints,
+    name: Strs,
+    version: Ints,
+    public: Strs,
+    revoked: Ints,
+}
+
+pub fn keys_new() -> Keys {
+    let k = Keys(ok: ints_new(), name: strs_new(), version: ints_new(), public: strs_new(), revoked: ints_new())
+    ints_push(k.ok, 0)
+    strs_push(k.name, "")
+    ints_push(k.version, 0)
+    k
+}
+
+fn signed_bad(d: Dgs, message: Str) -> Int { dgs_add(d, "N0516", message, "") }
+
+// The two parts of an OpenSSH public key this takes, without its comment; "" for anything else. What is written into a list of allowed
+// signers comes through here, so that a key is a key and not another line.
+pub fn public_key(text: Str) -> Str {
+    let line = ut_trim(text)
+    let mut first = 0 - 1
+    let mut end = str_len(line)
+    for i in 0..str_len(line) {
+        let b = str_byte(line, i)
+        if b < 32 || b > 126 { return "" }
+        if b == 32 && first < 0 { first = i } else if b == 32 && end == str_len(line) { end = i }
+    }
+    if first < 0 { return "" }
+    let kind = str_slice(line, 0, first)
+    let body = str_slice(line, first + 1, end)
+    if (kind != "ssh-ed25519" && kind != "sk-ssh-ed25519@openssh.com") || str_len(body) < 40 || str_len(body) > 400 { return "" }
+    for i in 0..str_len(body) {
+        let b = str_byte(body, i)
+        if !((b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 43 || b == 47 || b == 61) { return "" }
+    }
+    kind + " " + body
+}
+
+// The text of `path`, no more than `most` bytes of it, or "" with the reason in `why`.
+fn bounded(io: IoCap, path: Str, most: Int, why: Strs) -> Str {
+    let e = if ut_kind(io, path) == 2 { "it is not a file" } else { ut_read_error(io, path, false) }
+    if e != "" {
+        strs_push(why, e)
+        return ""
+    }
+    if pkg_size(io, path) > most {
+        strs_push(why, "it is over " + int_to_str(most) + " bytes")
+        return ""
+    }
+    if !ut_utf8_ok(read_file(path)) {
+        strs_push(why, "it is not UTF-8")
+        return ""
+    }
+    read_file(path)
+}
+
+fn flags(s: Str) -> Ints {
+    let out = ints_new()
+    for i in 0..str_len(s) { ints_push(out, str_byte(s, i) - 48) }
+    out
+}
+
+fn schema_bad(t: Toml, o: Ints, wanted: Str) -> Str {
+    if tm_text(t, ints_get(o, 0)) == wanted { "" } else { "the schema is `" + tm_text(t, ints_get(o, 0)) + "`; this `nazm` reads `" + wanted + "`" }
+}
+
+fn toml_bad(t: Toml) -> Str {
+    if tm_ok(t) { "" } else if tm_message(t) != "" { tm_message(t) } else { "TOML this `nazm` does not read: " + tm_why(t) }
+}
+
+// Whether `url` names a host by itself, in the clear: `http` only to this machine (`loopback`).
+pub fn loopback(url: Str) -> Bool {
+    for host in ["http://127.0.0.1", "http://localhost", "http://[::1]"] {
+        if ut_starts(url, host) && (str_len(url) == str_len(host) || str_byte(url, str_len(host)) == 47 || str_byte(url, str_len(host)) == 58) { return true }
+    }
+    false
+}
+
+fn url_ok(url: Str) -> Bool {
+    if !loopback(url) && (!ut_starts(url, "https://") || str_len(url) < 9 || str_byte(url, 8) == 47) { return false }
+    for i in 0..str_len(url) {
+        let b = str_byte(url, i)
+        let plain = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 || b == 46 || b == 95 || b == 126 || b == 47 || b == 58 || b == 37
+        if !plain && b != 91 && b != 93 { return false }
+    }
+    str_len(url) <= 1000 && !ut_ends(url, "/")
+}
+
+pub fn trust_read(io: IoCap, path: Str, d: Dgs) -> Trust {
+    let r = Trust(ok: ints_new(), name: strs_new(), roots: strs_new(), url: strs_new())
+    ints_push(r.ok, 0)
+    let why = strs_new()
+    let t = tm_parse(bounded(io, path, 65536, why))
+    let o = ints_new()
+    if strs_len(why) == 0 && toml_bad(t) != "" { strs_push(why, toml_bad(t)) }
+    if strs_len(why) == 0 {
+        let e = read_struct(t, 0, fields("schema", "name", "roots", "url", "", ""), "ssas", flags("1110"), o)
+        if e != "" { strs_push(why, e) }
+    }
+    if strs_len(why) == 0 && schema_bad(t, o, "nazm.trust/1") != "" { strs_push(why, schema_bad(t, o, "nazm.trust/1")) }
+    if strs_len(why) == 0 {
+        if !name_ok(tm_text(t, ints_get(o, 1))) { strs_push(why, "the registry's `name` is not a name") }
+        strs_push(r.name, tm_text(t, ints_get(o, 1)))
+        let mut k = tm_first(t, ints_get(o, 2))
+        while k >= 0 {
+            if public_key(tm_text(t, k)) != tm_text(t, k) { strs_push(why, "a root key that is not `ssh-ed25519` or `sk-ssh-ed25519@openssh.com` and its key") }
+            strs_push(r.roots, tm_text(t, k))
+            k = tm_next(t, k)
+        }
+        if strs_len(r.roots) == 0 { strs_push(why, "`roots` names no key") }
+        strs_push(r.url, if ints_get(o, 3) >= 0 { tm_text(t, ints_get(o, 3)) } else { "" })
+        if ints_get(o, 3) >= 0 && !url_ok(strs_get(r.url, 0)) { strs_push(why, "`url` is not `https://HOST/PATH`, without a user, a query or a last `/`") }
+    }
+    if strs_len(why) > 0 {
+        signed_bad(d, "`" + path + "`: " + strs_get(why, 0))
+        return r
+    }
+    ints_set(r.ok, 0, 1)
+    r
+}
+
+// Whether `sig` signs `text` in `namespace` by one of `publics`: 1, 0, or -1 where it could not be asked (`why`).
+fn signed_by(io: IoCap, proc: ProcessCap, sp: SpawnCap, publics: Strs, namespace: Str, text: Str, sig: Str, why: Strs) -> Int ! { io, spawn } {
+    if strs_len(publics) == 0 { return 0 }
+    let dir = os_mkdtemp(ut_temp_dir(io))
+    if dir == "" {
+        strs_push(why, "a scratch directory could not be made")
+        return 0 - 1
+    }
+    let lines = strs_new()
+    for i in 0..strs_len(publics) { strs_push(lines, "signer namespaces=\"" + namespace + "\" " + strs_get(publics, i) + nl()) }
+    let allowed = ut_join(dir, "allowed")
+    let wrote = ut_write_all(io, allowed, str_join(lines, ""))
+    let args = strs_new()
+    for a in ["-Y", "verify", "-n", namespace, "-I", "signer", "-f", allowed, "-s", sig] { strs_push(args, a) }
+    let ran = pr_run(io, proc, sp, "ssh-keygen", args, strs_new(), true, text)
+    sr_remove(io, dir)
+    if !wrote || !ran.started {
+        strs_push(why, if !wrote { "a scratch file could not be written" } else { "`ssh-keygen` could not be run: " + ran.why })
+        return 0 - 1
+    }
+    if ran.status == 0 { 1 } else { 0 }
+}
+
+// The keys' list in `text` (its signature is good), or the reason it is not one.
+fn keys_parse(text: Str, k: Keys) -> Str {
+    let t = tm_parse(text)
+    if toml_bad(t) != "" { return toml_bad(t) }
+    let o = ints_new()
+    let e = read_struct(t, 0, fields("schema", "name", "version", "key", "", ""), "ssiv", flags("1111"), o)
+    if e != "" { return e }
+    if schema_bad(t, o, "nazm.registry-keys/1") != "" { return schema_bad(t, o, "nazm.registry-keys/1") }
+    strs_set(k.name, 0, tm_text(t, ints_get(o, 1)))
+    ints_set(k.version, 0, pkg_count(tm_text(t, ints_get(o, 2))))
+    if ints_get(k.version, 0) < 1 { return "`version` is not a count" }
+    let mut a = tm_first(t, ints_get(o, 3))
+    while a >= 0 {
+        if tm_kind(t, a) != tm_table() { return "`key` is not an array of tables" }
+        let ko = ints_new()
+        let ke = read_struct(t, a, fields("public", "revoked", "", "", "", ""), "sb", flags("11"), ko)
+        if ke != "" { return ke }
+        let p = tm_text(t, ints_get(ko, 0))
+        if public_key(p) != p { return "a key that is not one" }
+        for i in 0..strs_len(k.public) { if strs_get(k.public, i) == p { return "a key listed twice" } }
+        strs_push(k.public, p)
+        ints_push(k.revoked, if tm_text(t, ints_get(ko, 1)) == "true" { 1 } else { 0 })
+        a = tm_next(t, a)
+    }
+    ints_set(k.ok, 0, 1)
+    ""
+}
+
+// The registry's keys, held to `roots` and to `name`.
+pub fn keys_read(io: IoCap, proc: ProcessCap, sp: SpawnCap, registry: Str, name: Str, roots: Strs, d: Dgs) -> Keys ! { io, spawn } {
+    let k = keys_new()
+    let path = ut_join(registry, keys_file())
+    let why = strs_new()
+    let text = bounded(io, path, 1048576, why)
+    if strs_len(why) > 0 {
+        signed_bad(d, "`" + path + "`: " + strs_get(why, 0) + "; this registry has to be signed")
+        return k
+    }
+    let good = signed_by(io, proc, sp, roots, keys_space(), text, path + ".sig", why)
+    if good != 1 {
+        signed_bad(d, if good < 0 { "the signature of `" + path + "` could not be checked: " + strs_get(why, 0) }
+                else { "`" + path + "` is not signed by a root key that is trusted here" })
+        return k
+    }
+    let bad = keys_parse(text, k)
+    if bad != "" {
+        signed_bad(d, "`" + path + "`: " + bad)
+        return keys_new()
+    }
+    if strs_get(k.name, 0) != name {
+        signed_bad(d, "`" + path + "` is of the registry `" + strs_get(k.name, 0) + "`, and `" + name + "` is the one trusted here")
+        return keys_new()
+    }
+    k
+}
+
+pub fn keys_with(k: Keys, revoked: Int) -> Strs {
+    let out = strs_new()
+    for i in 0..strs_len(k.public) { if ints_get(k.revoked, i) == revoked { strs_push(out, strs_get(k.public, i)) } }
+    out
+}
+
+// A day, `YYYY-MM-DD`, as days since 1970; -1 where it is not one.
+pub fn day_of(s: Str) -> Int {
+    if str_len(s) != 10 || str_byte(s, 4) != 45 || str_byte(s, 7) != 45 { return 0 - 1 }
+    let year = pkg_count(str_slice(s, 0, 4))
+    let month = pkg_count(str_slice(s, 5, 7))
+    let day = pkg_count(str_slice(s, 8, 10))
+    if year < 0 || month < 0 || day < 0 { return 0 - 1 }
+    match time_date(year, month, day) {
+        Option.Some(value: d) => time_date_to_days(d),
+        Option.None() => 0 - 1,
+    }
+}
+
+fn padded(n: Int, width: Int) -> Str {
+    let mut s = int_to_str(n)
+    while str_len(s) < width { s = "0" + s }
+    s
+}
+
+pub fn day_text(days: Int) -> Str {
+    let d = time_date_from_days(days)
+    padded(d.year, 4) + "-" + padded(d.month, 2) + "-" + padded(d.day, 2)
+}
+
+// The signed state in `text` (its signature is good) into `tr` and `expires`; the reason it is not one, or "".
+fn state_parse(text: Str, name: Str, tr: Tr, expires: Strs) -> Str {
+    let t = tm_parse(text)
+    if toml_bad(t) != "" { return toml_bad(t) }
+    let names = strs_new()
+    for n in ["schema", "name", "keys", "sequence", "issued", "expires", "index"] { strs_push(names, n) }
+    let o = ints_new()
+    let e = read_struct(t, 0, names, "ssiissv", flags("1111110"), o)
+    if e != "" { return e }
+    if schema_bad(t, o, "nazm.registry/1") != "" { return schema_bad(t, o, "nazm.registry/1") }
+    if tm_text(t, ints_get(o, 1)) != name { return "it is of the registry `" + tm_text(t, ints_get(o, 1)) + "`, not `" + name + "`" }
+    let keys = pkg_count(tm_text(t, ints_get(o, 2)))
+    let sequence = pkg_count(tm_text(t, ints_get(o, 3)))
+    if keys < 1 || sequence < 1 { return "`keys` and `sequence` are counts from 1" }
+    if day_of(tm_text(t, ints_get(o, 4))) < 0 || day_of(tm_text(t, ints_get(o, 5))) < 0 { return "`issued` and `expires` are days, `2027-01-31`" }
+    strs_push(expires, tm_text(t, ints_get(o, 5)))
+    let mut a = if ints_get(o, 6) >= 0 { tm_first(t, ints_get(o, 6)) } else { 0 - 1 }
+    while a >= 0 {
+        if tm_kind(t, a) != tm_table() { return "`index` is not an array of tables" }
+        let io_ = ints_new()
+        let ie = read_struct(t, a, fields("name", "digest", "", "", "", ""), "ss", flags("11"), io_)
+        if ie != "" { return ie }
+        let n = tm_text(t, ints_get(io_, 0))
+        if !name_ok(n) || !well_formed_digest(tm_text(t, ints_get(io_, 1))) { return "an `index` entry that is not a name and a digest" }
+        // In name order, so that none is there twice.
+        if strs_len(tr.names) > 0 && !ut_less(strs_get(tr.names, strs_len(tr.names) - 1), n) { return "the `index` entries are not in name order, each once" }
+        strs_push(tr.names, n)
+        strs_push(tr.digests, tm_text(t, ints_get(io_, 1)))
+        a = tm_next(t, a)
+    }
+    strs_set(tr.registry, 0, name)
+    ints_set(tr.keys, 0, keys)
+    ints_set(tr.sequence, 0, sequence)
+    ints_set(tr.state, 0, 1)
+    ""
+}
+
+// The registry's state, held to a live key of `k`. Its last day is in `expires`.
+pub fn state_read(io: IoCap, proc: ProcessCap, sp: SpawnCap, registry: Str, k: Keys, expires: Strs, d: Dgs) -> Tr ! { io, spawn } {
+    let path = ut_join(registry, state_file())
+    let why = strs_new()
+    let text = bounded(io, path, 8388608, why)
+    if strs_len(why) > 0 {
+        signed_bad(d, "`" + path + "`: " + strs_get(why, 0) + "; this registry has to be signed")
+        return tr_none()
+    }
+    let good = signed_by(io, proc, sp, keys_with(k, 0), state_space(), text, path + ".sig", why)
+    if good < 0 {
+        signed_bad(d, "the signature of `" + path + "` could not be checked: " + strs_get(why, 0))
+        return tr_none()
+    }
+    if good == 0 {
+        let revoked = signed_by(io, proc, sp, keys_with(k, 1), state_space(), text, path + ".sig", why)
+        signed_bad(d, "`" + path + "` is " + (if revoked == 1 { "signed by a key the registry has revoked" } else { "not signed by a key of this registry" }))
+        return tr_none()
+    }
+    let tr = tr_none()
+    let bad = state_parse(text, strs_get(k.name, 0), tr, expires)
+    if bad != "" {
+        signed_bad(d, "`" + path + "`: " + bad)
+        return tr_none()
+    }
+    if ints_get(tr.keys, 0) != ints_get(k.version, 0) {
+        signed_bad(d, "`" + path + "` was signed under version " + int_to_str(ints_get(tr.keys, 0)) + " of the registry's keys, and `" + keys_file() + "` is version "
+                + int_to_str(ints_get(k.version, 0)))
+        return tr_none()
+    }
+    tr
+}
+
+// Whether the registry has any file of a signed one.
+pub fn is_signed(io: IoCap, registry: Str) -> Bool {
+    for n in [keys_file(), state_file(), keys_file() + ".sig", state_file() + ".sig"] { if ut_kind(io, ut_join(registry, n)) >= 0 { return true } }
+    false
+}
+
+// The registry's record in the lockfile at `path`: 1 and the record, 0 for none, -1 where the file cannot be read for one.
+fn recorded(io: IoCap, path: Str, name: Strs, at: Ints) -> Int {
+    if ut_kind(io, path) < 0 { return 0 }
+    if ut_read_error(io, path, true) != "" { return 0 - 1 }
+    let t = tm_parse(read_file(path))
+    if !tm_ok(t) { return 0 - 1 }
+    let s = tm_get(t, 0, "schema")
+    if s < 0 { return 0 - 1 }
+    if tm_text(t, s) != "nazm.lock/3" { return 0 }
+    let r = tm_get(t, 0, "registry")
+    if r < 0 || tm_kind(t, r) != tm_table() { return 0 - 1 }
+    let o = ints_new()
+    if read_struct(t, r, fields("name", "keys", "sequence", "", "", ""), "sii", flags("111"), o) != "" { return 0 - 1 }
+    strs_push(name, tm_text(t, ints_get(o, 0)))
+    ints_push(at, pkg_count(tm_text(t, ints_get(o, 1))))
+    ints_push(at, pkg_count(tm_text(t, ints_get(o, 2))))
+    if ints_get(at, 0) < 1 || ints_get(at, 1) < 1 { return 0 - 1 }
+    1
+}
+
+// What a build may take from `registry`, for the project whose lockfile and `nazm-trust.toml` are in `dir`. `today` is the day versions are
+// chosen on, or -1 where they are a lockfile's. Anything wrong is added to `d`, and the answer is then `tr_none`.
+pub fn trust_check(io: IoCap, proc: ProcessCap, sp: SpawnCap, dir: Str, registry: Str, today: Int, d: Dgs) -> Tr ! { io, spawn } {
+    let path = ut_join(dir, trust_file())
+    let lockfile = ut_join(dir, "nazm.lock")
+    let was = strs_new()
+    let at = ints_new()
+    let record = recorded(io, lockfile, was, at)
+    if ut_kind(io, path) < 0 {
+        if record == 1 {
+            dgs_add(d, "N0516", "`" + lockfile + "` records the signed registry `" + strs_get(was, 0) + "`, and there is no `" + path + "`", "the file names the registry's root keys; restore it")
+        } else if is_signed(io, registry) {
+            dgs_add(d, "N0516", "the registry at `" + registry + "` is signed, and this project has no `" + path + "` to say by whom",
+                    "the file names the registry and its root keys, from a source you trust: `schema = \"nazm.trust/1\"`, `name`, `roots`")
+        }
+        return tr_none()
+    }
+    if record < 0 {
+        dgs_add(d, "N0506", "`" + lockfile + "` cannot be read, so it cannot be told whether the registry has gone back", "restore it; or remove it, and `nazm lock` starts again")
+        return tr_none()
+    }
+    let trust = trust_read(io, path, d)
+    if ints_get(trust.ok, 0) != 1 { return tr_none() }
+    let keys = keys_read(io, proc, sp, registry, strs_get(trust.name, 0), trust.roots, d)
+    if ints_get(keys.ok, 0) != 1 { return tr_none() }
+    let expires = strs_new()
+    let tr = state_read(io, proc, sp, registry, keys, expires, d)
+    if !tr_ok(tr) { return tr_none() }
+    if record == 1 && strs_get(was, 0) == strs_get(trust.name, 0) {
+        let k = ints_get(tr.keys, 0)
+        let s = ints_get(tr.sequence, 0)
+        if k < ints_get(at, 0) || (k == ints_get(at, 0) && s < ints_get(at, 1)) {
+            dgs_add(d, "N0517", "the registry at `" + registry + "` is older than the one `" + lockfile + "` was made from: keys " + int_to_str(k) + ", sequence " + int_to_str(s)
+                    + ", against keys " + int_to_str(ints_get(at, 0)) + ", sequence " + int_to_str(ints_get(at, 1)), "an old copy can hide a withdrawn version; get the registry's present state")
+            return tr_none()
+        }
+    }
+    if today >= 0 && today > day_of(strs_get(expires, 0)) {
+        dgs_add(d, "N0516", "the state of the registry at `" + registry + "` expired on " + strs_get(expires, 0), "newer versions may be held back from this copy; get the registry's present state")
+        return tr_none()
+    }
+    tr
+}
+
+// --- the registry's own side ------------------------------------------------------------------------------------------------
+
+// The public half of the private key at `key`: the `.pub` beside it, or "".
+pub fn public_of(io: IoCap, key: Str) -> Str {
+    let why = strs_new()
+    public_key(bounded(io, if ut_ends(key, ".pub") { key } else { key + ".pub" }, 16384, why))
+}
+
+// `text` written as `file` of the registry with its signature by `key`, each put in place whole. The reason it was not, or "".
+pub fn put_signed(io: IoCap, proc: ProcessCap, sp: SpawnCap, registry: Str, file: Str, text: Str, key: Str) -> Str {
+    let tmp = ut_join(registry, "." + file + ".tmp")
+    os_unlink(tmp + ".sig")
+    if !ut_write_all(io, tmp, text) { return "`" + tmp + "` could not be written" }
+    let args = strs_new()
+    for a in ["-q", "-Y", "sign", "-n", if file == keys_file() { keys_space() } else { state_space() }, "-f", key, tmp] { strs_push(args, a) }
+    let ran = pr_run(io, proc, sp, "ssh-keygen", args, strs_new(), false, "")
+    if !ran.started { return "`ssh-keygen` could not be run: " + ran.why }
+    if ran.status != 0 || ut_kind(io, tmp + ".sig") != 0 {
+        os_unlink(tmp)
+        return "`ssh-keygen` could not sign: " + ut_trim(ut_lossy(ran.err))
+    }
+    let a = os_rename(tmp + ".sig", ut_join(registry, file + ".sig"))
+    let b = os_rename(tmp, ut_join(registry, file))
+    if a < 0 || b < 0 { return "`" + ut_join(registry, file) + "` could not be written" }
+    ""
+}
+
+pub fn keys_text(k: Keys) -> Str {
+    let out = strs_new()
+    strs_push(out, "schema = \"nazm.registry-keys/1\"" + nl() + "name = \"" + strs_get(k.name, 0) + "\"" + nl() + "version = " + int_to_str(ints_get(k.version, 0)) + nl())
+    for i in 0..strs_len(k.public) {
+        strs_push(out, nl() + "[[key]]" + nl() + "public = \"" + strs_get(k.public, i) + "\"" + nl() + "revoked = " + (if ints_get(k.revoked, i) == 1 { "true" } else { "false" }) + nl())
+    }
+    str_join(out, "")
+}
+
+// Every index file the registry holds, by name and digest, in name order.
+pub fn index_now(io: IoCap, registry: Str, names: Strs, digests: Strs) -> Int {
+    let dir = ut_join(registry, "index")
+    let h = os_dir_open(dir)
+    if os_status(h) < 0 { return 0 }
+    let buf = bytes_new(1024)
+    let mut n = os_dir_next(h, buf)
+    while n > 0 {
+        let file = bytes_to_str(bytes_slice(buf, 0, n))
+        n = os_dir_next(h, buf)
+        if !ut_ends(file, ".toml") || !name_ok(str_slice(file, 0, str_len(file) - 5)) { continue }
+        let name = str_slice(file, 0, str_len(file) - 5)
+        let mut at = 0
+        while at < strs_len(names) && ut_less(strs_get(names, at), name) { at += 1 }
+        strs_push(names, "")
+        strs_push(digests, "")
+        let mut j = strs_len(names) - 1
+        while j > at {
+            strs_set(names, j, strs_get(names, j - 1))
+            strs_set(digests, j, strs_get(digests, j - 1))
+            j -= 1
+        }
+        strs_set(names, at, name)
+        strs_set(digests, at, pkg_bytes_digest(read_file(ut_join(dir, file))))
+    }
+    os_close(h)
+    0
+}
+
+// The names whose index file is not what `tr` records: changed, added or gone.
+pub fn index_changes(io: IoCap, registry: Str, tr: Tr) -> Strs {
+    let names = strs_new()
+    let digests = strs_new()
+    index_now(io, registry, names, digests)
+    let out = strs_new()
+    for i in 0..strs_len(names) { if tr_digest(tr, strs_get(names, i)) != strs_get(digests, i) { strs_push(out, strs_get(names, i)) } }
+    for i in 0..strs_len(tr.names) {
+        let mut there = false
+        for k in 0..strs_len(names) { if strs_get(names, k) == strs_get(tr.names, i) { there = true } }
+        if !there { strs_push(out, strs_get(tr.names, i)) }
+    }
+    out
+}
+
+// The state of what the registry holds now, written and signed. The reason it was not, or "".
+pub fn state_put(io: IoCap, proc: ProcessCap, sp: SpawnCap, registry: Str, k: Keys, sequence: Int, today: Int, days: Int, key: Str) -> Str {
+    let names = strs_new()
+    let digests = strs_new()
+    index_now(io, registry, names, digests)
+    let out = strs_new()
+    strs_push(out, "schema = \"nazm.registry/1\"" + nl() + "name = \"" + strs_get(k.name, 0) + "\"" + nl() + "keys = " + int_to_str(ints_get(k.version, 0)) + nl() + "sequence = "
+            + int_to_str(sequence) + nl() + "issued = \"" + day_text(today) + "\"" + nl() + "expires = \"" + day_text(today + days) + "\"" + nl())
+    for i in 0..strs_len(names) { strs_push(out, nl() + "[[index]]" + nl() + "name = \"" + strs_get(names, i) + "\"" + nl() + "digest = \"" + strs_get(digests, i) + "\"" + nl()) }
+    put_signed(io, proc, sp, registry, state_file(), str_join(out, ""), key)
+}
+
+// Whether `key` is a live signing key of the registry; the refusal in `d` where it is not.
+pub fn may_sign(io: IoCap, k: Keys, key: Str, d: Dgs) -> Bool {
+    let own = public_of(io, key)
+    if own == "" {
+        signed_bad(d, "`" + key + "`: no Ed25519 public key in the `.pub` beside it")
+        return false
+    }
+    for i in 0..strs_len(k.public) {
+        if strs_get(k.public, i) == own {
+            if ints_get(k.revoked, i) == 1 { signed_bad(d, "`" + key + "` is a key the registry has revoked") }
+            return ints_get(k.revoked, i) == 0
+        }
+    }
+    signed_bad(d, "`" + key + "` is not a signing key of the registry; `nazm registry keys --add` makes it one")
+    false
+}
+
+// A name as it looks: two names of one look are one to a reader.
+fn looks(name: Str) -> Str {
+    let out = strs_new()
+    for i in 0..str_len(name) {
+        let c = str_slice(name, i, i + 1)
+        if c == "-" || c == "_" { continue }
+        strs_push(out, if c == "0" { "o" } else if c == "1" { "l" } else { c })
+    }
+    str_join(out, "")
+}
+
+// The name in the signed state that `name`, new to it, looks like, or "".
+pub fn look_alike(tr: Tr, name: Str) -> Str {
+    if tr_digest(tr, name) != "" { return "" }
+    for i in 0..strs_len(tr.names) { if looks(strs_get(tr.names, i)) == looks(name) { return strs_get(tr.names, i) } }
+    ""
+}

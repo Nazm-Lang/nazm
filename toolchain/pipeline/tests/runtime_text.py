@@ -278,6 +278,9 @@ OWN = [
     "rt_files_STDIN_TASKS",
     "rt_platform_POSIX_STDIN",
     "rt_platform_WINDOWS_STDIN",
+    # stuck-tasks (runtime ABI 73): nor does its wait for a child or a lock.
+    "rt_files_FS_RUNTIME",
+    "rt_net_PROCESS_RUNTIME",
 ]
 
 fresh = [(re.match(r"pub fn ([A-Za-z0-9_]+)\(", f).group(1), f) for f in fns]

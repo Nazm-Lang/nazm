@@ -245,6 +245,21 @@ pub fn cli_value(c: Cli, a: Int) -> Str {
     if strs_len(vs) == 0 { "" } else { strs_get(vs, 0) }
 }
 
+// The options `c` was given, as arguments for another `nazm`: each by its long name, those at the places in `skip` and the positionals
+// left out.
+pub fn cli_forward(c: Cli, skip: Ints) -> Strs {
+    let out = strs_new()
+    for a in 0..ints_len(c.kind) {
+        if !cli_present(c, a) || cli_has(skip, a) { continue }
+        if ints_get(c.kind, a) == cli_k_flag() { strs_push(out, "--" + strs_get(c.long, a)) }
+        if ints_get(c.kind, a) == cli_k_opt() {
+            let vs = cli_values(c, a)
+            for i in 0..strs_len(vs) { strs_push(out, "--" + strs_get(c.long, a) + "=" + strs_get(vs, i)) }
+        }
+    }
+    out
+}
+
 // --- text helpers -------------------------------------------------------------------------------
 
 pub fn cli_starts(s: Str, p: Str) -> Bool {

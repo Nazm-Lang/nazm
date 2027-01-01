@@ -7,8 +7,13 @@
 
 use "cli.nz"
 use "pkg.nz"
+use "held.nz"
 use "toml.nz"
+use "@std/time"
 use "util.nz"
+use "workspace.nz"
+use "regcmd.nz"
+use "trust.nz"
 use "../../compiler/diag.nz"
 
 fn nl() -> Str { str_from_byte(10) }
@@ -42,6 +47,10 @@ pub fn publish_cli() -> Cli {
     cli_required_option(c, "registry", "DIR", true, "The registry's directory")
     cli_flag(c, "", "dry-run", "Make every check a publish makes and print what it would record — one `nazm.publish-plan/1` line: the name, version, digest "
             + "and files — writing nothing (N74)", "")
+    let key = cli_option(c, "", "key", "KEY", true, "", false, "For a signed registry: the signing key, with its `.pub` beside it", "")
+    let trust = cli_option(c, "", "trust", "FILE", true, "", false, "For a signed registry: the `nazm-trust.toml` that names its root keys", "")
+    cli_requires(c, key, trust)
+    cli_requires(c, trust, key)
     c
 }
 
@@ -50,6 +59,10 @@ pub fn yank_cli() -> Cli {
     cli_positional(c, "PACKAGE", true, false, false, "`NAME@VERSION`", "")
     cli_required_option(c, "registry", "DIR", true, "The registry's directory")
     cli_flag(c, "", "undo", "Restore a yanked version instead", "")
+    let key = cli_option(c, "", "key", "KEY", true, "", false, "For a signed registry: the signing key, with its `.pub` beside it", "")
+    let trust = cli_option(c, "", "trust", "FILE", true, "", false, "For a signed registry: the `nazm-trust.toml` that names its root keys", "")
+    cli_requires(c, key, trust)
+    cli_requires(c, trust, key)
     c
 }
 
@@ -62,21 +75,30 @@ fn report(io: IoCap, d: Dgs) -> Int {
     1
 }
 
+// The day versions are chosen on.
+fn today(tm: TimeCap) -> Int { time_wall(tm).unix_nanos / 86400000000000 }
+
+// The lockfile a command on `dir` is about, as it is said: beside the package named, or its workspace's.
+fn lock_shown(io: IoCap, dir: Str, g: Graph) -> Str {
+    let own = ut_join(dir, "nazm.lock")
+    if pkg_canonical(io, dir) == strs_get(g.lock_dir, 0) { own } else { graph_lock_path(g) }
+}
+
 // The graph of `dir`, or the refusals reported.
-fn resolved(io: IoCap, dir: Str, dropping: Int, names: Strs) -> Graph {
+fn resolved(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, dir: Str, dropping: Int, names: Strs) -> Graph {
     let d = dgs_new()
-    let g = graph_resolve(io, dir, dropping, names, d)
+    let g = hd_resolve(io, proc, sp, dir, today(tm), dropping, names, d)
     if dgs_len(d) > 0 || dgs_why(d) != "" { report(io, d) }
     g
 }
 
-pub fn lock_command(io: IoCap, c: Cli) -> Int {
+pub fn lock_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, c: Cli) -> Int {
     cli_parse(io, c)
     let dir = cli_value(c, 0)
-    let g = resolved(io, dir, 0 - 1, strs_new())
+    let g = resolved(io, proc, sp, tm, dir, 0 - 1, strs_new())
     let why = strs_new()
     let r = graph_write_lock(io, g, why)
-    let path = ut_join(dir, "nazm.lock")
+    let path = lock_shown(io, dir, g)
     if r == 1 {
         eprint("nazm: wrote " + path + " (" + int_to_str(graph_len(g)) + " package" + ut_plural(graph_len(g)) + ")" + nl())
         return 0
@@ -101,14 +123,15 @@ fn registry_packages(g: Graph, names: Strs, vers: Strs) -> Int {
     0
 }
 
-pub fn update_command(io: IoCap, c: Cli) -> Int {
+pub fn update_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, c: Cli) -> Int {
     cli_parse(io, c)
     let dir = cli_value(c, 0)
     let names = cli_values(c, 1)
     let b_names = strs_new()
     let b_vers = strs_new()
-    locked_registry_versions(io, ut_join(dir, "nazm.lock"), b_names, b_vers)
-    let g = resolved(io, dir, if strs_len(names) == 0 { 0 } else { 1 }, names)
+    let at = ws_find(io, dir, dgs_new())
+    locked_registry_versions(io, ut_join(if ws_ok(at) { ws_dir(at) } else { dir }, "nazm.lock"), b_names, b_vers)
+    let g = resolved(io, proc, sp, tm, dir, if strs_len(names) == 0 { 0 } else { 1 }, names)
     // `resolve_updating`: a name that is no registry package of the lockfile or the graph.
     let a_names = strs_new()
     let a_vers = strs_new()
@@ -260,7 +283,7 @@ fn prepare(io: IoCap, dir: Str, registry: Str, d: Dgs, text_out: Strs, ix_out: V
     let index_path = ut_join(ut_join(registry, "index"), mf_name(m) + ".toml")
     let mut ix = idx_new_empty(registry, mf_name(m))
     if ut_kind(io, index_path) == 0 {
-        ix = idx_read(io, registry, mf_name(m), d)
+        ix = idx_read(io, registry, mf_name(m), tr_none(), d)
         if ints_get(ix.ok, 0) != 1 { return bad }
     }
     vec_push(ix_out, ix)
@@ -298,23 +321,28 @@ fn published_files(io: IoCap, dir: Str, m: Mf) -> Strs {
     out
 }
 
-pub fn publish_command(io: IoCap, c: Cli) -> Int {
+pub fn publish_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, c: Cli) -> Int {
     cli_parse(io, c)
     let dir = cli_value(c, 0)
     let registry = cli_value(c, 1)
     let dry = cli_present(c, 2)
+    let signing = signing_for(io, proc, sp, registry, cli_value(c, 3), cli_value(c, 4))
     let d = dgs_new()
     let text_out = strs_new()
     let ix_out = vec_new[Idx]()
     let m = prepare(io, dir, registry, d, text_out, ix_out)
     if ints_get(m.state, 0) != 1 { return report(io, d) }
+    if look_alike(signing.tr, mf_name(m)) != "" {
+        dgs_add(d, "N0512", "`" + mf_name(m) + "` looks like `" + look_alike(signing.tr, mf_name(m)) + "`, which the registry holds; a signed registry takes no second name of one look", "")
+        return report(io, d)
+    }
     let text = strs_get(text_out, 0)
     let files = published_files(io, dir, m)
     if dry {
         let digest = pkg_digest(io, text, pkg_join(dir, mf_root(m)))
         // `resolve(dir).ok().and_then(root package's name)`.
         let rd = dgs_new()
-        let g = graph_resolve(io, dir, 0 - 1, strs_new(), rd)
+        let g = hd_resolve(io, proc, sp, dir, 0 - 1, 0 - 1, strs_new(), rd)
         if dgs_why(rd) != "" { refuse(io, dgs_why(rd)) }
         let name = if dgs_len(rd) == 0 { json_str(strs_get(g.name, ints_get(g.root, 0))) } else { "null" }
         let fs = strs_new()
@@ -359,6 +387,10 @@ pub fn publish_command(io: IoCap, c: Cli) -> Int {
         }
     }
     let digest = pkg_digest(io, text, ut_join(staged, mf_root(m)))
+    if copied && tr_ok(signing.tr) && !within_limits(io, staged, d) {
+        remove_tree(io, staged)
+        return report(io, d)
+    }
     let mut renamed = 0
     if copied { renamed = os_rename(staged, target) }
     if !copied || renamed < 0 {
@@ -392,6 +424,7 @@ pub fn publish_command(io: IoCap, c: Cli) -> Int {
         registry_error(d, registry, strs_get(w3, 0))
         return report(io, d)
     }
+    sign_change(io, proc, sp, tm, registry, signing)
     eprint("nazm: published " + mf_version(m) + " into " + registry + " (" + digest + ")" + nl())
     0
 }
@@ -424,7 +457,7 @@ fn remove_tree(io: IoCap, dir: Str) -> Int {
     0
 }
 
-pub fn yank_command(io: IoCap, c: Cli) -> Int {
+pub fn yank_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, c: Cli) -> Int {
     cli_parse(io, c)
     let which = cli_value(c, 0)
     let registry = cli_value(c, 1)
@@ -437,8 +470,9 @@ pub fn yank_command(io: IoCap, c: Cli) -> Int {
         exit_with(1)
         return 1
     }
+    let signing = signing_for(io, proc, sp, registry, cli_value(c, 3), cli_value(c, 4))
     let d = dgs_new()
-    let ix = idx_read(io, registry, name, d)
+    let ix = idx_read(io, registry, name, signing.tr, d)
     if ints_get(ix.ok, 0) != 1 { return report(io, d) }
     let mut found = 0 - 1
     for i in 0..strs_len(ix.version) { if ver_cmp(strs_get(ix.version, i), version) == 0 { found = i } }
@@ -452,6 +486,7 @@ pub fn yank_command(io: IoCap, c: Cli) -> Int {
         registry_error(d, registry, strs_get(why, 0))
         return report(io, d)
     }
+    sign_change(io, proc, sp, tm, registry, signing)
     eprint("nazm: " + (if undo { "restored" } else { "yanked" }) + " " + name + " " + strs_get(ix.version, found) + nl())
     0
 }

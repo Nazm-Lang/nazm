@@ -1,0 +1,342 @@
+// A registry over HTTP: `nazm registry export` writes the files a web server hands out, and `nazm registry fetch` brings a project's
+// copy up to date from them (`openspec/changes/packages/design.md`, D).
+//
+//     URL/keys.toml  keys.toml.sig  registry.toml  registry.toml.sig
+//     URL/objects/HEX      an index file, or a package as the text its digest is taken over; HEX is its BLAKE3
+//
+// Nothing that arrives is believed: the signatures are checked before anything they cover is asked for, every object is held to
+// its digest before it is read, and a path in one before it is written. `curl` carries the bytes.
+
+use "held.nz"
+use "pkg.nz"
+use "proc.nz"
+use "stagerun.nz"
+use "trust.nz"
+use "util.nz"
+use "workspace.nz"
+
+fn signed_files() -> Strs {
+    let out = strs_new()
+    for n in [keys_file(), keys_file() + ".sig", state_file(), state_file() + ".sig"] { strs_push(out, n) }
+    out
+}
+
+// The mark of a directory that `fetch` made, which it may write in.
+fn ft_mark() -> Str { ".nazm-fetched" }
+
+// What `digest` is called on the server, and what it is called here.
+fn hex_of(digest: Str) -> Str { str_slice(digest, 7, str_len(digest)) }
+
+// `url` into the file `to`, at most `most` bytes of it; the reason it was not, or "". No redirection is followed and no
+// settings of the user's are read: the address is the one the project names.
+fn download(io: IoCap, proc: ProcessCap, sp: SpawnCap, url: Str, to: Str, most: Int) -> Str {
+    let args = strs_new()
+    for a in ["-q", "--silent", "--show-error", "--globoff", "--max-redirs", "0", "--connect-timeout", "30", "--max-time", "600", "--proto"] { strs_push(args, a) }
+    strs_push(args, if loopback(url) { "=http" } else { "=https" })
+    if loopback(url) { for a in ["--noproxy", "*"] { strs_push(args, a) } }
+    for a in ["--max-filesize", int_to_str(most), "--write-out", "%{http_code}", "--output", to, "--", url] { strs_push(args, a) }
+    let ran = pr_run(io, proc, sp, "curl", args, strs_new(), false, "")
+    if !ran.started { return "`curl` could not be run: " + ran.why }
+    if ran.status != 0 { return "`" + url + "`: " + ut_trim(ut_lossy(ran.err)) }
+    if ut_trim(ran.out) != "200" { return "`" + url + "`: the server answered " + ut_trim(ut_lossy(ran.out)) }
+    if pkg_size(io, to) > most || pkg_size(io, to) < 0 { return "`" + url + "` is over " + int_to_str(most) + " bytes" }
+    ""
+}
+
+// The object `digest`, held to it: its bytes, or "" with the reason.
+fn object(io: IoCap, proc: ProcessCap, sp: SpawnCap, url: Str, digest: Str, scratch: Str, most: Int, d: Dgs, why: Strs) -> Str {
+    let to = ut_join(scratch, "object")
+    let bad = download(io, proc, sp, url + "/objects/" + hex_of(digest), to, most)
+    if bad != "" {
+        strs_push(why, bad)
+        return ""
+    }
+    let text = read_file(to)
+    if pkg_bytes_digest(text) != digest {
+        dgs_add(d, "N0516", "`" + url + "/objects/" + hex_of(digest) + "` is not what its name says: its digest is another", "what the server hands out was changed or damaged")
+        return ""
+    }
+    text
+}
+
+// A length written in eight bytes, the least first, at `at`; -1 where it is over what a package may hold.
+fn length_at(s: Str, at: Int) -> Int {
+    if at + 8 > str_len(s) { return 0 - 1 }
+    let mut v = 0
+    for i in 0..8 {
+        let b = str_byte(s, at + 7 - i)
+        if i < 4 && b != 0 { return 0 - 1 }
+        v = v * 256 + b
+    }
+    if v > 67108864 { 0 - 1 } else { v }
+}
+
+// Whether `rel` is a path a package's archive may hold: its own file, named alike on every system.
+fn path_fits(rel: Str) -> Bool {
+    if str_len(rel) > 240 || !ut_ends(rel, ".nz") || !ut_utf8_ok(rel) || !contained(rel) { return false }
+    let mut from = 0
+    for i in 0..str_len(rel) + 1 {
+        let b = if i == str_len(rel) { 47 } else { str_byte(rel, i) }
+        if b < 32 || b == 127 || b == 92 || b == 58 { return false }
+        if b == 47 {
+            let part = str_slice(rel, from, i)
+            if part == "" || part == "." || part == ".." { return false }
+            from = i + 1
+        }
+    }
+    true
+}
+
+// The package in `text`, its digest good, written into the new directory `dir`. The reason it is not one, or "".
+fn unpack(io: IoCap, text: Str, dir: Str) -> Str {
+    let head = "nazm.package-digest/1" + str_from_byte(0)
+    if !ut_starts(text, head) { return "it is not a package" }
+    let size = length_at(text, str_len(head))
+    let mut at = str_len(head) + 8
+    if size < 0 || at + size > str_len(text) { return "its manifest is cut short" }
+    let manifest = str_slice(text, at, at + size)
+    at += size
+    let m = mf_parse(ut_lossy(manifest), "", dgs_new())
+    if ints_get(m.state, 0) != 1 || !contained(mf_root(m)) { return "its manifest is not one" }
+    let why = strs_new()
+    let root = ut_join(dir, mf_root(m))
+    if !ut_make_dirs(io, root, why) || !ut_write_all(io, ut_join(dir, pkg_manifest()), manifest) { return "`" + dir + "` could not be written" }
+    let mut last = ""
+    let mut files = 0
+    while at < str_len(text) {
+        let mut end = at
+        while end < str_len(text) && end - at <= 240 && str_byte(text, end) != 0 { end += 1 }
+        let rel = str_slice(text, at, end)
+        if end >= str_len(text) || !path_fits(rel) { return "it holds a path that no package of a signed registry does" }
+        // In order, so that none is there twice.
+        if last != "" && !ut_less(last, rel) { return "its paths are not in order, each once" }
+        last = rel
+        files += 1
+        if files > 10000 { return "it holds more than 10000 files" }
+        let n = length_at(text, end + 1)
+        at = end + 9
+        if n < 0 || at + n > str_len(text) { return "`" + rel + "` is cut short" }
+        let path = ut_join(root, rel)
+        if !ut_make_dirs(io, ut_parent(path), why) || !ut_write_all(io, path, str_slice(text, at, at + n)) { return "`" + path + "` could not be written" }
+        at += n
+    }
+    ""
+}
+
+fn copy_to(io: IoCap, from: Str, to: Str) -> Bool { ut_write_all(io, to + ".tmp", read_file(from)) && os_rename(to + ".tmp", to) == 0 }
+
+// Whether the copy in `dir` is there and is the package `digest` says.
+fn have_package(io: IoCap, dir: Str, digest: Str) -> Bool {
+    let path = ut_join(dir, pkg_manifest())
+    if ut_kind(io, dir) != 1 || ut_read_error(io, path, false) != "" { return false }
+    let m = mf_parse(ut_lossy(read_file(path)), "", dgs_new())
+    ints_get(m.state, 0) == 1 && only_files(io, dir, dgs_new()) && pkg_digest(io, read_file(path), ut_join(dir, mf_root(m))) == digest
+}
+
+// The index of `name` in the copy `registry`, fetched unless it is the one the state records.
+fn fetch_index(io: IoCap, proc: ProcessCap, sp: SpawnCap, url: Str, registry: Str, name: Str, tr: Tr, scratch: Str, d: Dgs, why: Strs) -> Int {
+    let digest = tr_digest(tr, name)
+    if digest == "" {
+        dgs_add(d, "N0501", "the registry `" + strs_get(tr.registry, 0) + "` has no package `" + name + "`", "")
+        return 0
+    }
+    let path = ut_join(ut_join(registry, "index"), name + ".toml")
+    if ut_read_error(io, path, false) == "" && pkg_bytes_digest(read_file(path)) == digest { return 0 }
+    let text = object(io, proc, sp, url, digest, scratch, 1048576, d, why)
+    if dgs_len(d) + strs_len(why) > 0 { return 0 }
+    if !ut_make_dirs(io, ut_join(registry, "index"), why) { return 0 }
+    if !ut_write_all(io, path + ".tmp", text) || os_rename(path + ".tmp", path) != 0 { strs_push(why, "`" + path + "` could not be written") }
+    1
+}
+
+// `name` `version` in the copy `registry`, fetched unless it is there as its index records it.
+fn fetch_package(io: IoCap, proc: ProcessCap, sp: SpawnCap, url: Str, registry: Str, name: Str, version: Str, digest: Str, scratch: Str, d: Dgs, why: Strs) -> Int {
+    let home = ut_join(ut_join(registry, "packages"), name)
+    let dir = ut_join(home, version)
+    if have_package(io, dir, digest) { return 0 }
+    let text = object(io, proc, sp, url, digest, scratch, 67108864, d, why)
+    if dgs_len(d) + strs_len(why) > 0 { return 0 }
+    let made = ut_join(scratch, "package")
+    sr_remove(io, made)
+    if !ut_make_dirs(io, made, why) { return 0 }
+    let bad = unpack(io, text, made)
+    // Read back, since two paths can be one on a system that does not tell capitals apart.
+    if bad != "" || !have_package(io, made, digest) {
+        dgs_add(d, "N0514", "the registry's `" + name + "` " + version + " is not taken: " + (if bad != "" { bad } else { "it is not the same once written here" }), "")
+        return 0
+    }
+    if ut_kind(io, dir) >= 0 { sr_remove(io, dir) }
+    if !ut_make_dirs(io, home, why) { return 0 }
+    if os_rename(made, dir) != 0 { strs_push(why, "`" + dir + "` could not be written") }
+    1
+}
+
+// Everything the packages `names` at `reqs` can need, theirs included: each index, and each version a requirement allows that is not yanked
+// or that the lockfile records. The count of each that was new goes to `new`.
+fn fetch_needed(io: IoCap, proc: ProcessCap, sp: SpawnCap, url: Str, registry: Str, tr: Tr, lockfile: Str, names: Strs, reqs: Strs, scratch: Str, new: Ints, d: Dgs, why: Strs) -> Int {
+    let ln = strs_new()
+    let lv = strs_new()
+    locked_registry_versions(io, lockfile, ln, lv)
+    let done = strs_new()
+    let mut i = 0
+    while i < strs_len(names) {
+        let name = strs_get(names, i)
+        let req = strs_get(reqs, i)
+        i += 1
+        if strs_take_new(done, name + " " + req) { continue }
+        ints_set(new, 0, ints_get(new, 0) + fetch_index(io, proc, sp, url, registry, name, tr, scratch, d, why))
+        if dgs_len(d) + strs_len(why) > 0 { return 0 }
+        let ix = idx_read(io, registry, name, tr, d)
+        if ints_get(ix.ok, 0) != 1 { return 0 }
+        for v in 0..strs_len(ix.version) {
+            let version = strs_get(ix.version, v)
+            let mut locked = false
+            for k in 0..strs_len(ln) { if strs_get(ln, k) == name && strs_get(lv, k) == version { locked = true } }
+            if !req_matches(req, version) || (ints_get(ix.yanked, v) == 1 && !locked) { continue }
+            ints_set(new, 1, ints_get(new, 1) + fetch_package(io, proc, sp, url, registry, name, version, strs_get(ix.digest, v), scratch, d, why))
+            if dgs_len(d) + strs_len(why) > 0 { return 0 }
+            let m = idx_fetch(io, ix, version, tr, d, strs_new())
+            if ints_get(m.state, 0) != 1 { return 0 }
+            for k in 0..strs_len(m.d_name) {
+                if ints_get(m.d_kind, k) == 1 {
+                    strs_push(names, strs_get(m.d_name, k))
+                    strs_push(reqs, strs_get(m.d_ver, k))
+                }
+            }
+        }
+    }
+    0
+}
+
+// Whether `s` is in `list` already; it is from now on.
+fn strs_take_new(list: Strs, s: Str) -> Bool {
+    for i in 0..strs_len(list) { if strs_get(list, i) == s { return true } }
+    strs_push(list, s)
+    false
+}
+
+// The copy `registry` brought up to `url`'s state, for the project whose files are in `at`; the line to say.
+fn fetch_into(io: IoCap, proc: ProcessCap, sp: SpawnCap, at: Str, registry: Str, trust: Trust, names: Strs, reqs: Strs, today: Int, scratch: Str, d: Dgs, why: Strs) -> Str {
+    let url = strs_get(trust.url, 0)
+    let files = signed_files()
+    for i in 0..strs_len(files) {
+        let bad = download(io, proc, sp, url + "/" + strs_get(files, i), ut_join(scratch, strs_get(files, i)), if i == 2 { 8388608 } else { 1048576 })
+        if bad != "" {
+            strs_push(why, bad)
+            return ""
+        }
+    }
+    let tr = trust_check(io, proc, sp, at, scratch, today, d)
+    if !tr_ok(tr) { return "" }
+    // The copy does not go back either, where no lockfile says so yet.
+    let quiet = dgs_new()
+    let keys = keys_read(io, proc, sp, registry, strs_get(trust.name, 0), trust.roots, quiet)
+    let was = if ints_get(keys.ok, 0) == 1 { state_read(io, proc, sp, registry, keys, strs_new(), quiet) } else { tr_none() }
+    let k = ints_get(tr.keys, 0)
+    let s = ints_get(tr.sequence, 0)
+    if tr_ok(was) && (k < ints_get(was.keys, 0) || (k == ints_get(was.keys, 0) && s < ints_get(was.sequence, 0))) {
+        dgs_add(d, "N0517", "`" + url + "` is older than the copy at `" + registry + "`: keys " + int_to_str(k) + ", sequence " + int_to_str(s) + ", against keys "
+                + int_to_str(ints_get(was.keys, 0)) + ", sequence " + int_to_str(ints_get(was.sequence, 0)), "an old state can hide a withdrawn version")
+        return ""
+    }
+    let new = ints_new()
+    ints_push(new, 0)
+    ints_push(new, 0)
+    fetch_needed(io, proc, sp, url, registry, tr, ut_join(at, pkg_lockfile()), names, reqs, scratch, new, d, why)
+    if dgs_len(d) + strs_len(why) > 0 { return "" }
+    // The signed files last: a fetch cut short leaves a copy that is refused, and the next one mends it.
+    for i in 0..strs_len(files) {
+        if os_rename(ut_join(scratch, strs_get(files, i)), ut_join(registry, strs_get(files, i))) != 0 {
+            strs_push(why, "`" + ut_join(registry, strs_get(files, i)) + "` could not be written")
+            return ""
+        }
+    }
+    "`" + strs_get(trust.name, 0) + "` is at keys " + int_to_str(k) + ", sequence " + int_to_str(s) + "; fetched " + int_to_str(ints_get(new, 0)) + " index file" + ut_plural(ints_get(new, 0))
+            + " and " + int_to_str(ints_get(new, 1)) + " package" + ut_plural(ints_get(new, 1))
+}
+
+pub fn ft_fetch(io: IoCap, proc: ProcessCap, sp: SpawnCap, dir: Str, today: Int, d: Dgs, why: Strs) -> Str {
+    let w = ws_find(io, dir, d)
+    if dgs_len(d) > 0 { return "" }
+    let own = pkg_canonical(io, dir)
+    let at = if ws_ok(w) { ws_dir(w) } else { own }
+    let roots = strs_new()
+    if ws_ok(w) { strs_take(roots, w.dirs) } else { strs_push(roots, dir) }
+    let names = strs_new()
+    let reqs = strs_new()
+    hd_asked(io, roots, names, reqs, d)
+    if dgs_len(d) > 0 { return "" }
+    let registry = if ws_ok(w) { strs_get(w.registry, 0) } else { hd_registry(io, own) }
+    if registry == "" {
+        dgs_add(d, "N0501", "`" + at + "` names no `[registry]`, which says where its copy is kept", "")
+        return ""
+    }
+    let trust = trust_read(io, ut_join(at, trust_file()), d)
+    if ints_get(trust.ok, 0) != 1 { return "" }
+    if strs_get(trust.url, 0) == "" {
+        dgs_add(d, "N0516", "`" + ut_join(at, trust_file()) + "` has no `url` to fetch the registry from", "")
+        return ""
+    }
+    if ut_kind(io, registry) < 0 {
+        if !ut_make_dirs(io, registry, why) || !ut_write_all(io, ut_join(registry, ft_mark()), "") { return "" }
+    }
+    if ut_kind(io, ut_join(registry, ft_mark())) != 0 {
+        dgs_add(d, "N0512", "`" + registry + "` was not made by `nazm registry fetch`, which would write over it", "let `[registry]` name a directory that is not there yet")
+        return ""
+    }
+    let scratch = os_mkdtemp(registry)
+    if scratch == "" {
+        strs_push(why, "`" + registry + "` could not be written")
+        return ""
+    }
+    let said = fetch_into(io, proc, sp, at, registry, trust, names, reqs, today, scratch, d, why)
+    sr_remove(io, scratch)
+    said
+}
+
+// --- the server's side --------------------------------------------------------------------------------------------------------
+
+pub fn ft_export(io: IoCap, proc: ProcessCap, sp: SpawnCap, registry: Str, to: Str, trust_path: Str, d: Dgs, why: Strs) -> Str {
+    let trust = trust_read(io, trust_path, d)
+    if ints_get(trust.ok, 0) != 1 { return "" }
+    let keys = keys_read(io, proc, sp, registry, strs_get(trust.name, 0), trust.roots, d)
+    if ints_get(keys.ok, 0) != 1 { return "" }
+    let tr = state_read(io, proc, sp, registry, keys, strs_new(), d)
+    if !tr_ok(tr) { return "" }
+    let changed = index_changes(io, registry, tr)
+    for i in 0..strs_len(changed) { dgs_add(d, "N0516", "the index of `" + strs_get(changed, i) + "` is not what the registry's signed state records", "") }
+    let objects = ut_join(to, "objects")
+    if dgs_len(d) > 0 || !ut_make_dirs(io, objects, why) { return "" }
+    let mut packages = 0
+    for i in 0..strs_len(tr.names) {
+        let ix = idx_read(io, registry, strs_get(tr.names, i), tr, d)
+        if ints_get(ix.ok, 0) != 1 { return "" }
+        for v in 0..strs_len(ix.version) {
+            let m = idx_fetch(io, ix, strs_get(ix.version, v), tr, d, strs_new())
+            if ints_get(m.state, 0) != 1 { return "" }
+            packages += 1
+            let object = ut_join(objects, hex_of(strs_get(ix.digest, v)))
+            if ut_kind(io, object) == 0 { continue }
+            let dir = idx_dir(ix, strs_get(ix.version, v))
+            let text = pkg_archive(io, read_file(ut_join(dir, pkg_manifest())), ut_join(dir, mf_root(m)))
+            if !ut_write_all(io, object + ".tmp", text) || os_rename(object + ".tmp", object) != 0 {
+                strs_push(why, "`" + object + "` could not be written")
+                return ""
+            }
+        }
+        if !copy_to(io, ut_join(ut_join(registry, "index"), strs_get(tr.names, i) + ".toml"), ut_join(objects, hex_of(strs_get(tr.digests, i)))) {
+            strs_push(why, "`" + objects + "` could not be written")
+            return ""
+        }
+    }
+    // Last, so that nothing is named before it is there.
+    let files = signed_files()
+    for i in 0..strs_len(files) {
+        if !copy_to(io, ut_join(registry, strs_get(files, i)), ut_join(to, strs_get(files, i))) {
+            strs_push(why, "`" + ut_join(to, strs_get(files, i)) + "` could not be written")
+            return ""
+        }
+    }
+    "wrote `" + strs_get(trust.name, 0) + "`, sequence " + int_to_str(ints_get(tr.sequence, 0)) + ", to `" + to + "`: " + int_to_str(strs_len(tr.names)) + " index file"
+            + ut_plural(strs_len(tr.names)) + " and " + int_to_str(packages) + " package" + ut_plural(packages)
+}

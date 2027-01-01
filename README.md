@@ -193,7 +193,7 @@ reproducibility and provenance, the platform matrix, and smart contracts — and
 something outside this repository**: an in-process JIT (it needs `unsafe`, which the workspace
 forbids), theorem proving (no proof assistant; formal evidence is bounded model checking),
 sBPF/Solana execution (no toolchain or validator), and a second GPU provider (no Metal or SPIR-V
-toolchain). Among the language's own boundaries: no trait objects, no effect handlers, and **a compiled program has no iteration
+toolchain). Among the language's own boundaries: no effect handlers, and **a compiled program has no iteration
 budget** — `nazm run` stops a runaway loop after `--max-iterations`, a native executable does not.
 
 [`docs/user/limitations.md`](docs/user/limitations.md) is the full list;

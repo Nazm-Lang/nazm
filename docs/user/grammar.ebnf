@@ -65,7 +65,7 @@ constant = [ visibility ] , ( "const" | "static" ) , IDENT , ":" , type , "=" , 
  * ended by `;`, or since R1b a default body an impl that writes none gets, whose first
  * parameter is `self: Self`. A trait
  * is in the type namespace and is not a type: it is written as a type parameter's bound,
- * `[T: Show]`, and never as the type of a value. See `docs/user/spec.md`, *Traits and methods*.
+ * `[T: Show]`, or after `dyn`. See `docs/user/spec.md`, *Traits and methods*.
  *)
 (* @example pub trait Show { fn show(self: Self) -> Str; fn shout(self: Self, n: Int) -> Str ! {}; } fn main() -> Int { 0 } *)
 trait_item = [ visibility ] , "trait" , IDENT , "{" , { trait_method } , "}" ;
@@ -280,7 +280,9 @@ parameter = IDENT , ":" , type ;
 (* @example fn f(xs: Vec[Vec[Int]]) -> Int { vec_len(xs) } fn main() -> Int { f(vec_new[Vec[Int]]()) } *)
 (* @example fn say(io: IoCap, s: Str) -> Int ! { io } { print(s) } fn main(io: IoCap) -> Int { say(io, "hi") } *)
 (* @example fn f(xs: [Int; 4]) -> Int { xs[0] } fn main() -> Int { f([1, 2, 3, 4]) } *)
-type = function_type | array_type | tuple_type | [ qualifier ] , IDENT , [ type_arguments ] ;
+(* 0.14: `dyn Show` is the type of a value of any type that implements the trait; the seed's parser, which reads
+ * these examples, has none. See `docs/user/spec.md`, *Trait objects*. *)
+type = function_type | array_type | tuple_type | [ "dyn" ] , [ qualifier ] , IDENT , [ type_arguments ] ;
 
 (* R1a: a tuple type, two to eight elements; `(T)` is `T`, parenthesised, and `(T,)` or a ninth
  * element is refused (`N0101`). See `docs/user/spec.md`, *Tuples*.
@@ -360,22 +362,24 @@ compound_operator = "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=
 place = IDENT , { "." , ( IDENT | INTEGER ) | "[" , expression , "]" } ;
 
 (* @example fn main() -> Int { let mut i = 0; while i < 3 { i = i + 1; } i } *)
-while_statement = "while" , expression , block ;
+(* 0.14: a loop may be labelled, `rows: while …`, `rows: for …`, `rows: loop { … }`, and `break rows`, on one
+ * line, leaves that one; the seed's parser, which reads these examples, has no labels. *)
+while_statement = [ IDENT , ":" ] , "while" , expression , block ;
 
 (* R1a. `in` is a word only here; `..` only between a range's bounds. Each form means the
  * `while` loop `docs/user/spec.md` (*`for` loops*) gives for it. *)
 (* @example fn main() -> Int { let xs = ints_new(); ints_push(xs, 2); let mut t = 0; for x in xs { t = t + x; } for i in 0..3 { t = t + i; } t } *)
 (* @example fn main() -> Int { let ps = vec_new[(Int, Int)](); vec_push(ps, (2, 3)); let mut t = 0; for (a, b) in ps { t = t + a * b; } t } *)
-for_statement = "for" , ( IDENT | tuple_pattern ) , "in" , ( expression , ".." , expression | expression ) , block ;
+for_statement = [ IDENT , ":" ] , "for" , ( IDENT | tuple_pattern ) , "in" , ( expression , ".." , expression | expression ) , block ;
 
 (* @example fn f() -> Int { return 1; } fn main() -> Int { f() } *)
 return_statement = "return" , expression , ";" ;
 
 (* @example fn main() -> Int { let mut i = 0; while true { break; } i } *)
-break_statement = "break" , ";" ;
+break_statement = "break" , [ IDENT ] , ";" ;
 
 (* @example fn main() -> Int { let mut i = 0; while i < 3 { i = i + 1; continue; } i } *)
-continue_statement = "continue" , ";" ;
+continue_statement = "continue" , [ IDENT ] , ";" ;
 
 (* @example fn w(c: Chan) -> Int { 0 } fn main(t: SpawnCap) -> Int { let c = chan_new(1); scope { spawn w(c); } 0 } *)
 scope_statement = "scope" , block ;
@@ -387,8 +391,10 @@ scope_statement = "scope" , block ;
 (* @example fn main() -> Int { let mut n = 0; { defer { n = n + 1; } n = 10; } n } *)
 defer_statement = "defer" , block ;
 
+(* `give` is a word only here, before a local's name: the local's value moves into the task
+ * (`N0640`, `N0641`). *)
 (* @example fn w(c: Chan, n: Int) -> Int { 0 } fn main(t: SpawnCap) -> Int { let c = chan_new(1); scope { spawn w(c, 1); } 0 } *)
-spawn_statement = "spawn" , IDENT , "(" , [ arguments ] , ")" , ";" ;
+spawn_statement = "spawn" , IDENT , "(" , [ [ "give" ] , expression , { "," , [ "give" ] , expression } ] , ")" , ";" ;
 
 (* @example fn main(out: OutCap) -> Int { print("hi"); 0 } *)
 expression_statement = expression , ";" ;
@@ -489,6 +495,8 @@ primary = atom , { "." , ( IDENT , [ "(" , [ arguments ] , ")" ] | INTEGER ) | "
  * expressions (`docs/user/spec.md`, *String interpolation*).
  *)
 (* @example fn main() -> Int { let n = 4; str_len(f"n = {n:>3}, half = {Float64(n) / 2.0:.1}") } *)
+(* `dyn Show(value)` is a trait object made of the value (0.14; `docs/user/spec.md`, *Trait objects*). `dyn` is a word
+ * only before a name on its own line. *)
 atom = INTEGER
      | FLOAT
      | STRING
@@ -499,6 +507,7 @@ atom = INTEGER
      | qualifier , IDENT
      | call
      | construction
+     | "dyn" , [ qualifier ] , IDENT , "(" , expression , ")"
      | variant_construction
      | if_expression
      | if_let_expression

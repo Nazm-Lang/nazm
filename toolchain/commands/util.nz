@@ -462,3 +462,9 @@ pub fn ut_temp_dir(io: IoCap) -> Str {
     }
     "/tmp"
 }
+
+// `into` with what `from` holds added at its end.
+pub fn strs_take(into: Strs, from: Strs) -> Int {
+    for i in 0..strs_len(from) { strs_push(into, strs_get(from, i)) }
+    0
+}

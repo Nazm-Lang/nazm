@@ -12,6 +12,18 @@ handles*).
 - **WHEN** several tasks read standard input
 - **THEN** each byte is given to one of them, and a task that waits its turn uses no processor time
 
+### Requirement: The other waits of the system hold up no other task
+A task that waits for a named pipe or a device opened by path, for a file's lock, for a child's end or for a name to be
+looked up SHALL NOT keep another task from running.
+
+#### Scenario: Both ends of a pipe
+- **WHEN** two tasks of one worker open the two ends of a named pipe and pass more bytes than it holds
+- **THEN** every byte arrives
+
+#### Scenario: A lock held by a task of the same worker
+- **WHEN** a task waits for a lock that another holds and lets go of after a sleep
+- **THEN** it has the lock then
+
 ### Requirement: Pending input is not a deadlock
 `N0417` SHALL NOT be reported while a read of standard input is pending, and SHALL be once it has ended and nothing else
 can wake a task.

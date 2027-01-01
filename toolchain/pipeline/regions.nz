@@ -757,7 +757,7 @@ fn rewrite(g: Rg) -> MirProgram {
     for i in 0..n { vec_push(fns, with_sites(g, i, clone_of)) }
     // A clone is its producer as rewritten: a site inside one has a region of its own.
     for i in cloned { vec_push(fns, clone(g, i, vec_get(fns, i), clone_of)) }
-    MirProgram(fns: fns, entry: g.p.entry, seed_boxes: g.p.seed_boxes, index_seed: g.p.index_seed, pointer: g.p.pointer)
+    MirProgram(fns: fns, entry: g.p.entry, seed_boxes: g.p.seed_boxes, index_seed: g.p.index_seed, pointer: g.p.pointer, niche: g.p.niche)
 }
 
 fn want_clone(c: Int, n: Int, clone_of: Ints, cloned: Ints) {

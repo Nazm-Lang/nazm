@@ -2622,7 +2622,8 @@ tick:
   call void @nz.timed_nap(ptr %ts, ptr %nap)
   %w = call i32 @pthread_cond_timedwait(ptr %cv, ptr %s, ptr %nap)
   call void @nz.pool_watch()
-  call void @nz.sg_tick(i64 %now)
+  %woke = call i64 @nz.pool_now()
+  call void @nz.sg_tick(i64 %woke)
   br label %tick
 }
 
@@ -4882,7 +4883,8 @@ out:
   ret void
 }
 
-; A second by the clock, not by the monitor's naps: a busy machine makes each of them longer.
+; A second by the clock, not by the monitor's naps: a busy machine makes each of them longer. A look that found a lock taken
+; is made again at the next tick (`nz.sg_look` puts 1 in `nz.sg_at`), not a second later.
 define hidden void @nz.sg_tick(i64 %now) {
 entry:
   %at = load i64, ptr @nz.sg_at
@@ -4892,8 +4894,10 @@ ask:
   %due = icmp sge i64 %now, %at
   br i1 %due, label %look, label %out
 look:
+  %again = add i64 %now, 1000000000
+  store i64 %again, ptr @nz.sg_at
   call void @nz.sg_look()
-  br label %next
+  br label %out
 next:
   %then = add i64 %now, 1000000000
   store i64 %then, ptr @nz.sg_at
@@ -5283,7 +5287,10 @@ start:
   %wl = load ptr, ptr @nz.pool_wait
   %jl = call i32 @pthread_mutex_trylock(ptr %js)
   %jbusy = icmp ne i32 %jl, 0
-  br i1 %jbusy, label %out, label %lock
+  br i1 %jbusy, label %later, label %lock
+later:
+  store i64 1, ptr @nz.sg_at
+  br label %out
 lock:
   %i = phi i64 [ 0, %start ], [ %i1, %got ]
   %lm = icmp slt i64 %i, 64
@@ -5293,7 +5300,10 @@ try:
   %lk = getelementptr i8, ptr %wl, i64 %loff
   %tl = call i32 @pthread_mutex_trylock(ptr %lk)
   %busy = icmp ne i32 %tl, 0
-  br i1 %busy, label %unlock, label %got
+  br i1 %busy, label %crowded, label %got
+crowded:
+  store i64 1, ptr @nz.sg_at
+  br label %unlock
 got:
   %i1 = add i64 %i, 1
   br label %lock
@@ -5311,7 +5321,7 @@ lines:
   call void @nz.sg_lines(ptr %ls, ptr %buf, i64 %n, i64 %stamp)
   br label %unlock
 unlock:
-  %held = phi i64 [ %i, %try ], [ 64, %search ], [ 64, %settle ], [ 64, %lines ]
+  %held = phi i64 [ %i, %crowded ], [ 64, %search ], [ 64, %settle ], [ 64, %lines ]
   br label %uloop
 uloop:
   %u = phi i64 [ 0, %unlock ], [ %u1, %uone ]
@@ -7975,16 +7985,74 @@ entry:
 oom:
   ret i64 -12
 open:
-  %fd = call i32 @nz_os_open(ptr %path, i64 -1)
-  %e = call i64 @nz.os_errno()
+  %h = call i64 @nz.os_open_path(ptr %path, i64 -1)
+  ret i64 %h
+}
+
+; `path`, which this frees, opened in `mode` (`nz_os_open`): a handle or a status. Its state is 1, or 11 for what may
+; make a reader or a writer wait, a named pipe or a device: opening a pipe waits for its other end, so a task leaves
+; that, and each read and write of one, to `nz.os_away` (stuck-tasks).
+define hidden i64 @nz.os_open_path(ptr %path, i64 %mode) noinline {
+entry:
+  %pw = call i64 @nz.os_path_waits(ptr %path)
+  %pi = ptrtoint ptr %path to i64
+  %slow = icmp ne i64 %pw, 0
+  br i1 %slow, label %away, label %here
+away:
+  %ra = call i64 @nz.os_away(ptr @nz.os_open_direct, i64 %pi, i64 %mode, i64 0)
+  br label %opened
+here:
+  %rh = call i64 @nz.os_open_direct(i64 %pi, i64 %mode, i64 0)
+  br label %opened
+opened:
+  %fd = phi i64 [ %ra, %away ], [ %rh, %here ]
   call void @free(ptr %path)
-  %bad = icmp slt i32 %fd, 0
+  %bad = icmp slt i64 %fd, 0
   br i1 %bad, label %fail, label %ok
 fail:
-  ret i64 %e
+  ret i64 %fd
 ok:
-  %h = call i64 @nz.os_adopt(i32 %fd, i64 1, ptr null)
+  %fw = call i64 @nz.os_fd_waits(i64 %fd)
+  %any = or i64 %pw, %fw
+  %waits = icmp ne i64 %any, 0
+  %kind = select i1 %waits, i64 11, i64 1
+  %f = trunc i64 %fd to i32
+  %h = call i64 @nz.os_adopt(i32 %f, i64 %kind, ptr null)
   ret i64 %h
+}
+
+; One system call each on this thread, in the shape `nz.os_away` takes: the answer, or -errno.
+define hidden i64 @nz.os_open_direct(i64 %path, i64 %mode, i64 %none) noinline {
+entry:
+  %p = inttoptr i64 %path to ptr
+  %fd = call i32 @nz_os_open(ptr %p, i64 %mode)
+  %e = call i64 @nz.os_errno()
+  %w = sext i32 %fd to i64
+  %bad = icmp slt i64 %w, 0
+  %out = select i1 %bad, i64 %e, i64 %w
+  ret i64 %out
+}
+
+define hidden i64 @nz.os_read_direct(i64 %fd, i64 %buf, i64 %n) noinline {
+entry:
+  %f = trunc i64 %fd to i32
+  %p = inttoptr i64 %buf to ptr
+  %r = call i64 @nz_os_read(i32 %f, ptr %p, i64 %n)
+  %e = call i64 @nz.os_errno()
+  %bad = icmp slt i64 %r, 0
+  %out = select i1 %bad, i64 %e, i64 %r
+  ret i64 %out
+}
+
+define hidden i64 @nz.os_write_direct(i64 %fd, i64 %buf, i64 %n) noinline {
+entry:
+  %f = trunc i64 %fd to i32
+  %p = inttoptr i64 %buf to ptr
+  %r = call i64 @nz_os_write(i32 %f, ptr %p, i64 %n)
+  %e = call i64 @nz.os_errno()
+  %bad = icmp slt i64 %r, 0
+  %out = select i1 %bad, i64 %e, i64 %r
+  ret i64 %out
 }
 
 define hidden i64 @nz.os_open_write(ptr %p, i64 %n, i64 %mode) {
@@ -8000,15 +8068,7 @@ copy:
 oom:
   ret i64 -12
 open:
-  %fd = call i32 @nz_os_open(ptr %path, i64 %mode)
-  %e = call i64 @nz.os_errno()
-  call void @free(ptr %path)
-  %bad = icmp slt i32 %fd, 0
-  br i1 %bad, label %fail, label %ok
-fail:
-  ret i64 %e
-ok:
-  %h = call i64 @nz.os_adopt(i32 %fd, i64 1, ptr null)
+  %h = call i64 @nz.os_open_path(ptr %path, i64 %mode)
   ret i64 %h
 }
 
@@ -8109,7 +8169,18 @@ pinned:
     i64 8, label %einval
     i64 9, label %einval
     i64 10, label %writeonly
+    i64 11, label %slow
   ]
+slow:
+  %sfd = and i64 %h, 4294967295
+  %sbuf = ptrtoint ptr %buf to i64
+  %swait = call i64 @nz.os_io_waits(i64 %sfd, i64 1, i64 %n)
+  %sleave = icmp ne i64 %swait, 0
+  br i1 %sleave, label %away, label %read
+away:
+  %ar = call i64 @nz.os_away(ptr @nz.os_read_direct, i64 %sfd, i64 %sbuf, i64 %n)
+  call void @nz.os_unpin(i64 %h)
+  ret i64 %ar
 isdir:
   call void @nz.os_unpin(i64 %h)
   ret i64 -21
@@ -8296,7 +8367,18 @@ pinned:
     i64 7, label %einval
     i64 8, label %einval
     i64 9, label %pipe
+    i64 11, label %slow
   ]
+slow:
+  %sfd = and i64 %h, 4294967295
+  %sbuf = ptrtoint ptr %buf to i64
+  %swait = call i64 @nz.os_io_waits(i64 %sfd, i64 4, i64 %n)
+  %sleave = icmp ne i64 %swait, 0
+  br i1 %sleave, label %away, label %write
+away:
+  %ar = call i64 @nz.os_away(ptr @nz.os_write_direct, i64 %sfd, i64 %sbuf, i64 %n)
+  call void @nz.os_unpin(i64 %h)
+  ret i64 %ar
 isdir:
   call void @nz.os_unpin(i64 %h)
   ret i64 -21
@@ -8872,7 +8954,8 @@ failed:
   ret i64 %k
 pinned:
   switch i64 %k, label %einval [
-    i64 1, label %lock
+    i64 1, label %which
+    i64 11, label %which
     i64 2, label %isdir
   ]
 isdir:
@@ -8881,21 +8964,45 @@ isdir:
 einval:
   call void @nz.os_unpin(i64 %h)
   ret i64 -22
+which:
+  %fd = and i64 %h, 4294967295
+  %first = zext i32 %op to i64
+  %try = or i64 %first, 4
+  %one = select i1 %resume, i64 %try, i64 %first
+  %r = call i64 @nz.os_flock_direct(i64 %fd, i64 %one, i64 0)
+  %got = icmp eq i64 %r, 0
+  %done = xor i1 %resume, true
+  %answered = or i1 %got, %done
+  br i1 %answered, label %give, label %wait
+; A task that waits for a lock leaves that to `nz.os_away` (stuck-tasks): who holds it may be a task of its own worker.
+wait:
+  %w = call i64 @nz.os_away(ptr @nz.os_flock_direct, i64 %fd, i64 %first, i64 1)
+  br label %give
+give:
+  %e = phi i64 [ %r, %which ], [ %w, %wait ]
+  call void @nz.os_unpin(i64 %h)
+  ret i64 %e
+}
+
+; `flock` of `%fd`: 0, or -errno; asked again where the system interrupts it and `%resume` is not 0.
+define hidden i64 @nz.os_flock_direct(i64 %fd, i64 %op, i64 %resume) noinline {
+entry:
+  %f = trunc i64 %fd to i32
+  %o = trunc i64 %op to i32
+  %resumes = icmp ne i64 %resume, 0
+  br label %lock
 lock:
-  %fd = trunc i64 %h to i32
-  %r = call i32 @nz_os_flock(i32 %fd, i32 %op)
+  %r = call i32 @nz_os_flock(i32 %f, i32 %o)
   %ok = icmp eq i32 %r, 0
   br i1 %ok, label %held, label %refused
 held:
-  call void @nz.os_unpin(i64 %h)
   ret i64 0
 refused:
   %e = call i64 @nz.os_errno()
   %intr = icmp eq i64 %e, -4
-  %again = and i1 %intr, %resume
+  %again = and i1 %intr, %resumes
   br i1 %again, label %lock, label %give
 give:
-  call void @nz.os_unpin(i64 %h)
   ret i64 %e
 }
 "#
@@ -9721,8 +9828,41 @@ copy:
 oom:
   ret i64 -12
 ask:
-  %r = call i64 @nz_net_resolve(ptr %c, i64 %port, ptr %out, i64 %cap)
+  ; The resolver may ask a server far away: a task leaves that to `nz.os_away` (stuck-tasks).
+  %q = call ptr @malloc(i64 32)
+  %noq = icmp eq ptr %q, null
+  br i1 %noq, label %plain, label %leave
+plain:
+  %rp = call i64 @nz_net_resolve(ptr %c, i64 %port, ptr %out, i64 %cap)
   call void @free(ptr %c)
+  ret i64 %rp
+leave:
+  store ptr %c, ptr %q
+  %q1 = getelementptr i8, ptr %q, i64 8
+  store i64 %port, ptr %q1
+  %q2 = getelementptr i8, ptr %q, i64 16
+  store ptr %out, ptr %q2
+  %q3 = getelementptr i8, ptr %q, i64 24
+  store i64 %cap, ptr %q3
+  %qi = ptrtoint ptr %q to i64
+  %r = call i64 @nz.os_away(ptr @nz.net_resolve_direct, i64 %qi, i64 0, i64 0)
+  call void @free(ptr %q)
+  call void @free(ptr %c)
+  ret i64 %r
+}
+
+; `nz_net_resolve` of the four words at `%q`: the name, the port, where the answers go and how many bytes fit there.
+define hidden i64 @nz.net_resolve_direct(i64 %q, i64 %b, i64 %n) noinline {
+entry:
+  %p = inttoptr i64 %q to ptr
+  %c = load ptr, ptr %p
+  %p1 = getelementptr i8, ptr %p, i64 8
+  %port = load i64, ptr %p1
+  %p2 = getelementptr i8, ptr %p, i64 16
+  %out = load ptr, ptr %p2
+  %p3 = getelementptr i8, ptr %p, i64 24
+  %cap = load i64, ptr %p3
+  %r = call i64 @nz_net_resolve(ptr %c, i64 %port, ptr %out, i64 %cap)
   ret i64 %r
 }
 "#
@@ -10223,7 +10363,23 @@ pick:
 ; The child's exit: its code, or 256 and the signal that ended it; the same every time.
 define hidden i64 @nz.os_wait(i64 %h) {
 entry:
-  %r = call i64 @nz.os_wait_for(i64 %h, i64 0, i64 0)
+  %r = call i64 @nz.os_wait_away(i64 %h, i64 0, i64 0)
+  ret i64 %r
+}
+
+; `nz.os_wait_for` where the child may run on for long: one that has ended is answered here, and a task leaves the wait for
+; another to `nz.os_away` (stuck-tasks).
+define hidden i64 @nz.os_wait_away(i64 %h, i64 %mode, i64 %deadline) {
+entry:
+  %now = call i64 @nz.os_wait_for(i64 %h, i64 1, i64 0)
+  %eagain = call i64 @nz_net_eagain()
+  %notyet = sub i64 0, %eagain
+  %running = icmp eq i64 %now, %notyet
+  br i1 %running, label %leave, label %said
+said:
+  ret i64 %now
+leave:
+  %r = call i64 @nz.os_away(ptr @nz.os_wait_for, i64 %h, i64 %mode, i64 %deadline)
   ret i64 %r
 }
 
@@ -10238,7 +10394,7 @@ entry:
 ; milliseconds, -ETIMEDOUT then, the child left running.
 define hidden i64 @nz.os_wait_until(i64 %h, i64 %deadline) {
 entry:
-  %r = call i64 @nz.os_wait_for(i64 %h, i64 2, i64 %deadline)
+  %r = call i64 @nz.os_wait_away(i64 %h, i64 2, i64 %deadline)
   ret i64 %r
 }
 
@@ -19761,6 +19917,14 @@ RuntimeSymbol { symbol: "nz.os_read_line", ret: "i64", params: ["i64", "ptr", "i
 RuntimeSymbol { symbol: "nz.os_in_acquire", ret: "void", params: [], attrs: "noinline", declared: false, part: Files, responsibility: "take standard input's spin lock (R1d, P3)", ownership: "none", effect: "", failure: Never, safety: Any }
 RuntimeSymbol { symbol: "nz.os_in_release", ret: "void", params: [], attrs: "", declared: false, part: Files, responsibility: "give standard input's spin lock back (R1d, P3)", ownership: "none", effect: "", failure: Never, safety: Any }
 RuntimeSymbol { symbol: "nz.os_in_direct", ret: "i64", params: ["ptr", "i64"], attrs: "noinline", declared: false, part: Files, responsibility: "one read of standard input on this thread", ownership: "writes into the caller's buffer", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_open_path", ret: "i64", params: ["ptr", "i64"], attrs: "noinline", declared: false, part: Files, responsibility: "open a path, a named pipe or a device on a thread of its own where a task asks (stuck-tasks)", ownership: "takes the path", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_open_direct", ret: "i64", params: ["i64", "i64", "i64"], attrs: "noinline", declared: false, part: Files, responsibility: "one open on this thread, in the shape `nz.os_away` takes", ownership: "none", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_read_direct", ret: "i64", params: ["i64", "i64", "i64"], attrs: "noinline", declared: false, part: Files, responsibility: "one read on this thread, in the shape `nz.os_away` takes", ownership: "writes the caller's buffer", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_write_direct", ret: "i64", params: ["i64", "i64", "i64"], attrs: "noinline", declared: false, part: Files, responsibility: "one write on this thread, in the shape `nz.os_away` takes", ownership: "borrows the bytes", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_path_waits", ret: "i64", params: ["ptr"], attrs: "", declared: false, part: Files, responsibility: "whether a path is a named pipe or a device", ownership: "none", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_fd_waits", ret: "i64", params: ["i64"], attrs: "", declared: false, part: Files, responsibility: "whether an open descriptor is a pipe or a device, where only that says it", ownership: "none", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_io_waits", ret: "i64", params: ["i64", "i64", "i64"], attrs: "noinline", declared: false, part: Files, responsibility: "whether a read or a write of a pipe or a device may wait", ownership: "none", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_away", ret: "i64", params: ["ptr", "i64", "i64", "i64"], attrs: "noinline", declared: false, part: Files, responsibility: "a call that may wait long, made on a thread of its own while its task is parked (stuck-tasks)", ownership: "what the call is given stays the caller's", effect: "io", failure: Status, safety: Any }
 RuntimeSymbol { symbol: "nz.os_in_sys", ret: "i64", params: ["ptr", "i64"], attrs: "", declared: false, part: Files, responsibility: "one read of standard input, a task parked while it waits (stuck-tasks)", ownership: "writes into the caller's buffer", effect: "io", failure: Status, safety: Any }
 RuntimeSymbol { symbol: "nz.os_in_read", ret: "i64", params: ["ptr", "i64"], attrs: "", declared: false, part: Files, responsibility: "read standard input, its buffer first (R1d, P3)", ownership: "writes the caller's buffer; takes standard input's lock", effect: "io", failure: Status, safety: Any }
 RuntimeSymbol { symbol: "nz.os_in_line", ret: "i64", params: ["ptr", "i64"], attrs: "", declared: false, part: Files, responsibility: "read standard input to its next newline, keeping what follows (R1d, P3)", ownership: "writes the caller's buffer; makes standard input's buffer, which the process owns; takes standard input's lock", effect: "io", failure: Status, safety: Any }
@@ -19839,6 +20003,9 @@ RuntimeSymbol { symbol: "nz.os_start", ret: "i64", params: ["ptr", "i64", "ptr",
 RuntimeSymbol { symbol: "nz.os_try_wait", ret: "i64", params: ["i64"], attrs: "", declared: false, part: Net, responsibility: "a child's exit if it has ended (R1d)", ownership: "none", effect: "io", failure: Status, safety: Any }
 RuntimeSymbol { symbol: "nz.os_wait_until", ret: "i64", params: ["i64", "i64"], attrs: "", declared: false, part: Net, responsibility: "a child's exit if it ends before a deadline (R1d)", ownership: "none", effect: "io", failure: Status, safety: Any }
 RuntimeSymbol { symbol: "nz.os_mono_ms", ret: "i64", params: [], attrs: "", declared: false, part: Net, responsibility: "the monotonic clock in milliseconds (R1d)", ownership: "none", effect: "", failure: Never, safety: Any }
+RuntimeSymbol { symbol: "nz.os_wait_away", ret: "i64", params: ["i64", "i64", "i64"], attrs: "", declared: false, part: Net, responsibility: "wait for a child, a task parked while it runs on (stuck-tasks)", ownership: "none", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.net_resolve_direct", ret: "i64", params: ["i64", "i64", "i64"], attrs: "noinline", declared: false, part: Net, responsibility: "one name resolved on this thread, in the shape `nz.os_away` takes", ownership: "none", effect: "io", failure: Status, safety: Any }
+RuntimeSymbol { symbol: "nz.os_flock_direct", ret: "i64", params: ["i64", "i64", "i64"], attrs: "noinline", declared: false, part: Files, responsibility: "one lock operation on this thread, in the shape `nz.os_away` takes", ownership: "none", effect: "io", failure: Status, safety: Any }
 RuntimeSymbol { symbol: "nz.os_wait_for", ret: "i64", params: ["i64", "i64", "i64"], attrs: "", declared: false, part: Net, responsibility: "wait for a child: until it ends, not at all, or until a deadline (R1d)", ownership: "pins the handle", effect: "io", failure: Status, safety: Any }
 RuntimeSymbol { symbol: "nz.os_child_pid", ret: "i64", params: ["i64"], attrs: "", declared: false, part: Net, responsibility: "a child's process id (R1d)", ownership: "none", effect: "io", failure: Status, safety: Any }
 RuntimeSymbol { symbol: "nz.os_child_rusage", ret: "i64", params: ["i64"], attrs: "", declared: false, part: Net, responsibility: "a waited child's peak resident memory (R1d)", ownership: "none", effect: "io", failure: Status, safety: Any }
@@ -22287,6 +22454,28 @@ entry:
   %r = call i64 @nz.os_in_direct(ptr %buf, i64 %n)
   ret i64 %r
 }
+
+; A program without tasks has nobody to hold up: every call is made where it is.
+define hidden i64 @nz.os_path_waits(ptr %path) {
+entry:
+  ret i64 0
+}
+
+define hidden i64 @nz.os_fd_waits(i64 %fd) {
+entry:
+  ret i64 0
+}
+
+define hidden i64 @nz.os_io_waits(i64 %fd, i64 %events, i64 %n) {
+entry:
+  ret i64 0
+}
+
+define hidden i64 @nz.os_away(ptr %f, i64 %a, i64 %b, i64 %c) {
+entry:
+  %r = call i64 %f(i64 %a, i64 %b, i64 %c)
+  ret i64 %r
+}
 "#
 }
 
@@ -22298,7 +22487,9 @@ pub fn rt_files_STDIN_TASKS() -> Str ! {} {
 ; task with a thread of its own (`threads`) read where they are. One reader at a time, as ever, and a second one
 ; waits here instead of spinning. The waits are not cancellation's (supervision: a read of standard input is not
 ; observed), so they do not go through its hook.
-declare i32 @nz_os_in_ready()
+declare i32 @nz_os_ready(i32, i32)
+declare i64 @nz_os_path_waits(ptr)
+declare i64 @nz_os_fd_waits(i32)
 declare i32 @pthread_detach(ptr)
 @nz.os_in_sync = hidden global ptr null
 @nz.os_in_to = hidden global ptr null
@@ -22429,7 +22620,7 @@ entry:
   %here = or i1 %isthread, %nosync
   br i1 %here, label %direct, label %ask
 ask:
-  %rd = call i32 @nz_os_in_ready()
+  %rd = call i32 @nz_os_ready(i32 0, i32 1)
   %ready = icmp ne i32 %rd, 0
   br i1 %ready, label %direct, label %leave
 direct:
@@ -22463,6 +22654,124 @@ take:
   %u = call i32 @pthread_mutex_unlock(ptr %s)
   ret i64 %got
 }
+
+; Whether what is at `path`, or is open as `fd`, may make a reader or a writer wait: a named pipe or a device. Asked where
+; it is opened, so that a file's reads and writes cost nothing more.
+define hidden i64 @nz.os_path_waits(ptr %path) {
+entry:
+  %r = call i64 @nz_os_path_waits(ptr %path)
+  ret i64 %r
+}
+
+define hidden i64 @nz.os_fd_waits(i64 %fd) {
+entry:
+  %f = trunc i64 %fd to i32
+  %r = call i64 @nz_os_fd_waits(i32 %f)
+  ret i64 %r
+}
+
+; Whether a read (`events` 1) or a write (4) of `n` bytes may wait. Room in a pipe is room for 512 bytes at least, and a
+; longer write waits for the rest.
+define hidden i64 @nz.os_io_waits(i64 %fd, i64 %events, i64 %n) noinline {
+entry:
+  %writes = icmp eq i64 %events, 4
+  %long = icmp sgt i64 %n, 512
+  %big = and i1 %writes, %long
+  br i1 %big, label %yes, label %ask
+ask:
+  %f = trunc i64 %fd to i32
+  %ev = trunc i64 %events to i32
+  %rd = call i32 @nz_os_ready(i32 %f, i32 %ev)
+  %ready = icmp ne i32 %rd, 0
+  br i1 %ready, label %no, label %yes
+yes:
+  ret i64 1
+no:
+  ret i64 0
+}
+
+; `%f(a, b, c)`, a call of the system that may wait long, made on a thread of its own while the task that wants it is parked;
+; made here by `main`, by a task with a thread of its own, and where there is no memory or no thread for another. What it is
+; given stays where it is until it answers: as a read of standard input, it is not a wait a cancellation is seen at. The
+; block holds the call, its answer (32) and whether it has come (40), which are written and read under the readers' mutex,
+; and is not touched by the thread after that.
+define hidden i64 @nz.os_away(ptr %f, i64 %a, i64 %b, i64 %c) noinline {
+entry:
+  %tid = alloca ptr, align 8
+  %t = load ptr, ptr @nz.cur_task
+  %isthread = icmp eq ptr %t, null
+  br i1 %isthread, label %here, label %sync
+here:
+  %r = call i64 %f(i64 %a, i64 %b, i64 %c)
+  ret i64 %r
+sync:
+  %s = call ptr @nz.os_in_syncs()
+  %nosync = icmp eq ptr %s, null
+  br i1 %nosync, label %here, label %block
+block:
+  %k = call ptr @malloc(i64 48)
+  %oom = icmp eq ptr %k, null
+  br i1 %oom, label %here, label %fill
+fill:
+  store ptr %f, ptr %k
+  %ap = getelementptr i8, ptr %k, i64 8
+  store i64 %a, ptr %ap
+  %bp = getelementptr i8, ptr %k, i64 16
+  store i64 %b, ptr %bp
+  %cp = getelementptr i8, ptr %k, i64 24
+  store i64 %c, ptr %cp
+  %donep = getelementptr i8, ptr %k, i64 40
+  store i64 0, ptr %donep
+  call void @nz.dl_inc()
+  %rc = call i32 @pthread_create(ptr %tid, ptr null, ptr @nz.os_away_thread, ptr %k)
+  %made = icmp eq i32 %rc, 0
+  br i1 %made, label %park, label %unmade
+unmade:
+  call void @nz.dl_dec()
+  call void @free(ptr %k)
+  br label %here
+park:
+  %id = load ptr, ptr %tid
+  %d = call i32 @pthread_detach(ptr %id)
+  %l = call i32 @pthread_mutex_lock(ptr %s)
+  br label %look
+look:
+  %done = load i64, ptr %donep
+  %is = icmp ne i64 %done, 0
+  br i1 %is, label %take, label %wait
+wait:
+  call void @nz.os_in_wait(ptr %s)
+  br label %look
+take:
+  %gotp = getelementptr i8, ptr %k, i64 32
+  %got = load i64, ptr %gotp
+  %u = call i32 @pthread_mutex_unlock(ptr %s)
+  call void @free(ptr %k)
+  ret i64 %got
+}
+
+define hidden ptr @nz.os_away_thread(ptr %k) noinline {
+entry:
+  %f = load ptr, ptr %k
+  %ap = getelementptr i8, ptr %k, i64 8
+  %a = load i64, ptr %ap
+  %bp = getelementptr i8, ptr %k, i64 16
+  %b = load i64, ptr %bp
+  %cp = getelementptr i8, ptr %k, i64 24
+  %c = load i64, ptr %cp
+  %r = call i64 %f(i64 %a, i64 %b, i64 %c)
+  %s = load atomic ptr, ptr @nz.os_in_sync acquire, align 8
+  %l = call i32 @pthread_mutex_lock(ptr %s)
+  %gotp = getelementptr i8, ptr %k, i64 32
+  store i64 %r, ptr %gotp
+  %donep = getelementptr i8, ptr %k, i64 40
+  store i64 1, ptr %donep
+  %cv = getelementptr i8, ptr %s, i64 128
+  call void @nz.cwake(ptr %cv)
+  %u = call i32 @pthread_mutex_unlock(ptr %s)
+  call void @nz.dl_dec()
+  ret ptr null
+}
 "#
 }
 
@@ -22470,14 +22779,15 @@ pub fn rt_platform_POSIX_STDIN() -> Str ! {} {
     r#"
 declare i32 @poll(ptr, i64, i32)
 
-; Whether a read of descriptor 0 would answer at once (stuck-tasks): bytes, the end, an error, or a descriptor
-; `poll` cannot say that of, which is read where it is.
-define hidden i32 @nz_os_in_ready() {
+; Whether a read (`events` 1) or a write (4) of `fd` would answer at once (stuck-tasks): bytes or room, the end, an error, or a
+; descriptor `poll` cannot say that of, which is used where it is.
+define hidden i32 @nz_os_ready(i32 %fd, i32 %events) {
 entry:
   %p = alloca [2 x i32], align 4
-  store i32 0, ptr %p
+  store i32 %fd, ptr %p
   %ep = getelementptr i8, ptr %p, i64 4
-  store i16 1, ptr %ep
+  %ev = trunc i32 %events to i16
+  store i16 %ev, ptr %ep
   %rp = getelementptr i8, ptr %p, i64 6
   store i16 0, ptr %rp
   %r = call i32 @poll(ptr %p, i64 1, i32 0)
@@ -22485,19 +22795,42 @@ entry:
   %z = zext i1 %some to i32
   ret i32 %z
 }
+
+; Whether `path` names neither a file nor a directory (`nz_os_stat`): a named pipe or a device. It is said of the path, so the
+; descriptor is not asked.
+define hidden i64 @nz_os_path_waits(ptr %path) {
+entry:
+  %st = alloca [4 x i64], align 8
+  %r = call i32 @nz_os_stat(ptr %path, ptr %st)
+  %ok = icmp eq i32 %r, 0
+  br i1 %ok, label %look, label %no
+look:
+  %kindp = getelementptr i8, ptr %st, i64 8
+  %kind = load i64, ptr %kindp
+  %other = icmp eq i64 %kind, 2
+  %z = zext i1 %other to i64
+  ret i64 %z
+no:
+  ret i64 0
+}
+
+define hidden i64 @nz_os_fd_waits(i32 %fd) {
+entry:
+  ret i64 0
+}
 "#
 }
 
 pub fn rt_platform_WINDOWS_STDIN() -> Str ! {} {
     r#"
 ; The network's text, in the same unit, declares what this calls.
-; Whether a read of descriptor 0 would answer at once (stuck-tasks): a file always, a pipe with bytes in it or
-; nobody left to write; a console is asked by the thread that waits for it.
-define hidden i32 @nz_os_in_ready() {
+; Whether a read (`events` 1) of `fd` would answer at once (stuck-tasks): a file always, a pipe with bytes in it or
+; nobody left to write; a console is asked by the thread that waits for it. A write to anything but a file may wait.
+define hidden i32 @nz_os_ready(i32 %fd, i32 %events) {
 entry:
   %n = alloca i32, align 4
   store i32 0, ptr %n
-  %hi = call i64 @_get_osfhandle(i32 0)
+  %hi = call i64 @_get_osfhandle(i32 %fd)
   %bad = icmp slt i64 %hi, 0
   br i1 %bad, label %yes, label %kind
 kind:
@@ -22507,6 +22840,9 @@ kind:
     i32 3, label %pipe
   ]
 pipe:
+  %reads = icmp eq i32 %events, 1
+  br i1 %reads, label %peek, label %no
+peek:
   %ok = call i32 @PeekNamedPipe(i64 %hi, ptr null, i32 0, ptr null, ptr %n, ptr null)
   %c = load i32, ptr %n
   %gone = icmp eq i32 %ok, 0
@@ -22517,6 +22853,21 @@ yes:
   ret i32 1
 no:
   ret i32 0
+}
+
+; Opening a pipe by its name does not wait here, and only an open one says what it is.
+define hidden i64 @nz_os_path_waits(ptr %path) {
+entry:
+  ret i64 0
+}
+
+define hidden i64 @nz_os_fd_waits(i32 %fd) {
+entry:
+  %hi = call i64 @_get_osfhandle(i32 %fd)
+  %k = call i32 @GetFileType(i64 %hi)
+  %file = icmp eq i32 %k, 1
+  %r = select i1 %file, i64 0, i64 1
+  ret i64 %r
 }
 "#
 }
@@ -26944,6 +27295,235 @@ none:
 "#
 }
 
+pub fn rt_seed_files_FS_RUNTIME() -> Str ! {} {
+    r#"
+declare i32 @nz_os_lstat(ptr, ptr)
+declare i32 @nz_os_chmod(ptr, i64)
+declare i64 @nz_os_realpath(ptr, ptr, i64)
+declare i32 @nz_os_flock(i32, i32)
+
+define hidden i64 @nz.os_lstat(ptr %p, i64 %n, ptr %out) {
+entry:
+  %path = call ptr @nz.cstr(ptr %p, i64 %n)
+  %nopath = icmp eq ptr %path, null
+  br i1 %nopath, label %oom, label %stat
+oom:
+  ret i64 -12
+stat:
+  %r = call i32 @nz_os_lstat(ptr %path, ptr %out)
+  %e = call i64 @nz.os_errno()
+  call void @free(ptr %path)
+  %failed = icmp slt i32 %r, 0
+  %res = select i1 %failed, i64 %e, i64 0
+  ret i64 %res
+}
+
+; Permission bits `mode`, `0..=0o7777`; 0 or -errno.
+define hidden i64 @nz.os_chmod(ptr %p, i64 %n, i64 %mode) {
+entry:
+  %bits = icmp ult i64 %mode, 4096
+  br i1 %bits, label %copy, label %invalid
+invalid:
+  ret i64 -22
+copy:
+  %path = call ptr @nz.cstr(ptr %p, i64 %n)
+  %nopath = icmp eq ptr %path, null
+  br i1 %nopath, label %oom, label %go
+oom:
+  ret i64 -12
+go:
+  %r = call i32 @nz_os_chmod(ptr %path, i64 %mode)
+  %e = call i64 @nz.os_errno()
+  call void @free(ptr %path)
+  %failed = icmp slt i32 %r, 0
+  %res = select i1 %failed, i64 %e, i64 0
+  ret i64 %res
+}
+
+; The canonical path into the caller's `cap` bytes: its length, -EINVAL when it does not fit, or
+; -errno.
+define hidden i64 @nz.os_realpath(ptr %p, i64 %n, ptr %out, i64 %cap) {
+entry:
+  %path = call ptr @nz.cstr(ptr %p, i64 %n)
+  %nopath = icmp eq ptr %path, null
+  br i1 %nopath, label %oom, label %go
+oom:
+  ret i64 -12
+go:
+  %r = call i64 @nz_os_realpath(ptr %path, ptr %out, i64 %cap)
+  %e = call i64 @nz.os_errno()
+  call void @free(ptr %path)
+  %failed = icmp slt i64 %r, 0
+  br i1 %failed, label %fail, label %got
+fail:
+  ret i64 %e
+got:
+  %long = icmp sgt i64 %r, %cap
+  %res = select i1 %long, i64 -22, i64 %r
+  ret i64 %res
+}
+
+@.nz.tmpname = private unnamed_addr constant [5 x i8] c"nazm-"
+
+; A new directory in `parent` named `nazm-` and twelve random lowercase letters and digits, made
+; by this call, its permissions 0o700; its path into the caller's `cap` bytes and the path's
+; length. -EINVAL for an empty parent or a path that would not fit, before anything is made;
+; -EEXIST after 64 names were all taken; or -errno.
+define hidden i64 @nz.os_mkdtemp(ptr %p, i64 %n, ptr %out, i64 %cap) {
+entry:
+  %rand = alloca [16 x i8], align 8
+  %empty = icmp eq i64 %n, 0
+  br i1 %empty, label %invalid, label %measure
+invalid:
+  ret i64 -22
+measure:
+  %lastp = getelementptr i8, ptr %p, i64 %n
+  %lastq = getelementptr i8, ptr %lastp, i64 -1
+  %last = load i8, ptr %lastq
+  %ends = icmp eq i8 %last, 47
+  %sep = select i1 %ends, i64 0, i64 1
+  %head = add i64 %n, %sep
+  %total = add i64 %head, 17
+  %long = icmp sgt i64 %total, %cap
+  br i1 %long, label %invalid, label %alloc
+alloc:
+  %room = add i64 %total, 1
+  %buf = call ptr @malloc(i64 %room)
+  %none = icmp eq ptr %buf, null
+  br i1 %none, label %oom, label %fill
+oom:
+  ret i64 -12
+fill:
+  call void @llvm.memcpy.p0.p0.i64(ptr %buf, ptr %p, i64 %n, i1 false)
+  %slashp = getelementptr i8, ptr %buf, i64 %n
+  store i8 47, ptr %slashp
+  %prefixp = getelementptr i8, ptr %buf, i64 %head
+  call void @llvm.memcpy.p0.p0.i64(ptr %prefixp, ptr @.nz.tmpname, i64 5, i1 false)
+  %endp = getelementptr i8, ptr %buf, i64 %total
+  store i8 0, ptr %endp
+  %namep = getelementptr i8, ptr %prefixp, i64 5
+  br label %attempt
+attempt:
+  %tries = phi i64 [ 0, %fill ], [ %tries1, %taken ]
+  %more = icmp slt i64 %tries, 64
+  br i1 %more, label %draw, label %exhausted
+exhausted:
+  call void @free(ptr %buf)
+  ret i64 -17
+draw:
+  %got = call i32 @nz_os_entropy(ptr %rand, i64 12)
+  %noent = icmp ne i32 %got, 0
+  br i1 %noent, label %fail, label %letters
+letters:
+  %i = phi i64 [ 0, %draw ], [ %i1, %letters ]
+  %rp = getelementptr i8, ptr %rand, i64 %i
+  %rb = load i8, ptr %rp
+  %rw = zext i8 %rb to i64
+  %c = urem i64 %rw, 36
+  %digit = icmp ult i64 %c, 10
+  %dch = add i64 %c, 48
+  %lch = add i64 %c, 87
+  %ch = select i1 %digit, i64 %dch, i64 %lch
+  %ch8 = trunc i64 %ch to i8
+  %np = getelementptr i8, ptr %namep, i64 %i
+  store i8 %ch8, ptr %np
+  %i1 = add i64 %i, 1
+  %named = icmp eq i64 %i1, 12
+  br i1 %named, label %make, label %letters
+make:
+  %m = call i32 @nz_os_mkdir(ptr %buf)
+  %made = icmp eq i32 %m, 0
+  br i1 %made, label %private, label %why
+why:
+  %e = call i64 @nz.os_errno()
+  %exists = icmp eq i64 %e, -17
+  br i1 %exists, label %taken, label %give
+taken:
+  %tries1 = add i64 %tries, 1
+  br label %attempt
+give:
+  call void @free(ptr %buf)
+  ret i64 %e
+private:
+  %pm = call i32 @nz_os_chmod(ptr %buf, i64 448)
+  %pe = call i64 @nz.os_errno()
+  %refused = icmp ne i32 %pm, 0
+  %kept = icmp ne i64 %pe, -38
+  %open = and i1 %refused, %kept
+  br i1 %open, label %undo, label %done
+undo:
+  %u = call i32 @nz_os_rmdir(ptr %buf)
+  call void @free(ptr %buf)
+  ret i64 %pe
+done:
+  call void @llvm.memcpy.p0.p0.i64(ptr %out, ptr %buf, i64 %total, i1 false)
+  call void @free(ptr %buf)
+  ret i64 %total
+fail:
+  %fe = call i64 @nz.os_errno()
+  call void @free(ptr %buf)
+  ret i64 %fe
+}
+
+; An advisory whole-file lock on file `h`, exclusive or shared, waited for when `wait` is 1, or
+; tried once; 0, or a status: -EISDIR for a directory, -EINVAL for any handle but a file's, and
+; the system's -EWOULDBLOCK while another holds it.
+define hidden i64 @nz.os_file_lock(i64 %h, i1 %exclusive, i64 %wait) {
+entry:
+  %kind = select i1 %exclusive, i32 2, i32 1
+  %waits = icmp ne i64 %wait, 0
+  %nb = select i1 %waits, i32 0, i32 4
+  %op = or i32 %kind, %nb
+  %r = call i64 @nz.os_flock_handle(i64 %h, i32 %op, i1 %waits)
+  ret i64 %r
+}
+
+define hidden i64 @nz.os_file_unlock(i64 %h) {
+entry:
+  %r = call i64 @nz.os_flock_handle(i64 %h, i32 8, i1 false)
+  ret i64 %r
+}
+
+; `flock` operation `op` on file `h`, pinned while it runs; a wait the system interrupts is
+; resumed when `resume` is set.
+define hidden i64 @nz.os_flock_handle(i64 %h, i32 %op, i1 %resume) {
+entry:
+  %k = call i64 @nz.os_pin(i64 %h)
+  %bad = icmp slt i64 %k, 0
+  br i1 %bad, label %failed, label %pinned
+failed:
+  ret i64 %k
+pinned:
+  switch i64 %k, label %einval [
+    i64 1, label %lock
+    i64 2, label %isdir
+  ]
+isdir:
+  call void @nz.os_unpin(i64 %h)
+  ret i64 -21
+einval:
+  call void @nz.os_unpin(i64 %h)
+  ret i64 -22
+lock:
+  %fd = trunc i64 %h to i32
+  %r = call i32 @nz_os_flock(i32 %fd, i32 %op)
+  %ok = icmp eq i32 %r, 0
+  br i1 %ok, label %held, label %refused
+held:
+  call void @nz.os_unpin(i64 %h)
+  ret i64 0
+refused:
+  %e = call i64 @nz.os_errno()
+  %intr = icmp eq i64 %e, -4
+  %again = and i1 %intr, %resume
+  br i1 %again, label %lock, label %give
+give:
+  call void @nz.os_unpin(i64 %h)
+  ret i64 %e
+}
+"#
+}
+
 pub fn rt_seed_net_NET_RUNTIME() -> Str ! {} {
     r#"
 @nz.net_state = hidden global i64 0
@@ -27736,6 +28316,711 @@ ask:
   %r = call i64 @nz_net_resolve(ptr %c, i64 %port, ptr %out, i64 %cap)
   call void @free(ptr %c)
   ret i64 %r
+}
+"#
+}
+
+pub fn rt_seed_net_PROCESS_RUNTIME() -> Str ! {} {
+    r#"
+; A write to a pipe, pinned by the caller: the bytes the system took, waiting at most its deadline.
+define hidden i64 @nz.net_pipe_write(i64 %h, ptr %buf, i64 %n) {
+entry:
+  %deadline = call i64 @nz.net_deadline(i64 %h)
+  %fd = trunc i64 %h to i32
+  br label %try
+try:
+  %r = call i64 @nz_net_write(i32 %fd, ptr %buf, i64 %n)
+  %ok = icmp sge i64 %r, 0
+  br i1 %ok, label %done, label %failed
+done:
+  ret i64 %r
+failed:
+  %e = call i64 @nz.os_errno()
+  %block = call i1 @nz.net_would_block()
+  br i1 %block, label %wait, label %error
+error:
+  ret i64 %e
+wait:
+  %w = call i64 @nz.net_wait(i64 %h, i64 2, i64 %deadline)
+  %go = icmp eq i64 %w, 0
+  br i1 %go, label %try, label %stop
+stop:
+  ret i64 %w
+}
+
+; Run `program` with the arguments in `args` (a `Strs`): the child's handle, or -errno.
+define hidden i64 @nz.os_spawn(ptr %pp, i64 %pn, ptr %args) {
+entry:
+  %h = call i64 @nz.os_start(ptr %pp, i64 %pn, ptr %args, ptr null, ptr null, i64 0)
+  ret i64 %h
+}
+
+; R1d: `program` in directory `dir` (empty: this process's) with exactly the environment `env` (a
+; `Strs` of `NAME=value`), and `flags` — 1 a new process group, 2 a null standard input. The
+; child's handle, or -errno; -EINVAL, nothing started, for another flag, an entry that is not one,
+; a name given twice, or a zero byte in `dir` or an entry. A relative program named with a `/` is
+; made absolute beside the canonical `dir` first: systems differ on whether a child's directory is
+; changed before its program is looked for, and this way none has to choose.
+define hidden i64 @nz.os_spawn_in(ptr %pp, i64 %pn, ptr %args, ptr %dp, i64 %dn, ptr %env, i64 %flags) {
+entry:
+  %status = alloca i64, align 8
+  %extra = and i64 %flags, -4
+  %unknown = icmp ne i64 %extra, 0
+  br i1 %unknown, label %invalid, label %dircheck
+invalid:
+  ret i64 -22
+dircheck:
+  %nuldir = call i1 @nz.os_has_byte(ptr %dp, i64 %dn, i8 0)
+  br i1 %nuldir, label %invalid, label %environment
+environment:
+  store i64 0, ptr %status
+  %envp = call ptr @nz.os_envp(ptr %env, ptr %status)
+  %noenv = icmp eq ptr %envp, null
+  br i1 %noenv, label %refused, label %where
+refused:
+  %why = load i64, ptr %status
+  ret i64 %why
+where:
+  %here = icmp eq i64 %dn, 0
+  br i1 %here, label %start, label %copydir
+copydir:
+  %d = call ptr @nz.cstr(ptr %dp, i64 %dn)
+  %nod = icmp eq ptr %d, null
+  br i1 %nod, label %oom, label %isdir
+oom:
+  call void @nz.os_envp_free(ptr %envp)
+  ret i64 -12
+isdir:
+  ; The directory is asked about first, so a missing one is `NotFound` and a file
+  ; `NotADirectory` on every system, whatever its `posix_spawnp` folds them into.
+  %facts = alloca [32 x i8], align 8
+  %st = call i32 @nz_os_stat(ptr %d, ptr %facts)
+  %ste = call i64 @nz.os_errno()
+  %nostat = icmp slt i32 %st, 0
+  br i1 %nostat, label %baddir, label %kindcheck
+kindcheck:
+  %kp = getelementptr i8, ptr %facts, i64 8
+  %k = load i64, ptr %kp
+  %dirkind = icmp eq i64 %k, 1
+  br i1 %dirkind, label %start, label %notdir
+notdir:
+  br label %baddir
+baddir:
+  %why2 = phi i64 [ %ste, %isdir ], [ -20, %notdir ]
+  call void @free(ptr %d)
+  call void @nz.os_envp_free(ptr %envp)
+  ret i64 %why2
+start:
+  %dir = phi ptr [ null, %where ], [ %d, %kindcheck ]
+  %slash = call i1 @nz.os_has_byte(ptr %pp, i64 %pn, i8 47)
+  %elsewhere = icmp ne ptr %dir, null
+  %maybe = and i1 %slash, %elsewhere
+  br i1 %maybe, label %rootcheck, label %go
+rootcheck:
+  ; A `/` was found, so the program has a first byte.
+  %first = load i8, ptr %pp
+  %rooted = icmp eq i8 %first, 47
+  br i1 %rooted, label %go, label %join
+join:
+  %joined = call ptr @nz.os_beside(ptr %dir, ptr %pp, i64 %pn, ptr %status)
+  %nojoin = icmp eq ptr %joined, null
+  %jl = load i64, ptr %status
+  br i1 %nojoin, label %unjoined, label %go
+unjoined:
+  call void @free(ptr %dir)
+  call void @nz.os_envp_free(ptr %envp)
+  ret i64 %jl
+go:
+  %prog = phi ptr [ %pp, %start ], [ %pp, %rootcheck ], [ %joined, %join ]
+  %progn = phi i64 [ %pn, %start ], [ %pn, %rootcheck ], [ %jl, %join ]
+  %beside = phi i1 [ false, %start ], [ false, %rootcheck ], [ true, %join ]
+  %h = call i64 @nz.os_start(ptr %prog, i64 %progn, ptr %args, ptr %dir, ptr %envp, i64 %flags)
+  br i1 %beside, label %freejoin, label %done
+freejoin:
+  call void @free(ptr %prog)
+  br label %done
+done:
+  call void @free(ptr %dir)
+  call void @nz.os_envp_free(ptr %envp)
+  ret i64 %h
+}
+
+; Program `pp` (`pn` bytes) beside directory `dir` (a C string), made absolute: the canonical
+; `dir`, a `/` and the program, in a new buffer; its length through `lenp`. Null with -errno there
+; when `dir` has no canonical path.
+define hidden ptr @nz.os_beside(ptr %dir, ptr %pp, i64 %pn, ptr %lenp) {
+entry:
+  %room = add i64 %pn, 4098
+  %buf = call ptr @malloc(i64 %room)
+  %none = icmp eq ptr %buf, null
+  br i1 %none, label %oom, label %ask
+oom:
+  store i64 -12, ptr %lenp
+  ret ptr null
+ask:
+  %n = call i64 @nz_os_realpath(ptr %dir, ptr %buf, i64 4096)
+  %e = call i64 @nz.os_errno()
+  %failed = icmp slt i64 %n, 0
+  br i1 %failed, label %fail, label %fits
+fail:
+  call void @free(ptr %buf)
+  store i64 %e, ptr %lenp
+  ret ptr null
+fits:
+  %long = icmp sgt i64 %n, 4096
+  br i1 %long, label %toolong, label %put
+toolong:
+  call void @free(ptr %buf)
+  store i64 -22, ptr %lenp
+  ret ptr null
+put:
+  %sp = getelementptr i8, ptr %buf, i64 %n
+  store i8 47, ptr %sp
+  %at = add i64 %n, 1
+  %dst = getelementptr i8, ptr %buf, i64 %at
+  call void @llvm.memcpy.p0.p0.i64(ptr %dst, ptr %pp, i64 %pn, i1 false)
+  %len = add i64 %at, %pn
+  store i64 %len, ptr %lenp
+  ret ptr %buf
+}
+
+; Whether `n` bytes at `p` hold byte `b`.
+define hidden i1 @nz.os_has_byte(ptr %p, i64 %n, i8 %b) {
+entry:
+  br label %scan
+scan:
+  %i = phi i64 [ 0, %entry ], [ %i1, %next ]
+  %end = icmp sge i64 %i, %n
+  br i1 %end, label %none, label %look
+look:
+  %cp = getelementptr i8, ptr %p, i64 %i
+  %c = load i8, ptr %cp
+  %hit = icmp eq i8 %c, %b
+  br i1 %hit, label %found, label %next
+next:
+  %i1 = add i64 %i, 1
+  br label %scan
+found:
+  ret i1 true
+none:
+  ret i1 false
+}
+
+; Two environment entries by name, byte by byte, a name before every longer one it begins:
+; negative, zero (the same name) or positive.
+define hidden i64 @nz.os_env_order(ptr %a, ptr %b) {
+entry:
+  %na = call i64 @nz.os_env_split(ptr %a)
+  %nb = call i64 @nz.os_env_split(ptr %b)
+  %shorter = icmp slt i64 %na, %nb
+  %m = select i1 %shorter, i64 %na, i64 %nb
+  %d = call i32 @memcmp(ptr %a, ptr %b, i64 %m)
+  %differ = icmp ne i32 %d, 0
+  %dw = sext i32 %d to i64
+  %bylen = sub i64 %na, %nb
+  %r = select i1 %differ, i64 %dw, i64 %bylen
+  ret i64 %r
+}
+
+; `env` (a `Strs`) as a null-terminated array of C strings ordered by name, each checked to be an
+; entry with no zero byte and no name repeated; null, with -EINVAL or -ENOMEM at `status`, when
+; one is not.
+define hidden ptr @nz.os_envp(ptr %env, ptr %status) {
+entry:
+  %count = load i64, ptr %env
+  %slots = add i64 %count, 1
+  %bytes = mul i64 %slots, 8
+  %arr = call ptr @malloc(i64 %bytes)
+  %noarr = icmp eq ptr %arr, null
+  br i1 %noarr, label %oom, label %start
+oom:
+  store i64 -12, ptr %status
+  ret ptr null
+start:
+  store ptr null, ptr %arr
+  %data = getelementptr i8, ptr %env, i64 16
+  %elems = load ptr, ptr %data
+  br label %each
+each:
+  %i = phi i64 [ 0, %start ], [ %i1, %placed ]
+  %more = icmp slt i64 %i, %count
+  br i1 %more, label %one, label %done
+one:
+  %off = mul i64 %i, 24
+  %ep = getelementptr i8, ptr %elems, i64 %off
+  %sp = load ptr, ptr %ep
+  %lp = getelementptr i8, ptr %ep, i64 8
+  %sl = load i64, ptr %lp
+  %nul = call i1 @nz.os_has_byte(ptr %sp, i64 %sl, i8 0)
+  br i1 %nul, label %bad, label %copy
+copy:
+  %c = call ptr @nz.cstr(ptr %sp, i64 %sl)
+  %noc = icmp eq ptr %c, null
+  br i1 %noc, label %nomem, label %entry1
+nomem:
+  store i64 -12, ptr %status
+  br label %undo
+entry1:
+  %at = call i64 @nz.os_env_split(ptr %c)
+  %isentry = icmp sgt i64 %at, 0
+  br i1 %isentry, label %insert, label %badc
+badc:
+  call void @free(ptr %c)
+  br label %bad
+bad:
+  store i64 -22, ptr %status
+  br label %undo
+insert:
+  br label %shift
+shift:
+  %j = phi i64 [ %i, %insert ], [ %jm, %moved ]
+  %top = icmp eq i64 %j, 0
+  br i1 %top, label %put, label %compare
+compare:
+  %jm = sub i64 %j, 1
+  %prevp = getelementptr ptr, ptr %arr, i64 %jm
+  %prev = load ptr, ptr %prevp
+  %o = call i64 @nz.os_env_order(ptr %prev, ptr %c)
+  %same = icmp eq i64 %o, 0
+  br i1 %same, label %twice, label %after
+twice:
+  ; The name is there already: undo the shift so far, then refuse.
+  call void @nz.os_env_unshift(ptr %arr, i64 %j, i64 %i)
+  call void @free(ptr %c)
+  br label %bad
+after:
+  %later = icmp sgt i64 %o, 0
+  br i1 %later, label %move, label %put
+move:
+  %dst = getelementptr ptr, ptr %arr, i64 %j
+  store ptr %prev, ptr %dst
+  br label %moved
+moved:
+  br label %shift
+put:
+  %slot = getelementptr ptr, ptr %arr, i64 %j
+  store ptr %c, ptr %slot
+  %i1 = add i64 %i, 1
+  %endp = getelementptr ptr, ptr %arr, i64 %i1
+  store ptr null, ptr %endp
+  br label %placed
+placed:
+  br label %each
+undo:
+  call void @nz.os_envp_free(ptr %arr)
+  ret ptr null
+done:
+  ret ptr %arr
+}
+
+; Entries `from + 1 ..= to` of `arr` moved back down one place: an insertion's shift undone, so the
+; array is again its first `to` entries, ordered, ending in null.
+define hidden void @nz.os_env_unshift(ptr %arr, i64 %from, i64 %to) {
+entry:
+  br label %loop
+loop:
+  %k = phi i64 [ %from, %entry ], [ %k1, %step ]
+  %more = icmp slt i64 %k, %to
+  br i1 %more, label %step, label %end
+step:
+  %k1 = add i64 %k, 1
+  %srcp = getelementptr ptr, ptr %arr, i64 %k1
+  %v = load ptr, ptr %srcp
+  %dstp = getelementptr ptr, ptr %arr, i64 %k
+  store ptr %v, ptr %dstp
+  br label %loop
+end:
+  %lastp = getelementptr ptr, ptr %arr, i64 %to
+  store ptr null, ptr %lastp
+  ret void
+}
+
+; An array `nz.os_envp` made, and every string in it, freed; null is a no-op.
+define hidden void @nz.os_envp_free(ptr %arr) {
+entry:
+  %none = icmp eq ptr %arr, null
+  br i1 %none, label %done, label %walk
+walk:
+  %k = phi i64 [ 0, %entry ], [ %k1, %one ]
+  %p = getelementptr ptr, ptr %arr, i64 %k
+  %s = load ptr, ptr %p
+  %end = icmp eq ptr %s, null
+  br i1 %end, label %all, label %one
+one:
+  call void @free(ptr %s)
+  %k1 = add i64 %k, 1
+  br label %walk
+all:
+  call void @free(ptr %arr)
+  br label %done
+done:
+  ret void
+}
+
+; Start `program` with `args`, in `dir` (null: here), with `envp` (null: this process's), by
+; `flags`: the child's handle, or -errno. A child's record: its process reference (0), its status
+; once waited for (8, -1 before), its three pipes' handles (16, 24, 32), its process id (40) and its
+; peak resident memory once waited for (48).
+define hidden i64 @nz.os_start(ptr %pp, i64 %pn, ptr %args, ptr %dir, ptr %envp, i64 %flags) {
+entry:
+  %ends = alloca [3 x i32], align 4
+  %pid = alloca i64, align 8
+  %prog = call ptr @nz.cstr(ptr %pp, i64 %pn)
+  %noprog = icmp eq ptr %prog, null
+  br i1 %noprog, label %oom, label %argv
+oom:
+  ret i64 -12
+argv:
+  %count = load i64, ptr %args
+  %slots = add i64 %count, 2
+  %bytes = mul i64 %slots, 8
+  %av = call ptr @malloc(i64 %bytes)
+  store ptr %prog, ptr %av
+  %data = getelementptr i8, ptr %args, i64 16
+  %elems = load ptr, ptr %data
+  br label %copy
+copy:
+  %i = phi i64 [ 0, %argv ], [ %i1, %copied ]
+  %more = icmp slt i64 %i, %count
+  br i1 %more, label %one, label %terminate
+one:
+  %off = mul i64 %i, 24
+  %ep = getelementptr i8, ptr %elems, i64 %off
+  %sp = load ptr, ptr %ep
+  %lp = getelementptr i8, ptr %ep, i64 8
+  %sl = load i64, ptr %lp
+  %c = call ptr @nz.cstr(ptr %sp, i64 %sl)
+  %i1 = add i64 %i, 1
+  %slot = getelementptr ptr, ptr %av, i64 %i1
+  store ptr %c, ptr %slot
+  br label %copied
+copied:
+  br label %copy
+terminate:
+  %last = add i64 %count, 1
+  %endp = getelementptr ptr, ptr %av, i64 %last
+  store ptr null, ptr %endp
+  %r = call i32 @nz_os_spawn_in(ptr %pid, ptr %prog, ptr %av, ptr %envp, ptr %dir, i64 %flags, ptr %ends)
+  br label %free
+free:
+  %k = phi i64 [ 0, %terminate ], [ %k1, %free ]
+  %fsp = getelementptr ptr, ptr %av, i64 %k
+  %fs = load ptr, ptr %fsp
+  call void @free(ptr %fs)
+  %k1 = add i64 %k, 1
+  %freemore = icmp sle i64 %k1, %count
+  br i1 %freemore, label %free, label %freed
+freed:
+  call void @free(ptr %av)
+  %failed = icmp ne i32 %r, 0
+  br i1 %failed, label %undo, label %started
+undo:
+  %rw = sext i32 %r to i64
+  %neg = sub i64 0, %rw
+  ret i64 %neg
+started:
+  %in1p = getelementptr i32, ptr %ends, i64 0
+  %in1 = load i32, ptr %in1p
+  %out0p = getelementptr i32, ptr %ends, i64 1
+  %out0 = load i32, ptr %out0p
+  %err0p = getelementptr i32, ptr %ends, i64 2
+  %err0 = load i32, ptr %err0p
+  %q1 = call i32 @nz_net_prepare(i32 %out0)
+  %q2 = call i32 @nz_net_prepare(i32 %err0)
+  %rec = call ptr @malloc(i64 64)
+  %pidw = load i64, ptr %pid
+  store i64 %pidw, ptr %rec
+  %stp = getelementptr i8, ptr %rec, i64 8
+  store i64 -1, ptr %stp
+  %idp = getelementptr i8, ptr %rec, i64 40
+  %id = call i64 @nz_os_child_id(i64 %pidw)
+  store i64 %id, ptr %idp
+  %rssp = getelementptr i8, ptr %rec, i64 48
+  store i64 -1, ptr %rssp
+  ; A null standard input (R1d) has no pipe: its handle is one already closed.
+  %nullin = icmp slt i32 %in1, 0
+  br i1 %nullin, label %noinput, label %input
+noinput:
+  br label %outputs
+input:
+  %q0 = call i32 @nz_net_prepare(i32 %in1)
+  %hin1 = call i64 @nz.os_adopt(i32 %in1, i64 9, ptr null)
+  br label %outputs
+outputs:
+  %hin = phi i64 [ -65536, %noinput ], [ %hin1, %input ]
+  %hout = call i64 @nz.os_adopt(i32 %out0, i64 7, ptr null)
+  %herr = call i64 @nz.os_adopt(i32 %err0, i64 7, ptr null)
+  %hinp = getelementptr i8, ptr %rec, i64 16
+  store i64 %hin, ptr %hinp
+  %houtp = getelementptr i8, ptr %rec, i64 24
+  store i64 %hout, ptr %houtp
+  %herrp = getelementptr i8, ptr %rec, i64 32
+  store i64 %herr, ptr %herrp
+  %key = call i32 @nz_os_key()
+  %h = call i64 @nz.os_adopt(i32 %key, i64 8, ptr %rec)
+  ret i64 %h
+}
+
+; The record of child `h`, pinned; null (and unpinned) for a handle that is not a child.
+define hidden ptr @nz.os_child(i64 %h) noinline {
+entry:
+  %k = call i64 @nz.os_pin(i64 %h)
+  %child = icmp eq i64 %k, 8
+  br i1 %child, label %find, label %other
+other:
+  %pinned = icmp sgt i64 %k, 0
+  br i1 %pinned, label %unpin, label %none
+unpin:
+  call void @nz.os_unpin(i64 %h)
+  br label %none
+none:
+  ret ptr null
+find:
+  call void @nz.os_acquire()
+  %s = call ptr @nz.os_live(i64 %h)
+  %objp = getelementptr i8, ptr %s, i64 24
+  %rec = load ptr, ptr %objp
+  call void @nz.os_release()
+  ret ptr %rec
+}
+
+define hidden i64 @nz.os_child_pipe(i64 %h, i64 %which) {
+entry:
+  %live = call i64 @nz.os_status(i64 %h)
+  %dead = icmp slt i64 %live, 0
+  br i1 %dead, label %failed, label %look
+failed:
+  ret i64 %live
+look:
+  %rec = call ptr @nz.os_child(i64 %h)
+  %none = icmp eq ptr %rec, null
+  br i1 %none, label %invalid, label %range
+invalid:
+  ret i64 -22
+range:
+  %ok = icmp ult i64 %which, 3
+  br i1 %ok, label %pick, label %wrong
+wrong:
+  call void @nz.os_unpin(i64 %h)
+  ret i64 -22
+pick:
+  %idx = add i64 %which, 2
+  %off = mul i64 %idx, 8
+  %pp = getelementptr i8, ptr %rec, i64 %off
+  %p = load i64, ptr %pp
+  call void @nz.os_unpin(i64 %h)
+  ret i64 %p
+}
+
+; The child's exit: its code, or 256 and the signal that ended it; the same every time.
+define hidden i64 @nz.os_wait(i64 %h) {
+entry:
+  %r = call i64 @nz.os_wait_for(i64 %h, i64 0, i64 0)
+  ret i64 %r
+}
+
+; R1d: `os_wait`'s answer if the child has ended, -EWOULDBLOCK at once if it has not.
+define hidden i64 @nz.os_try_wait(i64 %h) {
+entry:
+  %r = call i64 @nz.os_wait_for(i64 %h, i64 1, i64 0)
+  ret i64 %r
+}
+
+; R1d: `os_wait`'s answer if the child ends before the monotonic clock reads `deadline`
+; milliseconds, -ETIMEDOUT then, the child left running.
+define hidden i64 @nz.os_wait_until(i64 %h, i64 %deadline) {
+entry:
+  %r = call i64 @nz.os_wait_for(i64 %h, i64 2, i64 %deadline)
+  ret i64 %r
+}
+
+; The monotonic clock `time_now_ms` reads, in milliseconds.
+define hidden i64 @nz.os_mono_ms() {
+entry:
+  %tp = alloca [2 x i64], align 8
+  %r = call i32 @nz_os_clock(i32 4, ptr %tp)
+  %sec = load i64, ptr %tp
+  %tpn = getelementptr i8, ptr %tp, i64 8
+  %nsec = load i64, ptr %tpn
+  %msec = mul i64 %sec, 1000
+  %frac = sdiv i64 %nsec, 1000000
+  %t = add i64 %msec, %frac
+  ret i64 %t
+}
+
+; A wait for child `h`: `mode` 0 until it ends, 1 not at all, 2 until `deadline`, looking again at
+; most every 10 ms. Its end is kept, with its peak memory, so every later wait answers the same.
+define hidden i64 @nz.os_wait_for(i64 %h, i64 %mode, i64 %deadline) {
+entry:
+  %live = call i64 @nz.os_status(i64 %h)
+  %dead = icmp slt i64 %live, 0
+  br i1 %dead, label %failed, label %look
+failed:
+  ret i64 %live
+look:
+  %rec = call ptr @nz.os_child(i64 %h)
+  %none = icmp eq ptr %rec, null
+  br i1 %none, label %invalid, label %known
+invalid:
+  ret i64 -22
+known:
+  %stp = getelementptr i8, ptr %rec, i64 8
+  %was = load i64, ptr %stp
+  %done = icmp sge i64 %was, 0
+  br i1 %done, label %again, label %waitkind
+again:
+  call void @nz.os_unpin(i64 %h)
+  ret i64 %was
+waitkind:
+  %pid = load i64, ptr %rec
+  %rssp = getelementptr i8, ptr %rec, i64 48
+  %blocks = icmp eq i64 %mode, 0
+  br i1 %blocks, label %block, label %poll
+block:
+  %out = call i64 @nz_os_reap(i64 %pid, i32 1, ptr %rssp)
+  br label %ended
+poll:
+  %got = call i64 @nz_os_reap(i64 %pid, i32 0, ptr %rssp)
+  %eagain = call i64 @nz_net_eagain()
+  %notyet = sub i64 0, %eagain
+  %running = icmp eq i64 %got, %notyet
+  br i1 %running, label %pending, label %ended
+pending:
+  %once = icmp eq i64 %mode, 1
+  br i1 %once, label %wouldblock, label %clock
+wouldblock:
+  call void @nz.os_unpin(i64 %h)
+  ret i64 %notyet
+clock:
+  %now = call i64 @nz.os_mono_ms()
+  %passed = icmp sge i64 %now, %deadline
+  br i1 %passed, label %timedout, label %nap
+timedout:
+  call void @nz.os_unpin(i64 %h)
+  %et = call i64 @nz_net_etimedout()
+  %net = sub i64 0, %et
+  ret i64 %net
+nap:
+  %left = sub i64 %deadline, %now
+  %long = icmp sgt i64 %left, 10
+  %ms = select i1 %long, i64 10, i64 %left
+  call void @nz_os_nap(i64 %ms)
+  br label %poll
+ended:
+  %r = phi i64 [ %out, %block ], [ %got, %poll ]
+  %bad = icmp slt i64 %r, 0
+  br i1 %bad, label %give, label %decode
+give:
+  call void @nz.os_unpin(i64 %h)
+  ret i64 %r
+decode:
+  store i64 %r, ptr %stp
+  call void @nz.os_unpin(i64 %h)
+  ret i64 %r
+}
+
+; R1d: a child's process id, kept from its start.
+define hidden i64 @nz.os_child_pid(i64 %h) {
+entry:
+  %live = call i64 @nz.os_status(i64 %h)
+  %dead = icmp slt i64 %live, 0
+  br i1 %dead, label %failed, label %look
+failed:
+  ret i64 %live
+look:
+  %rec = call ptr @nz.os_child(i64 %h)
+  %none = icmp eq ptr %rec, null
+  br i1 %none, label %invalid, label %known
+invalid:
+  ret i64 -22
+known:
+  %idp = getelementptr i8, ptr %rec, i64 40
+  %id = load i64, ptr %idp
+  call void @nz.os_unpin(i64 %h)
+  ret i64 %id
+}
+
+; R1d: a waited child's peak resident memory in bytes; -EINVAL before it has ended.
+define hidden i64 @nz.os_child_rusage(i64 %h) {
+entry:
+  %live = call i64 @nz.os_status(i64 %h)
+  %dead = icmp slt i64 %live, 0
+  br i1 %dead, label %failed, label %look
+failed:
+  ret i64 %live
+look:
+  %rec = call ptr @nz.os_child(i64 %h)
+  %none = icmp eq ptr %rec, null
+  br i1 %none, label %invalid, label %known
+invalid:
+  ret i64 -22
+known:
+  %stp = getelementptr i8, ptr %rec, i64 8
+  %was = load i64, ptr %stp
+  %running = icmp slt i64 %was, 0
+  %rssp = getelementptr i8, ptr %rec, i64 48
+  %rss = load i64, ptr %rssp
+  call void @nz.os_unpin(i64 %h)
+  %out = select i1 %running, i64 -22, i64 %rss
+  ret i64 %out
+}
+
+; R1d: this process's id.
+define hidden i64 @nz.os_pid() {
+entry:
+  %p = call i64 @nz_os_pid()
+  ret i64 %p
+}
+
+; R1d: signal `sig` to every process of group `pgid`: 0, or -errno; -EINVAL, never sent, for a
+; group below 2 or a signal outside 0..=31.
+define hidden i64 @nz.os_kill_group(i64 %pgid, i64 %sig) {
+entry:
+  %group = icmp sgt i64 %pgid, 1
+  %small = icmp slt i64 %pgid, 2147483648
+  %sigok = icmp ult i64 %sig, 32
+  %g = and i1 %group, %small
+  %ok = and i1 %g, %sigok
+  br i1 %ok, label %send, label %invalid
+invalid:
+  ret i64 -22
+send:
+  %r = call i32 @nz_os_signal_group(i64 %pgid, i64 %sig)
+  %e = call i64 @nz.os_errno()
+  %bad = icmp slt i32 %r, 0
+  %out = select i1 %bad, i64 %e, i64 0
+  ret i64 %out
+}
+
+define hidden i64 @nz.os_kill(i64 %h) {
+entry:
+  %live = call i64 @nz.os_status(i64 %h)
+  %dead = icmp slt i64 %live, 0
+  br i1 %dead, label %failed, label %look
+failed:
+  ret i64 %live
+look:
+  %rec = call ptr @nz.os_child(i64 %h)
+  %none = icmp eq ptr %rec, null
+  br i1 %none, label %invalid, label %known
+invalid:
+  ret i64 -22
+known:
+  %stp = getelementptr i8, ptr %rec, i64 8
+  %was = load i64, ptr %stp
+  %done = icmp sge i64 %was, 0
+  br i1 %done, label %already, label %kill
+already:
+  call void @nz.os_unpin(i64 %h)
+  ret i64 0
+kill:
+  %pid = load i64, ptr %rec
+  %r = call i32 @nz_os_terminate(i64 %pid)
+  %e = call i64 @nz.os_errno()
+  call void @nz.os_unpin(i64 %h)
+  %bad = icmp slt i32 %r, 0
+  %out = select i1 %bad, i64 %e, i64 0
+  ret i64 %out
 }
 "#
 }

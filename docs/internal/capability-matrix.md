@@ -1371,7 +1371,7 @@ the whole compilation: at most one impl of a trait for a type (`N0600`), in the 
 the type's (`N0601`). An impl defines exactly its trait's methods with its signatures and effects
 (`N0602`, `N0603`), for a non-generic record or enum, a numeric type, `Bool` or `Str` (`N0604`). Method
 lookup is over the traits in scope and the impls of this module and its direct imports, which keeps
-a cached check sound (`N0605`, `N0606`). There are no trait objects (`N0607`), and methods are not
+a cached check sound (`N0605`, `N0606`). There are no trait objects (`N0607`; *since 0.14 there are, `dyn Trait`*), and methods are not
 values (`N0608`). A concrete call is resolved before Core IR to the impl's ordinary function; a call
 through a bound is Core IR's one new form, `CallTrait`, which MIR resolves per instance and the
 interpreter per value. The same program prints the same in the interpreter, LLVM at -O0 and -O2,
@@ -4083,7 +4083,8 @@ Fifteen N31 mutations, and seven in its closure (area 30).
 
 **Limitation** · A package is built from its `nazm.toml` and `nazm.lock` (N46), resolved by a
 backtracking resolver that explains a refusal (N90) against a **local** registry (N56): no remote
-registry or network source, and no signature on a registry entry. A declared root — a `nazm.root`
+public registry. A registry may be signed and fetched from a web server, and several packages may share a workspace and its
+lockfile, in the Nazm toolchain only (2027-01-01, `xtask/tests/nazm_tools.rs`). A declared root — a `nazm.root`
 marker, `--source-root` or a package directory — fixes where a module's durable identity is
 relative to; without one, the source root is derived from the file named (N3). The compiler
 written in Nazm reads no manifest and refuses a package import by name. *Until R1 this said there
@@ -4095,7 +4096,7 @@ once here. N3 settled what that means for identity rather than closing it: a mod
 under two names gets **no** durable key, in either implementation, so the two cannot
 disagree about one (`spec.md`, *Durable identity*).
 
-**Next dependency** · A remote registry source and signed entries (a post-release track); the
+**Next dependency** · A public registry (`openspec/changes/packages`, D.3); the
 compiler written in Nazm reading manifests.
 
 **Accepted when** · A project builds from a manifest and the two resolvers agree on

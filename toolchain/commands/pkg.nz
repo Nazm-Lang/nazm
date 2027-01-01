@@ -157,7 +157,7 @@ pub fn name_ok(n: Str) -> Bool {
 }
 
 // `contained`: a relative path that stays where it starts.
-fn contained(rel: Str) -> Bool {
+pub fn contained(rel: Str) -> Bool {
     if str_len(rel) == 0 || str_byte(rel, 0) == 47 { return false }
     let mut from = 0
     for i in 0..str_len(rel) + 1 {
@@ -286,7 +286,7 @@ fn unexpected(t: Toml, n: Int) -> Str {
     "map"
 }
 
-fn bad_type(t: Toml, n: Int, expected: Str) -> Str { "invalid type: " + unexpected(t, n) + ", expected " + expected }
+pub fn bad_type(t: Toml, n: Int, expected: Str) -> Str { "invalid type: " + unexpected(t, n) + ", expected " + expected }
 
 fn expected_list(names: Strs) -> Str {
     let parts = strs_new()
@@ -301,7 +301,7 @@ fn unknown_field(name: Str, fields: Strs) -> Str {
     "unknown field `" + name + "`, expected " + said
 }
 
-fn fields(a: Str, b: Str, c: Str, d: Str, e: Str, f: Str) -> Strs {
+pub fn fields(a: Str, b: Str, c: Str, d: Str, e: Str, f: Str) -> Strs {
     let out = strs_new()
     strs_push(out, a)
     if b != "" { strs_push(out, b) }
@@ -646,7 +646,7 @@ pub fn pkg_canonical(io: IoCap, path: Str) -> Str {
     while room <= 1048576 {
         let out = bytes_new(room)
         let n = os_realpath(path, out)
-        if n >= 0 { return bytes_to_str(bytes_slice(out, 0, n)) }
+        if n >= 0 { return ut_host_path(bytes_to_str(bytes_slice(out, 0, n))) }
         room = room * 4
     }
     ""
@@ -672,7 +672,7 @@ fn components(path: Str) -> Strs {
 }
 
 // `relative`: `to` relative to `from`, `/`-separated; both canonical.
-fn relative(from: Str, to: Str) -> Str {
+pub fn relative(from: Str, to: Str) -> Str {
     let a = components(from)
     let b = components(to)
     let mut common = 0
@@ -757,8 +757,8 @@ pub fn pkg_sources(io: IoCap, root: Str, rels: Strs, paths: Strs) -> Int {
     0
 }
 
-// A package's BLAKE3 over its manifest and its sources: `blake3:` and the hex.
-pub fn pkg_digest(io: IoCap, manifest: Str, source_root: Str) -> Str {
+// What a package's digest is taken over, which is also the form it is fetched in: its manifest, then each source's path, length and bytes.
+pub fn pkg_archive(io: IoCap, manifest: Str, source_root: Str) -> Str {
     let rels = strs_new()
     let paths = strs_new()
     pkg_sources(io, source_root, rels, paths)
@@ -768,8 +768,11 @@ pub fn pkg_digest(io: IoCap, manifest: Str, source_root: Str) -> Str {
         let bytes = if ut_read_error(io, strs_get(paths, i), false) == "" { read_file(strs_get(paths, i)) } else { "" }
         strs_push(parts, strs_get(rels, i) + str_from_byte(0) + le64(str_len(bytes)) + bytes)
     }
-    "blake3:" + blake3_hex(bytes_from_str(str_join(parts, "")))
+    str_join(parts, "")
 }
+
+// A package's BLAKE3 over its manifest and its sources: `blake3:` and the hex.
+pub fn pkg_digest(io: IoCap, manifest: Str, source_root: Str) -> Str { pkg_bytes_digest(pkg_archive(io, manifest, source_root)) }
 
 // --- the resolver -----------------------------------------------------------------------------------------------------
 
@@ -877,9 +880,9 @@ pub fn visit(io: IoCap, f: Found, d: Dgs, dir_in: Str, wanted: Str, want_ver: St
 // --- a local registry ---------------------------------------------------------------------------------------------------
 
 // Reads table `n` as `struct NAME`: each field by name with its kind (`s` a string, `b` a boolean, `a` a
-// sequence of strings, `v` a sequence), in document order as serde meets them; the node of each field in
+// sequence of strings, `v` a sequence, `t` a table, `i` an integer), in document order as serde meets them; the node of each field in
 // `out` (-1 where absent). The error text, or "".
-fn read_struct(t: Toml, n: Int, names: Strs, kinds: Str, required: Ints, out: Ints) -> Str {
+pub fn read_struct(t: Toml, n: Int, names: Strs, kinds: Str, required: Ints, out: Ints) -> Str {
     for i in 0..strs_len(names) { ints_push(out, 0 - 1) }
     let mut c = tm_first(t, n)
     while c >= 0 {
@@ -892,6 +895,8 @@ fn read_struct(t: Toml, n: Int, names: Strs, kinds: Str, required: Ints, out: In
         if kind == "s" { want_string(t, c, err) }
         if kind == "b" && tm_kind(t, c) != tm_bool() { strs_push(err, bad_type(t, c, "a boolean")) }
         if kind == "a" { want_strings(t, c, err) }
+        if kind == "t" && tm_kind(t, c) != tm_table() { strs_push(err, bad_type(t, c, "a map")) }
+        if kind == "i" && tm_kind(t, c) != tm_int() { strs_push(err, bad_type(t, c, "an integer")) }
         if kind == "v" && tm_kind(t, c) != tm_array() { strs_push(err, bad_type(t, c, "a sequence")) }
         if strs_len(err) > 0 { return strs_get(err, 0) }
         ints_set(out, at, c)
@@ -905,6 +910,55 @@ fn read_struct(t: Toml, n: Int, names: Strs, kinds: Str, required: Ints, out: In
 
 fn names3(a: Str, b: Str, c: Str) -> Strs { fields(a, b, c, "", "", "") }
 
+// What the check of a signed registry found (`trust.nz`): `state` 1 and the registry's name, its keys' version, its sequence and
+// each index file's digest; 0 where nothing was checked.
+pub struct Tr {
+    state: Ints,
+    registry: Strs,
+    keys: Ints,
+    sequence: Ints,
+    names: Strs,
+    digests: Strs,
+}
+
+pub fn tr_none() -> Tr {
+    let t = Tr(state: ints_new(), registry: strs_new(), keys: ints_new(), sequence: ints_new(), names: strs_new(), digests: strs_new())
+    ints_push(t.state, 0)
+    strs_push(t.registry, "")
+    ints_push(t.keys, 0)
+    ints_push(t.sequence, 0)
+    t
+}
+
+pub fn tr_ok(t: Tr) -> Bool { ints_get(t.state, 0) == 1 }
+
+// The digest the signed state records for `name`'s index, or "".
+pub fn tr_digest(t: Tr, name: Str) -> Str {
+    for i in 0..strs_len(t.names) { if strs_get(t.names, i) == name { return strs_get(t.digests, i) } }
+    ""
+}
+
+pub fn pkg_bytes_digest(text: Str) -> Str { "blake3:" + blake3_hex(bytes_from_str(text)) }
+
+// A count written in at most fifteen decimal digits, or -1.
+pub fn pkg_count(s: Str) -> Int {
+    if str_len(s) == 0 || str_len(s) > 15 { return 0 - 1 }
+    let mut v = 0
+    for i in 0..str_len(s) {
+        let b = str_byte(s, i)
+        if b < 48 || b > 57 { return 0 - 1 }
+        v = v * 10 + (b - 48)
+    }
+    v
+}
+
+// The size `stat` gives, or -1.
+pub fn pkg_size(io: IoCap, path: Str) -> Int {
+    let st = bytes_new(32)
+    if os_stat(path, st) != 0 { return 0 - 1 }
+    bytes_read_le[Int](st, 0)
+}
+
 // One package's index: its versions ascending, each with its digest and whether it is yanked.
 pub struct Idx {
     ok: Ints,
@@ -915,7 +969,7 @@ pub struct Idx {
     registry: Strs,
 }
 
-fn well_formed_digest(dg: Str) -> Bool {
+pub fn well_formed_digest(dg: Str) -> Bool {
     if !ut_starts(dg, "blake3:") || str_len(dg) != 7 + 64 { return false }
     for i in 7..str_len(dg) {
         let b = str_byte(dg, i)
@@ -925,7 +979,8 @@ fn well_formed_digest(dg: Str) -> Bool {
 }
 
 // `Index::read`.
-pub fn idx_read(io: IoCap, registry: Str, name: Str, d: Dgs) -> Idx {
+// With a checked registry (`tr`), the file is the one its signed state records.
+pub fn idx_read(io: IoCap, registry: Str, name: Str, tr: Tr, d: Dgs) -> Idx {
     let ix = Idx(ok: ints_new(), name: strs_new(), version: strs_new(), digest: strs_new(), yanked: ints_new(), registry: strs_new())
     ints_push(ix.ok, 0)
     strs_push(ix.name, name)
@@ -935,11 +990,25 @@ pub fn idx_read(io: IoCap, registry: Str, name: Str, d: Dgs) -> Idx {
         return ix
     }
     let path = ut_join(ut_join(registry, "index"), name + ".toml")
-    if ut_read_error(io, path, true) != "" {
-        dgs_add(d, "N0501", "the registry at `" + registry + "` has no package `" + name + "`", "")
+    if tr_ok(tr) && (pkg_size(io, path) > 1048576 || ut_kind(io, path) > 0) {
+        dgs_add(d, "N0516", "`" + path + "` is not a file of at most 1 MiB, as an index of a signed registry is", "")
         return ix
     }
-    let t = tm_parse(read_file(path))
+    if ut_read_error(io, path, true) != "" {
+        if tr_ok(tr) && tr_digest(tr, name) != "" {
+            dgs_add(d, "N0516", "the signed state of the registry at `" + registry + "` lists `" + name + "`, and there is no `" + path + "`", "")
+        } else {
+            dgs_add(d, "N0501", "the registry at `" + registry + "` has no package `" + name + "`", "")
+        }
+        return ix
+    }
+    let index_text = read_file(path)
+    if tr_ok(tr) && tr_digest(tr, name) != pkg_bytes_digest(index_text) {
+        dgs_add(d, "N0516", "`" + path + "` is not what the registry's signed state records" + (if tr_digest(tr, name) == "" { ": it does not list `" + name + "`" } else { "" }),
+                "the file changed after the state was signed; do not use this registry until its operator says why")
+        return ix
+    }
+    let t = tm_parse(index_text)
     if !tm_ok(t) {
         if tm_message(t) != "" { dgs_add(d, "N0512", "`" + path + "`: " + tm_message(t), "") } else { dgs_unsupported(d, "a registry index in TOML this port does not read (" + tm_why(t) + ")") }
         return ix
@@ -1068,9 +1137,53 @@ pub fn only_files(io: IoCap, dir: Str, d: Dgs) -> Bool {
     true
 }
 
+// The limits of a package in a signed registry: how many files, how many bytes, how long a path, and no byte in one that another system
+// reads as a separator or a drive. The tree holds only files and directories (`only_files`).
+pub fn within_limits(io: IoCap, dir: Str, d: Dgs) -> Bool {
+    let stack = strs_new()
+    strs_push(stack, "")
+    let mut files = 0
+    let mut bytes = 0
+    while strs_len(stack) > 0 {
+        let rel = strs_get(stack, strs_len(stack) - 1)
+        strs_pop(stack)
+        let at = if rel == "" { dir } else { ut_join(dir, rel) }
+        let h = os_dir_open(at)
+        if os_status(h) < 0 { continue }
+        let names = strs_new()
+        let buf = bytes_new(1024)
+        let mut n = os_dir_next(h, buf)
+        while n > 0 {
+            let name = bytes_to_str(bytes_slice(buf, 0, n))
+            if name != "." && name != ".." { strs_push(names, name) }
+            n = os_dir_next(h, buf)
+        }
+        os_close(h)
+        for i in 0..strs_len(names) {
+            let path = if rel == "" { strs_get(names, i) } else { rel + "/" + strs_get(names, i) }
+            let mut plain = true
+            for k in 0..str_len(path) {
+                let b = str_byte(path, k)
+                if b < 32 || b == 127 || b == 92 || b == 58 { plain = false }
+            }
+            files += 1
+            if ut_kind(io, ut_join(dir, path)) == 1 { strs_push(stack, path) } else { bytes += pkg_size(io, ut_join(dir, path)) }
+            let why = if !plain { "a path with `\\`, `:` or a control character" }
+                    else if str_len(path) > 240 { "a path of more than 240 bytes" }
+                    else if files > 10000 { "more than 10000 files" }
+                    else if bytes > 67108864 { "more than 64 MiB" } else { "" }
+            if why != "" {
+                dgs_add(d, "N0514", "`" + dir + "` holds " + why + ", which a signed registry does not", "")
+                return false
+            }
+        }
+    }
+    true
+}
+
 // `Index::fetch`: the published copy of `v` — checked — as its manifest, or a refusal; `dir_out[0]` is
 // where it is.
-pub fn idx_fetch(io: IoCap, ix: Idx, v: Str, d: Dgs, dir_out: Strs) -> Mf {
+pub fn idx_fetch(io: IoCap, ix: Idx, v: Str, tr: Tr, d: Dgs, dir_out: Strs) -> Mf {
     let bad = mf_new()
     ints_set(bad.state, 0, 0)
     let at = idx_find(ix, v)
@@ -1086,6 +1199,7 @@ pub fn idx_fetch(io: IoCap, ix: Idx, v: Str, d: Dgs, dir_out: Strs) -> Mf {
         return bad
     }
     if !only_files(io, dir, d) { return bad }
+    if tr_ok(tr) && !within_limits(io, dir, d) { return bad }
     let manifest_path = ut_join(dir, "nazm.toml")
     if ut_read_error(io, manifest_path, false) != "" {
         dgs_add(d, "N0501", "no manifest `" + manifest_path + "`", "")
@@ -1111,6 +1225,7 @@ pub fn idx_fetch(io: IoCap, ix: Idx, v: Str, d: Dgs, dir_out: Strs) -> Mf {
 
 pub struct Search {
     registry: Strs,
+    tr: Tr,
     // What the path packages require: package, requirement, who.
     b_name: Strs,
     b_req: Strs,
@@ -1136,7 +1251,7 @@ pub struct Search {
 
 fn search_index(io: IoCap, s: Search, name: Str) -> Int {
     for i in 0..strs_len(s.idx_name) { if strs_get(s.idx_name, i) == name { return i } }
-    let ix = idx_read(io, strs_get(s.registry, 0), name, s.d)
+    let ix = idx_read(io, strs_get(s.registry, 0), name, s.tr, s.d)
     if ints_get(ix.ok, 0) != 1 { return 0 - 1 }
     vec_push(s.idx, ix)
     strs_push(s.idx_name, name)
@@ -1150,7 +1265,7 @@ fn search_manifest(io: IoCap, s: Search, name: Str, v: Str) -> Int {
     let ii = search_index(io, s, name)
     if ii < 0 { return 0 - 1 }
     let dir = strs_new()
-    let m = idx_fetch(io, vec_get(s.idx, ii), v, s.d, dir)
+    let m = idx_fetch(io, vec_get(s.idx, ii), v, s.tr, s.d, dir)
     if ints_get(m.state, 0) != 1 { return 0 - 1 }
     for k in 0..strs_len(m.d_name) {
         if ints_get(m.d_kind, k) == 0 {
@@ -1329,8 +1444,9 @@ fn explain(s: Search) -> Int {
 
 // `Resolver::solve_registry`: every registry dependency solved once every path package is known, the
 // chosen packages added to `f`, the registry's edges added, and a cycle through them refused.
-pub fn solve_registry(io: IoCap, f: Found, d: Dgs, root_dir: Str, p_name: Strs, p_ver: Strs) -> Int {
-    let s = Search(registry: strs_new(), b_name: strs_new(), b_req: strs_new(), b_who: strs_new(), path_names: strs_new(), p_name: p_name, p_ver: p_ver,
+// `registry` is its directory, "" where `names_none` (who should name one) does not.
+pub fn solve_registry(io: IoCap, f: Found, d: Dgs, registry: Str, names_none: Str, tr: Tr, p_name: Strs, p_ver: Strs) -> Int {
+    let s = Search(registry: strs_new(), tr: tr, b_name: strs_new(), b_req: strs_new(), b_who: strs_new(), path_names: strs_new(), p_name: p_name, p_ver: p_ver,
             idx: vec_new[Idx](), idx_name: strs_new(), mfs: vec_new[Mf](), mf_key: strs_new(), mf_dir: strs_new(), tried: ints_new(), deep: ints_new(),
             deep_name: strs_new(), deep_req: strs_new(), deep_who: strs_new(), d: d, io: ints_new())
     ints_push(s.tried, 0)
@@ -1349,12 +1465,11 @@ pub fn solve_registry(io: IoCap, f: Found, d: Dgs, root_dir: Str, p_name: Strs, 
         }
     }
     if strs_len(s.b_name) == 0 { return 0 }
-    let root_m = vec_get(f.mf, 0)
-    if ints_get(root_m.has_registry, 0) == 0 {
-        dgs_add(d, "N0501", "`" + strs_get(s.b_name, 0) + "` is a registry dependency, and the root manifest names no `[registry]`", "")
+    if registry == "" {
+        dgs_add(d, "N0501", "`" + strs_get(s.b_name, 0) + "` is a registry dependency, and " + names_none + " names no `[registry]`", "")
         return 0 - 1
     }
-    strs_push(s.registry, pkg_join(root_dir, strs_get(root_m.registry, 0)))
+    strs_push(s.registry, registry)
     let found = ints_new()
     ints_push(found, 0)
     let result = vec_new[Chosen]()
@@ -1478,13 +1593,18 @@ pub struct Graph {
     // The features enabled for each package: package, name.
     f_pkg: Ints,
     f_name: Strs,
+    // The package asked for, or -1: a workspace's directory is no package.
     root: Ints,
+    // Where the lockfile is, and what the registry's check found.
+    lock_dir: Strs,
+    tr: Tr,
 }
 
-fn graph_new() -> Graph {
+fn graph_new(lock_dir: Str, tr: Tr) -> Graph {
     let g = Graph(name: strs_new(), version: strs_new(), dir: strs_new(), source_root: strs_new(), main: strs_new(), source: strs_new(), digest: strs_new(),
-            d_first: ints_new(), d_count: ints_new(), d_name: strs_new(), d_to: ints_new(), mfs: vec_new[Mf](), f_pkg: ints_new(), f_name: strs_new(), root: ints_new())
-    ints_push(g.root, 0)
+            d_first: ints_new(), d_count: ints_new(), d_name: strs_new(), d_to: ints_new(), mfs: vec_new[Mf](), f_pkg: ints_new(), f_name: strs_new(), root: ints_new(), lock_dir: strs_new(), tr: tr)
+    ints_push(g.root, 0 - 1)
+    strs_push(g.lock_dir, lock_dir)
     g
 }
 
@@ -1611,8 +1731,17 @@ fn enable(g: Graph, d: Dgs) -> Int {
     0
 }
 
+// The tables of a lockfile: `nazm.lock/3` has one more, and the others refuse it in the words they always did.
+fn lock_fields(t: Toml) -> Strs {
+    let s = tm_get(t, 0, "schema")
+    fields("schema", "package", if s >= 0 && tm_kind(t, s) == tm_string() && tm_text(t, s) == "nazm.lock/3" { "registry" } else { "" }, "", "", "")
+}
+
 // The registry versions a lockfile records, by name; empty when there is none or it cannot be read.
-pub fn locked_registry_versions(io: IoCap, path: Str, names: Strs, vers: Strs) -> Int {
+pub fn locked_registry_versions(io: IoCap, path: Str, names: Strs, vers: Strs) -> Int { locked_registry_packages(io, path, names, vers, strs_new()) }
+
+// The same with the digests recorded.
+pub fn locked_registry_packages(io: IoCap, path: Str, names: Strs, vers: Strs, digests: Strs) -> Int {
     if ut_read_error(io, path, true) != "" { return 0 }
     let t = tm_parse(read_file(path))
     if !tm_ok(t) { return 0 }
@@ -1620,7 +1749,8 @@ pub fn locked_registry_versions(io: IoCap, path: Str, names: Strs, vers: Strs) -
     let req = ints_new()
     ints_push(req, 1)
     ints_push(req, 0)
-    if read_struct(t, 0, fields("schema", "package", "", "", "", ""), "sv", req, o) != "" { return 0 }
+    ints_push(req, 0)
+    if read_struct(t, 0, lock_fields(t), if strs_len(lock_fields(t)) == 3 { "svt" } else { "sv" }, req, o) != "" { return 0 }
     let mut e = if ints_get(o, 1) >= 0 { tm_first(t, ints_get(o, 1)) } else { 0 - 1 }
     while e >= 0 {
         if tm_kind(t, e) != tm_table() { return clear_pair(names, vers) }
@@ -1633,6 +1763,7 @@ pub fn locked_registry_versions(io: IoCap, path: Str, names: Strs, vers: Strs) -
         if ut_starts(tm_text(t, ints_get(eo, 2)), "registry+") && ver_ok(tm_text(t, ints_get(eo, 1))) {
             strs_push(names, tm_text(t, ints_get(eo, 0)))
             strs_push(vers, tm_text(t, ints_get(eo, 1)))
+            strs_push(digests, tm_text(t, ints_get(eo, 3)))
         }
         e = tm_next(t, e)
     }
@@ -1647,14 +1778,24 @@ fn clear_pair(names: Strs, vers: Strs) -> Int {
     0
 }
 
-// `resolve_preferring`: the package in `dir` and everything it depends on. `dropping`: -1 prefers the
-// lockfile's registry versions, 0 drops every one's preference, 1 those named in `names`.
-pub fn graph_resolve(io: IoCap, dir: Str, dropping: Int, names: Strs, d: Dgs) -> Graph {
-    let g = graph_new()
+// `resolve_preferring`: the packages in `roots` (the one package, or a workspace's members) and everything they depend on. `want` is
+// which of them was asked for, -1 for a workspace's directory; `lock_dir` (canonical, or "" for the one root's own) where the lockfile
+// is; `registry` the workspace's registry, with `in_workspace` (else the root manifest names it). `dropping`: -1 prefers the lockfile's
+// registry versions, 0 drops every one's preference, 1 those named in `names`.
+pub fn graph_resolve_roots(io: IoCap, roots: Strs, want: Int, lock_dir: Str, in_workspace: Bool, registry: Str, tr: Tr, dropping: Int, names: Strs, d: Dgs) -> Graph {
     let f = found_new()
-    let root = visit(io, f, d, dir, "", "", "")
-    if root < 0 { return g }
-    let root_dir = strs_get(f.dir, root)
+    let empty = graph_new(lock_dir, tr)
+    if strs_len(roots) == 0 { return empty }
+    let mut root = 0 - 1
+    for i in 0..strs_len(roots) {
+        let at = visit(io, f, d, strs_get(roots, i), "", "", "")
+        if at < 0 { return empty }
+        if i == want { root = at }
+    }
+    let root_dir = if in_workspace { lock_dir } else { strs_get(f.dir, root) }
+    let g = graph_new(root_dir, tr)
+    let first = vec_get(f.mf, 0)
+    let reg = if in_workspace { registry } else if ints_get(first.has_registry, 0) == 1 { pkg_join(root_dir, strs_get(first.registry, 0)) } else { "" }
     let mut p_name = strs_new()
     let mut p_ver = strs_new()
     locked_registry_versions(io, ut_join(root_dir, "nazm.lock"), p_name, p_ver)
@@ -1674,7 +1815,7 @@ pub fn graph_resolve(io: IoCap, dir: Str, dropping: Int, names: Strs, d: Dgs) ->
         p_name = keep_n
         p_ver = keep_v
     }
-    if solve_registry(io, f, d, root_dir, p_name, p_ver) < 0 { return g }
+    if solve_registry(io, f, d, reg, if in_workspace { "the workspace" } else { "the root manifest" }, tr, p_name, p_ver) < 0 { return g }
     if dgs_why(d) != "" { return g }
     // Sorted by name.
     let n = vec_len(f.mf)
@@ -1735,17 +1876,49 @@ pub fn graph_resolve(io: IoCap, dir: Str, dropping: Int, names: Strs, d: Dgs) ->
         }
         ints_push(g.d_count, strs_len(en))
     }
-    ints_set(g.root, 0, ints_get(position, root))
+    if root >= 0 { ints_set(g.root, 0, ints_get(position, root)) }
     if enable(g, d) < 0 { return g }
     g
 }
+
+// Whether the build takes a package from a registry that was checked against its signatures.
+pub fn graph_signed(g: Graph) -> Bool {
+    if !tr_ok(g.tr) { return false }
+    for p in 0..graph_len(g) { if ut_starts(strs_get(g.source, p), "registry+") { return true } }
+    false
+}
+
+// The packages the one asked for needs, itself among them: 1 each. Every package where none was asked for.
+pub fn graph_reached(g: Graph) -> Ints {
+    let on = ints_new()
+    let root = ints_get(g.root, 0)
+    for _ in 0..graph_len(g) { ints_push(on, if root < 0 { 1 } else { 0 }) }
+    if root < 0 { return on }
+    let stack = ints_new()
+    ints_push(stack, root)
+    while ints_len(stack) > 0 {
+        let p = ints_get(stack, ints_len(stack) - 1)
+        ints_pop(stack)
+        if ints_get(on, p) == 1 { continue }
+        ints_set(on, p, 1)
+        for k in 0..ints_get(g.d_count, p) { ints_push(stack, ints_get(g.d_to, ints_get(g.d_first, p) + k)) }
+    }
+    on
+}
+
+pub fn graph_lock_path(g: Graph) -> Str { ut_join(strs_get(g.lock_dir, 0), "nazm.lock") }
 
 // `Graph::lock_text`: the lockfile's exact bytes.
 pub fn graph_lock_text(g: Graph) -> Str {
     let out = strs_new()
     strs_push(out, "# Written by `nazm lock`. Do not edit: `nazm lock` rewrites it." + nl())
     let featured = ints_len(g.f_pkg) > 0
-    strs_push(out, "schema = \"" + (if featured { "nazm.lock/2" } else { "nazm.lock/1" }) + "\"" + nl())
+    let signed = graph_signed(g)
+    strs_push(out, "schema = \"" + (if signed { "nazm.lock/3" } else if featured { "nazm.lock/2" } else { "nazm.lock/1" }) + "\"" + nl())
+    if signed {
+        strs_push(out, nl() + "[registry]" + nl() + "name = \"" + strs_get(g.tr.registry, 0) + "\"" + nl() + "keys = " + int_to_str(ints_get(g.tr.keys, 0)) + nl()
+                + "sequence = " + int_to_str(ints_get(g.tr.sequence, 0)) + nl())
+    }
     for p in 0..graph_len(g) {
         strs_push(out, nl() + "[[package]]" + nl())
         strs_push(out, "name = \"" + strs_get(g.name, p) + "\"" + nl())
@@ -1775,7 +1948,7 @@ pub fn graph_lock_text(g: Graph) -> Str {
 // `write_lock`: the lockfile beside the root manifest, if its bytes would change. 1 written, 0 up to
 // date, -1 with the reason in `why`.
 pub fn graph_write_lock(io: IoCap, g: Graph, why: Strs) -> Int {
-    let path = ut_join(strs_get(g.dir, ints_get(g.root, 0)), "nazm.lock")
+    let path = graph_lock_path(g)
     let text = graph_lock_text(g)
     if ut_read_error(io, path, true) == "" && read_file(path) == text { return 0 }
     // `fs::write`: created or truncated.
@@ -1813,7 +1986,8 @@ fn graph_verify_text(g: Graph, text: Str, d: Dgs) -> Int {
     let req = ints_new()
     ints_push(req, 1)
     ints_push(req, 0)
-    let bad = read_struct(t, 0, fields("schema", "package", "", "", "", ""), "sv", req, o)
+    ints_push(req, 0)
+    let bad = read_struct(t, 0, lock_fields(t), if strs_len(lock_fields(t)) == 3 { "svt" } else { "sv" }, req, o)
     if bad != "" {
         dgs_add(d, "N0506", lockfile + " cannot be read: " + bad, "")
         return 0
@@ -1866,8 +2040,19 @@ fn graph_verify_text(g: Graph, text: Str, d: Dgs) -> Int {
         vec_push(r_feats, feats)
         e = tm_next(t, e)
     }
-    if schema != "nazm.lock/1" && schema != "nazm.lock/2" {
+    if schema != "nazm.lock/1" && schema != "nazm.lock/2" && schema != "nazm.lock/3" {
         dgs_add(d, "N0506", lockfile + " is `" + schema + "`, not `nazm.lock/1` or `nazm.lock/2`", "")
+        return 0
+    }
+    // A registry's record belongs to `/3` and to nothing else (`trust.nz` has held it to the registry).
+    let recorded = ints_len(o) > 2 && ints_get(o, 2) >= 0
+    if (schema == "nazm.lock/3") != recorded {
+        dgs_add(d, "N0506", lockfile + " is `" + schema + "` " + (if recorded { "with" } else { "without" }) + " a `[registry]`", "")
+        return 0
+    }
+    if graph_signed(g) != (schema == "nazm.lock/3") {
+        dgs_add(d, "N0506", if graph_signed(g) { lockfile + " does not record the signed registry this build takes packages from" }
+                else { lockfile + " records a signed registry, and this build takes nothing from one" }, "`nazm lock` records the packages as they are now")
         return 0
     }
     // `BTreeMap::insert`: a name recorded again replaces the earlier entry, and is an error.

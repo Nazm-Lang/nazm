@@ -1243,12 +1243,21 @@ fn one_box(lo: Lo, t: Str) -> Bool {
 /// The bytes of a one-block box of `t`: its count, then the value at `rb_value_offset()`.
 fn box_bytes(fx: Fx, t: Str) -> Int { rb_value_offset() + size_of(fx, t) }
 
-/// `box_fresh`: one block for the count and one `t`, the count 1 (`nz.box_new`).
+/// `box_fresh`: one block for the count and one `t`, the count 1 (`nz.box_new`). What makes the value may fail,
+/// and then the box is dropped as it is, so its value starts as a local does, owning nothing: the block may be
+/// one an earlier box gave back, and hold that box's value. (A region's box needs none of this: its drop never
+/// looks at the value.)
 fn box_fresh(fx: Fx, dst: Int, t: Str) {
     let n = iconst(fx, box_bytes(fx, t))
     let h = rt_v(fx, "nz.box_new", ints_of(n), "ptr")
     let none = is_null(fx, h)
     guard(fx, none, "N0406", "out of memory");
+    if owns_ty(fx, t) {
+        let c = class(t)
+        let at_ = if c == "enum" && niche(fx.lo.lx, t).full >= 0 { niche(fx.lo.lx, t).at } else { 0 - 1 }
+        // Without a tag one null is enough.
+        if at_ >= 0 { store(fx, h, rb_value_offset() + at_, null(fx)) } else { zero(fx, ptr_off(fx, h, rb_value_offset()), size_of(fx, t)) }
+    }
     set(fx, dst, h);
 }
 
@@ -1441,7 +1450,7 @@ fn primitive(fx: Fx, dst: Int, op: Str, elem: Str, args: Vec[Operand]) {
 
 /// The primitives that may wait (`docs/user/spec.md`, *Supervision*: where a cancellation is seen).
 fn sv_waits(op: Str) -> Bool {
-    op == "chan_send" || op == "chan_recv" || op == "chan_send_of" || op == "chan_recv_of" || op == "chan_select_of" || op == "chan_select_until"
+    op == "chan_send" || op == "chan_recv" || op == "chan_send_of" || op == "chan_give" || op == "chan_recv_of" || op == "chan_select_of" || op == "chan_select_until"
             || op == "sel_wait" || op == "sel_wait_until" || op == "time_sleep_ms" || op == "task_wait" || text_starts_with(op, "os_")
 }
 
@@ -1487,6 +1496,7 @@ fn primitive_of(fx: Fx, dst: Int, op: Str, elem: Str, args: Vec[Operand]) {
         primitive(fx, dst, "vec_get", elem, first);
         return
     }
+    if op == "give" { give(fx, dst, args, element(op, elem)); return }
     if sv_primitive(fx, dst, op, elem, args) { return }
     if soa_primitive(fx, dst, op, elem, args) { return }
     if num_primitive(fx, dst, op, elem, args) { return }
@@ -3341,6 +3351,117 @@ fn atomics(fx: Fx, dst: Int, op: Str, args: Vec[Operand]) -> Bool {
     false
 }
 
+// --- giving (`language-step-9`, D2) -------------------------------------------------------------
+
+/// The local a primitive moves its value out of: what `give` names, or the temporary it was given into.
+fn given_local(fx: Fx, args: Vec[Operand], i: Int) -> Int {
+    if i < vec_len(args) {
+        match vec_get(args, i) {
+            Operand.Local(l: l) => { return l },
+            Operand.Const(c: _) => {},
+        }
+    }
+    defect(fx.lo, "a value given that no local holds")
+    0
+}
+
+/// Local `l`, whose value has been moved out: it owns nothing, and its drop releases nothing.
+fn emptied(fx: Fx, l: Int) {
+    let t = ty(fx, l)
+    if in_memory(t) { zero(fx, addr(fx, l), size_of(fx, t)) } else { clear(fx, l) }
+}
+
+/// Where local `l`'s value is in memory: its own place, or a copy of the handle a register holds.
+fn place_of(fx: Fx, l: Int) -> Int {
+    if in_memory(ty(fx, l)) { return addr(fx, l) }
+    let s = scratch(fx, 8)
+    store(fx, s, 0, get(fx, l))
+    s
+}
+
+/// `give xs`: the value moved out of its local, once every sequence and `Bytes` in it has no reference but the one
+/// that holds it there; else the task fails here (`N0421`) and the local keeps it. The counts are this task's alone:
+/// they are not atomic, and nothing counted so has ever been in two tasks.
+fn give(fx: Fx, dst: Int, args: Vec[Operand], t: Str) {
+    let l = given_local(fx, args, 0)
+    if stores(fx.lo.lx.tt, t) {
+        let only = call(fx, helper(fx.lo, "sole", t), ints_of(place_of(fx, l)))
+        guard(fx, cmp_imm(fx, "eq", only, "bit", 0), "N0421", "this value cannot be given: something else still holds it, or part of it");
+    }
+    if in_memory(t) { copy(fx, addr(fx, dst), addr(fx, l), size_of(fx, t)) } else { set(fx, dst, get(fx, l)) }
+    if owns_ty(fx, t) { emptied(fx, l) }
+}
+
+/// Continue if the storage in the value of type `t` at `a` has one reference each; jump to `shared`
+/// if not.
+fn sole(fx: Fx, a: Int, t: Str, shared: Int) {
+    let lx = fx.lo.lx
+    if !stores(lx.tt, t) { return }
+    let k = class(t)
+    if k == "record" {
+        let fs = record_fields(lx, t)
+        let st = structure(lx, fs)
+        for i in 0..strs_len(fs) { sole(fx, ptr_off(fx, a, ints_get(st, i)), strs_get(fs, i), shared) }
+    } else if k == "enum" {
+        let done = new_lblock(fx.fb)
+        let arms = ints_new()
+        let order = enum_variants(lx, t)
+        for v in order { ints_push(arms, new_lblock(fx.fb)) }
+        variant_switch(fx, t, a, order, arms, done);
+        for i in 0..ints_len(arms) {
+            switch_to(fx.fb, ints_get(arms, i));
+            let fs = variant_fields(lx, t, ints_get(order, i))
+            let st = structure(lx, fs)
+            for j in 0..strs_len(fs) { sole(fx, ptr_off(fx, a, payload_at(lx, t) + ints_get(st, j)), strs_get(fs, j), shared) }
+            jump(fx, done);
+        }
+        switch_to(fx.fb, done);
+    } else if k == "array" {
+        let s = spell(t)
+        let len = match text_parse_int(strs_get(s.args, 1)) { Ok(v) => v, Err(e) => 0 }
+        each_sole(fx, a, iconst(fx, len), strs_get(s.args, 0), shared);
+    } else {
+        // A `Bytes`' buffer counts at its start, a sequence after its data (`nz.arr_new`). No sequence holds
+        // nothing; bytes with no buffer of their own are someone else's memory, unless there are none.
+        let bytes = k == "str"
+        let h = load(fx, "ptr", a, if bytes { 16 } else { 0 })
+        let some = new_lblock(fx.fb)
+        let done = new_lblock(fx.fb)
+        let none = new_lblock(fx.fb)
+        branch(fx, is_null(fx, h), none, some);
+        switch_to(fx.fb, none);
+        if bytes { next_if(fx, cmp_imm(fx, "eq", load(fx, "i64", a, 8), "i64", 0), shared) }
+        jump(fx, done);
+        switch_to(fx.fb, some);
+        let n = load(fx, "i64", h, if bytes { 0 } else { 24 })
+        next_if(fx, cmp_imm(fx, "eq", n, "i64", 1), shared);
+        let parts = spell(t).args
+        if !bytes && strs_len(parts) > 0 && strs_len(soa_elem_fields(fx.lo, strs_get(parts, 0))) == 0 && stores(lx.tt, strs_get(parts, 0)) {
+            each_sole(fx, load(fx, "ptr", h, 16), load(fx, "i64", h, 0), strs_get(parts, 0), shared);
+        }
+        jump(fx, done);
+        switch_to(fx.fb, done);
+    }
+}
+
+/// `sole` for each of the `n` values of type `t` from `a` on.
+fn each_sole(fx: Fx, a: Int, n: Int, t: Str, shared: Int) {
+    let i = new_var(fx.fb, "i64")
+    set_var(fx, i, iconst(fx, 0));
+    let head = new_lblock(fx.fb)
+    let body = new_lblock(fx.fb)
+    let done = new_lblock(fx.fb)
+    jump(fx, head);
+    switch_to(fx.fb, head);
+    branch(fx, cmp(fx, "lt", get_var(fx, i), n), body, done);
+    switch_to(fx.fb, body);
+    let only = call(fx, helper(fx.lo, "sole", t), ints_of(element_at(fx, a, get_var(fx, i), size_of(fx, t))))
+    next_if(fx, only, shared);
+    set_var(fx, i, add_imm(fx, get_var(fx, i), 1));
+    jump(fx, head);
+    switch_to(fx.fb, done);
+}
+
 // --- channels -----------------------------------------------------------------------------------
 
 fn chan_primitive(fx: Fx, dst: Int, op: Str, elem: Str, args: Vec[Operand]) -> Bool {
@@ -3409,6 +3530,29 @@ fn chan_primitive(fx: Fx, dst: Int, op: Str, elem: Str, args: Vec[Operand]) -> B
             branch(fx, ok, cont, refused);
             switch_to(fx.fb, refused);
             release_at(fx, slot, t);
+            jump(fx, cont);
+            switch_to(fx.fb, cont);
+        }
+        set(fx, dst, ok);
+        return true
+    }
+    if op == "chan_give" {
+        // The value's bytes go in, and the local is empty before anything else runs: of the two, one holds it at a
+        // time. Refused (closed, or the wait cancelled), the local has it still and drops it as any other. The
+        // channel's slot is published by a release store and read by an acquire load (`nz.chq_enq`, `nz.chq_deq`),
+        // or changes hands under its mutex, so what was written before the give is there for the receiver.
+        let t = element(op, elem)
+        let c = arg_value(fx, args, 0)
+        let slot = scratch(fx, size_of(fx, t))
+        let from = given_local(fx, args, 1)
+        if in_memory(t) { copy(fx, slot, addr(fx, from), size_of(fx, t)) } else { store(fx, slot, 0, get(fx, from)) }
+        let ok = if sited(fx) { rt_v(fx, "nz.chanv_send_at", ints_of3(c, slot, site(fx, "sends on a channel")), "bit") } else { rt_v(fx, "nz.chanv_send", ints_of2(c, slot), "bit") }
+        if owns_ty(fx, t) {
+            let sent = new_lblock(fx.fb)
+            let cont = new_lblock(fx.fb)
+            branch(fx, ok, sent, cont);
+            switch_to(fx.fb, sent);
+            emptied(fx, from);
             jump(fx, cont);
             switch_to(fx.fb, cont);
         }
@@ -3549,13 +3693,45 @@ fn tag(fx: Fx, t: Str, v: Int) -> Int {
     position_of(enum_variants(fx.lo.lx, t), v)
 }
 
+/// The tag of the value of enum `t` at `a`: read, or made from its handle where it has none (`niche`).
+fn tag_of(fx: Fx, t: Str, a: Int) -> Int {
+    let n = niche(fx.lo.lx, t)
+    if n.full < 0 { return load(fx, "i64", a, 0) }
+    let full = iconst(fx, tag(fx, t, n.full))
+    if n.empty < 0 { return full }
+    let empty = iconst(fx, tag(fx, t, n.empty))
+    select(fx, is_null(fx, load(fx, "ptr", a, n.at)), empty, full)
+}
+
+/// To the block in `blocks` of the variant in `vs` (by declaration) that the value of enum `t` at `a` is, or
+/// to `other` for one that is not there. A local moved out of or not yet written is all zero: the empty
+/// variant where there is no tag, or, where there is no such variant, `other`.
+fn variant_switch(fx: Fx, t: Str, a: Int, vs: Ints, blocks: Ints, other: Int) {
+    let n = niche(fx.lo.lx, t)
+    if n.full < 0 { tag_switch(fx, t, load(fx, "i64", a, 0), vs, blocks, other); return }
+    let mut full = other
+    let mut empty = other
+    for i in 0..ints_len(vs) {
+        if ints_get(vs, i) == n.full { full = ints_get(blocks, i) }
+        if ints_get(vs, i) == n.empty { empty = ints_get(blocks, i) }
+    }
+    if full == empty { jump(fx, full) } else { branch(fx, is_null(fx, load(fx, "ptr", a, n.at)), empty, full) }
+}
+
+/// The same by a tag already read.
+fn tag_switch(fx: Fx, t: Str, tg: Int, vs: Ints, blocks: Ints, other: Int) {
+    let cases = strs_new()
+    for i in 0..ints_len(vs) { strs_push(cases, int_to_str(tag(fx, t, ints_get(vs, i))) + ": b" + int_to_str(ints_get(blocks, i))) }
+    term(fx.fb, "switch " + vn(tg) + " [" + str_join(cases, ", ") + "] else b" + int_to_str(other))
+}
+
 /// Where field `f` (by declaration) of variant `v` sits in a value of enum `t`.
 fn payload_offset(fx: Fx, t: Str, v: Int, f: Int) -> Int {
     let lx = fx.lo.lx
     let vn_ = at(lx.c, kid(lx.c, def_node(lx, t), "variants"), v)
     let pos = position_of(canonical_order(lx, vn_), f)
     let st = structure(lx, variant_fields(lx, t, v))
-    8 + (if pos < ints_len(st) - 2 { ints_get(st, pos) } else { 0 })
+    payload_at(lx, t) + (if pos < ints_len(st) - 2 { ints_get(st, pos) } else { 0 })
 }
 
 fn read_borrowed(fx: Fx, dst: Int, a: Int, t: Str) {
@@ -3873,12 +4049,19 @@ fn spawn_task(fx: Fx, list: Int, callee: Int, args: Vec[Operand]) {
         store(fx, blk, 72, zl);
         store(fx, blk, 80, zp);
     }
-    // The block takes a reference of its own to each argument; the task gives it back.
+    // The block takes a reference of its own to each argument; the task gives it back. One that holds storage was
+    // given (`give`): its one reference moves into the block, and the local is empty before the task is started. The
+    // block is handed over under a lock, by a release and acquire pair or by the thread's own start, as every
+    // argument in it is, so the task sees what was written before.
     for i in 0..vec_len(args) {
         let a = vec_get(args, i)
         let t = strs_get(tys, i)
         let d = ptr_off(fx, blk, ints_get(offs, i))
-        if in_memory(t) {
+        if stores(fx.lo.lx.tt, t) {
+            let from = given_local(fx, args, i)
+            if in_memory(t) { copy(fx, d, addr(fx, from), size_of(fx, t)) } else { store(fx, d, 0, get(fx, from)) }
+            emptied(fx, from);
+        } else if in_memory(t) {
             let src = place(fx, a)
             copy(fx, d, src, size_of(fx, t));
             retain_at(fx, d, t);
@@ -4571,9 +4754,13 @@ fn assign(fx: Fx, dst: Int, v: Rvalue) {
         },
         Rvalue.Variant(ty: t, variant: v, vname: _, fields: fs, names: _, locals: ls) => {
             let d = addr(fx, dst)
-            let tg = tag(fx, t, v)
-            let k = iconst(fx, tg)
-            store(fx, d, 0, k);
+            let n = niche(fx.lo.lx, t)
+            if n.full < 0 {
+                let k = iconst(fx, tag(fx, t, v))
+                store(fx, d, 0, k);
+            } else if v == n.empty {
+                store(fx, d, n.at, null(fx));
+            }
             for i in 0..ints_len(fs) {
                 let off = payload_offset(fx, t, v, ints_get(fs, i))
                 let a = ptr_off(fx, d, off)
@@ -4707,16 +4894,10 @@ fn terminator(fx: Fx, t: Term) {
         Term.Unwind => { term(fx.fb, "fail"); },
         Term.Switch(scrutinee: s, ty: t, variants: vs, names: _, blocks: bs) => {
             let a = addr(fx, s)
-            let tg = load(fx, "i64", a, 0)
-            let cases = strs_new()
-            let mut first = 0 - 1
-            for i in 0..ints_len(vs) {
-                let b = ints_get(fx.blocks, ints_get(bs, i))
-                if first < 0 { first = b }
-                strs_push(cases, int_to_str(tag(fx, t, ints_get(vs, i))) + ": b" + int_to_str(b))
-            }
-            let default = if first >= 0 { first } else { new_lblock(fx.fb) }
-            term(fx.fb, "switch " + vn(tg) + " [" + str_join(cases, ", ") + "] else b" + int_to_str(default));
+            let to = ints_new()
+            for b in bs { ints_push(to, ints_get(fx.blocks, b)) }
+            let default = if ints_len(to) > 0 { ints_get(to, 0) } else { new_lblock(fx.fb) }
+            variant_switch(fx, t, a, vs, to, default);
         },
         Term.Exit(o: o) => {
             let c = opvalue(fx, o)
@@ -4959,8 +5140,8 @@ fn helper(lo: Lo, what: Str, t: Str) -> Int {
         Some(h) => { return h },
         None => {},
     }
-    let params = if what == "fail" && lo.p.index_seed { "(ptr, i64, i64, i64, ptr, i64, ptr, i64)" } else if what == "fail" { "(ptr, i64, i64, i64, ptr, i64)" } else if what == "ret" || what == "hash" || what == "clo" { "(ptr)" } else { "(ptr, ptr)" }
-    let ret = if what == "eq" { " -> bit" } else if what == "ord" || what == "hash" { " -> i64" } else { "" }
+    let params = if what == "fail" && lo.p.index_seed { "(ptr, i64, i64, i64, ptr, i64, ptr, i64)" } else if what == "fail" { "(ptr, i64, i64, i64, ptr, i64)" } else if what == "ret" || what == "hash" || what == "clo" || what == "sole" { "(ptr)" } else { "(ptr, ptr)" }
+    let ret = if what == "eq" || what == "sole" { " -> bit" } else if what == "ord" || what == "hash" { " -> i64" } else { "" }
     let sym = symbol(lo, name, "local", "func", "plain " + params + ret, sig_ret(ret), false)
     hashmap_set(lo.helpers, name, sym)
     strs_push(lo.pending, what + "|" + t)
@@ -4997,24 +5178,18 @@ fn each_owned(fx: Fx, a: Int, t: Str, retain: Bool) {
             }
         }
     } else if k == "enum" {
-        let tg = load(fx, "i64", a, 0)
         let done = new_lblock(fx.fb)
-        let cases = strs_new()
         let arms = ints_new()
         let arm_variants = ints_new()
-        let order = enum_variants(lx, t)
-        for tagno in 0..ints_len(order) {
-            let v = ints_get(order, tagno)
+        for v in enum_variants(lx, t) {
             let mut any = false
             for f in variant_fields(lx, t, v) { if owns_ty(fx, f) { any = true } }
             if any {
-                let blk = new_lblock(fx.fb)
-                strs_push(cases, int_to_str(tagno) + ": b" + int_to_str(blk))
-                ints_push(arms, blk)
+                ints_push(arms, new_lblock(fx.fb))
                 ints_push(arm_variants, v)
             }
         }
-        term(fx.fb, "switch " + vn(tg) + " [" + str_join(cases, ", ") + "] else b" + int_to_str(done));
+        variant_switch(fx, t, a, arm_variants, arms, done);
         for i in 0..ints_len(arms) {
             switch_to(fx.fb, ints_get(arms, i));
             let v = ints_get(arm_variants, i)
@@ -5023,7 +5198,7 @@ fn each_owned(fx: Fx, a: Int, t: Str, retain: Bool) {
             for j in 0..strs_len(fs) {
                 let ft = strs_get(fs, j)
                 if owns_ty(fx, ft) {
-                    let at_ = ptr_off(fx, a, 8 + ints_get(st, j))
+                    let at_ = ptr_off(fx, a, payload_at(lx, t) + ints_get(st, j))
                     one_owned(fx, at_, ft, retain);
                 }
             }
@@ -5102,31 +5277,26 @@ fn equal(fx: Fx, a: Int, b: Int, t: Str, differ: Int) {
             field_equal(fx, x, y, strs_get(fs, i), differ);
         }
     } else if k == "enum" {
-        let ta = load(fx, "i64", a, 0)
-        let tb = load(fx, "i64", b, 0)
+        let ta = tag_of(fx, t, a)
+        let tb = tag_of(fx, t, b)
         next_if(fx, cmp(fx, "eq", ta, tb), differ);
         let equal_blk = new_lblock(fx.fb)
-        let cases = strs_new()
         let arms = ints_new()
         let arm_v = ints_new()
-        let order_ = enum_variants(lx, t)
-        for tagno in 0..ints_len(order_) {
-            let v = ints_get(order_, tagno)
+        for v in enum_variants(lx, t) {
             if strs_len(variant_fields(lx, t, v)) > 0 {
-                let blk = new_lblock(fx.fb)
-                strs_push(cases, int_to_str(tagno) + ": b" + int_to_str(blk))
-                ints_push(arms, blk)
+                ints_push(arms, new_lblock(fx.fb))
                 ints_push(arm_v, v)
             }
         }
-        term(fx.fb, "switch " + vn(ta) + " [" + str_join(cases, ", ") + "] else b" + int_to_str(equal_blk));
+        tag_switch(fx, t, ta, arm_v, arms, equal_blk);
         for i in 0..ints_len(arms) {
             switch_to(fx.fb, ints_get(arms, i));
             let fs = variant_fields(lx, t, ints_get(arm_v, i))
             let st = structure(lx, fs)
             for j in 0..strs_len(fs) {
-                let x = ptr_off(fx, a, 8 + ints_get(st, j))
-                let y = ptr_off(fx, b, 8 + ints_get(st, j))
+                let x = ptr_off(fx, a, payload_at(lx, t) + ints_get(st, j))
+                let y = ptr_off(fx, b, payload_at(lx, t) + ints_get(st, j))
                 field_equal(fx, x, y, strs_get(fs, j), differ);
             }
             jump(fx, equal_blk);
@@ -5292,33 +5462,28 @@ fn order(fx: Fx, a: Int, b: Int, t: Str, less: Int, greater: Int) {
             field_order(fx, x, y, strs_get(fs, i), less, greater);
         }
     } else if k == "enum" {
-        // The tag is the canonical position, by name.
-        let ta = load(fx, "i64", a, 0)
-        let tb = load(fx, "i64", b, 0)
+        // The tag is the canonical position, by name, so a niche's empty variant is on the side its name puts it.
+        let ta = tag_of(fx, t, a)
+        let tb = tag_of(fx, t, b)
         split_less(fx, cmp(fx, "lt", ta, tb), less);
         split_greater(fx, cmp(fx, "gt", ta, tb), greater);
         let tied = new_lblock(fx.fb)
-        let cases = strs_new()
         let arms = ints_new()
         let arm_v = ints_new()
-        let order_ = enum_variants(lx, t)
-        for tagno in 0..ints_len(order_) {
-            let v = ints_get(order_, tagno)
+        for v in enum_variants(lx, t) {
             if strs_len(variant_fields(lx, t, v)) > 0 {
-                let blk = new_lblock(fx.fb)
-                strs_push(cases, int_to_str(tagno) + ": b" + int_to_str(blk))
-                ints_push(arms, blk)
+                ints_push(arms, new_lblock(fx.fb))
                 ints_push(arm_v, v)
             }
         }
-        term(fx.fb, "switch " + vn(ta) + " [" + str_join(cases, ", ") + "] else b" + int_to_str(tied));
+        tag_switch(fx, t, ta, arm_v, arms, tied);
         for i in 0..ints_len(arms) {
             switch_to(fx.fb, ints_get(arms, i));
             let fs = variant_fields(lx, t, ints_get(arm_v, i))
             let st = structure(lx, fs)
             for j in 0..strs_len(fs) {
-                let x = ptr_off(fx, a, 8 + ints_get(st, j))
-                let y = ptr_off(fx, b, 8 + ints_get(st, j))
+                let x = ptr_off(fx, a, payload_at(lx, t) + ints_get(st, j))
+                let y = ptr_off(fx, b, payload_at(lx, t) + ints_get(st, j))
                 field_order(fx, x, y, strs_get(fs, j), less, greater);
             }
             jump(fx, tied);
@@ -5488,17 +5653,11 @@ fn hash_of(fx: Fx, a: Int, t: Str) -> Int {
         let out = new_var(fx.fb, "i64")
         let zero = iconst(fx, 0)
         set_var(fx, out, zero);
-        let tag = load(fx, "i64", a, 0)
         let done = new_lblock(fx.fb)
-        let cases = strs_new()
         let arms = ints_new()
         let order_ = enum_variants(lx, t)
-        for tagno in 0..ints_len(order_) {
-            let blk = new_lblock(fx.fb)
-            strs_push(cases, int_to_str(tagno) + ": b" + int_to_str(blk))
-            ints_push(arms, blk)
-        }
-        term(fx.fb, "switch " + vn(tag) + " [" + str_join(cases, ", ") + "] else b" + int_to_str(done));
+        for v in order_ { ints_push(arms, new_lblock(fx.fb)) }
+        variant_switch(fx, t, a, order_, arms, done);
         for tagno in 0..ints_len(order_) {
             switch_to(fx.fb, ints_get(arms, tagno));
             let v = ints_get(order_, tagno)
@@ -5506,7 +5665,7 @@ fn hash_of(fx: Fx, a: Int, t: Str) -> Int {
             let fs = variant_fields(lx, t, v)
             let st = structure(lx, fs)
             for j in 0..strs_len(fs) {
-                let x = ptr_off(fx, a, 8 + ints_get(st, j))
+                let x = ptr_off(fx, a, payload_at(lx, t) + ints_get(st, j))
                 let fh = field_hash(fx, x, strs_get(fs, j))
                 h = mix_combine(fx, h, fh)
             }
@@ -5640,6 +5799,13 @@ fn define_helper(lo: Lo, key: Str) -> Str {
         }
         term(fx.fb, "return");
         name = "release of one " + ty_word(t)
+    } else if what == "sole" {
+        let shared = new_lblock(fx.fb)
+        sole(fx, a, t, shared);
+        term(fx.fb, "return " + vn(bit(fx, true)));
+        switch_to(fx.fb, shared);
+        term(fx.fb, "return " + vn(bit(fx, false)));
+        name = "whether nothing else holds what is in " + ty_word(t)
     } else if what == "eq" {
         let b = param(fx, 1)
         let differ = new_lblock(fx.fb)

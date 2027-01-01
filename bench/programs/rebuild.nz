@@ -1,0 +1,66 @@
+// A persistent search tree: every insert and removal builds a new path and lets the old one go, and a pass
+// over the whole tree builds it again from its own nodes. What is rebuilt is boxed (region-allocation, 5.1).
+enum Tree { Leaf, Node(left: Box[Tree], key: Int, right: Box[Tree]) }
+
+fn insert(t: Tree, k: Int) -> Tree {
+    match t {
+        Tree.Leaf => Tree.Node(left: box_new(Tree.Leaf), key: k, right: box_new(Tree.Leaf)),
+        Tree.Node(left: l, key: q, right: r) => {
+            if k < q { Tree.Node(left: box_new(insert(box_get(l), k)), key: q, right: r) } else {
+                if k > q { Tree.Node(left: l, key: q, right: box_new(insert(box_get(r), k))) } else { t }
+            }
+        },
+    }
+}
+
+fn least(t: Tree, other: Int) -> Int {
+    match t {
+        Tree.Leaf => other,
+        Tree.Node(left: l, key: q, right: _) => least(box_get(l), q),
+    }
+}
+
+fn remove(t: Tree, k: Int) -> Tree {
+    match t {
+        Tree.Leaf => t,
+        Tree.Node(left: l, key: q, right: r) => {
+            if k < q { return Tree.Node(left: box_new(remove(box_get(l), k)), key: q, right: r) }
+            if k > q { return Tree.Node(left: l, key: q, right: box_new(remove(box_get(r), k))) }
+            match box_get(r) {
+                Tree.Leaf => box_get(l),
+                Tree.Node(left: _, key: _, right: _) => {
+                    let next = least(box_get(r), q)
+                    Tree.Node(left: l, key: next, right: box_new(remove(box_get(r), next)))
+                },
+            }
+        },
+    }
+}
+
+fn add_to_each(t: Tree, by: Int) -> Tree {
+    match t {
+        Tree.Leaf => Tree.Leaf,
+        Tree.Node(left: l, key: q, right: r) => {
+            Tree.Node(left: box_new(add_to_each(box_get(l), by)), key: q + by, right: box_new(add_to_each(box_get(r), by)))
+        },
+    }
+}
+
+fn sum(t: Tree) -> Int {
+    match t {
+        Tree.Leaf => 0,
+        Tree.Node(left: l, key: q, right: r) => sum(box_get(l)) + q + sum(box_get(r)),
+    }
+}
+
+fn main() {
+    let mut t = Tree.Leaf
+    let mut x = 12345
+    for i in 0..200000 {
+        x = (x * 1103515245 + 12345) % 2147483648
+        t = insert(t, x % 50000)
+        if i % 3 == 0 { t = remove(t, (x / 7) % 50000) }
+    }
+    for i in 0..40 { t = add_to_each(t, i) }
+    println(sum(t))
+}

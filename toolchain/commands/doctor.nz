@@ -12,6 +12,7 @@ use "cli.nz"
 use "front.nz"
 use "proc.nz"
 use "cc.nz"
+use "crosslink.nz"
 use "util.nz"
 
 fn nl() -> Str { str_from_byte(10) }
@@ -247,6 +248,31 @@ fn dsymutil_row(io: IoCap, proc: ProcessCap, sp: SpawnCap, r: Row) -> Int ! { io
     add_row(r, "dsymutil", needed, true, if str_len(line) == 0 || v.status != 0 { "found" } else { line }, false)
 }
 
+// What `nazm build --target` can link for other systems from here, a line each way: nothing here is needed for this
+// host's own programs, so a kit that is not there is no fault; one that is damaged, or a wrong setting, is said.
+fn cross_lines(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap) -> Str ! { io, spawn } {
+    let mut can = ""
+    let wrong = strs_new()
+    let mut lld = ""
+    let os = fe_host_os()
+    for t in xl_targets() {
+        if ut_starts(t, fe_host_arch()) && ut_contains(t, if os == "macos" { "-apple-" } else { "-" + os + "-" }) { continue }
+        let k = xl_find(io, proc, sp, t)
+        let why = if k.absent { "" } else if k.why != "" { k.why } else { xl_kit_wrong(io, k.dir) }
+        if why != "" {
+            strs_push(wrong, t + ": " + why)
+        } else if !k.absent {
+            can = can + (if can == "" { "" } else { ", " }) + t
+            lld = k.lld
+        }
+    }
+    let mut s = ""
+    if can != "" { s = "For another system, `nazm build --target` links " + can + " with `" + lld + "` (" + xl_banner(io, proc, sp, str_vouch(lld)) + ")." + nl() }
+    for w in wrong { s = s + "For another system, this cannot be linked: " + w + "." + nl() }
+    if s == "" { s = "For another system, `nazm build --target` has no kit here and writes objects (`--objects DIR`)." + nl() }
+    s
+}
+
 pub fn advice(os: Str) -> Str {
     if os == "macos" {
         return "On macOS: `xcode-select --install` (Apple's command line tools give clang, the linker, ar and dsymutil), or Homebrew's `llvm` on PATH."
@@ -287,6 +313,7 @@ pub fn doctor_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, c:
     } else if missing {
         print(advice(os) + nl())
     }
+    print(cross_lines(io, proc, sp, v))
     if missing_required {
         print("`nazm build` cannot make an executable here yet; `nazm run --interpret`, `check`, `fmt` and `test --interpret` need none of this." + nl())
         exit_with(4)

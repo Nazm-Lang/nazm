@@ -329,6 +329,21 @@ above, and what the text left out:
   (decision (a)).
 - **The cache is 8 MiB only in a program of one thread.** What a thread keeps is lost when it ends, and a
   program may start many, so with more than one thread each keeps at most 256 KiB.
+- **On macOS a program of one thread keeps every chunk** (2027-01-01, task 2.10c). Chunks past the 8 MiB went
+  to `free`. macOS leaves a freed chunk's pages with the process until the system wants them, and its `malloc`
+  often gives the next chunk a new place, so the same bytes were held twice. Counted on `bintrees` at depth 18
+  at the highest resident size: 28.0 MiB of chunks in use, and 26.5 MiB of freed ones, 26.0 of them still
+  resident. The regions themselves ask for less than the boxes did (34.7 MiB at most at once, against 40.0). Kept,
+  the chunks a program holds are what its regions held at once, as the box lists (§7.119) have always kept
+  their blocks. Nothing is added where a box is made. It costs this: after its largest region a program
+  does not give the chunks back, as it did not before regions. On Linux `free` does give them back (a program
+  that makes one large tree and then a large vector peaks at 73 MiB, and at 130 if they are kept or there are
+  no regions), and regions raise `bintrees` by 3% there, so Linux is left as it was; Windows was not measured.
+- **Still so on macOS:** a program with more than one thread, and one with a heap limit, give their chunks
+  back and can hold them twice. The limit's own count is of live chunks, so `N0406` is not earlier for it. It was not
+  seen in the first A/B under a limit because the program without regions is larger there (48 bytes a box,
+  not 32). Chunks of at most 16 KiB hold both kinds to what the boxes took (44 MiB), for up to 2.6% more
+  instructions and 10 MiB more than the best case: a trade-off, not made.
 - **MIR.** The hidden parameter is the *last*, so an argument's place is the same in `f` and `f@r`.
   `region_open` takes nothing and its destination is the region; it emits no code, since the header is zero
   at a function's start and after each free. There is no `region_free`: a region is freed by `drop _r`, and
@@ -385,6 +400,56 @@ above, and what the text left out:
   small configuration. Under the counted heap there is no change on macOS, whose `malloc` rounds
   24 to 32. On binary-trees that is a quarter fewer box bytes, about 32 MiB to 24 MiB for the
   stretch tree. Speed gains, if any, come from cache footprint.
+
+### As built, 2027-01-01
+
+The law is `docs/internal/architecture.md` §7.125. What differs from the above, or was open:
+
+- **Any field may be the handle**, not only the first. Fields lie in the order of their names, so "the first"
+  would make the layout hang on what a field is called: `Cons(head: Int, tail: Box[List])` has its box second.
+- **An enum of one variant** with such a handle loses its tag too. There is nothing to tell apart.
+- **Never null**: `Box`, `Vec`, `Ints`, `Strs`, `Chan`, `Chan[T]`, and the other handles of the same kind (the
+  cells and chains of the library). Each place that makes one was read: a null is `N0406` before it is stored.
+  Left out: a string, whose pointer nothing promises (so `Option[Str]` keeps its tag); function values, which
+  are two words; `Select` and a task's handles, which no one boxes.
+- **No niche in a niche.** `Option[Tree]` has a tag, for a null inside is already `Leaf`. A handle inside a
+  record of the payload is not looked for: it would save a word in rarer programs, and each place that asks
+  would have to walk the type.
+- **Alignment.** Every layout asks at most 8: an `Int128` is laid at 8, and the LLVM text loads and stores it
+  with `align 8`. `malloc`'s callers in the runtime ask no more either, and a region's blocks were 8 apart
+  already. A tagless enum has its payload's alignment, 4 on wasm32 where it holds only 4-byte handles.
+- **Classes: 8-byte steps up to 256** (32 of them), not 16-byte steps above 64. One rule needs no table and no
+  branch: the class is `(n + 7) >> 3`, fewer instructions than before. The cost is more lists for blocks of 72
+  to 256 bytes, each of which may hold a 16 KiB chunk.
+- **Zeroed and moved-out locals.** All zero is the empty variant, and a drop of it does nothing. In an enum
+  without an empty variant the drop still tests the handle, and does nothing when it is null.
+- **A box whose value is not made yet.** `box_new(f())` takes the block and then calls `f`. Where `f` failed, the
+  box was dropped with whatever its block had held, and a block used before held the handles of the last box: they
+  were released twice. This is older than the niche: a program of safe code crashes that way in 0.13.2
+  (`tests/language/cases/boxes-unfilled.nz`), and the tag only hid it while the block was new, for garbage is
+  seldom a tag. `box_fresh` now writes the value as owning nothing, one null where there is no tag; a region's box
+  needs it not, for its drop never looks inside.
+- **Equality** compares a tag made from the handle. **Order** and **hash** do too, but no program reaches that:
+  no type with such a handle has a derived order or hash.
+- **`give`** looks for a second name through the same test. **Regions**: a count that starts at 2^62 is in the
+  box, not in the handle, so nothing changes. **Debug information** describes integers, `Bool` and `Str` only, so
+  `lldebug.nz` did not change. `--layout soa` lays a box out as a `Vec` of one, never null either.
+- **Printing modes** keep the tag unless given `--niche`, as with the regions, so the comparisons with the seed
+  hold. `pipeline lir --niche` prints `"niche":AT,"payload":0,"tag":null`.
+
+What it saves, peak memory and instructions retired, built `--opt-level 2` on aarch64 macOS (not speed, which
+task 3.4 measures):
+
+| program | tag | no tag |
+| --- | --- | --- |
+| `bintrees` 18 | 34.7 MiB, 7.22 G | 27.0 MiB, 5.93 G |
+| `bintrees` 18, `--no-regions` | 44.2 MiB, 13.97 G | 33.6 MiB, 12.23 G |
+| `bintrees` 18, `--heap-limit 2G --no-regions` | 49.8 MiB, 31.97 G | 49.8 MiB, 30.22 G |
+| lists of up to 1,000,000 boxes | 32.0 MiB, 1.12 G | 24.7 MiB, 1.05 G |
+| the same, `--no-regions` | 42.2 MiB, 2.66 G | 32.0 MiB, 2.56 G |
+
+Under a heap limit without regions the memory is the same, as expected above: a block is `malloc`'s, which gives
+32 bytes for 24. With regions and a limit, the peak varies from run to run by more than the difference.
 
 ## P2: in-place reuse (Perceus)
 

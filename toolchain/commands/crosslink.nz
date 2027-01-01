@@ -5,6 +5,7 @@
 use "../../compiler/package.nz"
 use "stagerun.nz"
 use "util.nz"
+use "@std/sha256"
 
 // What links for a target: the linker and its kit's folder; or why it cannot be done, and whether that is only that
 // there is no kit here.
@@ -70,6 +71,30 @@ pub fn xl_find(io: IoCap, proc: ProcessCap, sp: SpawnCap, target: Str) -> XlKit 
     let r = sr_run(io, proc, sp, "lld", args, true, strs_new())
     if r.started && r.status == 0 { return XlKit(lld: "lld", dir: dir, why: "", absent: false) }
     xl_none("no linker for it was found: install LLVM's `lld` and put it on `PATH`, or name it in `NAZM_LLD`")
+}
+
+// What the linker `lld` says it is, asked as the link of a Linux program would start it; "" where it does not say.
+pub fn xl_banner(io: IoCap, proc: ProcessCap, sp: SpawnCap, lld: Str) -> Str ! { io, spawn } {
+    let r = sr_run(io, proc, sp, lld, text_split("-flavor gnu --version", " "), true, strs_new())
+    if r.started && r.status == 0 { ut_trim(r.out) } else { "" }
+}
+
+// What is wrong with the kit in `dir`, or "": every file its `kit.txt` lists must be there with the digest it says. Asked
+// by `nazm doctor`; a build looks only for the files (design, D5).
+pub fn xl_kit_wrong(io: IoCap, dir: Str) -> Str {
+    let list = dir + "/kit.txt"
+    if ut_kind(io, list) != 0 { return "`" + list + "` is not there" }
+    let mut files = 0
+    for line in text_split(read_file(list), str_from_byte(10)) {
+        let w = text_split(line, " ")
+        if strs_len(w) == 3 && strs_get(w, 0) == "file" {
+            files += 1
+            let at = dir + "/" + strs_get(w, 2)
+            if ut_kind(io, at) != 0 { return "`" + at + "` is not there" }
+            if sha256_hex(bytes_from_str(read_file(at))) != strs_get(w, 1) { return "`" + at + "` is not the file `kit.txt` lists" }
+        }
+    }
+    if files == 0 { "`" + list + "` lists no file" } else { "" }
 }
 
 // LLD's arguments for a program `exe` of `objects`, then `links`, the user's own, then `extra`, system libraries.

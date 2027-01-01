@@ -65,7 +65,8 @@ historical wording: where a section's own sentence was superseded, the class nam
 | `equality` | STABLE 1.0 | |
 | `equality-requirement` | STABLE 1.0 | traits widened bounds (`traits`) |
 | `v0-2` | STABLE 1.0 | heading of the sections below |
-| `traits` | STABLE 1.0 | nominal and static; trait objects are not in 1.0; R1b's default bodies and impls of generic types (L11) are stable since R1 closed (0.10.0) |
+| `traits` | STABLE 1.0 | nominal and static; trait objects are `trait-objects`; R1b's default bodies and impls of generic types (L11) are stable since R1 closed (0.10.0) |
+| `trait-objects` | EXPERIMENTAL | 0.14: `dyn Trait` and `dyn Trait(value)` |
 | `mutation` | STABLE 1.0 | |
 | `while` | STABLE 1.0 | |
 | `blocks` | STABLE 1.0 | |
@@ -77,10 +78,15 @@ historical wording: where a section's own sentence was superseded, the class nam
 | `no-result` | STABLE 1.0 | R1, 5b.2: a function with no result type; a 1.x addition, stable since R1 closed (0.10.0) |
 | `main-ends` | STABLE 1.0 | R1, 5b.1 and 5b.3: `main` holds an `OutCap` unwritten; its result is the exit status; a 1.x addition, stable since R1 closed (0.10.0) |
 | `break-continue` | STABLE 1.0 | |
+| `loop-labels` | EXPERIMENTAL | 0.14: `name:` before a loop, `break name`, `continue name` |
 | `return` | STABLE 1.0 | |
 | `unreachable-code` | STABLE 1.0 | |
 | `http` | EXPERIMENTAL | track C of the 1.0 domains (`openspec/changes/v1-every-domain`): `@std/http`, HTTP/1.1 over TCP; stable at track C's gate |
 | `tls` | EXPERIMENTAL | track C of the 1.0 domains (`openspec/changes/v1-every-domain`): `@std/tls` and the runtime's `tls` part; the API and its defaults stable at track C's gate, the engine per platform never promised |
+| `workspaces` | EXPERIMENTAL | `openspec/changes/packages`, A: the file, `--member` and the one lockfile |
+| `signed-registry` | EXPERIMENTAL | `openspec/changes/packages`, C and D: its files, `nazm.lock/3` and what a web server holds; stable no sooner than a public registry has used them |
+| `audit` | EXPERIMENTAL | `openspec/changes/packages`, B: the database's format and `nazm.audit/1` |
+| `no-build-scripts` | STABLE 1.0 | a package runs no code when it is locked, checked, built or published |
 | `calendar-time` | EXPERIMENTAL | track C, C4: `@std/time`'s calendar, RFC 3339 and durations as text; stable at track C's gate |
 | `metrics` | EXPERIMENTAL | track C, C4: `@std/metrics` and its Prometheus text; stable at track C's gate |
 | `configuration` | EXPERIMENTAL | track C, C4: `@std/config`, a TOML file and the environment into a derived record; stable at track C's gate |
@@ -101,6 +107,7 @@ historical wording: where a section's own sentence was superseded, the class nam
 | `profiles` | STABLE 1.0 / EXPERIMENTAL | the mechanism — a profile only refuses, and never changes what an accepted program does — is stable; each profile's rule set is experimental and may grow |
 | `durable-identity` | STABLE 1.0 / DEBUG | what a module path resolves to is stable; the persisted key format is internal (`nazm.interface/13`) |
 | `concurrency` | STABLE 1.0 | the M:N scheduler is an implementation choice |
+| `moving-into-a-task` | EXPERIMENTAL | 0.14: `give` before a `spawn`'s argument, and `chan_give` |
 | `effects` | STABLE 1.0 | three effects (the section's own "exactly two" is corrected in place) |
 | `capabilities` | STABLE 1.0 | revocation and finer-grained authority would be extensions |
 | `foreign` | STABLE 1.0 | widened by `ffi-v2` and `ffi-v3` |
@@ -487,7 +494,8 @@ struct Work { values: Ints, }                          // may not — N0321
 
 A record containing an `Ints` at any depth may not cross, and the diagnostic names the
 field path that decided it — `Outer.inner.values` rather than "this record cannot cross".
-Wrapping a sequence in a record does not launder it past `N0321`.
+Wrapping a sequence in a record does not launder it past `N0321`. It can be given away instead, without a copy
+(*Moving into a task*).
 
 #### Visibility, and the API being closed
 
@@ -1059,7 +1067,7 @@ value law: it is an *owned mutable handle* in the memory constitution's table.
 | **Appending** | `vec_push(xs, v)` stores a copy of `v` and returns the new length. A failed growth (`N0406`) leaves the vector exactly as it was |
 | **Removing** | `vec_pop(xs)` **transfers** the last element out; `N0405` on an empty vector |
 | **Equality** | refused (`N0304`), for the reason it is refused on `Ints` |
-| **Tasks** | a `Vec[T]` **never** crosses into a task, whatever `T` is (`N0321`). It is shared mutable storage with an unsynchronised count, and a record or enum containing one inherits that |
+| **Tasks** | a `Vec[T]` **never** crosses into a task, whatever `T` is (`N0321`). It is shared mutable storage with an unsynchronised count, and a record or enum containing one inherits that. A local one may be given away: `spawn f(give xs)` (*Moving into a task*) |
 | **Destruction** | when the last reference dies, every element is released by `T`'s law, then the storage |
 
 There is **no indexing syntax**. `xs[i].field = v` would need a place calculus — what is
@@ -1501,12 +1509,43 @@ fn twice[T: Show](x: T) -> Str { str_concat(x.show(), Show.show(x)) }
 | **Calling** | `recv.m(args)` finds the traits **in scope** — declared in this module, or exported by a module it imports — that declare `m`, keeps those with an impl for the receiver's type in this module or a module it imports directly, and needs exactly one (`N0605` for none, `N0606` for several). `Trait.m(recv, args)` names the trait (UFCS), and may be qualified, `alias::Trait.m(recv)`. An impl's methods are not in the function namespace: `show(p)` is not a call of one |
 | **Bounds** | `[T: Trait]` lets a generic body call the trait's methods on a `T`, and every call site's argument for `T` must have an impl, as for `Equality`. One requirement per parameter |
 | **What a call means** | The impl's function, called with the receiver first. Through a bound, the impl of the type the generic function was instantiated at |
-| **Not here** | A trait as a type (`N0607`): no trait objects, no dynamic dispatch. A method as a value, `x.show` (`N0608`). Generic traits and methods, associated types and constants, supertraits, impls for one instance of a generic type (`impl Show for Pair[Int, Str]`) and inherent impls are refused. Impls with bounds and for generic types arrive with R1b (above) |
+| **Not here** | A trait as a type (`N0607`): a value of any type that implements one is a trait object, `dyn Trait` (below). A method as a value, `x.show` (`N0608`). Generic traits and methods, associated types and constants, supertraits, impls for one instance of a generic type (`impl Show for Pair[Int, Str]`) and inherent impls are refused. Impls with bounds and for generic types arrive with R1b (above) |
 | **Unchanged meanings** | `E.A()` is a variant wherever `E` is an enum. `Name.m(…)` with unlabelled arguments, or with `Name` a value, was refused before N78, so no program that checked changed meaning. `r.f(1)` with `f` a field of function type is still refused: bind it first |
 
 A trait method's effects are a promise: an impl's must equal them, so a call through a bound exercises
 no more than the trait declares. For provenance, a call through a bound is of unknown origin joined
 with its arguments, as a call through a function value is.
+
+#### Trait objects
+<!-- id: trait-objects -->
+
+`dyn Trait` is the type of a value of *any* type that implements the trait, and `dyn Trait(value)` makes one. So one list
+holds values of different types, and a method call runs the method of whichever type the value has:
+
+```nazm
+struct Circle { r: Int }
+
+impl Show for Circle { fn show(self: Circle) -> Str { f"circle {self.r}" } }
+
+let shapes: Vec[dyn Show] = [dyn Show(Point(1, 2)), dyn Show(Circle(3))]
+for s in shapes { println(s.show()) }
+```
+
+| | |
+| --- | --- |
+| **Which traits** | one with a method at least, whose methods name `Self` only as `self` (`N0642`): not as another parameter, a result, or inside one (`Vec[Self]`). Two objects may hold different types, so what such a `Self` is would not be known |
+| **Making one** | only where it is written. A `Point` where a `dyn Show` is wanted is `N0300`, in a list, an argument or a `return` as anywhere. The value's type has an impl of the trait that the module may use, as for a method call, or is an instance of a generic type that has one (`N0643`) |
+| **Of what** | not of a type that has a type parameter in it (`N0643`): make the object where the type is known. Not of a value that can hold trait objects or function values behind a handle that can change, a `Vec`, a `Cell` or a map (`N0616`, a closure's rule): the object could be stored into what it holds, and own itself. A record with a `dyn` field, and a `Box` or `Chain` of them, may be made one |
+| **Calling** | `d.show()`, or `Show.show(d)`, where the trait is in scope (`N0605`). An object has its trait's methods, default ones too, and nothing else: no fields, and no way back to the type it was made from |
+| **Bounds** | a `dyn Show` does not implement `Show`, so it is no `T` of a `[T: Show]` (`N0364`), and has no impl (`N0604`). `Vec[dyn Show]`, `Option[dyn Show]` and a generic function with no bound take one as any type |
+| **Copying one** | copies a reference to the value's handles, as copying the value does: two objects made from one `Cell` see one `Cell` |
+| **Equality, order, printing** | none, as a function value has none (`N0304`). `f"{d}"` is refused too: call the method that gives the text |
+| **Tasks** | an object does not cross into a task or a channel, and is not given to one (`N0321`, `N0390`): what it holds is not known there |
+| **Effects, authority and provenance** | a call performs the effects the trait declares for the method, which every impl's equal. What it returns is what any impl of the method in the program, or its default, may return, with what the object was made of (`N0372` follows both) |
+| **Interfaces** | a public function or record may name `dyn Trait` if the trait is public (`N0337`) |
+| **What it costs** | making one allocates a closure for each method the trait has, each with its own copy of the value: a field by field copy, and a count for each handle in it. A call reads the closure and calls it, which calls the method, and allocates nothing. `nazm explain-cost` shows both |
+
+`dyn` is a word only before a name on its own line; it may be the name of anything.
 
 ### Mutation is opt-in and visible at the binding
 <!-- id: mutation -->
@@ -1774,8 +1813,31 @@ while i < n {
 }
 ```
 
-Both are **statements**, they affect the **innermost** enclosing loop, and there are no
-labels. `continue` re-evaluates the condition.
+Both are **statements**, and they affect the **innermost** enclosing loop unless they name
+another (*Loop labels*, below). `continue` re-evaluates the condition.
+
+#### Loop labels
+<!-- id: loop-labels -->
+
+A name and a `:` before a `while`, `while let`, `for` or `loop` labels that loop. `break name` and
+`continue name`, inside it, are for that loop instead of the innermost:
+
+```nazm
+rows: for a in 1..limit {
+    for b in a..limit {
+        if a * b == wanted { found = a; break rows }
+        if a * b > wanted { continue rows }
+    }
+}
+```
+
+| | |
+| --- | --- |
+| **Leaving** | as leaving each loop between in turn: what those bodies own is released, their `defer`s run, the innermost first, and a `scope` between is joined |
+| **Which names** | a label is not a variable: it hides none and may have the name of one. Two loops, one inside the other, may not share one (`N0202`); loops side by side may |
+| **Reach** | the loops of the same function: a closure's body does not see the labels around it (`N0312`, as for a name no loop around has), and a `defer` body may name only its own (`N0631`) |
+| **On one line** | the name follows `break` on its line. On the next it begins a statement, as it always did |
+| **No value** | a `break` gives no value, labelled or not |
 
 #### Where a loop target binds
 
@@ -2378,6 +2440,8 @@ the same bytes are two threads adjusting one thing. So the implementation pays f
 thread-safe mechanism there and does not pay for one on a sequence. Neither half is a
 judgement about how likely sharing is — each follows from a rule the language already had,
 and if `N0321` were ever relaxed the sequence half would have to change in the same commit.
+`give` (0.14, *Moving into a task*) does not relax it: what is given has one reference, so its count is still one task's
+at a time.
 
 What the *language* says is only this: **immutable string bytes remain valid for every live
 `Str` value, and a channel's storage remains valid while any reference to it exists.** That
@@ -2514,6 +2578,11 @@ policy: they are immutable, so a value can refer through one only to values olde
 the ownership rule refuses every definition cycle that runs through a mutable handle. The argument,
 and the release that takes no stack per level, are in *Immutable indirection: `Box[T]` and
 `Chain[T]`*, below.
+
+**In a generic function** the captured type may name a type parameter, and only a call says what it is:
+`fn keep[T](x: T) -> fn() -> Int`, whose closure captures `x`, called with a list of function values. Such a call is
+refused, `N0616` at the call, through any number of generic functions, and through a trait's methods where the value is of
+a type parameter that requires the trait. Until 0.14 it was accepted, and the closure could own itself.
 
 The rule is decided by the captured binding's **type**, where the closure is written: not by
 names, aliases or what the program later does with either value. `let alias = fs;` captured
@@ -3191,7 +3260,7 @@ reported.
 #### What may cross into a task
 
 **`spawn` arguments may be `Int`, `Bool`, `Str` or `Chan`, and nothing else.** Passing an
-`Ints` or a `Strs` is rejected with `N0321`.
+`Ints` or a `Strs` is rejected with `N0321`; giving one away is not (*Moving into a task*, below).
 
 The reason is not stylistic. `Ints` and `Strs` are handles to shared mutable storage with
 no synchronisation of any kind (*Sequences are shared, mutable, and never freed*). Letting
@@ -3203,6 +3272,35 @@ the synchronisation.
 
 A task also cannot see its caller's locals. It runs a named function with the arguments it
 was given, and a function has never been able to see its caller's bindings.
+
+
+#### Moving into a task
+<!-- id: moving-into-a-task -->
+
+`give`, before an argument of a `spawn`, hands the local to the task without copying it, and the local has nothing
+any more. `chan_give(c, xs)`, or `c.give(xs)`, does so through a `Chan[T]`. What may be given is what may cross, and the
+sequences too:
+
+```nazm
+fn total(out: Chan[Int], xs: Ints) { chan_send_of(out, sum_of(xs)); }
+
+scope {
+    let xs = read_numbers()
+    spawn total(out, give xs)          // `xs` is not used again
+}
+```
+
+| | |
+| --- | --- |
+| **What** | an `Ints`, a `Strs`, a `Bytes`, a `Vec[T]`, a map, and records, enums and arrays of those and of what may cross anyway. A `Box`, a `Chain`, a `Cell`, a `Select`, a function value, an opaque C handle or a type parameter anywhere inside is refused (`N0321`; `N0390` for a channel's element) |
+| **Whose** | a local that a `let` of the same function bound, written by its name (`N0640`). Not a parameter, which is its caller's; not what a pattern or a `for` bound; not one that a closure captured, that a `defer` before it names, or that the `for` or `match` around it reads |
+| **After it** | naming the local is an error on every path that gave it, a later round of a loop among them (`N0641`). `xs = …` gives a `let mut` local a value of its own again |
+| **While it runs** | other names may hold the same storage (`let b = a`, a record or list `a` is in), and the types do not say so. So every sequence and `Bytes` in the value must have one reference, this one: else the task fails at the `give` (`N0421`) and the local keeps the value. That is one comparison for a list of numbers or strings, and a walk over the elements of a list of lists. Strings and channels are shared by design and are not looked at |
+| **`chan_give(c, v: T) -> Bool`** | `chan_send_of`, but for the copy: it waits while the channel is full, and `false` says the channel is closed, in which case the value is released. A `Chan[T]` whose `T` holds a sequence takes its values by `chan_give` alone: `chan_send_of` and `sel_send` on one are `N0390` |
+| **Receiving** | as from any channel. What was received is the receiver's, which may `vec_pop` it into a local and give it on |
+| **A failure or a kill** | the value has one owner at every moment: the giver until the task is started or the channel has taken it, then the task or the channel. Each releases it as it does everything it owns, and a channel destroyed with values queued releases those |
+
+`give` is a word only there; it may be the name of anything.
 
 #### Channels
 
@@ -4061,9 +4159,9 @@ fn worker(jobs: Chan[Job], done: Chan[Str]) -> Int ! {} {
 
 | | |
 | --- | --- |
-| **Type** | `Chan[T]`, for a `T` that may cross into a task — the rule a `spawn` argument follows (`N0390` otherwise). `Chan` alone is the `Int` channel, unchanged |
-| **Built-ins** | `chan_new_of[T](capacity: Int) -> Chan[T]`, `chan_send_of(c, v: T) -> Bool`, `chan_recv_of(c, out: Vec[T]) -> Bool`, `chan_close_of(c) -> Int` — `Chan`'s semantics exactly: blocking, closing, draining |
-| **Ownership** | A send copies; a value a closed channel refuses is released; a receive moves the value into `out`; a channel destroyed with values queued releases each |
+| **Type** | `Chan[T]`, for a `T` that may cross into a task — the rule a `spawn` argument follows (`N0390` otherwise) — or be given to one (*Moving into a task*). `Chan` alone is the `Int` channel, unchanged |
+| **Built-ins** | `chan_new_of[T](capacity: Int) -> Chan[T]`, `chan_send_of(c, v: T) -> Bool`, `chan_recv_of(c, out: Vec[T]) -> Bool`, `chan_close_of(c) -> Int` — `Chan`'s semantics exactly: blocking, closing, draining — and `chan_give(c, v: T) -> Bool` (0.14) |
+| **Ownership** | A send copies; `chan_give` moves; a value a closed channel refuses is released; a receive moves the value into `out`; a channel destroyed with values queued releases each |
 | **Equality, tasks** | As `Chan`: no equality; may cross into a task |
 
 ### Select, deadlines and cancellation — N54
@@ -4256,6 +4354,83 @@ geometry = { path = "../geometry", version = "0.3.1" }
 | **Store** | `REGISTRY/index/NAME.toml` and an immutable copy per version, checked against its digest (`N0507`), refused if it holds a link (`N0514`) or its index is malformed (`N0512`) |
 | **Commands** | `nazm publish DIR --registry REG`; `nazm yank NAME@VERSION --registry REG [--undo]`; `nazm lock`, `--locked` as N46; `nazm update DIR [NAME…]` re-resolves without the lockfile's preference for the named packages (all without names) and prints each change |
 | **Imports** | unchanged: `use "shapes:polygon.nz";` |
+| **Commands that take one** | `check`, `build` and `run`; up to 0.13.2 the released `nazm` refused a registry dependency there. Every other command refuses it by name |
+
+### Workspaces: several packages, one lockfile
+<!-- id: workspaces -->
+
+`nazm-workspace.toml`, in the directory above its members:
+
+```toml
+schema = "nazm.workspace/1"
+members = ["app", "libs/geo"]
+
+[registry]
+path = "../registry"
+```
+
+| | |
+| --- | --- |
+| **A member** | A package's directory inside the workspace, listed by its path. A path or a link that leads outside, a directory listed twice, the workspace's own directory, a member without a manifest or a workspace within one is `N0515`; two members of one name are `N0503` |
+| **The lockfile** | One `nazm.lock` beside the file, for all members together: one version of each package. `nazm lock` and `nazm update` on the workspace or on any member write it, and `--locked` holds every member to it |
+| **The registry** | The workspace's `[registry]`, optional, stands for every member's own |
+| **Commands** | `nazm check`, `build`, `run` and `test` take the workspace's directory; `--member NAME` chooses, by package name. Without it `check` and `test` take every member (`test` each one's source root and its `tests`), `build` each with a `main`, and `run` the only one with a `main`. `nazm build` writes each program as its package's name, in the directory `-o` names. All members are done; the first status that is not 0 is the command's |
+| **A member by its own path** | As before, and held to the workspace's lockfile and registry. A workspace above that does not list the package has no say in it |
+
+### Signed registries
+<!-- id: signed-registry -->
+
+A project names whom it trusts in `nazm-trust.toml`, beside its `nazm.toml` or its workspace's file:
+
+```toml
+schema = "nazm.trust/1"
+name = "demo"
+roots = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleExampleExampleExampleExampleExampleExa"]
+```
+
+| | |
+| --- | --- |
+| **The registry** | `keys.toml` lists its signing keys and is signed by a root key; `registry.toml` records every index file's digest, a sequence and a last day, and is signed by a signing key. OpenSSH Ed25519 keys; `ssh-keygen` makes and checks the signatures |
+| **Required** | With `nazm-trust.toml`, always: every command that reads the registry checks it first, with `--locked` or without, and takes nothing unsigned, changed, or signed by another or a revoked key (`N0516`). Without the file, an unsigned registry is read as before and a signed one is refused |
+| **Going back** | `nazm.lock` is then `nazm.lock/3` and records the registry's name, its keys' version and its sequence. A registry older than that, and a locked version with other contents, are `N0517` |
+| **Last day** | `nazm lock` and `nazm update` refuse a state past it; a build from a lockfile does not ask |
+| **Limits** | 1 MiB an index, 10,000 files and 64 MiB a package, 240 bytes a path; no `\`, `:` or control character in one |
+| **The registry's side** | `nazm registry keys DIR --root-key KEY --name NAME --add PUB` makes the list (`--revoke PUB` later, `--old-root PUB` for a new root key); `nazm registry sign DIR --key KEY --trust FILE` signs the state (`--adopt` for what no signature covers yet, printing it; `--expires-days`, 90); `nazm publish` and `nazm yank` need `--key` and `--trust`, and check the registry before they sign |
+| **Names** | A signed registry takes no new name that differs from one it holds only by `-` or `_`, `0` for `o` or `1` for `l` (`N0512`) |
+| **From a web server** | `url = "https://HOST/PATH"` in `nazm-trust.toml`, and `nazm registry fetch DIR`, which fills the directory `[registry]` names with the index files and packages the project can need. The signatures are checked before what they cover is asked for, and every object against its BLAKE3. No other command uses the network for a registry: `nazm lock` and a build read the copy. `curl` fetches; no redirection is followed, and `http` is for this machine only. It writes over no directory that it did not make |
+| **To a web server** | `nazm registry export DIR --to OUT --trust FILE` writes plain files: the signed four, and `objects/HEX`, each named by its BLAKE3 |
+| **Not claimed** | That a package is good: the registry signs, its authors do not. That a public registry exists: `nazm` names none |
+
+### Security advisories: `nazm audit`
+<!-- id: audit -->
+
+```toml
+schema = "nazm.advisory-db/1"
+updated = "2027-01-01"
+count = 1
+
+[[advisory]]
+id = "NZSEC-2027-1"
+package = "shapes"
+severity = "high"
+title = "a polygon with no points reads past its end"
+affected = [">=1.0.0, <1.2.3", "=2.0.0"]
+fixed = ["1.2.3"]
+```
+
+| | |
+| --- | --- |
+| **`nazm audit DIR --db PATH`** | Looks up every package `DIR`'s `nazm.lock` records, path packages too, in the database: an `advisories.toml` or the directory that holds one. Nothing is fetched, and no database comes with `nazm` |
+| **An advisory** | `severity` is `low`, `medium`, `high` or `critical`; `affected` a list of ranges, each of comparisons (`<`, `<=`, `>`, `>=`, `=`) that hold together; `fixed` may be empty; `url` and `withdrawn` are optional. `count` is how many the file holds |
+| **Status** | 0 only when every package was looked up and nothing was found; 1 a finding; 3 a database that cannot be read; 1 one that is not valid, is older than `--max-age` days (30) or is dated in the future, and a lockfile that is missing or does not record the project |
+| **`--ignore ID`** | Lets that advisory pass; it is still printed. An ID the database does not hold is refused |
+| **`--json`** | One `nazm.audit/1` object, its `status` `clean`, `findings` or `not_checked` |
+
+### Building a package runs none of its code
+<!-- id: no-build-scripts -->
+
+A manifest has no key that names a command or a script, and an unknown key is `N0500`. Locking, checking, building and publishing a
+package start no program it holds. A published copy holds its manifest and its `.nz` files only.
 
 ### A freestanding target: device registers and no operating system — N62
 <!-- id: freestanding -->
@@ -4393,7 +4568,7 @@ through `nazm_host.report`) — and imports only `nazm_host.state_get(index) -> 
 
 | | |
 | --- | --- |
-| **`nazm build … --provenance FILE`** | After a successful build only, `FILE` holds `nazm.provenance/1`: every source module (the prelude included) and package with its digest, the target, the compiler's version and semantic epoch, the C compiler's first `--version` line and a digest of its report, the runtime's ABI revision and digest, the backend with its optimisation level, layout, debug and watermark options, every `--link` file's digest, the profiles in force, and the output — an executable, a library and its header, or each file of `--objects` — with its digest |
+| **`nazm build … --provenance FILE`** | After a successful build only, `FILE` holds `nazm.provenance/1`: every source module (the prelude included) and package with its digest, the target, the compiler's version and semantic epoch, the C compiler's first `--version` line and a digest of its report, the runtime's ABI revision and digest, the backend with its optimisation level, layout, debug and watermark options, every `--link` file's digest, the profiles in force, and the output — an executable, a library and its header, or each file of `--objects` — with its digest. A program linked for another system also has `cross_link`: the first line of what LLD says it is, a digest of all of it, and its kit's digest |
 | **Digests** | `blake3:` and 64 hex digits, BLAKE3 over the file's bytes: recomputable without Nazm |
 | **Determinism** | No absolute path, time or host name: one program and one toolchain give one record |
 | **`--attest-with CMD`** | Needs `--provenance`. CMD's words, no shell, with the record's path appended; its standard output is written to `FILE.sig`. A failing CMD fails the command and writes no `FILE.sig`; the record and the output stay |
@@ -4581,7 +4756,7 @@ fn main(io: IoCap) -> Int ! { io } {
 | **Paths** | `os_stat(path, out: Bytes) -> Int` writes four little-endian `Int`s into `out` (`N0405` if it is shorter than 32 bytes): the size, the kind (`0` a file, `1` a directory, `2` anything else), the modification time in nanoseconds since the Unix epoch, and the permission bits; it follows symbolic links. `os_mkdir(path)`, `os_rmdir(path)`, `os_unlink(path)`, `os_rename(from, to)` answer `0` or a status; `os_rename` replaces an existing `to` atomically on one file system, as POSIX `rename` does |
 | **Authority** | Every built-in here except `os_status`, `os_family` and `os_error_text` has the `io` effect. Those that **name a path** — `os_open_read`, `os_open_write`, `os_dir_open`, `os_stat`, `os_mkdir`, `os_rmdir`, `os_unlink`, `os_rename` — and `os_stdin` need an `IoCap` held (*Capabilities*). Those that **use a handle** — `os_read`, `os_write`, `os_seek`, `os_sync`, `os_dir_next`, `os_close` — need only the handle: it reaches nothing but what it names, so a function handed one file can use that file and open nothing else |
 | **Provenance** | What `os_read`, `os_dir_next` and `os_stat` put into a buffer is `file`-origin, joined into the buffer's cell. Where a file is written is the restricted sink `write_file`'s path is: `os_open_write`'s path, and the paths of `os_mkdir`, `os_rmdir`, `os_unlink` and `os_rename` |
-| **Blocking** | A read of standard input or of a file holds the task's worker on the pool until the system answers (`general-purpose.md` §10 states what does not) |
+| **Blocking** | A read or a write of a file holds the task's worker on the pool until the disk answers. Standard input, a named pipe or a device opened by path, a file's lock, a child's end and a name looked up do not: the task is parked, and where the system would make it wait the call is made by a thread of its own. Such a wait is not one a cancellation is seen at, and while it lasts `N0417` is not reported |
 | **Lines of standard input** (R1d, P3; stable since R1 closed (0.10.0)) | `os_read_line(h, buf: Bytes) -> Int`: standard input up to and including its next newline (byte 10) into `buf` — the count; fewer than the line when `buf` fills first, the rest of the line left for the next read; the last bytes, without a newline, at the end; `0` at the end. Nothing after the newline is taken: standard input has one buffer, which `os_read` of it reads first, so line reads and buffer reads may be mixed — a header's lines, then the frame they announce — and no byte is lost or read twice. A failure is answered as a status only when nothing was read; otherwise the bytes are answered and the next read meets it. Only standard input's handle reads lines: a directory's is `IsADirectory`, any other `InvalidInput`. Its authority, effect and provenance are `os_read`'s; the buffer (16 KiB, made on the first line read) is the process's. Two tasks reading standard input at once take turns, each read whole |
 | **Further (R1d)** | Standard output and errors as handles, `os_lstat`, `os_chmod`, `os_realpath`, `os_mkdtemp` and file locks: *The platform, further* (stable since R1 closed (0.10.0)) |
 
@@ -4805,7 +4980,7 @@ Settled by Gate 2, 2026-10-09 (`docs/internal/general-purpose.md` §12). The arg
 | --- | --- |
 | **Environment** | `os_env_get(name) -> Str` (empty when unset), `os_env_has(name) -> Bool`, `os_env_count() -> Int`, `os_env_at(i) -> Str` — the `i`th entry, `NAME=value`, in the order the process holds them; `N0405` outside `0..os_env_count()`. An entry with no `=` after its first byte is not one. Each needs an `IoCap` held and has the `io` effect; what they answer is `argument`-origin, as the arguments are |
 | **Running a program** | `os_spawn(program, args: Strs) -> OsHandle`: `program` found on `PATH` as a shell finds it, started with `args` and the process's environment, its standard input, output and errors three pipes. It needs a `ProcessCap` — every authority the program has, granted explicitly (id 9) — and has the `io` effect; which program runs is the restricted sink a written file's path is (`N0372`). A failure to start is a status (`NotFound` for no such program) |
-| **A child** | `os_child_pipe(h, which) -> OsHandle`: its standard input (`0`), output (`1`) or errors (`2`), read and written with `os_read` and `os_write`, waiting as a socket does (*Networking*) — a task reading a child's output parks on the pool. `os_wait(h) -> Int`: its exit code, or `256` and the signal that ended it; the same answer every time; the wait holds the task's worker until the program ends. `os_kill(h) -> Int`: `SIGKILL`, nothing for a child already waited for. Each needs only the child's handle |
+| **A child** | `os_child_pipe(h, which) -> OsHandle`: its standard input (`0`), output (`1`) or errors (`2`), read and written with `os_read` and `os_write`, waiting as a socket does (*Networking*) — a task reading a child's output parks on the pool. `os_wait(h) -> Int`: its exit code, or `256` and the signal that ended it; the same answer every time; a task that waits is parked (*Blocking*). `os_kill(h) -> Int`: `SIGKILL`, nothing for a child already waited for. Each needs only the child's handle |
 | **Signals** | A native program that has started a child ignores `SIGPIPE` from then on, as the interpreter's host always does, so writing to a child that has gone is `BrokenPipe`. No program watches for signals in 1.0 (*As built*, `general-purpose.md` §12) |
 | **Further (R1d)** | A child in another directory with an environment of its own, a new process group, a null standard input, process ids, bounded waits, a signal to a group and a child's peak memory: *The platform, further* (stable since R1 closed (0.10.0)) |
 
@@ -5566,14 +5741,14 @@ fn main(p: ProcessCap, t: TimeCap) -> Int ! { io } {
 | **A child's directory and environment** | `os_spawn_in(program, args: Strs, dir: Str, env: Strs) -> OsHandle`: as `os_spawn`, the child's working directory `dir` (`""`: this process's) and its environment exactly `env` — each entry `NAME=value` with a `=` after its first byte and no zero byte, no name twice, else `InvalidInput` and nothing started — given to the child **ordered by name**, byte by byte, so every implementation gives the same order. The program is found on **this** process's `PATH`, as `os_spawn` finds it, not on `env`'s; a relative program named with a `/` is taken relative to `dir` — made absolute beside `dir`'s canonical path before anything starts, since systems differ on whether the directory changes before the program is looked for. `dir` is asked about first: one that does not exist is `NotFound`, one that is not a directory `NotADirectory`, on every system, and nothing is started |
 | **Spawn options** | `os_spawn_with(program, args, dir, env, flags: Int) -> OsHandle`: `os_spawn_in` with `flags` the sum of `1` — the child **leads a new process group**, whose id is its process id — and `2` — its standard input is the **null device**, read as empty, and `os_child_pipe(h, 0)` answers the `Closed` status. Any other bit is `InvalidInput`. `os_spawn_in(…)` is `os_spawn_with(…, 0)` |
 | **Ids** | `os_pid() -> Int`: this process's id; an `IoCap` held, `io`, and `argument`-origin, as the environment is. `os_child_pid(h) -> Int`: a child's process id — the same before and after it is waited for, and the id of the group it leads when started with flag `1`; only the handle |
-| **Bounded waits** | `os_try_wait(h) -> Int`: `os_wait`'s answer if the child has ended, else `WouldBlock`'s status at once. `os_wait_until(h, deadline: Int) -> Int`: `os_wait`'s answer if the child ends before `time_now_ms()` reads `deadline` — the clock `@std/time`'s `time_deadline` reads — else `TimedOut`'s status, the child left running; a deadline already passed looks once. The wait holds the task's worker and looks again at most every 10 ms, so it may answer up to that long after the child ends. Once a child has ended, `os_wait`, `os_try_wait` and `os_wait_until` each answer the same, every time. Only the handle |
+| **Bounded waits** | `os_try_wait(h) -> Int`: `os_wait`'s answer if the child has ended, else `WouldBlock`'s status at once. `os_wait_until(h, deadline: Int) -> Int`: `os_wait`'s answer if the child ends before `time_now_ms()` reads `deadline` — the clock `@std/time`'s `time_deadline` reads — else `TimedOut`'s status, the child left running; a deadline already passed looks once. A task that waits is parked (*Blocking*); the system is asked again at most every 10 ms, so it may answer up to that long after the child ends. Once a child has ended, `os_wait`, `os_try_wait` and `os_wait_until` each answer the same, every time. Only the handle |
 | **Signalling a group** | `os_kill_group(pgid, sig) -> Int`: signal number `sig` — the platform's numbering; `9` and `15` are `SIGKILL` and `SIGTERM` everywhere, and `0` sends nothing and asks whether the group has a process — to every process in group `pgid`: `0`, or the system's status (`-ESRCH` for a group with none, `PermissionDenied`). A `pgid` outside `2..2^31` or a `sig` outside `0..=31` is `InvalidInput`, never sent: `pgid` `1`, `0` and below would name every process, or this process's own group. It reaches processes no handle names, so it needs a `ProcessCap` held, and has the `io` effect |
 | **Peak memory** | `os_child_rusage(h) -> Int`: the peak resident memory, in bytes, of a child already waited for (by any of the three waits); `InvalidInput` before. The interpreter cannot ask the system for it without C and answers `-ENOSYS` (kind `Other`) |
 | **Symbolic links** | `os_lstat(path, out: Bytes) -> Int`: as `os_stat`, about `path` itself — a final symbolic link is not followed — writing **six** little-endian `Int`s (`N0405` if `out` is shorter than 48 bytes): the size (a link's: its target's length in bytes), the kind (`0` a file, `1` a directory, `2` anything else, `3` a symbolic link), the modification time in nanoseconds, the permission bits, the **device** and the **inode** — two paths name the same file exactly when both match. `file`-origin, into the buffer |
 | **Permissions** | `os_chmod(path, mode) -> Int`: `path`'s permission bits made `mode`, following a symbolic link; a `mode` outside `0..=0o7777` is `InvalidInput`. Its path is the restricted sink a written file's is |
 | **Canonical paths** | `os_realpath(path, out: Bytes) -> Int`: the absolute path `path` names, every `.`, `..` and symbolic link resolved, into `out`: its length, or a status — the system's for a path that does not exist, `InvalidInput` when `out` is too short. `file`-origin |
 | **Temporary directories** | `os_mkdtemp(parent) -> Str`: a **new**, empty directory in `parent`, named `nazm-` and twelve random lowercase letters and digits, made by this call and by no other (the name was free), with permissions `0o700` where the system keeps permissions; its path — `parent`, a `/` unless `parent` ends with one, and the name — or `""` when none could be made: an empty `parent`, the system's refusal, or 64 names all taken. A string, not a buffer, so the path is exactly as clean as `parent` (*Provenance*): a program may write under a directory it made, where a path read out of a `Bytes` would be `file`-origin and refused as a write's path (`N0372`). Nothing removes it. `parent` is the restricted sink |
-| **File locks** | `os_lock(h, exclusive: Bool) -> Int`: an **advisory** lock on the whole file `h` opened — exclusive, or shared with other shared locks — waiting until it can be had, which holds the task's worker; `0` or a status. `os_try_lock(h, exclusive)`: the same without waiting — `WouldBlock`'s status while another holds it. `os_unlock(h) -> Int`: `0`. A lock belongs to the **open file**: another `os_open_*` of the same path, in this process or another, is another holder, and closing the handle lets the lock go. Asked again through the same handle, a lock changes kind. A directory's handle is `IsADirectory`; any handle but a file's, `InvalidInput`. Only the handle |
+| **File locks** | `os_lock(h, exclusive: Bool) -> Int`: an **advisory** lock on the whole file `h` opened — exclusive, or shared with other shared locks — waiting until it can be had, a task parked meanwhile (*Blocking*); `0` or a status. `os_try_lock(h, exclusive)`: the same without waiting — `WouldBlock`'s status while another holds it. `os_unlock(h) -> Int`: `0`. A lock belongs to the **open file**: another `os_open_*` of the same path, in this process or another, is another holder, and closing the handle lets the lock go. Asked again through the same handle, a lock changes kind. A directory's handle is `IsADirectory`; any handle but a file's, `InvalidInput`. Only the handle |
 | **Authority** | `os_stdout`, `os_stderr`, `os_pid`, `os_lstat`, `os_chmod`, `os_realpath` and `os_mkdtemp` need an `IoCap` held; `os_spawn_in`, `os_spawn_with` and `os_kill_group` a `ProcessCap`; the rest only their handle. Every one has the `io` effect. Which program runs and in which directory — `os_spawn_in`'s and `os_spawn_with`'s first and third arguments — and the paths of `os_chmod` and `os_mkdtemp`, are the restricted sink (`N0372`) |
 | **Where** | Native programs on every hosted target: macOS (`flock`, `posix_spawn` with `posix_spawn_file_actions_addchdir_np`, `wait4`), Linux likewise, and the interpreter. On **Windows** (*Windows x86_64*): the locks are `LockFileEx`, enforced as well on other handles' reads and writes, and a second lock through one handle is another holder; there are no process groups, so flag `1` is `CREATE_NEW_PROCESS_GROUP` and `os_kill_group` ends the process `pgid` itself with exit code 1 for any `sig` but `0`; `os_chmod` keeps only the owner's write bit, as `_wchmod` does; a symbolic link is any reparse point, the device the volume's serial number and the inode the file index. On **Android** (API level 30), whose C library cannot start a program in another directory, a `dir` other than `""` answers `-ENOSYS`. On **WASI** (*WASI*): `os_stdout` and `os_stderr`; `os_lstat` by `path_filestat_get` without following, its permission bits `0o644` as `os_stat`'s are; `os_mkdtemp`, with no permissions to set; `os_chmod`, `os_realpath` and the locks answer `-ENOSYS`, as listing a directory does; and the process built-ins, which need what WASI preview 1 has not got, are refused by name, as tasks are. A **board** has no files and no processes and refuses them all by name |
 
@@ -5586,9 +5761,12 @@ and a built-in to do it is left for when the harness needs one.
 ### Not in Nazm 1.0, and unsupported rather than half-present
 <!-- id: not-in-v0-3 -->
 
-Labelled `break` and `continue`, mutable parameters, trait objects and dynamic dispatch, effect
+Mutable parameters, effect
 handlers, user-defined effects, and effect variables beyond one effect parameter per function. A
 program using any of them is refused rather than misparsed into something else.
+
+**Corrected 2027-01-01.** Labelled `break` and `continue` left this list (*Loop labels*, above), and so did trait
+objects and dynamic dispatch (*Trait objects*, above).
 
 **Corrected 2026-12-31.** `loop` and a `return` without a value left this list, which had not said so:
 both exist, in the interpreter and compiled.

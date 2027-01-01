@@ -759,7 +759,6 @@ fn supported() -> Str {
 fn reserved(p: Px, name: Str, span: Int) -> Bool {
     let mut why = "";
     if name == "for" { why = "`for` begins a loop, `for x in xs { … }`, and is not a name"; }
-    if name == "label" { why = "there are no loop labels; `break` leaves the innermost loop"; }
     if name == "mod" { why = "a file is the module; import one with `use \"other.nz\";`"; }
     if why == "" { return false; }
     report(p, "N0101", span, str_concat(ticked(name), " is not supported yet"), str_concat(ticked(name), " is reserved"),
@@ -2186,9 +2185,48 @@ fn type_name(p: Px) -> Int {
     out
 }
 
+// Whether `dyn` here begins a trait object (`language-step-9`, D5): a trait's name follows it on its line. It is a
+// name everywhere else.
+fn at_dyn(p: Px) -> Bool {
+    let i = pos(p) + 1;
+    if at_word(p, "dyn") == false || kat(p, i) != k_ident() { return false; }
+    if tat(p, i) == "requires" || tat(p, i) == "ensures" { return false; }
+    let mut j = eat_at(p, i - 1);
+    while j < sat(p, i) {
+        if str_byte(p.src, j) == 10 { return false; }
+        j = j + 1;
+    }
+    true
+}
+
+// `dyn Trait`, as the type of no name a program can write, `dyn …`, applied to the trait as written.
+fn dyn_type(p: Px) -> Int {
+    let t = p.t;
+    let word = peek_span(p);
+    bump(p);
+    if at_dyn(p) {
+        report(p, "N0100", peek_span(p), "expected a trait, found a second `dyn`", "", "a trait object names one trait: `dyn Show`");
+        return 0 - 1;
+    }
+    let named = type_name(p);
+    if named < 0 { return 0 - 1; }
+    let f = fs();
+    fa(f, "qualifier", sx_none(t));
+    fa(f, "function", sx_none(t));
+    fa(f, "name", sx_str(t, sx_dyn()));
+    fa(f, "name_span", word);
+    fa(f, "span", join(t, word, sx_field(t, named, "span")));
+    fa(f, "args", mk_some(t, mk_list(t, one(named))));
+    fa(f, "length", sx_none(t));
+    mk_struct(t, "TypeName", f)
+}
+
+pub fn sx_dyn() -> Str { "dyn …" }
+
 fn type_name_inner(p: Px) -> Int {
     let t = p.t;
     if at(p, k_fn()) { return fn_type(p); }
+    if at_dyn(p) { return dyn_type(p); }
     if at(p, k_lbracket()) { return array_type(p); }
     if at(p, k_lparen()) { return tuple_type(p); }
     let mut name_span = peek_span(p);
@@ -2576,6 +2614,16 @@ fn block_items(p: Px, deepest: Ints) -> Int {
 // statement, 2 the tail, 3 a `let … else` whose parts are in r1–r4.
 fn statement(p: Px, deepest: Ints) -> Int {
     let t = p.t;
+    // `name: while …`, `name: for …`, `name: loop { … }`: a loop a `break name` inside it may leave.
+    if at(p, k_ident()) && kat(p, pos(p) + 1) == k_colon() && loop_at(p, pos(p) + 2) {
+        let name = peek_text(p);
+        let span = peek_span(p);
+        bump(p);
+        bump(p);
+        let s = statement(p, deepest);
+        if s < 0 { return 0 - 1; }
+        return stmt(p, sx_text(t, s), labelled(t, sx_kid(t, s, 0), name, span));
+    }
     if at(p, k_let()) && plain_let_ahead(p) == false {
         let r = let_else(p);
         if r < 0 { return 0 - 1; }
@@ -2726,6 +2774,26 @@ fn left_open(p: Px, start: Int) -> Int {
     braces
 }
 
+// Whether a loop is written at token `i`.
+fn loop_at(p: Px, i: Int) -> Bool {
+    kat(p, i) == k_while() || word_at(p, i, "for") || (word_at(p, i, "loop") && kat(p, i + 1) == k_lbrace())
+}
+
+// The struct `n` again with its label: a loop's own, or the one a `break` or `continue` names. Written
+// only where there is one, so a tree without labels is what it was.
+fn labelled(t: Tree, n: Int, name: Str, span: Int) -> Int {
+    let f = fs();
+    let first = ints_get(t.first, n);
+    let mut i = 0;
+    while i < ints_get(t.count, n) {
+        fa(f, strs_get(t.names, first + i), ints_get(t.kids, first + i));
+        i = i + 1;
+    }
+    fa(f, "label", sx_str(t, name));
+    fa(f, "label_span", span);
+    mk_struct(t, sx_text(t, n), f)
+}
+
 fn loop_control(p: Px) -> Int {
     let t = p.t;
     let is_break = at(p, k_break());
@@ -2733,12 +2801,23 @@ fn loop_control(p: Px) -> Int {
     advance(p);
     let mut word = "continue";
     if is_break { word = "break"; }
+    // A name on the same line is the loop's label; on the next, it begins a statement.
+    let mut lname = "";
+    let mut label_span = 0 - 1;
+    if at(p, k_ident()) && line_break_before(p) == false {
+        lname = peek_text(p);
+        label_span = peek_span(p);
+        bump(p);
+    }
     let semi = expect(p, k_semi(), str_concat(str_concat("after `", word), "`"));
     if semi < 0 { return 0 - 1; }
     let f = fs();
     fa(f, "span", join(t, span, semi));
-    if is_break { return mk_struct(t, "Break", f); }
-    mk_struct(t, "Continue", f)
+    let mut variant = "Continue";
+    if is_break { variant = "Break"; }
+    let s = mk_struct(t, variant, f);
+    if label_span < 0 { return s; }
+    labelled(t, s, lname, label_span)
 }
 
 fn return_node(t: Tree, value: Int, span: Int) -> Int {
@@ -3222,8 +3301,17 @@ fn spawn_stmt(p: Px) -> Int {
     }
     if expect(p, k_lparen(), "to start the arguments") < 0 { return 0 - 1; }
     let args = ints_new();
+    // `give xs`: the argument is moved into the task. The word's span, for each argument it is before; `give` is a
+    // name everywhere else.
+    let gives = ints_new();
+    let mut given = false;
     if at(p, k_rparen()) == false {
         while true {
+            if at_word(p, "give") && kat(p, pos(p) + 1) == k_ident() {
+                ints_push(gives, peek_span(p));
+                bump(p);
+                given = true;
+            } else { ints_push(gives, sx_none(t)); }
             let e = expr(p);
             if e < 0 { return 0 - 1; }
             ints_push(args, e);
@@ -3238,6 +3326,8 @@ fn spawn_stmt(p: Px) -> Int {
     fa(f, "callee_span", callee_span);
     fa(f, "args", mk_list(t, args));
     fa(f, "span", join(t, start, end));
+    // Written only where there is one, so a tree without `give` is what it was.
+    if given { fa(f, "gives", mk_list(t, gives)); }
     mk_struct(t, "Spawn", f)
 }
 
@@ -3827,9 +3917,34 @@ fn call_node(t: Tree, qualifier: Int, callee: Str, callee_span: Int, type_args: 
     mk_struct(t, "Call", f)
 }
 
+// `dyn Trait(value)`: a trait object made of the value.
+fn dyn_value(p: Px) -> Int {
+    let t = p.t;
+    let ty = dyn_type(p);
+    if ty < 0 { return 0 - 1; }
+    if at(p, k_lparen()) == false || line_break_before(p) {
+        report(p, "N0100", peek_span(p), found_msg(p, "expected `(` after the trait of a `dyn`", pos(p)), "",
+                "a trait object is made of a value: `dyn Show(point)`");
+        return 0 - 1;
+    }
+    bump(p);
+    let value = expr(p);
+    if value < 0 { return 0 - 1; }
+    let depth = child(p);
+    let close = expect(p, k_rparen(), "after the value a `dyn` is made of");
+    if close < 0 { return 0 - 1; }
+    if built(p, depth + 1) == false { return 0 - 1; }
+    let f = fs();
+    fa(f, "ty", ty);
+    fa(f, "value", value);
+    fa(f, "span", join(t, sx_field(t, ty, "span"), close));
+    mk_struct(t, "Dyn", f)
+}
+
 fn ident_primary(p: Px, name0: Str, span0: Int) -> Int {
     let t = p.t;
     if reserved(p, name0, span0) { advance(p); return 0 - 1; }
+    if at_dyn(p) { return dyn_value(p); }
     advance(p);
     let mut qualifier = 0 - 1;
     let mut name = name0;
@@ -4556,6 +4671,7 @@ fn sx_push_children(t: Tree, e: Int, exprs: Ints, blocks: Ints, out: Strs) -> In
     if k == "Closure" { ints_push(blocks, sx_field(t, e, "body")); }
     if k == "Neg" || k == "Not" || k == "BitNot" || k == "Propagate" { ints_push(exprs, sx_field(t, e, "operand")); }
     if k == "Array" || k == "Tuple" { sx_push_all(exprs, sx_items(t, sx_field(t, e, "elems"))); }
+    if k == "Dyn" { ints_push(exprs, sx_field(t, e, "value")); }
     if k == "ArrayRepeat" {
         ints_push(exprs, sx_field(t, e, "value"));
         ints_push(exprs, sx_field(t, e, "count"));

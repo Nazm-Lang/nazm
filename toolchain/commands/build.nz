@@ -51,6 +51,8 @@ use "cc.nz"
 use "crosslink.nz"
 use "boardonly.nz"
 use "lockcheck.nz"
+use "workspace.nz"
+use "wsrun.nz"
 use "group.nz"
 use "archive.nz"
 use "buildrt.nz"
@@ -82,7 +84,7 @@ fn bd_summary_then(io: IoCap, o: Opts, status: Str, code: Int, with_map: Bool, a
 fn bd_summary_extra(io: IoCap, o: Opts, status: Str, code: Int, with_map: Bool, artifact: Str, stop: Bool, extra: Strs) -> Int {
     let library = os_env_get("NAZM_LIBRARY")
     let abs = fe_prefix(io, o.file) + o.file
-    let g = fx_check_module_in(abs, "", library, fe_host_os(), fe_host_arch(), io)
+    let g = fx_check_held(abs, "", strs_new(), strs_new(), library, fe_host_os(), fe_host_arch(), false, strs_new(), o.held, io)
     if !fx_carried(g) {
         eprint("nazm: not carried: " + fx_why(g) + nl())
         exit_with(6)
@@ -198,10 +200,16 @@ fn bd_os(t: Str) -> Str {
 }
 
 // Whether a build of `t` is linked on `host` by LLD and a kit (`crosslink.nz`): it makes a program, and the host's `clang`
-// links none for `t`. Linux links the other Linux architecture where its distribution's cross libraries are, as before.
+// links none for `t`.
 fn bd_needs_kit(o: Opts, t: Str, host: Str) -> Bool {
     let here = t == host || (bd_os(t) == "macos" && bd_os(host) == "macos") || (ut_contains(t, "-unknown-linux-gnu") && bd_os(host) == "linux")
     !here && !o.has_objects && !o.lib && t != "wasm32-wasip1"
+}
+
+// Whether `t` is the other Linux architecture on a Linux `host`. A kit links it where there is one. The host's `clang` does
+// with the distribution's cross libraries where there is none, and for what a kit cannot do: `--debug`, `--release`, TLS.
+fn bd_other_linux(o: Opts, t: Str, host: Str) -> Bool {
+    t != host && ut_ends(t, "-unknown-linux-gnu") && bd_os(host) == "linux" && !o.has_objects && !o.lib
 }
 
 // Whether a release build of `t` is hardened on `host`: macOS on macOS (stripped, signed), Linux on Linux
@@ -352,6 +360,10 @@ fn bd_preflight(io: IoCap, proc: ProcessCap, sp: SpawnCap, o: Opts) -> Str {
         if kit.why != "" { bd_early(io, o, "nazm: `" + t + "` cannot be linked here: " + kit.why, 4) }
         if o.debug { bd_early(io, o, "nazm: `--debug` is for a program of this system; `" + t + "` is another's: build it there, or without `--debug`", 5) }
     }
+    if bd_other_linux(o, t, host) && !o.debug && !o.release {
+        let kit = xl_find(io, proc, sp, t)
+        if !kit.absent && kit.why != "" { bd_early(io, o, "nazm: `" + t + "` cannot be linked here: " + kit.why, 4) }
+    }
     // From here the Rust build builds; what this driver does not carry, it says so.
     if o.backend == "cranelift" {
         bd_refuse(io, o, "`nazm build --backend cranelift` (Cranelift is not ported: `rewrite-in-nazm` decision 3; the backends are `llvm`, the default, and `nazm`)")
@@ -413,9 +425,13 @@ fn bd_package_error(io: IoCap, code: Str, message: Str, help: Str) -> Int {
 }
 
 // `verify_locked`: the lockfile beside the root manifest, held to the resolution (`lockcheck.nz`).
-fn bd_verify_locked(io: IoCap, o: Opts, packages: Packages) -> Int {
+fn bd_verify_locked(io: IoCap, proc: ProcessCap, sp: SpawnCap, o: Opts, packages: Packages) -> Int ! { io, spawn } {
     let dir = fe_canonical(io, strs_get(packages.dirs, pk_root_package(packages)))
-    let verdict = lk_verify(io, dir)
+    bd_lock_said(io, o, lk_verify(io, proc, sp, dir))
+}
+
+// What `lockcheck.nz` answered: nothing, a refusal, or its errors.
+fn bd_lock_said(io: IoCap, o: Opts, verdict: Str) -> Int {
     if fe_starts(verdict, "R") { bd_refuse(io, o, str_slice(verdict, 1, str_len(verdict))) }
     if fe_starts(verdict, "E") {
         eprint(str_slice(verdict, 1, str_len(verdict)))
@@ -436,10 +452,17 @@ pub fn bd_in_force(o: Opts, packages: Packages) -> Strs {
     out
 }
 
+// The registry's packages for the package in `dir`, resolved and checked, or the command ended.
+fn bd_held(io: IoCap, proc: ProcessCap, sp: SpawnCap, o: Opts, dir: Str) -> Strs ! { io, spawn } {
+    let held = strs_new()
+    bd_lock_said(io, o, lk_held(io, proc, sp, dir, held))
+    held
+}
+
 // A package's directory stands for its `main`; `--locked` holds the package to its lockfile; the profiles in
 // force are named (an unknown one is refused) and held once the program has checked (`prepare`). `o.file` becomes the entry. What this port does not carry — a manifest
-// it does not read, a restriction profile — is refused by name.
-pub fn bd_prepare(io: IoCap, o: Opts, entry_out: Strs) -> Packages {
+// it does not read, a restriction profile — is refused by name. `o.held` becomes the registry's packages.
+pub fn bd_prepare(io: IoCap, proc: ProcessCap, sp: SpawnCap, o: Opts, entry_out: Strs) -> Packages ! { io, spawn } {
     let mut file = o.file
     let named = file
     let prefix = fe_prefix(io, file)
@@ -464,9 +487,10 @@ pub fn bd_prepare(io: IoCap, o: Opts, entry_out: Strs) -> Packages {
         let declared = pk_normalise(pk_join(dir, strs_get(m.root, 0)))
         let source_root = fe_canonical(io, declared)
         if source_root == "" { bd_refuse(io, o, "a package without its source root") }
-        packages = pk_context(declared, io)
+        strs_take(o.held, bd_held(io, proc, sp, o, dir))
+        packages = pk_context_held(declared, o.held, io)
         if pk_packages_state(packages) != 1 { bd_refuse(io, o, "a package that does not resolve here: " + pk_packages_why(packages)) }
-        if o.locked { bd_verify_locked(io, o, packages) }
+        if o.locked { bd_verify_locked(io, proc, sp, o, packages) }
         if ints_get(m.has_main, 0) == 0 {
             bd_package_error(io, "N0509", "the package `" + strs_get(m.name, 0) + "` has no `main` to build or run", "`main = \"main.nz\"` under `[package]` names the entry module, relative to the root")
         }
@@ -480,7 +504,8 @@ pub fn bd_prepare(io: IoCap, o: Opts, entry_out: Strs) -> Packages {
     let root = pk_decide(abs, io)
     if pk_root_how(root) == 1 && !entry {
         packaged = true
-        packages = pk_context(pk_root_path(root), io)
+        strs_take(o.held, bd_held(io, proc, sp, o, pk_parent(pk_root_path(root))))
+        packages = pk_context_held(pk_root_path(root), o.held, io)
         if pk_packages_state(packages) != 1 { bd_refuse(io, o, "a package that does not resolve here: " + pk_packages_why(packages)) }
     }
     if packaged && pk_heap(packages, pk_root_package(packages)) >= 0 { bd_refuse(io, o, "a manifest's `heap-limit` (the build's heap limit is its own `--heap-limit`)") }
@@ -488,7 +513,7 @@ pub fn bd_prepare(io: IoCap, o: Opts, entry_out: Strs) -> Packages {
         eprint("nazm: `--locked` holds a package build to its lockfile, and `" + named + "` is not in a package" + nl())
         exit_with(5)
     }
-    if o.locked && !entry { bd_verify_locked(io, o, packages) }
+    if o.locked && !entry { bd_verify_locked(io, proc, sp, o, packages) }
     // `profile::enforce`: an unknown profile is refused before anything is checked; a package's own too; a
     // profile other than `general` is not carried.
     if o.has_profile {
@@ -727,7 +752,7 @@ fn bd_authority(text: Str) -> Str {
 fn bd_summary_facts(io: IoCap, o: Opts, f: Facts, which: Ints, status: Str, code: Int, with_map: Bool) -> Int {
     let library = os_env_get("NAZM_LIBRARY")
     let abs = fe_prefix(io, o.file) + o.file
-    let g = fx_check_module_in(abs, "", library, fe_host_os(), fe_host_arch(), io)
+    let g = fx_check_held(abs, "", strs_new(), strs_new(), library, fe_host_os(), fe_host_arch(), false, strs_new(), o.held, io)
     if !fx_carried(g) {
         eprint("nazm: not carried: " + fx_why(g) + nl())
         exit_with(6)
@@ -772,7 +797,7 @@ fn bd_front(io: IoCap, proc: ProcessCap, sp: SpawnCap, o: Opts, packages: Packag
             },
         }
     }
-    let f = if o.lib { fx_check_module_in(abs, "", library, bd_os(target), bd_arch(target), io) } else { fx_check_over_whole(abs, "", over_paths, over_texts, library, bd_os(target), bd_arch(target), io) }
+    let f = fx_check_held(abs, "", over_paths, over_texts, library, bd_os(target), bd_arch(target), !o.lib, strs_new(), o.held, io)
     if fx_refusal(f) != "" {
         let why = fx_refusal(f)
         let unreadable = ut_starts(why, "could not read") || ut_ends(why, "is not a directory")
@@ -812,7 +837,7 @@ fn bd_front(io: IoCap, proc: ProcessCap, sp: SpawnCap, o: Opts, packages: Packag
     // The rules of the profiles in force (`profile::enforce`), before the command says anything of its own.
     let in_force = bd_in_force(o, packages)
     if strs_len(in_force) > 0 && !o.lib {
-        pf_enforce(io, proc, sp, f, abs, names, in_force, o.locked || (packaged && pf_lock_ok(io, packages)), false)
+        pf_enforce(io, proc, sp, f, abs, names, in_force, o.locked || (packaged && pf_lock_ok(io, proc, sp, packages)), false)
     }
     // The output may not be written over the program's own source or any module it loads.
     let files = strs_new()
@@ -1877,6 +1902,13 @@ fn bd_sized_threshold() -> Int { 114688 }
 
 pub fn build_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: VouchCap, c: Cli) -> Int {
     let mut o = bo_read(io, c)
+    if ws_given(io, o.file) || cli_present(c, bi_member()) {
+        if strs_len(o.links) + (if o.has_objects { 1 } else { 0 }) + (if o.has_provenance { 1 } else { 0 }) + (if o.has_sbom { 1 } else { 0 }) > 0 {
+            eprint("nazm: `--link`, `--objects`, `--provenance` and `--sbom` are for one program; build the member by its own directory" + nl())
+            exit_with(5)
+        }
+        return wr_each(io, proc, sp, c, "build", o.file, bi_member(), bi_out())
+    }
     if !bo_backend_given(c) {
         o.backend = bd_default_backend(io, proc, sp, o)
         o.implicit = o.backend == "nazm" && os_env_get("NAZM_BACKEND") == ""
@@ -1909,7 +1941,7 @@ fn bd_offset(text: Str, line: Int, col: Int) -> Int {
 fn bd_endless(io: IoCap, o: Opts, target: Str, said: Str) -> Int {
     let prefix = fe_prefix(io, o.file)
     let abs = prefix + o.file
-    let f = fx_check_over_whole(abs, "", strs_new(), strs_new(), os_env_get("NAZM_LIBRARY"), bd_os(target), bd_arch(target), io)
+    let f = fx_check_held(abs, "", strs_new(), strs_new(), os_env_get("NAZM_LIBRARY"), bd_os(target), bd_arch(target), true, strs_new(), o.held, io)
     let d = fx_diags(f)
     let first = dg_len(d)
     let help = if o.run {
@@ -1960,7 +1992,7 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
     let mut o = o0
     let clock = bd_clock(tm)
     let entry = strs_new()
-    let packages = bd_prepare(io, o, entry)
+    let packages = bd_prepare(io, proc, sp, o, entry)
     if strs_len(entry) > 0 { o.file = strs_get(entry, 0) }
     // The hidden `--harness` argument is `run`'s and `test`'s (slice 7): a malformed one is a usage error.
     if o.has_harness {
@@ -1985,7 +2017,8 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
     let cc = cc_driver(io, proc, sp, target)
     let host = bd_host()
     let cross = bd_cross(target, host)
-    let kit = if bd_needs_kit(o, target, host) { xl_find(io, proc, sp, target) } else { xl_none("") }
+    let other_linux = bd_other_linux(o, target, host)
+    let kit = if bd_needs_kit(o, target, host) || (other_linux && !o.debug && !o.release) { xl_find(io, proc, sp, target) } else { xl_none("") }
     // A backend the driver is to choose by the program's size (`bd_default_backend`) is settled after the front end, below;
     // until then the generator is not looked for, and its image not scanned.
     let sized = o.sized
@@ -2041,6 +2074,7 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
     if o.no_moves { strs_push(pargs, "--no-moves") }
     if o.no_borrows { strs_push(pargs, "--no-borrows") }
     if o.no_regions { strs_push(pargs, "--no-regions") }
+    if o.no_niche { strs_push(pargs, "--no-niche") }
     // The hints only matter when clang optimises: at -O0 (the default) the text stays the seed's.
     if o.no_unroll_hints || o.opt == 0 { strs_push(pargs, "--no-unroll-hints") }
     // The range analysis (`toolchain/pipeline/range.nz`) only when optimising, as the hints: at -O0 the text stays the seed's.
@@ -2357,7 +2391,7 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
                 print(bd_report(how, modules, tally_units, compiled, reused, rejected, stored, instances, compiled_instances, reused_instances, false) + nl())
             }
             if !o.summary { eprint("nazm: wrote " + int_to_str(strs_len(all)) + " objects for " + target + " to " + o.objects + "; link them as " + o.objects + "/link.txt says" + nl()) }
-            return bd_provenance(io, proc, sp, v, o, target, output, packages, nzcg)
+            return bd_provenance(io, proc, sp, v, o, kit, target, output, packages, nzcg)
         }
         wasi_libs = libs
         for i in 0..strs_len(listed) { strs_push(wasi_objects, ut_join(objdir, strs_get(listed, i))) }
@@ -2404,13 +2438,18 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
     let engine_libs = tls || (o.has_runtime && bd_os(target) == "windows")
     if (!linked.started || linked.status != 0) && engine_libs && !(o.lib && !o.shared) {
         let t = if kit.lld != "" && bd_os(target) != "windows" { strs_new() } else { bd_tls_args(io, target) }
-        if kit.lld != "" && bd_os(target) != "windows" {
+        if other_linux && kit.lld != "" {
+            let libs = bd_tls_args(io, target)
+            for l in system { strs_push(libs, l) }
+            result = bd_link(io, proc, sp, cc, target, cross, exe, objects, o.links, libs, o.opt, whole, lto, o.release)
+        }
+        if kit.lld != "" && bd_os(target) != "windows" && (!result.started || result.status != 0) {
             bd_remove(io, work)
             bd_fail(io, o, "nazm: this program uses TLS, and the kit for `" + target + "` has not that system's TLS libraries yet: build it there, or with `--objects DIR`", 4)
         }
         if strs_len(t) > 0 && ut_starts(strs_get(t, 0), "!") {
             eprint("nazm: " + str_slice(strs_get(t, 0), 1, str_len(strs_get(t, 0))) + nl())
-        } else {
+        } else if !other_linux || kit.lld == "" {
             result = if kit.lld != "" {
                 for l in system { strs_push(t, l) }
                 bd_run(io, proc, sp, kit.lld, xl_args(target, kit.dir, exe, objects, o.links, t), true, strs_new())
@@ -2497,7 +2536,7 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
     let after = o.has_provenance || o.has_sbom
     if o.summary {
         bd_summary_then(io, o, "success", 0, true, "{\"path\":" + bd_json_str(output) + "}", !after)
-        return bd_provenance(io, proc, sp, v, o, target, output, packages, nzcg)
+        return bd_provenance(io, proc, sp, v, o, kit, target, output, packages, nzcg)
     }
     bd_mark(tm, clock, "link")
     if o.report {
@@ -2506,15 +2545,15 @@ pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: Vouch
     if o.timings { eprint(bd_timings(tm, clock) + nl()) }
     if authority != "" { eprint(authority + nl()) }
     print(output + nl())
-    bd_provenance(io, proc, sp, v, o, target, output, packages, nzcg)
+    bd_provenance(io, proc, sp, v, o, kit, target, output, packages, nzcg)
 }
 
 // `provenance::write`: the record, the SBOM and the attestation, as asked, after a build that succeeded.
-fn bd_provenance(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, o: Opts, target: Str, output: Str, packages: Packages, nzcg: Str) -> Int {
+fn bd_provenance(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, o: Opts, kit: XlKit, target: Str, output: Str, packages: Packages, nzcg: Str) -> Int {
     if !o.has_provenance && !o.has_sbom { return 0 }
     let root = if pk_packages_state(packages) == 1 { fe_canonical(io, strs_get(packages.dirs, pk_root_package(packages))) } else { "" }
     let abi = bd_runtime_abi(io, o, proc, sp)
-    let code = bpv_write(io, proc, sp, v, o, cc_driver(io, proc, sp, target), target, output, root, abi, nzcg, version_text())
+    let code = bpv_write(io, proc, sp, v, o, cc_driver(io, proc, sp, target), kit, target, output, root, abi, nzcg, version_text())
     if code != 0 { exit_with(code) }
     0
 }

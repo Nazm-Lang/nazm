@@ -7,7 +7,7 @@
 // A manifest is read as the subset of TOML the reference's manifests are written in: comments,
 // `[package]` and `[dependencies]` tables, `key = "string"`, one-line inline tables and arrays of
 // strings. Whatever lies outside that subset, and every part of the package system the front end
-// does not carry yet — registry dependencies, `[registry]`, features, a `heap-limit`, a profile —
+// does not carry yet — features, a profile —
 // is not guessed at: the answer is "unsupported", and the driver stops. A path is compared as text,
 // normalised, where the reference compares canonical paths: a package reached through a symbolic
 // link is one this front end may see differently (as `load.nz` says of modules).
@@ -31,6 +31,8 @@ pub struct Manifest {
     dnames: Strs,
     dpaths: Strs,
     dversions: Strs,
+    // Per dependency, 1 where it is the registry's: it has no path, and its version is a requirement.
+    dregistry: Ints,
 }
 
 fn pk_cat3(a: Str, b: Str, c: Str) -> Str { str_concat(str_concat(a, b), c) }
@@ -72,7 +74,7 @@ fn pk_find(xs: Strs, s: Str) -> Int {
 
 fn new_manifest() -> Manifest {
     let m = Manifest(state: ints_new(), why: strs_new(), name: strs_new(), version: strs_new(), root: strs_new(), main: strs_new(), has_main: ints_new(),
-            profile: strs_new(), heap: ints_new(), declared: strs_new(), dnames: strs_new(), dpaths: strs_new(), dversions: strs_new());
+            profile: strs_new(), heap: ints_new(), declared: strs_new(), dnames: strs_new(), dpaths: strs_new(), dversions: strs_new(), dregistry: ints_new());
     ints_push(m.heap, 0 - 1);
     strs_push(m.declared, "");
     ints_push(m.state, 1);
@@ -330,6 +332,7 @@ pub fn pk_parse(text: Str) -> Manifest {
     let dn = strs_new();
     let dp = strs_new();
     let dv = strs_new();
+    let dr = ints_new();
     let mut i = 0;
     while i < strs_len(lines) {
         let line = strs_get(lines, i);
@@ -353,9 +356,8 @@ pub fn pk_parse(text: Str) -> Manifest {
                 table = strs_get(names, 0);
                 if pk_find(tables, table) >= 0 { invalid(m, pk_cat3("the table `", table, "` is defined twice")); }
                 strs_push(tables, table);
-                if table == "registry" { return unsupported_m(m, "a manifest's `[registry]`"); }
                 if table == "package" { has_package = true; }
-                if table != "package" && table != "dependencies" && table != "features" { invalid(m, pk_cat3("unknown field `", table, str_concat("`", ", expected one of `schema`, `package`, `dependencies`, `registry`, `features`"))); }
+                if table != "package" && table != "dependencies" && table != "registry" && table != "features" { invalid(m, pk_cat3("unknown field `", table, str_concat("`", ", expected one of `schema`, `package`, `dependencies`, `registry`, `features`"))); }
             } else {
                 let keys = strs_new();
                 let mut j = read_key(line, at, keys);
@@ -421,6 +423,13 @@ pub fn pk_parse(text: Str) -> Manifest {
                         }
                     }
                 }
+                if table == "registry" {
+                    if key != "path" {
+                        invalid(m, pk_cat3("unknown field `", key, "`, expected `path`"));
+                    } else {
+                        if kind != 1 { invalid(m, "`path` is not a string"); }
+                    }
+                }
                 if table == "features" {
                     if kind != 2 {
                         invalid(m, pk_cat3("the feature `", key, "` is not an array of strings"));
@@ -477,10 +486,10 @@ pub fn pk_parse(text: Str) -> Manifest {
                             q = q + 1;
                         }
                         if has_version_d == false { invalid(m, "missing field `version`"); }
-                        if has_path == false { return unsupported_m(m, "a registry dependency"); }
                         strs_push(dn, key);
                         strs_push(dp, path);
                         strs_push(dv, version);
+                        ints_push(dr, if has_path { 0 } else { 1 });
                     }
                 }
             }
@@ -491,6 +500,7 @@ pub fn pk_parse(text: Str) -> Manifest {
     if has_package == false { return invalid_m(m, "missing field `package`"); }
     if has_name == false { return invalid_m(m, "missing field `name`"); }
     if has_version == false { return invalid_m(m, "missing field `version`"); }
+    if pk_find(tables, "registry") >= 0 && pk_find(seen, "registry.path") < 0 { return invalid_m(m, "missing field `path`"); }
     if schema != "nazm.package/1" { return invalid_m(m, pk_cat3("the schema is `", schema, "`; this compiler reads `nazm.package/1`")); }
     let name = strs_get(m.name, 0);
     if pk_valid_name(name) == false {
@@ -559,12 +569,21 @@ pub fn pk_parse(text: Str) -> Manifest {
         let w = pk_find(dn, dname);
         if pk_valid_name(dname) == false { return invalid_m(m, pk_cat3("`", dname, "` is not a package name")); }
         if dname == name { return invalid_m(m, pk_cat3("`", dname, "` depends on itself")); }
-        let dvs = pk_version(strs_get(dv, w));
+        let mut dversion = strs_get(dv, w);
+        if ints_get(dr, w) == 1 && str_len(dversion) > 0 {
+            let sign = str_byte(dversion, 0);
+            if sign == 61 || sign == 94 || sign == 126 { dversion = str_slice(dversion, 1, str_len(dversion)); }
+        }
+        let dvs = pk_version(dversion);
+        if dvs == 0 && ints_get(dr, w) == 1 {
+            return invalid_m(m, pk_cat3(pk_cat3("the dependency `", dname, "`'s version `"), strs_get(dv, w), "` is not a requirement: `1.2.3`, `=1.2.3`, `^1.2.3` or `~1.2.3`"));
+        }
         if dvs == 0 { return invalid_m(m, pk_cat3("the dependency `", dname, "`'s version is not MAJOR.MINOR.PATCH")); }
         if dvs < 0 { return unsupported_m(m, "a version this front end does not read"); }
         strs_push(m.dnames, dname);
         strs_push(m.dpaths, strs_get(dp, w));
         strs_push(m.dversions, strs_get(dv, w));
+        ints_push(m.dregistry, ints_get(dr, w));
         d = d + 1;
     }
     m
@@ -879,17 +898,22 @@ struct Found {
     efrom: Ints,
     path: Strs,
     why: Strs,
+    held: Strs,
 }
 
 // `package_context`: the package whose declared source root `source_root` is, resolved with its
 // dependencies, or none for a compilation that is not a package's.
-pub fn pk_context(source_root: Str, io: IoCap) -> Packages {
+pub fn pk_context(source_root: Str, io: IoCap) -> Packages { pk_context_held(source_root, strs_new(), io) }
+
+// The same with the registry's packages: `held` names each one, its version and its directory, three strings each, chosen and checked by
+// the command (`toolchain/commands/held.nz`). This front end reads no registry: a registry dependency not in `held` is refused by name.
+pub fn pk_context_held(source_root: Str, held: Strs, io: IoCap) -> Packages {
     let p = pk_none();
     let dir = pk_parent(source_root);
     if dir == "" { return p; }
     if file_exists(pk_join(dir, "nazm.toml")) == false { return p; }
     let f = Found(dirs: strs_new(), names: strs_new(), ms: vec_new[Manifest](), edges: strs_new(), eto: ints_new(), efrom: ints_new(), path: strs_new(),
-            why: strs_new());
+            why: strs_new(), held: held);
     let root = visit(f, dir, "", "", "", io);
     if root < 0 { return refuse(p, strs_get(f.why, 0)); }
     // Sorted by name: the order a lockfile lists them in, and the only order anything sees.
@@ -1001,7 +1025,20 @@ fn visit(f: Found, dir_in: Str, wanted: Str, version: Str, by: Str, io: IoCap) -
     strs_push(f.path, dir);
     let mut k = 0;
     while k < strs_len(m.dnames) {
-        let child = visit(f, pk_join(dir, strs_get(m.dpaths, k)), strs_get(m.dnames, k), strs_get(m.dversions, k), name, io);
+        let mut from = pk_join(dir, strs_get(m.dpaths, k));
+        let mut wants = strs_get(m.dversions, k);
+        if ints_get(m.dregistry, k) == 1 {
+            let mut h = 0;
+            let mut at = 0 - 1;
+            while h + 2 < strs_len(f.held) {
+                if strs_get(f.held, h) == strs_get(m.dnames, k) { at = h; }
+                h = h + 3;
+            }
+            if at < 0 { return fail(f, pk_cat3("a registry dependency this command does not take: `", strs_get(m.dnames, k), "`")); }
+            wants = strs_get(f.held, at + 1);
+            from = strs_get(f.held, at + 2);
+        }
+        let child = visit(f, from, strs_get(m.dnames, k), wants, name, io);
         if child < 0 { return 0 - 1; }
         strs_push(f.edges, strs_get(m.dnames, k));
         ints_push(f.efrom, index);

@@ -1,0 +1,209 @@
+// `nazm audit`: a package's locked versions against a database of security advisories
+// (`openspec/changes/packages/design.md`, B).
+//
+// Whatever keeps it from checking is a failure, said as such: a database that is missing, not valid or old, and a
+// lockfile that is missing or not the project's. It ends with 0 only where every locked package was looked up.
+
+use "@std/time"
+use "cli.nz"
+use "pkg.nz"
+use "held.nz"
+use "toml.nz"
+use "trust.nz"
+use "util.nz"
+use "../../compiler/diag.nz"
+
+fn nl() -> Str { str_from_byte(10) }
+
+pub fn audit_cli() -> Cli {
+    let c = cli_command("audit", "Look up every package in a lockfile in a local database of security advisories; a finding ends it with status 1, and so does "
+            + "anything that kept it from checking", "")
+    cli_positional(c, "DIR", true, false, true, "The package's or the workspace's directory, holding `nazm.lock`", "")
+    cli_required_option(c, "db", "PATH", true, "The database: an `advisories.toml`, or the directory that holds it")
+    cli_flag(c, "", "json", "One `nazm.audit/1` object on stdout", "")
+    let age = cli_option(c, "", "max-age", "DAYS", false, "30", true, "Refuse a database updated longer ago than this", "")
+    cli_numeric(c, age)
+    cli_list(c, "", "ignore", "ID", ",", "An advisory that is not to fail the command; it is still printed, as ignored", "")
+    c
+}
+
+struct Db {
+    updated: Strs,
+    id: Strs,
+    package: Strs,
+    severity: Strs,
+    title: Strs,
+    // The ranges, newline-joined; the versions that fix it, comma-joined.
+    affected: Strs,
+    fixed: Strs,
+    url: Strs,
+    withdrawn: Ints,
+}
+
+// Whether `v` satisfies each comparator of `range` (1), does not (0), or the range is not one (-1).
+fn in_range(range: Str, v: Str) -> Int {
+    let mut all = 1
+    let parts = text_split(range, ",")
+    for i in 0..strs_len(parts) {
+        let p = ut_trim(strs_get(parts, i))
+        let two = ut_starts(p, "<=") || ut_starts(p, ">=")
+        let op = str_slice(p, 0, if two { 2 } else if str_len(p) > 0 { 1 } else { 0 })
+        let bound = str_slice(p, str_len(op), str_len(p))
+        if !(two || op == "<" || op == ">" || op == "=") || !ver_ok(bound) { return 0 - 1 }
+        let c = ver_cmp(v, bound)
+        let holds = if op == "<" { c < 0 } else if op == ">" { c > 0 } else if op == "=" { c == 0 } else if op == "<=" { c <= 0 } else { c >= 0 }
+        if !holds { all = 0 }
+    }
+    all
+}
+
+// No control character: what is printed cannot move the terminal.
+fn plain(s: Str) -> Bool {
+    for i in 0..str_len(s) { if str_byte(s, i) < 32 || str_byte(s, i) == 127 { return false } }
+    true
+}
+
+fn need(out: Ints, flags: Str) -> Ints {
+    for i in 0..str_len(flags) { ints_push(out, str_byte(flags, i) - 48) }
+    out
+}
+
+// The database in `text`, into `db`; why it is not one, or "".
+fn db_read(text: Str, db: Db) -> Str {
+    let t = tm_parse(text)
+    if !tm_ok(t) { return if tm_message(t) != "" { tm_message(t) } else { "TOML this `nazm` does not read: " + tm_why(t) } }
+    let o = ints_new()
+    let why = read_struct(t, 0, fields("schema", "updated", "count", "advisory", "", ""), "ssiv", need(ints_new(), "1110"), o)
+    if why != "" { return why }
+    if tm_text(t, ints_get(o, 0)) != "nazm.advisory-db/1" { return "the schema is `" + tm_text(t, ints_get(o, 0)) + "`; this `nazm` reads `nazm.advisory-db/1`" }
+    strs_push(db.updated, tm_text(t, ints_get(o, 1)))
+    let names = strs_new()
+    for n in ["id", "package", "severity", "title", "affected", "fixed", "url", "withdrawn"] { strs_push(names, n) }
+    let mut a = if ints_get(o, 3) >= 0 { tm_first(t, ints_get(o, 3)) } else { 0 - 1 }
+    while a >= 0 {
+        if tm_kind(t, a) != tm_table() { return "`advisory` is not an array of tables" }
+        let e = ints_new()
+        let bad = read_struct(t, a, names, "ssssaasb", need(ints_new(), "11111100"), e)
+        if bad != "" { return "advisory " + int_to_str(strs_len(db.id) + 1) + ": " + bad }
+        let id = tm_text(t, ints_get(e, 0))
+        if id == "" || !plain(id) { return "advisory " + int_to_str(strs_len(db.id) + 1) + " has no plain `id`" }
+        let at = "`" + id + "`: "
+        for k in 0..strs_len(db.id) { if strs_get(db.id, k) == id { return at + "listed twice" } }
+        let severity = tm_text(t, ints_get(e, 2))
+        if !name_ok(tm_text(t, ints_get(e, 1))) { return at + "the `package` is not a package name" }
+        if severity != "low" && severity != "medium" && severity != "high" && severity != "critical" { return at + "the `severity` is not `low`, `medium`, `high` or `critical`" }
+        let url = if ints_get(e, 6) >= 0 { tm_text(t, ints_get(e, 6)) } else { "" }
+        if !plain(tm_text(t, ints_get(e, 3))) || !plain(url) { return at + "a control character" }
+        let ranges = strs_new()
+        let mut r = tm_first(t, ints_get(e, 4))
+        while r >= 0 {
+            if in_range(tm_text(t, r), "0.0.0") < 0 { return at + "an `affected` range that is not one: comparisons as `>=1.0.0, <1.2.3`" }
+            strs_push(ranges, tm_text(t, r))
+            r = tm_next(t, r)
+        }
+        if strs_len(ranges) == 0 { return at + "`affected` is empty" }
+        let fixed = strs_new()
+        r = tm_first(t, ints_get(e, 5))
+        while r >= 0 {
+            if !ver_ok(tm_text(t, r)) { return at + "a `fixed` that is not a version" }
+            strs_push(fixed, tm_text(t, r))
+            r = tm_next(t, r)
+        }
+        strs_push(db.id, id)
+        strs_push(db.package, tm_text(t, ints_get(e, 1)))
+        strs_push(db.severity, severity)
+        strs_push(db.title, tm_text(t, ints_get(e, 3)))
+        strs_push(db.affected, str_join(ranges, nl()))
+        strs_push(db.fixed, str_join(fixed, ", "))
+        strs_push(db.url, url)
+        ints_push(db.withdrawn, if ints_get(e, 7) >= 0 && tm_text(t, ints_get(e, 7)) == "true" { 1 } else { 0 })
+        a = tm_next(t, a)
+    }
+    if pkg_count(tm_text(t, ints_get(o, 2))) != strs_len(db.id) {
+        return "`count` is " + tm_text(t, ints_get(o, 2)) + " and the file holds " + int_to_str(strs_len(db.id)) + ": a part of it is missing"
+    }
+    ""
+}
+
+fn quoted(s: Str) -> Str { json_str(s) }
+
+// The command ends unable to say anything: the reason, and that nothing was checked.
+fn unchecked(io: IoCap, json: Bool, why: Str, code: Int) -> Int {
+    if json { print("{\"schema\":\"nazm.audit/1\",\"status\":\"not_checked\",\"reason\":" + quoted(why) + "}" + nl()) }
+    eprint("nazm: nothing was checked: " + why + nl())
+    exit_with(code)
+    code
+}
+
+pub fn audit_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, c: Cli) -> Int {
+    cli_parse(io, c)
+    let dir = cli_value(c, 0)
+    let json = cli_present(c, 2)
+    let given = cli_value(c, 1)
+    let path = if ut_kind(io, given) == 1 { ut_join(given, "advisories.toml") } else { given }
+    let unread = if ut_kind(io, path) == 2 { "it is not a file" } else { ut_read_error(io, path, true) }
+    if unread != "" { return unchecked(io, json, "the advisory database `" + path + "`: " + unread, 3) }
+    if pkg_size(io, path) > 16777216 { return unchecked(io, json, "the advisory database `" + path + "` is over 16 MiB", 1) }
+    let db = Db(updated: strs_new(), id: strs_new(), package: strs_new(), severity: strs_new(), title: strs_new(), affected: strs_new(), fixed: strs_new(),
+            url: strs_new(), withdrawn: ints_new())
+    let why = db_read(read_file(path), db)
+    if why != "" { return unchecked(io, json, "`" + path + "` is not an advisory database: " + why, 1) }
+    let updated = strs_get(db.updated, 0)
+    let day = day_of(updated)
+    if day < 0 { return unchecked(io, json, "`" + path + "`: `updated` is not a date", 1) }
+    let age = time_wall(tm).unix_nanos / 86400000000000 - day
+    if age < 0 - 1 { return unchecked(io, json, "`" + path + "` says it was updated on " + updated + ", which is in the future", 1) }
+    if age > pkg_count(cli_value(c, 3)) {
+        return unchecked(io, json, "`" + path + "` was updated on " + updated + ", " + int_to_str(age) + " days ago; `--max-age` allows " + cli_value(c, 3), 1)
+    }
+    let ignored = cli_values(c, 4)
+    for i in 0..strs_len(ignored) {
+        let mut known = false
+        for k in 0..strs_len(db.id) { if strs_get(db.id, k) == strs_get(ignored, i) { known = true } }
+        if !known { return unchecked(io, json, "`--ignore " + strs_get(ignored, i) + "`: the database has no such advisory", 1) }
+    }
+    // The lockfile, held to the project as `--locked` holds it.
+    let d = dgs_new()
+    let g = hd_resolve(io, proc, sp, dir, 0 - 1, 0 - 1, strs_new(), d)
+    if dgs_why(d) == "" && dgs_len(d) == 0 { graph_verify_locked(io, g, graph_lock_path(g), d) }
+    if dgs_why(d) != "" { return unchecked(io, json, "not carried: " + dgs_why(d), 6) }
+    if dgs_len(d) > 0 {
+        eprint(dgs_text(d))
+        return unchecked(io, json, "the packages are not the ones a lockfile records: " + strs_get(d.message, 0), 1)
+    }
+    let found = strs_new()
+    let text = strs_new()
+    let mut failing = 0
+    for p in 0..graph_len(g) {
+        for a in 0..strs_len(db.id) {
+            if strs_get(db.package, a) != strs_get(g.name, p) || ints_get(db.withdrawn, a) == 1 { continue }
+            let ranges = text_split(strs_get(db.affected, a), nl())
+            let mut hit = false
+            for r in 0..strs_len(ranges) { if in_range(strs_get(ranges, r), strs_get(g.version, p)) == 1 { hit = true } }
+            if !hit { continue }
+            let mut passed = false
+            for i in 0..strs_len(ignored) { if strs_get(ignored, i) == strs_get(db.id, a) { passed = true } }
+            if !passed { failing += 1 }
+            let fixed = strs_get(db.fixed, a)
+            strs_push(text, strs_get(db.id, a) + " (" + strs_get(db.severity, a) + (if passed { ", ignored" } else { "" }) + "): " + strs_get(g.name, p) + " "
+                    + strs_get(g.version, p) + ": " + strs_get(db.title, a) + nl()
+                    + "  " + (if fixed == "" { "no version fixes it" } else { "fixed in " + fixed }) + "; taken from " + strs_get(g.source, p) + nl()
+                    + (if strs_get(db.url, a) == "" { "" } else { "  " + strs_get(db.url, a) + nl() }))
+            strs_push(found, "{\"id\":" + quoted(strs_get(db.id, a)) + ",\"package\":" + quoted(strs_get(g.name, p)) + ",\"version\":" + quoted(strs_get(g.version, p))
+                    + ",\"source\":" + quoted(strs_get(g.source, p)) + ",\"severity\":" + quoted(strs_get(db.severity, a)) + ",\"title\":" + quoted(strs_get(db.title, a))
+                    + ",\"fixed\":" + quoted(fixed) + ",\"url\":" + quoted(strs_get(db.url, a)) + ",\"ignored\":" + (if passed { "true" } else { "false" }) + "}")
+        }
+    }
+    let n = graph_len(g)
+    if json {
+        print("{\"schema\":\"nazm.audit/1\",\"status\":\"" + (if failing > 0 { "findings" } else { "clean" }) + "\",\"updated\":" + quoted(updated) + ",\"advisories\":"
+                + int_to_str(strs_len(db.id)) + ",\"packages\":" + int_to_str(n) + ",\"findings\":[" + str_join(found, ",") + "]}" + nl())
+    } else {
+        print(str_join(text, ""))
+        print("nazm: looked up " + int_to_str(n) + " package" + ut_plural(n) + " among " + int_to_str(strs_len(db.id)) + " advisor" + (if strs_len(db.id) == 1 { "y" } else { "ies" })
+                + " of " + updated + ": " + (if failing == 0 { "no finding" } else { int_to_str(failing) + " finding" + ut_plural(failing) })
+                + (if strs_len(found) > failing { ", " + int_to_str(strs_len(found) - failing) + " ignored" } else { "" }) + nl())
+    }
+    if failing > 0 { exit_with(1) }
+    0
+}

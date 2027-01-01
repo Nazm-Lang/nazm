@@ -1,0 +1,52 @@
+// Files and directories, as every system answers them: `toolchain/commands/tests/cross-build.sh` builds this for another
+// system and compares what it writes there with what the same program writes here.
+use "@std/file"
+use "@std/ioerror"
+use "@std/sort"
+
+fn said[T](r: Result[T, IoError]) -> Str {
+    match r {
+        Result.Ok(value: _) => "ok",
+        Result.Err(error: e) => match e.kind {
+            IoErrorKind.NotFound => "not found",
+            IoErrorKind.AlreadyExists => "already exists",
+            IoErrorKind.DirectoryNotEmpty => "not empty",
+            IoErrorKind.NotADirectory => "not a directory",
+            _ => "something else",
+        },
+    }
+}
+
+fn main(io: IoCap) -> Int ! { io } {
+    println("make: " + said(dir_create_all(io, "d/e")) + ", again: " + said(dir_create(io, "d/e")))
+    match file_create(io, "d/e/one") {
+        Result.Ok(value: f) => {
+            file_write_str(f, "first\nsecond\n")
+            file_seek(f, 6)
+            file_write_str(f, "SECOND")
+            println("at " + (match file_position(f) { Result.Ok(value: n) => int_to_str(n), Result.Err(error: _) => "?" }))
+            println("locked: " + said(file_lock(f, true)) + ", synced: " + said(file_sync(f)) + ", closed: " + said(file_close(f)))
+        }
+        Result.Err(error: _) => println("no file"),
+    }
+    for line in file_lines(io, "d/e/one") { println("line " + line) }
+    match file_metadata(io, "d/e/one") {
+        Result.Ok(value: m) => println("size " + int_to_str(m.size)),
+        Result.Err(error: _) => println("no metadata"),
+    }
+    println("new over old: " + said(file_create_new(io, "d/e/one")) + ", missing: " + said(file_open(io, "d/none")) + ", a full directory: " + said(dir_remove(io, "d")))
+    println("replaced: " + said(file_replace_atomic(io, "d/e/one", bytes_from_str("whole"))) + ", renamed: " + said(file_rename(io, "d/e/one", "d/two \u{e9}")))
+    match file_read_all(io, "d/two \u{e9}") {
+        Result.Ok(value: b) => println("holds " + bytes_to_str(b)),
+        Result.Err(error: _) => println("unreadable"),
+    }
+    match dir_list(io, "d") {
+        Result.Ok(value: names) => {
+            for n in strs_sort(names) { println("in d: " + n) }
+            0
+        }
+        Result.Err(error: _) => println("no list"),
+    }
+    println("removed: " + said(file_remove(io, "d/two \u{e9}")) + ", " + said(dir_remove(io, "d/e")) + ", " + said(dir_remove(io, "d")) + ", then " + said(file_metadata(io, "d")))
+    0
+}

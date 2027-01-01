@@ -1313,6 +1313,40 @@ fn reaches(g: Gx, entry: Vec[Ints]) -> Ints {
     now
 }
 
+/// What reaches another task holds no storage but what was given (`language-step-9`, D2): an operand of a `spawn` or a
+/// `chan_give` whose type can hold some is a temporary only `give` assigns, and the channels that copy take none.
+fn handed_over(v: Vx) {
+    let given = ints_new()
+    for l in v.f.locals { ints_push(given, 0) }
+    for b in v.f.blocks {
+        for s in b.stmts {
+            match s {
+                Stmt.Assign(dst: d, value: Rvalue.Primitive(op: op, elem: _, args: _), unwind: _) => { ints_set(given, d, ints_get(given, d) | (if op == "give" { 1 } else { 2 })) },
+                Stmt.Assign(dst: d, value: _, unwind: _) => { ints_set(given, d, 2) },
+                _ => {},
+            }
+        }
+    }
+    for b in v.f.blocks {
+        for s in b.stmts {
+            match s {
+                Stmt.Spawn(list: _, callee: _, args: args, unwind: _) => { crossing(v, given, args, "a task is started with"); },
+                Stmt.Assign(dst: _, value: Rvalue.Primitive(op: op, elem: e, args: args), unwind: _) => {
+                    if op == "chan_give" { crossing(v, given, args, "a channel is given"); }
+                    if (op == "chan_send_of" || op == "sel_send") && stores(v.tt, e) { report(v, "`" + op + "` copies storage into a channel"); }
+                },
+                _ => {},
+            }
+        }
+    }
+}
+
+fn crossing(v: Vx, given: Ints, args: Vec[Operand], what: Str) {
+    let ls = ints_new()
+    operand_reads(args, ls);
+    for l in ls { if stores(v.tt, local_ty(v, l)) && ints_get(given, l) != 1 { report(v, what + " _" + int_to_str(l) + ", whose storage was not given") } }
+}
+
 /// Every broken invariant of `p`, each a sentence naming the function and the place. Empty when
 /// MIR is well formed.
 pub fn verify(p: MirProgram, tt: TypeTable) -> Strs ! {} {
@@ -1335,6 +1369,7 @@ pub fn verify_fn(p: MirProgram, tt: TypeTable, f: MirFn) -> Strs ! {} {
             ownership(v)
             borrow_uses(v)
             region_uses(v)
+            handed_over(v)
         }
     }
     let errors = strs_new()

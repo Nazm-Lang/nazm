@@ -6,7 +6,7 @@ Nazm `nazm` does not hold; `tests/inspect.sh` compares the answers byte for byte
 stale is a difference. One member is not the reference's: `toolchain.runtime_abi` is the toolchain's own runtime
 ABI revision (`rb_abi_revision`, `toolchain/pipeline/rtbox.nz`), which the frozen seed does not have
 (small-object-allocator, task 5.2; `tests/runtime-abi.sh` holds it); nor is `toolchain.semantic_epoch`, the
-toolchain's checker's (`bi_identity`, `compiler/builtins.nz`), 92 since supervision where the seed's is 91. Run from the repository's root with
+toolchain's checker's (`bi_identity`, `compiler/builtins.nz`), 93 since loop labels where the seed's is 91. Run from the repository's root with
 NAZM_LIBRARY set.
 
     gen-capdata.py NAZM > toolchain/commands/capdata.nz
@@ -27,6 +27,12 @@ def run(*args):
 
 text = run()
 js = run('--json')
+# The seed has no trait objects (`language-step-9`, D5); `cap-repoint.py` takes this back before the comparison.
+SEED_TRAITS = 'nominal and static, no trait objects (N0607)'
+OWN_TRAITS = 'nominal; `dyn Trait` for a value of any of them (0.14), a trait alone is no type (N0607)'
+assert text.count(SEED_TRAITS) == 1 and js.count(SEED_TRAITS) == 1
+text = text.replace(SEED_TRAITS, OWN_TRAITS)
+js = js.replace(SEED_TRAITS, OWN_TRAITS)
 assert js.endswith('\n') and js.count('\n') == 1
 assert text.endswith('\n')
 
@@ -49,7 +55,7 @@ with open('compiler/builtins.nz') as src:
             if row[0] == 'task_start':
                 params = ['fn', 'args...']
             own.append({'name': row[0], 'params': params, 'returns': row[2], 'interpreted': True, 'compiled': True})
-assert len(own) == 15, len(own)
+assert len(own) == 16, len(own)
 
 doc = json.loads(js)
 assert json.dumps(doc, separators=(',', ':'), ensure_ascii=False) + '\n' == js
@@ -66,7 +72,7 @@ for line in lines[head + 1:]:
     m = re.match(r'^  (\S.*?\)(?: -> \S.*?)?) +yes    yes  $', line)
     assert m, line
     rows.append(m.group(1))
-assert len(rows) == len(doc['builtins']) - 15
+assert len(rows) == len(doc['builtins']) - len(own)
 assert lines[head + 1:] == ['  ' + r.ljust(max(len(r) for r in rows)) + '  yes    yes  ' for r in rows]
 assert lines[3].startswith('types: ') and lines[3].endswith(', Select')
 lines[3] += ', ' + ', '.join(OWN_TYPES)

@@ -92,21 +92,57 @@
       quiet machine (the instruction counts do not depend on it). No heap limit (7 rounds): time -44.7% (control +0.1%),
       instructions -47.8%, **peak memory +30%** (44.3 to 57.7 MiB). With a 2 GiB limit (5 rounds): time -67.1% (control
       -0.4%), instructions -75.1%, peak memory +2.4%. Output the same
-- [ ] 2.10b The same in a quiet window, with 6.1's counts; and why peak memory grows without a limit
+- [ ] 2.10b The same in a quiet window, with 6.1's counts
+- [x] 2.10c Why peak memory grew without a limit, and the fix (design.md, "As built": on macOS a program of one
+      thread keeps every chunk). aarch64 macOS, 2027-01-01, `--opt-level 2`, peak resident MiB (lowest to
+      highest of 3 to 5 runs) and instructions, `--no-regions` / regions before / regions now:
+
+      | program | no regions | before | now |
+      | --- | --- | --- | --- |
+      | `bintrees` 14 | 4.1, 0.66 G | 4.5, 0.35 G | 4.5, 0.35 G |
+      | `bintrees` 16 | 12.1, 3.04 G | 11.5, 1.59 G | 10.6, 1.59 G |
+      | `bintrees` 18 | 44.3, 13.82 G | 36.7 to 57.3, 7.21 G | 34.7, 7.21 G |
+      | `bintrees` 20 | 172.8, 62.04 G | 189.2 to 194.7, 32.32 G | 131.2, 32.29 G |
+      | lists of up to 1,000,000 boxes | 42.2, 2.68 G | 66.6 to 72.4, 1.21 G | 32.0, 1.17 G |
+      | trees of three, then a vector, by turns | 149.9, 1.21 G | 168.0 to 180.8, 0.77 G | 137.2 to 138.8, 0.76 G |
+
+      Held by `toolchain/commands/tests/region-memory.sh BIN WORK` (macOS, run by hand) and by
+      `regions.nz runtime` in `toolchain/pipeline/tests/expected.txt`. A Linux build of `bintrees` is the same
+      file as before. The runtime's contract is as it was, so the revision stays 72; its digest moves
+- [ ] 2.10d The same for a program of more than one thread and under a heap limit, on macOS (design.md, "Still
+      so on macOS"), and peak memory on Windows
 - [x] 2.11 `docs/internal/architecture.md` §7.124 (the law: what a region is, the two analyses, the
       sentinel, the configurations, tasks and FFI)
 
 ## 3. H: smaller nodes
 
-- [ ] 3.1 `rtbox.nz`: classes of 16, 24, …, 64 bytes, then 16-byte steps to 256; the shared list
+- [x] 3.1 `rtbox.nz`: classes of 8-byte steps from 16 to 256 (design.md, *H*, As built); the shared list
       still links through a block's second word
-- [ ] 3.2 `lir.nz` `lay` and `ops.nz`: the niche layout (design.md, *H*), `--no-niche` for the seed
-      comparison; `lldebug.nz`'s enum description
-- [ ] 3.3 Corpus: enums of the niche shape in boxes, vectors, records and tasks, compared and
-      hashed, under `--layout soa` and on wasm32 (4-byte handles); every self-build
+- [x] 3.2 `lir.nz` `lay` and `ops.nz`: the niche layout (design.md, *H*), `--no-niche` for the seed
+      comparison; `lldebug.nz` describes no enum and did not change
+- [x] 3.3 Corpus: enums of the niche shape in boxes, vectors, records and tasks, compared (none can be
+      hashed), under `--layout soa` and on wasm32 (4-byte handles); every self-build
+      2027-01-01. `cargo xtask contained --profile p4t4 linux-selfbuild` (llvm, `--release`): stages 1 = 2 = 3
+      (9 of 9), 115 corpus programs agree with the seed's builds, `boxes.sh` 28 of 28, `runtime-abi.sh` at 73.
+      On macOS the nine programs, built by themselves twice, are the same bytes (llvm), and the three builders
+      with the nazm backend. `sched sv.niches sv.regions sv.borrowed_reads`: 75 of 75. On macOS 23 programs,
+      each in 36 builds (tag or none; llvm at 0 and 2, nazm; with and without a heap limit; regions, no
+      regions, `--layout soa`): one output, status and balanced memory report each. WASI under wasmtime, 6
+      programs in 5 builds each, as natively. `run.sh` over 36 files: every seed comparison agrees, 5,820
+      mutants caught of 5,820. Ten mutation entries, each applied by hand and caught. Under the address
+      sanitizer's heap checks (no regions, a heap limit) 10 programs report nothing with and without the tag;
+      its stack checks do not survive a task's failure, in either layout
+- [ ] 3.3b The other self-builds with the new layout: `cargo xtask contained selfbuild`,
+      `toolchain/selfbuild/windows-selfbuild.sh`, `cargo xtask contained wasi-run`; and `build.sh`, now with
+      `--no-niche` on the Nazm side, over its whole set
 - [ ] 3.4 A/B in a quiet window (section 6), `--no-niche` and the previous classes against the default
 
-## 4. P2: in-place reuse (only after 0.3 and 5.1)
+## 4. P2: in-place reuse: not built (2027-01-01)
+
+`bench/programs/rebuild.nz` (5.1) is the program it was for: a search tree's inserts, removals and a pass that rebuilds it all.
+It makes 8,086,366 boxes, and its MIR has no `drop` of a box followed by a `box_fresh`: a parameter is borrowed, so the old tree
+is let go by the caller after the new one is made. The rule would find nothing there. What would is a parameter a function
+owns (design.md, open question 3), which is a change to how calls own their arguments; the tasks below wait for it.
 
 - [ ] 4.1 `reuse.nz`, `nz.box_reuse`, `nz.box_token_free`, the `Token` local type; the runtime
       revision
@@ -115,9 +151,8 @@
 
 ## 5. Programs to measure what binary-trees does not
 
-- [ ] 5.1 A Nazm-only program in `bench/programs/` that rebuilds boxed structures from owned values
-      (for example, a persistent tree's inserts consumed and rebuilt), with its `.expected`. Without
-      one, P2 is not built
+- [x] 5.1 A Nazm-only program in `bench/programs/` that rebuilds boxed structures, with its `.expected`: `rebuild.nz`.
+      P2 would do nothing for it (section 4)
 - [x] 5.2 Check whether `words` or the toolchain's own self-build has consumer sites
       (`pipeline regions` over the corpus and `toolchain/`), and report the count
       2027-01-01: none, in `words`, the pipeline, the code generator or `nazm`; over the base set only

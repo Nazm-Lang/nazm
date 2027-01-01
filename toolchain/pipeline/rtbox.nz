@@ -144,7 +144,12 @@ use "@std/text"
 /// which `nz.region_box` bumps, `nz.region_grow` gives a chunk and `nz.region_free` empties; a box made there
 /// has a count of 2^62, so `nz.box_retain` and `nz.box_release` work on it as on any other and never free it.
 /// The rest of a program without one is as it was.
-pub fn rb_abi_revision() -> Int ! {} { 72 }
+///
+/// 73 is where the other calls that may wait long stop holding a task's worker (stuck-tasks, 2027-01-01): a named pipe or a
+/// device opened by path (a handle of state 11), a child's end, a file's lock and a name's look-up are left to
+/// `nz.os_away`, which makes the call on a thread of its own. The hosted `os` units answer `nz_os_ready`, which was
+/// `nz_os_in_ready`, `nz_os_path_waits` and `nz_os_fd_waits`.
+pub fn rb_abi_revision() -> Int ! {} { 73 }
 
 /// The entries the toolchain's runtime added since the freeze that LIR may import, as `runtime.nz`'s
 /// table spells a row: symbol, then signature — the box's, the region's (ABI 72), string equality's
@@ -248,8 +253,10 @@ pub fn rb_box_unit(small: Bool, single: Bool) -> Str ! {} {
 
 // --- the small object allocator (design.md, *A*) ------------------------------------------------------
 
-/// Blocks of up to this many bytes are the allocator's, in classes of 16 bytes; a larger one is
-/// `malloc`'s (the small-block heap's large path).
+/// Blocks of up to this many bytes are the allocator's, in classes 8 bytes apart; a larger one is
+/// `malloc`'s (the small-block heap's large path). A class is its blocks' bytes over 8, 1 to 32, but the
+/// first's blocks are 16 bytes too, for a batch on the shared list is linked through its first block's second
+/// word. A block is aligned to 8 and no more, which is all a Nazm layout asks (`rb_value_offset`).
 fn rb_small_max() -> Int { 256 }
 
 /// The bytes of a chunk a class is refilled from.
@@ -258,9 +265,9 @@ fn rb_chunk() -> Int { 16384 }
 /// The blocks of a batch handed between a thread and the shared list.
 fn rb_batch() -> Int { 128 }
 
-/// One class's index from `%n` (bytes) into `%c`, as `nz.small_malloc` computes it.
+/// The class of a block of `%n` bytes, into `%c`: `%n` is at least a box's count, 8.
 fn rb_class() -> Str {
-    "  %n15 = add i64 %n, 15\n  %c0 = lshr i64 %n15, 4\n  %czero = icmp eq i64 %c0, 0\n  %c = select i1 %czero, i64 1, i64 %c0\n"
+    "  %n7 = add i64 %n, 7\n  %c = lshr i64 %n7, 3\n"
 }
 
 /// The spin lock over the shared lists: taken from `at` into `next`.
@@ -272,7 +279,7 @@ fn rb_lock(at: Str, next: Str) -> Str {
 
 fn rb_unlock() -> Str { "  store atomic i32 0, ptr @nz.obj_lock release, align 4\n" }
 
-/// The small object allocator: per-thread lists of sixteen classes (plain globals in a program of one
+/// The small object allocator: per-thread lists of each class (plain globals in a program of one
 /// thread), refilled from the shared list's batches or a new chunk; with more than one thread a list of
 /// two batches gives one to the shared list, and every function is `noinline` (§7.119's preemption rule).
 fn rb_obj_small(single: Bool) -> Str {
@@ -283,10 +290,10 @@ fn rb_obj_small(single: Bool) -> Str {
     let batch = int_to_str(rb_batch())
     let spill_at = int_to_str(2 * rb_batch())
     let out = strs_new()
-    strs_push(out, "@nz.obj_lists = internal " + tls + "global [17 x ptr] zeroinitializer\n")
-    strs_push(out, "@nz.obj_counts = internal " + tls + "global [17 x i64] zeroinitializer\n")
+    strs_push(out, "@nz.obj_lists = internal " + tls + "global [33 x ptr] zeroinitializer\n")
+    strs_push(out, "@nz.obj_counts = internal " + tls + "global [33 x i64] zeroinitializer\n")
     if !single {
-        strs_push(out, "@nz.obj_spare = internal global [17 x ptr] zeroinitializer\n")
+        strs_push(out, "@nz.obj_spare = internal global [33 x ptr] zeroinitializer\n")
         strs_push(out, "@nz.obj_lock = internal global i32 0\n")
     }
     strs_push(out, "\ndeclare ptr @malloc(i64)\ndeclare void @free(ptr)\n\n")
@@ -295,14 +302,14 @@ fn rb_obj_small(single: Bool) -> Str {
         + "  %big = icmp ugt i64 %n, " + max + "\n  br i1 %big, label %large, label %small\n"
         + "large:\n  %lp = call ptr @malloc(i64 %n)\n  ret ptr %lp\n"
         + "small:\n" + rb_class()
-        + "  %slot = getelementptr [17 x ptr], ptr @nz.obj_lists, i64 0, i64 %c\n"
+        + "  %slot = getelementptr [33 x ptr], ptr @nz.obj_lists, i64 0, i64 %c\n"
         + "  %head = load ptr, ptr %slot\n  %empty = icmp eq ptr %head, null\n"
         + "  br i1 %empty, label %refill, label %pop\n"
         + "refill:\n  %ok = call i1 @nz.obj_refill(i64 %c)\n  br i1 %ok, label %again, label %refused\n"
         + "again:\n  %head2 = load ptr, ptr %slot\n  br label %pop\n"
         + "pop:\n  %h = phi ptr [ %head, %small ], [ %head2, %again ]\n"
         + "  %next = load ptr, ptr %h\n  store ptr %next, ptr %slot\n"
-        + "  %cnt = getelementptr [17 x i64], ptr @nz.obj_counts, i64 0, i64 %c\n"
+        + "  %cnt = getelementptr [33 x i64], ptr @nz.obj_counts, i64 0, i64 %c\n"
         + "  %k = load i64, ptr %cnt\n  %k1 = sub i64 %k, 1\n  store i64 %k1, ptr %cnt\n  ret ptr %h\n"
         + "refused:\n  ret ptr null\n}\n\n")
     // Freeing: onto this thread's list; with more than one thread, two batches give one away.
@@ -316,25 +323,25 @@ fn rb_obj_small(single: Bool) -> Str {
         + "give:\n  %big = icmp ugt i64 %n, " + max + "\n  br i1 %big, label %large, label %small\n"
         + "large:\n  call void @free(ptr %p)\n  ret void\n"
         + "small:\n" + rb_class()
-        + "  %slot = getelementptr [17 x ptr], ptr @nz.obj_lists, i64 0, i64 %c\n"
+        + "  %slot = getelementptr [33 x ptr], ptr @nz.obj_lists, i64 0, i64 %c\n"
         + "  %head = load ptr, ptr %slot\n  store ptr %head, ptr %p\n  store ptr %p, ptr %slot\n"
-        + "  %cnt = getelementptr [17 x i64], ptr @nz.obj_counts, i64 0, i64 %c\n"
+        + "  %cnt = getelementptr [33 x i64], ptr @nz.obj_counts, i64 0, i64 %c\n"
         + "  %k = load i64, ptr %cnt\n  %k1 = add i64 %k, 1\n  store i64 %k1, ptr %cnt\n"
         + spill + "}\n\n")
     // Refilling an empty list: a batch from the shared list, else a chunk cut into blocks of the class.
     let take = if single { "  br label %carve\n" } else {
         "  br label %lock\n" + rb_lock("lock", "locked")
-            + "locked:\n  %sp = getelementptr [17 x ptr], ptr @nz.obj_spare, i64 0, i64 %c\n"
+            + "locked:\n  %sp = getelementptr [33 x ptr], ptr @nz.obj_spare, i64 0, i64 %c\n"
             + "  %b = load ptr, ptr %sp\n  %has = icmp ne ptr %b, null\n  br i1 %has, label %take, label %none\n"
             + "take:\n  %bnp = getelementptr i8, ptr %b, i64 8\n  %bn = load ptr, ptr %bnp\n  store ptr %bn, ptr %sp\n"
             + rb_unlock()
-            + "  %tslot = getelementptr [17 x ptr], ptr @nz.obj_lists, i64 0, i64 %c\n  store ptr %b, ptr %tslot\n"
-            + "  %tcnt = getelementptr [17 x i64], ptr @nz.obj_counts, i64 0, i64 %c\n  store i64 " + batch + ", ptr %tcnt\n"
+            + "  %tslot = getelementptr [33 x ptr], ptr @nz.obj_lists, i64 0, i64 %c\n  store ptr %b, ptr %tslot\n"
+            + "  %tcnt = getelementptr [33 x i64], ptr @nz.obj_counts, i64 0, i64 %c\n  store i64 " + batch + ", ptr %tcnt\n"
             + "  ret i1 true\n"
             + "none:\n" + rb_unlock() + "  br label %carve\n"
     }
     strs_push(out, "define internal i1 @nz.obj_refill(i64 %c) noinline {\nentry:\n" + take
-        + "carve:\n  %bytes = shl i64 %c, 4\n  %chunk = call ptr @malloc(i64 " + chunk + ")\n"
+        + "carve:\n  %c8 = shl i64 %c, 3\n  %least = icmp ult i64 %c8, 16\n  %bytes = select i1 %least, i64 16, i64 %c8\n  %chunk = call ptr @malloc(i64 " + chunk + ")\n"
         + "  %cnone = icmp eq ptr %chunk, null\n  br i1 %cnone, label %no, label %cut\n"
         + "cut:\n  %k = udiv i64 " + chunk + ", %bytes\n  br label %loop\n"
         + "loop:\n  %i = phi i64 [ 0, %cut ], [ %i1, %link ]\n  %i1 = add i64 %i, 1\n"
@@ -343,23 +350,23 @@ fn rb_obj_small(single: Bool) -> Str {
         + "link:\n  %noff = add i64 %off, %bytes\n  %nb = getelementptr i8, ptr %chunk, i64 %noff\n"
         + "  store ptr %nb, ptr %blk\n  br label %loop\n"
         + "last:\n  store ptr null, ptr %blk\n"
-        + "  %slot = getelementptr [17 x ptr], ptr @nz.obj_lists, i64 0, i64 %c\n  store ptr %chunk, ptr %slot\n"
-        + "  %cnt = getelementptr [17 x i64], ptr @nz.obj_counts, i64 0, i64 %c\n  store i64 %k, ptr %cnt\n"
+        + "  %slot = getelementptr [33 x ptr], ptr @nz.obj_lists, i64 0, i64 %c\n  store ptr %chunk, ptr %slot\n"
+        + "  %cnt = getelementptr [33 x i64], ptr @nz.obj_counts, i64 0, i64 %c\n  store i64 %k, ptr %cnt\n"
         + "  ret i1 true\nno:\n  ret i1 false\n}\n")
     if !single {
         // Giving a batch away: the list's first `batch` blocks, cut from the rest, onto the shared list,
         // linked through each batch's first block's second word.
         strs_push(out, "\ndefine internal void @nz.obj_spill(i64 %c) noinline {\nentry:\n"
-            + "  %slot = getelementptr [17 x ptr], ptr @nz.obj_lists, i64 0, i64 %c\n"
+            + "  %slot = getelementptr [33 x ptr], ptr @nz.obj_lists, i64 0, i64 %c\n"
             + "  %b = load ptr, ptr %slot\n  br label %walk\n"
             + "walk:\n  %i = phi i64 [ 1, %entry ], [ %i1, %step ]\n  %cur = phi ptr [ %b, %entry ], [ %nx, %step ]\n"
             + "  %end = icmp uge i64 %i, " + batch + "\n  br i1 %end, label %cut, label %step\n"
             + "step:\n  %nx = load ptr, ptr %cur\n  %i1 = add i64 %i, 1\n  br label %walk\n"
             + "cut:\n  %rest = load ptr, ptr %cur\n  store ptr null, ptr %cur\n  store ptr %rest, ptr %slot\n"
-            + "  %cnt = getelementptr [17 x i64], ptr @nz.obj_counts, i64 0, i64 %c\n"
+            + "  %cnt = getelementptr [33 x i64], ptr @nz.obj_counts, i64 0, i64 %c\n"
             + "  %k = load i64, ptr %cnt\n  %k1 = sub i64 %k, " + batch + "\n  store i64 %k1, ptr %cnt\n"
             + "  br label %lock\n" + rb_lock("lock", "locked")
-            + "locked:\n  %sp = getelementptr [17 x ptr], ptr @nz.obj_spare, i64 0, i64 %c\n"
+            + "locked:\n  %sp = getelementptr [33 x ptr], ptr @nz.obj_spare, i64 0, i64 %c\n"
             + "  %old = load ptr, ptr %sp\n  %bl = getelementptr i8, ptr %b, i64 8\n  store ptr %old, ptr %bl\n"
             + "  store ptr %b, ptr %sp\n" + rb_unlock() + "  ret void\n}\n")
     }
@@ -380,8 +387,10 @@ fn rb_region_least() -> Int { 256 }
 fn rb_region_most() -> Int { 1048576 }
 
 /// How many bytes of freed chunks a thread keeps: as many as a tree of 260,000 small boxes in a program of
-/// one thread; few where there may be many threads, for what a thread keeps when it ends is lost.
-fn rb_region_kept(single: Bool) -> Int { if single { 8388608 } else { 262144 } }
+/// one thread; few where there may be many threads, for what a thread keeps when it ends is lost. `mac`'s
+/// `free` leaves a freed chunk's pages with the process and its `malloc` often does not give them out again,
+/// so there a program of one thread keeps every chunk: of each size, as many as its regions held at once.
+fn rb_region_kept(single: Bool, mac: Bool) -> Int { if !single { 262144 } else if mac { 4611686018427387904 } else { 8388608 } }
 
 /// The count a region's box starts with, which no program's releases bring to 0.
 fn rb_region_count() -> Str { "4611686018427387904" }
@@ -409,8 +418,9 @@ fn rb_region_box(link: Str, single: Bool) -> Str {
 /// The `region` unit. `small` where the small-block heap is (§7.119): a thread keeps freed chunks, by size,
 /// and is given them back before `malloc` is asked; elsewhere each chunk is `malloc`'s and `free`'s, which
 /// under a heap limit are the counted heap's, so every chunk's bytes are reserved before it exists. `single`
-/// for a program of one thread; with more, what reaches the thread's chunks is `noinline` (§7.84).
-pub fn rb_region_unit(small: Bool, single: Bool) -> Str ! {} {
+/// for a program of one thread; with more, what reaches the thread's chunks is `noinline` (§7.84). `mac` for a
+/// macOS target, where more is kept (`rb_region_kept`).
+pub fn rb_region_unit(small: Bool, single: Bool, mac: Bool) -> Str ! {} {
     let tls = if single { "" } else { "thread_local " }
     let attr = if single { "" } else { " noinline" }
     let least = int_to_str(rb_region_least())
@@ -467,7 +477,7 @@ pub fn rb_region_unit(small: Bool, single: Bool) -> Str ! {} {
     let keep = if small {
         "keep:\n  %odd = and i64 %size, 1\n  %isown = icmp ne i64 %odd, 0\n  br i1 %isown, label %give, label %room\n"
             + "room:\n  %kept = load i64, ptr @nz.region_spared\n  %kept1 = add i64 %kept, %size\n"
-            + "  %full = icmp ugt i64 %kept1, " + int_to_str(rb_region_kept(single)) + "\n  br i1 %full, label %give, label %spare\n"
+            + "  %full = icmp ugt i64 %kept1, " + int_to_str(rb_region_kept(single, mac)) + "\n  br i1 %full, label %give, label %spare\n"
             + "spare:\n  store i64 %kept1, ptr @nz.region_spared\n"
             + "  %lz = call i64 @llvm.ctlz.i64(i64 %size, i1 true)\n  %class = sub i64 55, %lz\n"
             + "  %slot = getelementptr [13 x ptr], ptr @nz.region_spare, i64 0, i64 %class\n"

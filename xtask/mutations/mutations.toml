@@ -989,6 +989,7 @@ killers = [{ package = "nazm-cache", lib = true, name = "key::tests::every_input
 
 # Repointed by the compiler-speed round (warm `nazm check`): the key is recomputed in `head`, which
 # both readers of an entry share, one indentation level out.
+
 [[mutation]]
 name = "a-cache-entry-is-trusted-because-it-parsed"
 why = """
@@ -1462,6 +1463,7 @@ replace = "            Some(Owns::Record(_)) => continue,"
 killers = [{ package = "nazm-cli", test = "cli_m_r", name = "memory::a_nested_record_releases_through_both_levels" }]
 
 # `a-field-replacement-releases-before-it-takes` is retired by N40: MIR moves the new value into the field from a temporary that already owns it, so there is no take left to reorder: releasing the old field first is then harmless, and the defect is not expressible. The take itself — the retain that makes a projected or copied value owned — is `a-projection-out-of-a-temporary-is-only-borrowed` and `a-binding-does-not-take-the-reference-it-stores`.
+
 [[mutation]]
 name = "a-projection-out-of-a-temporary-is-only-borrowed"
 why = """
@@ -1621,6 +1623,7 @@ killers = [{ package = "nazm-cli", test = "cli_a_b", name = "build::a_nested_mat
 # disabled `UserTypes::layout_cycle`, which has had no caller since N11 moved the checker to
 # `ownership_cycles`. A mutation of dead code cannot be observed, so no test was missing;
 # the rule itself moved. The entry below attacks the rule where it now lives.
+
 [[mutation]]
 name = "an-inline-containment-cycle-is-not-refused"
 why = """
@@ -1638,6 +1641,7 @@ replace = """    let cycles: Vec<_> = res
         .filter(|c| !matches!(c.reach, nazm_sema::Reach::Inline))
         .collect();"""
 killers = [{ package = "nazm-cli", test = "cli_m_r", name = "ownership_cycles::every_inline_cycle_is_refused_within_a_bound" }]
+
 [[mutation]]
 name = "a-private-type-leaks-through-a-public-signature"
 why = """
@@ -1922,6 +1926,7 @@ replace = """        self.cleanup_to(self.stack.len().max(depth), at);
 killers = [{ package = "nazm-cli", test = "cli_c_d", name = "concurrent::a_break_out_of_a_scope_still_waits_for_its_tasks" }]
 
 # `a-continue-keeps-the-value-it-was-building` is retired by N40: MIR has one cleanup stack: a value being built is a temporary on it like any other, so the `building` half this injected no longer exists apart from `a-break-keeps-what-the-expression-was-holding`.
+
 [[mutation]]
 name = "a-transfer-releases-what-the-loop-around-it-is-holding"
 why = """
@@ -2463,6 +2468,7 @@ replace = """            self.pop_to(depth, arm.at);
 killers = [{ package = "nazm-cli", test = "cli_m_r", name = "memory::a_matched_sequence_handle_is_the_one_it_names" }]
 
 # `a-statement-match-never-lets-go-of-what-it-matched` is retired by N40: MIR lowers statement and value `match` by one function, whose drop is `a-match-never-lets-go-of-what-it-matched`.
+
 [[mutation]]
 name = "an-emitted-block-uses-its-tail-after-a-transfer"
 why = """
@@ -2982,6 +2988,7 @@ killers = [{ package = "nazm-cli", test = "cli_e_l", name = "equality::record_eq
 # `n13-native-the-left-temporary-leaks` is retired by N40: equivalent under MIR for the reason `a-string-comparison-keeps-its-operands` is: the cleanup stack drops an operand temporary at its region's end.
 
 # `n13-native-the-right-temporary-leaks` is retired by N40: equivalent under MIR, as `n13-native-the-left-temporary-leaks`.
+
 [[mutation]]
 name = "n13-native-operands-are-released-before-they-are-compared"
 why = """
@@ -5808,6 +5815,7 @@ killers = [{ package = "nazm-cli", test = "cli_s_z", name = "summary::a_build_wh
 
 # Repointed by the compiler-speed round: clang's outcomes are read in link order after the jobs
 # ran side by side, each job carrying its `.ll`.
+
 [[mutation]]
 name = "n31-a-refused-compile-is-a-rejection"
 why = "a build whose clang refused the IR is summarized as the program rejected, as if a diagnostic said why"
@@ -6109,6 +6117,7 @@ replace = "            (Some(x), Some(y)) => x.total_cmp(&y).then(a.cmp(&b)),"
 killers = [{ package = "xtask", bin = "xtask", name = "suite::tests::the_longest_start_first_and_the_unknown_before_the_known" }]
 
 # R1: what CI leaves out, and what the release's build-input digest covers.
+
 [[mutation]]
 name = "r1-a-guarded-target-runs-on-the-host"
 why = "the host-safe subset no longer recognises a target that calls the containment guard, so CI runs a compiler stage uncontained (or fails on the guard)"
@@ -8925,6 +8934,7 @@ replace = "        ReferenceTarget::Local(l) => ReferenceTarget::Local(l),"
 killers = [{ package = "nazm-service", test = "closures", name = "a_captured_binding_is_one_binding_to_references" }]
 
 # R1-C1: a named function written as a value is a use of it in the reference index.
+
 [[mutation]]
 name = "r1c1-a-function-value-is-no-use"
 why = "a named function written as a value, `apply_twice(double, 5)`, is left out of the reference index, so references, the LSP, snapshots and rename miss it"
@@ -11266,6 +11276,7 @@ killers = [{ package = "nazm-cli", test = "cli_e_l", name = "lsp::ranged_changes
 
 # Repointed by the compiler-speed round: the unit's module and source are checked in one test of
 # the unit read with the entry, the source on a line of its own.
+
 [[mutation]]
 name = "n77-a-unit-of-other-text-is-read"
 why = "an entry's unit is read whatever source text it claims, so its ranges point into text the module does not contain"
@@ -11276,6 +11287,7 @@ killers = [{ package = "nazm-cache", test = "store", name = "a_unit_of_another_m
 
 # Repointed by the compiler-speed round: a reused entry's unit is an `Option` now (a check does
 # not read it; `nazm resolve` does), passed on as it is.
+
 [[mutation]]
 name = "n77-a-reused-module-forgets-its-unit"
 why = "a reused module's stored unit is dropped, so a reader of its names finds none"
@@ -13314,6 +13326,7 @@ struct RawManifest {'''
 killers = [{ package = "nazm-package", lib = true, name = "tests::a_manifest_cannot_name_a_program_to_run" }]
 
 # Repointed by the compiler-speed round: `read` checks the digest of the entry it parsed.
+
 [[mutation]]
 name = "q1-an-entry-s-facts-are-believed"
 why = "a check entry's provenance facts are used without their digest, so an edited sink list turns a refused flow into `ok`"
@@ -13482,6 +13495,7 @@ file = "crates/nazm-cli/src/exit.rs"
 find = "            .all(|d| d.code == nazm_diag::codes::MODULE_NOT_FOUND)"
 replace = "            .all(|_| true)"
 killers = [{ package = "nazm-cli", bin = "nazm", name = "exit::tests::a_load_is_3_only_when_every_failure_is_a_module_not_found" }]
+
 [[mutation]]
 name = "q1c1-a-missing-link-is-the-toolchains"
 why = "a `--link` file that does not exist is reported as a toolchain failure (4), the status it had before the contract was frozen"
@@ -13690,6 +13704,7 @@ killers = [{ package = "nazm-cli", test = "cli_m_r", name = "process::a_program_
 
 # Repointed by R1d (2026-10-14): the decoding moved, unchanged, into `decoded`, which `os_wait`,
 # `os_try_wait` and `os_wait_until` share.
+
 [[mutation]]
 name = "g2-the-interpreter-reports-a-signal-as-a-code"
 why = "the interpreter reports a child ended by a signal as exiting with the signal's number, where every native build says 256 and the signal"
@@ -15745,6 +15760,7 @@ killers = [{ package = "nazm-cli", test = "cli_c_d", name = "default_methods::a_
 # disabled in `nazm-mir/src/instance.rs` plans nothing that path does not: a default reached only
 # through a bound (`fn tagged[T: Describe](x: T) -> Str { x.tag() }`) builds and runs without it.
 # `r1b-a-bound-call-to-a-default-takes-no-type` attacks the rule where it lives.
+
 [[mutation]]
 name = "r1b-the-interpreter-drops-a-defaulted-impl"
 why = "Core IR's impl table keeps an impl only if it writes every method, so the interpreter finds no impl for a type that uses a default"
@@ -15895,6 +15911,7 @@ killers = [{ package = "nazm-cli", test = "cli_c_d", name = "defer::a_deferred_b
 # before it grew walks again, so the deferred body walked where it is written already sees what is
 # assigned after it. The second walk, at the block's end, is redundant. The mutant below removes
 # both walks, which is the rule.
+
 [[mutation]]
 name = "r1b-provenance-never-reads-a-defer"
 why = "provenance never walks a deferred body, so what it writes is unchecked against the flow policy"
@@ -16330,6 +16347,7 @@ killers = [{ package = "nazm-cli", test = "cli_c_d", name = "derive_json::a_deri
 
 # Repointed by the compiler-speed round: the loader expands through `expand_in`, which hands back
 # the parse it made when nothing was derived.
+
 [[mutation]]
 name = "r1c-the-loader-does-not-expand-derives"
 why = "the loader reads a file without expanding its derives, so no derived function exists"
@@ -17343,6 +17361,7 @@ killers = [{ package = "nazm-cli", test = "cli_m_r", name = "process_control::a_
 # Caught where Nazm is released (macOS: `posix_spawnp` would answer otherwise), and without a
 # visible effect inside the Linux container, whose `posix_spawn` refuses a file as the child's
 # directory with `ENOTDIR` itself — the runtime's own answer (R1 close, 2026-10-14).
+
 [[mutation]]
 name = "r1d-a-file-is-taken-for-a-child-s-directory"
 why = """a file named as a child's directory is not refused as one, so the system's own folding answers
@@ -18064,6 +18083,7 @@ file = "crates/nazm-core/src/lower.rs"
 find = '''            AstExpr::Binary { op_span, lhs, .. } if self.res.named_method(*op_span) => {'''
 replace = '''            AstExpr::Binary { op_span, lhs, .. } if self.res.named_method(*op_span) && false => {'''
 killers = [{ package = "nazm-cli", test = "cli_c_d", name = "conveniences::strings_add_and_a_loop_of_adds_stays_linear" }]
+
 [[mutation]]
 name = "r1-main-given-out-beside-its-iocap"
 why = "a `main` that writes an `IoCap` is given an `out: OutCap` as well, so it keeps printing after it has given its written authority away"
@@ -18373,6 +18393,7 @@ killers = [{ package = "nazm-cli", test = "cli_s_z", name = "shorter_forms::an_e
 
 # Repointed by the compiler-speed round: `prelude_named` reads the tokens of the loader's own
 # parse rather than scanning the text again.
+
 [[mutation]]
 name = "r1-5-the-prelude-imports-nothing"
 why = "a program module that names `split`, `hashmap_new` or `top` with no `use` is not given the standard module that has it (D9)"
@@ -21407,10 +21428,16 @@ judged_by = "cargo test -p xtask --test nazm_tools a_task_that_waits_for_standar
 name = "stdin-task-read-live-for-ever"
 why = "a program stuck after its input ended is not told so"
 file = "toolchain/pipeline/rtext.nz"
-find = '''call i32 @pthread_mutex_unlock(ptr %s)
+find = '''store i64 1, ptr @nz.os_in_done
+  %cv = getelementptr i8, ptr %s, i64 128
+  call void @nz.cwake(ptr %cv)
+  %u = call i32 @pthread_mutex_unlock(ptr %s)
   call void @nz.dl_dec()
   ret ptr null'''
-replace = '''call i32 @pthread_mutex_unlock(ptr %s)
+replace = '''store i64 1, ptr @nz.os_in_done
+  %cv = getelementptr i8, ptr %s, i64 128
+  call void @nz.cwake(ptr %cv)
+  %u = call i32 @pthread_mutex_unlock(ptr %s)
   ret ptr null'''
 no_killer = "observed by `xtask/tests/nazm_tools.rs` (a_task_that_waits_for_standard_input_holds_up_no_other), which builds the programs of `toolchain/commands/tests/stdin-tasks` with the tools it builds; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/stuck-tasks/tasks.md)"
 judged_by = "cargo test -p xtask --test nazm_tools a_task_that_waits_for_standard_input_holds_up_no_other"
@@ -21697,3 +21724,902 @@ find = '''if linker != "" && ut_kind(io, linker) != 0 {'''
 replace = '''if false {'''
 no_killer = "observed by `toolchain/commands/tests/cross-build.sh`, which CI runs (`cross-build` and `cross-run`); verified by applying the mutant by hand, 2027-01-01 (openspec/changes/cross-build/tasks.md)"
 judged_by = "toolchain/commands/tests/cross-build.sh"
+
+[[mutation]]
+name = "regions-macos-gives-chunks-back"
+why = "on macOS a program of one thread gives a region's chunks back past 8 MiB, and holds their pages twice"
+file = "toolchain/pipeline/rtbox.nz"
+find = '''else if mac { 4611686018427387904 }'''
+replace = '''else if mac { 8388608 }'''
+no_killer = "observed by `toolchain/commands/tests/region-memory.sh` on a Mac; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/region-allocation/tasks.md)"
+judged_by = "toolchain/commands/tests/region-memory.sh BIN WORK"
+
+[[mutation]]
+name = "label-nearest-loop"
+why = "a labelled `break` leaves the innermost loop, whatever it names"
+file = "compiler/core.nz"
+find = '''inside = inside - out;'''
+replace = '''inside = inside;'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM labels labels-refused"
+
+[[mutation]]
+name = "label-past-a-defer"
+why = "a labelled `break` may leave the `defer` body it is in"
+file = "compiler/sema.nz"
+find = '''gs(c, s_loop()) - out < gs(c, s_defer())'''
+replace = '''gs(c, s_loop()) < gs(c, s_defer())'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM labels labels-refused"
+
+[[mutation]]
+name = "label-seen-from-a-closure"
+why = "a closure's `break` finds the labels of the function around it"
+file = "compiler/sema.nz"
+find = '''    while i < gs(c, s_loop()) {
+        if strs_get(c.llabel'''
+replace = '''    while i < n {
+        if strs_get(c.llabel'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM labels labels-refused"
+
+[[mutation]]
+name = "label-twice"
+why = "two loops, one inside the other, may share a label"
+file = "compiler/sema.nz"
+find = '''if loops_out(c, lname) >= 0 {'''
+replace = '''if false {'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM labels labels-refused"
+
+[[mutation]]
+name = "label-on-the-next-line"
+why = "a name on the line after `break` is taken for its label"
+file = "compiler/syntax.nz"
+find = '''if at(p, k_ident()) && line_break_before(p) == false {
+        lname'''
+replace = '''if at(p, k_ident()) {
+        lname'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM labels labels-refused"
+
+[[mutation]]
+name = "give-later-round"
+why = "a local given in one round of a loop may be used in the next"
+file = "compiler/sema.nz"
+find = '''        more = ints_len(top) > known;'''
+replace = '''        more = false;'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give-refused"
+
+[[mutation]]
+name = "give-one-branch"
+why = "a local given in one branch of an `if` may be used after it"
+file = "compiler/sema.nz"
+find = '''    gv_add(g.given, xs);
+    ints_set(g.st, 0, 0)
+'''
+replace = '''    ints_set(g.st, 0, 0)
+'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give-refused"
+
+[[mutation]]
+name = "give-before-a-break"
+why = "a local given before a `break` may be used after the loop"
+file = "compiler/sema.nz"
+find = '''        gv_add(after, breaks);
+'''
+replace = ''''''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give-refused"
+
+[[mutation]]
+name = "give-a-parameter"
+why = "a parameter, or what a pattern bound, may be given"
+file = "compiler/sema.nz"
+find = '''if at < 0 || at < ints_get(g.st, 1) {'''
+replace = '''if false {'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give-refused"
+
+[[mutation]]
+name = "give-captured"
+why = "a local that a closure holds may be given"
+file = "compiler/sema.nz"
+find = '''if gv_named(c.capbd, b) {'''
+replace = '''if false {'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give-refused"
+
+[[mutation]]
+name = "give-deferred"
+why = "a local that a pending `defer` uses may be given"
+file = "compiler/sema.nz"
+find = '''if gv_named(g.later, b) {'''
+replace = '''if false {'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give-refused"
+
+[[mutation]]
+name = "give-while-read"
+why = "a list may be given by the loop that reads it"
+file = "compiler/sema.nz"
+find = '''if gv_named(g.held, b) {'''
+replace = '''if false {'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give-refused"
+
+[[mutation]]
+name = "give-select-copies"
+why = "`sel_send` copies a list into a channel, so two tasks hold it"
+file = "compiler/sema.nz"
+find = '''if (bn == "chan_send_of" || bn == "sel_send") && must_give(c, t) {'''
+replace = '''if bn == "chan_send_of" && must_give(c, t) {'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give-refused"
+
+[[mutation]]
+name = "give-list-of-anything"
+why = "a list of boxes may be given, as a list of numbers"
+file = "compiler/sema.nz"
+find = '''return give_safety(c, targ(c, t, 0)) == "";'''
+replace = '''return true;'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give-refused"
+
+[[mutation]]
+name = "give-shared-interpreted"
+why = "the interpreter gives a list another name still holds"
+file = "toolchain/interp/heap.nz"
+find = '''!= K_SEQ || unique(h, o) && all_sole('''
+replace = '''!= K_SEQ || all_sole('''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give-shared"
+
+[[mutation]]
+name = "give-shared-record-interpreted"
+why = "the interpreter gives a record whose copy is still held"
+file = "toolchain/interp/heap.nz"
+find = '''V.Rec(def: _, obj: o) => o == 0 || all_sole(h, vec_get(h.items, o)) && (unique(h, o) || !stores(h, v)),'''
+replace = '''V.Rec(def: _, obj: o) => o == 0 || all_sole(h, vec_get(h.items, o)),'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give-shared"
+
+[[mutation]]
+name = "give-shared-compiled"
+why = "a compiled program gives a list another name still holds"
+file = "toolchain/pipeline/ops.nz"
+find = '''        next_if(fx, cmp_imm(fx, "eq", n, "i64", 1), shared);
+'''
+replace = ''''''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give-shared"
+
+[[mutation]]
+name = "give-parts-compiled"
+why = "a compiled program gives a list of lists when one of them is still held"
+file = "toolchain/pipeline/ops.nz"
+find = '''            each_sole(fx, load(fx, "ptr", h, 16), load(fx, "i64", h, 0), strs_get(parts, 0), shared);
+'''
+replace = ''''''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give-shared"
+
+[[mutation]]
+name = "give-local-keeps-it"
+why = "the local still holds what it gave, and releases it again"
+file = "toolchain/pipeline/ops.nz"
+find = '''    if owns_ty(fx, t) { emptied(fx, l) }
+}
+'''
+replace = '''}
+'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give"
+
+[[mutation]]
+name = "give-sender-keeps-it"
+why = "the sender still holds what the channel took, and releases it while the receiver uses it"
+file = "toolchain/pipeline/ops.nz"
+find = '''            emptied(fx, from);
+            jump(fx, cont);
+'''
+replace = '''            jump(fx, cont);
+'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give"
+
+[[mutation]]
+name = "give-alias-moved"
+why = "an alias that is not used again is not counted, so the compiled program gives what the interpreter refuses"
+file = "toolchain/pipeline/moves.nz"
+find = ''' && !may_hold(tt, t, gives)'''
+replace = ''''''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give-shared"
+
+[[mutation]]
+name = "give-alias-borrowed"
+why = "an alias read without a count is not counted, so the compiled program gives what the interpreter refuses"
+file = "toolchain/pipeline/borrows.nz"
+find = ''' && !may_hold(tt, vec_get(f.locals, d).ty, gives)'''
+replace = ''''''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give-shared"
+
+[[mutation]]
+name = "give-operand-read-late"
+why = "an operand before the given one is read after it is gone"
+file = "toolchain/pipeline/lower.nz"
+find = '''if o == "builtin" && sval(c, e, "builtin") == "give" { return true }'''
+replace = '''if false { return true }'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give"
+
+[[mutation]]
+name = "give-unverified"
+why = "the MIR validator accepts a copy where a value is given to a channel"
+file = "toolchain/pipeline/verify.nz"
+find = '''if op == "chan_give" { crossing('''
+replace = '''if false { crossing('''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM give"
+
+[[mutation]]
+name = "cross-kit-digest-unread"
+why = "`nazm doctor` calls a damaged kit whole"
+file = "toolchain/commands/crosslink.nz"
+find = '''if sha256_hex(bytes_from_str(read_file(at))) != strs_get(w, 1) {'''
+replace = '''if false {'''
+no_killer = "observed by `toolchain/commands/tests/cross-build.sh`, which CI runs (`cross-build` and `cross-run`); verified by applying the mutant by hand, 2027-01-01 (openspec/changes/cross-build/tasks.md)"
+judged_by = "toolchain/commands/tests/cross-build.sh"
+
+[[mutation]]
+name = "cross-link-unrecorded"
+why = "the provenance record of another system's program does not say what linked it"
+file = "toolchain/commands/buildprov.nz"
+find = '''if kit.lld != "" {'''
+replace = '''if false {'''
+no_killer = "observed by `toolchain/commands/tests/cross-build.sh`, which CI runs (`cross-build` and `cross-run`); verified by applying the mutant by hand, 2027-01-01 (openspec/changes/cross-build/tasks.md)"
+judged_by = "toolchain/commands/tests/cross-build.sh"
+
+[[mutation]]
+name = "workspace-member-outside-root"
+why = "A member whose link leads outside the workspace must be refused: building the workspace would take in a directory the repository does not hold."
+file = "toolchain/commands/workspace.nz"
+find = '''if !ws_inside(real, dir) {'''
+replace = '''if false && !ws_inside(real, dir) {'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (workspace); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "workspace-member-listed-twice"
+why = "One directory under two paths must not be two members."
+file = "toolchain/commands/workspace.nz"
+find = '''if strs_get(w.dirs, k) == real { return'''
+replace = '''if false && strs_get(w.dirs, k) == real { return'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (workspace); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "workspace-member-uses-own-lockfile"
+why = "A member built by its own path must be held to its workspace's lockfile; with `--locked` it would otherwise be held to none of the others' packages."
+file = "toolchain/commands/workspace.nz"
+find = '''if pkg_canonical(io, ut_join(up, strs_get(written, i))) == own { return'''
+replace = '''if false && pkg_canonical(io, ut_join(up, strs_get(written, i))) == own { return'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (workspace); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "audit-accepts-stale-database"
+why = "An audit against an old database must fail: a finding published since would be passed over as `no finding`."
+file = "toolchain/commands/audit.nz"
+find = '''if age > pkg_count(cli_value(c, 3)) {'''
+replace = '''if false && age > pkg_count(cli_value(c, 3)) {'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (audit); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "audit-accepts-cut-database"
+why = "A database that lost its end must not be read as one with fewer advisories."
+file = "toolchain/commands/audit.nz"
+find = '''if pkg_count(tm_text(t, ints_get(o, 2))) != strs_len(db.id) {'''
+replace = '''if pkg_count(tm_text(t, ints_get(o, 2))) < 0 {'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (audit); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "audit-skips-the-lockfile"
+why = "An audit must be of the packages the lockfile records, not of whatever resolves now."
+file = "toolchain/commands/audit.nz"
+find = '''if dgs_why(d) == "" && dgs_len(d) == 0 { graph_verify_locked'''
+replace = '''if false && dgs_why(d) == "" && dgs_len(d) == 0 { graph_verify_locked'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (audit); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-index-digest-unchecked"
+why = "An index that is not the one the signed state records must be refused: it says which version has which digest, and which is yanked."
+file = "toolchain/commands/pkg.nz"
+find = '''if tr_ok(tr) && tr_digest(tr, name) != pkg_bytes_digest(index_text) {'''
+replace = '''if false && tr_digest(tr, name) != pkg_bytes_digest(index_text) {'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (signed); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-state-signature-ignored"
+why = "A state signed by another key, or changed after it was signed, must be refused."
+file = "toolchain/commands/trust.nz"
+find = '''    if good == 0 {
+        let revoked'''
+replace = '''    if false && good == 0 {
+        let revoked'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (signed); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-keys-signature-ignored"
+why = "A list of keys that no trusted root key signed must be refused: it could name any key."
+file = "toolchain/commands/trust.nz"
+find = '''    if good != 1 {
+        signed_bad(d, if good < 0 { "the signature of'''
+replace = '''    if good < 0 {
+        signed_bad(d, if good < 0 { "the signature of'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (signed); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-revoked-key-accepted"
+why = "A revoked key must sign nothing: revoking is how a stolen key is ended."
+file = "toolchain/commands/trust.nz"
+find = '''keys_with(k, 0), state_space(), text'''
+replace = '''k.public, state_space(), text'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (signed); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-keys-version-unmatched"
+why = "A state signed under an earlier list of keys must not be taken with a later one."
+file = "toolchain/commands/trust.nz"
+find = '''if ints_get(tr.keys, 0) != ints_get(k.version, 0) {'''
+replace = '''if false && ints_get(tr.keys, 0) != ints_get(k.version, 0) {'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (signed); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-rollback-accepted"
+why = "A registry older than the one the lockfile was made from must be refused: it hides what was withdrawn since."
+file = "toolchain/commands/trust.nz"
+find = '''if k < ints_get(at, 0) || (k == ints_get(at, 0) && s < ints_get(at, 1)) {'''
+replace = '''if false && (k < ints_get(at, 0) || (k == ints_get(at, 0) && s < ints_get(at, 1))) {'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (signed); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-expired-accepted"
+why = "Versions must not be chosen from a state past its last day: newer ones may be held back."
+file = "toolchain/commands/trust.nz"
+find = '''if today >= 0 && today > day_of('''
+replace = '''if false && today > day_of('''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (signed); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-signed-read-unchecked"
+why = "A signed registry must not be read by a project that does not say whose it is, as though it had been checked."
+file = "toolchain/commands/trust.nz"
+find = '''} else if is_signed(io, registry) {'''
+replace = '''} else if false && is_signed(io, registry) {'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (signed); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-trust-file-removed"
+why = "A lockfile made from a signed registry must not be satisfied by an unsigned one when `nazm-trust.toml` is gone."
+file = "toolchain/commands/trust.nz"
+find = '''        if record == 1 {
+            dgs_add'''
+replace = '''        if false && record == 1 {
+            dgs_add'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (signed); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-root-key-unread"
+why = "What `nazm-trust.toml` calls a key must be one: a line break in it would add a signer of its own."
+file = "toolchain/commands/trust.nz"
+find = '''if public_key(tm_text(t, k)) != tm_text(t, k) {'''
+replace = '''if false && public_key(tm_text(t, k)) != tm_text(t, k) {'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (signed); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-locked-version-changed"
+why = "A published version whose contents changed must be refused against the lockfile, even where the registry signed the change."
+file = "toolchain/commands/held.nz"
+find = '''strs_get(ld, k) != strs_get(g.digest, p)'''
+replace = '''strs_get(ld, k) == ""'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (signed); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-limits-unchecked"
+why = "A package of a signed registry over the limits, or with a path another system reads otherwise, must be refused."
+file = "toolchain/commands/pkg.nz"
+find = '''if tr_ok(tr) && !within_limits(io, dir, d) {'''
+replace = '''if false && !within_limits(io, dir, d) {'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (signed); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-publish-signs-tampering"
+why = "Publishing must not sign for an index somebody else changed."
+file = "toolchain/commands/regcmd.nz"
+find = '''        let changed = index_changes(io, registry, tr)
+        for i in'''
+replace = '''        let changed = strs_new()
+        for i in'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (signed); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-package-link-followed"
+why = "A registry package must hold no link: it could lead out of the package."
+file = "toolchain/commands/pkg.nz"
+find = '''    if !only_files(io, dir, d) { return bad }
+    if tr_ok(tr)'''
+replace = '''    only_files(io, dir, dgs_new())
+    if tr_ok(tr)'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (signed); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-fetch-object-unchecked"
+why = "What a server hands out must be held to its digest before it is read."
+file = "toolchain/commands/fetch.nz"
+find = '''if pkg_bytes_digest(text) != digest {'''
+replace = '''if false && pkg_bytes_digest(text) != digest {'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (online); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-fetch-path-escape"
+why = "A path in a fetched package must not lead out of it: the file would be written anywhere."
+file = "toolchain/commands/fetch.nz"
+find = '''if end >= str_len(text) || !path_fits(rel) {'''
+replace = '''if end >= str_len(text) {'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (online); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-fetch-path-twice"
+why = "A fetched package must name each path once, in order, as its digest was taken."
+file = "toolchain/commands/fetch.nz"
+find = '''if last != "" && !ut_less(last, rel) {'''
+replace = '''if false && !ut_less(last, rel) {'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (online); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-fetch-rollback-accepted"
+why = "A copy must not go back to an older state, also where no lockfile records one."
+file = "toolchain/commands/fetch.nz"
+find = '''if tr_ok(was) && (k <'''
+replace = '''if false && (k <'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (online); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-fetch-writes-over"
+why = "Fetching must not write over a registry it did not make."
+file = "toolchain/commands/fetch.nz"
+find = '''if ut_kind(io, ut_join(registry, ft_mark())) != 0 {'''
+replace = '''if false && ut_kind(io, ut_join(registry, ft_mark())) != 0 {'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (online); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "registry-fetch-plain-http"
+why = "Only this machine may be asked in the clear."
+file = "toolchain/commands/trust.nz"
+find = '''if !loopback(url) && ('''
+replace = '''if false && ('''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (packages_are_held_to_what_was_recorded_and_signed), which runs `toolchain/commands/tests/packages.sh` (online); verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/packages/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools packages_are_held_to_what_was_recorded_and_signed"
+
+[[mutation]]
+name = "waiting-pipe-opened-here"
+why = "A named pipe opened by a task waits for its other end, which a task of the same worker may hold."
+file = "toolchain/pipeline/rtext.nz"
+find = '''  %slow = icmp ne i64 %pw, 0
+'''
+replace = '''  %slow = icmp ne i64 0, 0
+'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (a_task_that_waits_for_standard_input_holds_up_no_other), online; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/stuck-tasks/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools a_task_that_waits_for_standard_input_holds_up_no_other"
+
+[[mutation]]
+name = "waiting-lock-taken-here"
+why = "A task that waits for a lock must not hold the worker its holder runs on."
+file = "toolchain/pipeline/rtext.nz"
+find = '''  %w = call i64 @nz.os_away(ptr @nz.os_flock_direct,'''
+replace = '''  %w = call i64 @nz.os_flock_direct('''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (a_task_that_waits_for_standard_input_holds_up_no_other), online; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/stuck-tasks/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools a_task_that_waits_for_standard_input_holds_up_no_other"
+
+[[mutation]]
+name = "waiting-child-reaped-here"
+why = "A task that waits for a child must not hold the worker of the task that feeds it."
+file = "toolchain/pipeline/rtext.nz"
+find = '''  %r = call i64 @nz.os_away(ptr @nz.os_wait_for,'''
+replace = '''  %r = call i64 @nz.os_wait_for('''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (a_task_that_waits_for_standard_input_holds_up_no_other), online; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/stuck-tasks/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools a_task_that_waits_for_standard_input_holds_up_no_other"
+
+[[mutation]]
+name = "label-rename-nearest-loop"
+why = "A `break` that names an outer loop's label is a use of that label, not of the nearest loop's: a rename would miss it."
+file = "compiler/sema.nz"
+find = '''ints_get(c.labnow, ints_len(c.labnow) - 1 - out)'''
+replace = '''ints_get(c.labnow, ints_len(c.labnow) - 1)'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (the_language_the_seed_does_not_have), which runs `tests/language/run.sh`; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools the_language_the_seed_does_not_have"
+
+[[mutation]]
+name = "dyn-owns-itself"
+why = "a list of trait objects, or what holds one, may be made a trait object and stored in itself, which nothing frees"
+file = "compiler/sema.nz"
+find = '''    let holder = function_holder(c, vt);
+    if holder >= 0 {
+        let mut through = "";'''
+replace = '''    let holder = function_holder(c, vt);
+    if false {
+        let mut through = "";'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-refused"
+
+[[mutation]]
+name = "dyn-held-by-a-closure"
+why = "a closure may capture a list of trait objects, one of which may hold the closure"
+file = "compiler/sema.nz"
+find = '''if is_fn(c, ty) || is_dyn(c, ty) {
+                if holder'''
+replace = '''if is_fn(c, ty) {
+                if holder'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-refused"
+
+[[mutation]]
+name = "dyn-of-a-parameter"
+why = "a trait object may be made of a type parameter, which a caller may make a list of them"
+file = "compiler/sema.nz"
+find = '''if concrete(c, vt) == false {
+        err(c, "N0643"'''
+replace = '''if false {
+        err(c, "N0643"'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-refused"
+
+[[mutation]]
+name = "dyn-crosses"
+why = "a trait object may be an argument of a task"
+file = "compiler/sema.nz"
+find = ''' || g == tag_fn() || g == tag_dyn() { return false; }'''
+replace = ''' || g == tag_fn() { return false; }'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-refused"
+
+[[mutation]]
+name = "dyn-other-self"
+why = "a trait with a method that takes another `Self` can be a trait object"
+file = "compiler/sema.nz"
+find = '''        let mut mentions_self = names_self(c, ints_get(c.tmret, tm));
+        let mut p = 0;'''
+replace = '''        let mut mentions_self = names_self(c, ints_get(c.tmret, tm));
+        let mut p = ints_get(c.tmpc, tm);'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-refused"
+
+[[mutation]]
+name = "dyn-self-inside"
+why = "`Self` inside a method's type, `Vec[Self]`, is not seen"
+file = "compiler/sema.nz"
+find = '''if names_self(c, targ(c, t, i)) { return true; }'''
+replace = '''if false { return true; }'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-refused"
+
+[[mutation]]
+name = "dyn-without-impl"
+why = "a trait object may be made of a value whose type does not implement the trait"
+file = "compiler/sema.nz"
+find = '''if satisfies(c, tr, vt) == false || applying(c, tr, vt) < 0 {
+        err(c, "N0643"'''
+replace = '''if false {
+        err(c, "N0643"'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-refused"
+
+[[mutation]]
+name = "dyn-in-a-field"
+why = "a trait that cannot be a trait object is not refused in a field, which is read before its methods are"
+file = "compiler/sema.nz"
+find = '''while i < ints_len(c.dwty) {
+        dyn_refusal'''
+replace = '''while i < 0 {
+        dyn_refusal'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-refused"
+
+[[mutation]]
+name = "dyn-private-trait"
+why = "a public function may take a trait object of a private trait"
+file = "compiler/sema.nz"
+find = '''if is_dyn(c, u) && ints_get(c.trpub, ta(c, u)) == 0 {'''
+replace = '''if false {'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-refused"
+
+[[mutation]]
+name = "dyn-trait-not-imported"
+why = "a trait object has its methods where its trait is not imported, which a cached check does not see change"
+file = "compiler/sema.nz"
+find = '''if tm >= 0 && trait_in_scope(c, b) { return tm; }'''
+replace = '''if tm >= 0 { return tm; }'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-unseen"
+
+[[mutation]]
+name = "dyn-flow-of-the-value"
+why = "a method of a trait object made of a file's contents is not known to return them"
+file = "compiler/sema.nz"
+find = '''if k == "Dyn" { return sh_whole(w, w_expr(c, pf, w, bloc, fld(c, e, "value"))); }'''
+replace = '''if k == "Dyn" { return sh_whole(w, fl_new()); }'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-flow"
+
+[[mutation]]
+name = "dyn-flow-of-a-default"
+why = "a default method that reads a file is not known to return its contents when a trait object's call runs it"
+file = "compiler/sema.nz"
+find = '''if run < 0 { run = ck_trait_method_default(c, tr, m); }'''
+replace = '''if false { run = ck_trait_method_default(c, tr, m); }'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-flow"
+
+[[mutation]]
+name = "dyn-same-name"
+why = "two types of one name made trait objects in one module share the first's functions"
+file = "compiler/core.nz"
+find = '''if ck_dyn_module(c, v) == m && co_dyn_owner(c, v) == owner { n = n + 1; }'''
+replace = '''if false { n = n + 1; }'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-modules dyn"
+
+[[mutation]]
+name = "dyn-default-type"
+why = "a default method runs without the type of the value"
+file = "compiler/core.nz"
+find = '''        target = ck_trait_method_default(c, tr, d.method);
+        strs_push(targs, json_str(co_durable(lo, ty)));'''
+replace = '''        target = ck_trait_method_default(c, tr, d.method);'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn"
+
+[[mutation]]
+name = "dyn-wrong-method"
+why = "a call on a trait object runs the trait's first method"
+file = "compiler/core.nz"
+find = '''let k = tm - ck_trait_method_first(c, tr);
+    let ft'''
+replace = '''let k = 0;
+    let ft'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn"
+
+[[mutation]]
+name = "dyn-fields-dropped"
+why = "a trait object has no function for its trait's first method"
+file = "compiler/core.nz"
+find = '''        strs_push(o, co_field("value", co_node(lo, "closure", str_join(made, ""), ck_dyn_method_ty(c, tr, k), span)));
+        strs_push(fields, co_object(o));'''
+replace = '''        strs_push(o, co_field("value", co_node(lo, "closure", str_join(made, ""), ck_dyn_method_ty(c, tr, k), span)));
+        if k > 0 { strs_push(fields, co_object(o)); }'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn"
+
+[[mutation]]
+name = "dyn-in-generic-code"
+why = "the functions of a trait object made in a generic function are private to a unit that does not hold all its instances"
+file = "toolchain/pipeline/lir.nz"
+find = '''if o == "closure" { hashmap_set(lx.from_generic'''
+replace = '''if false { hashmap_set(lx.from_generic'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-generic"
+
+[[mutation]]
+name = "dyn-across-lines"
+why = "`dyn` at the end of a line takes the next line's first name for its trait"
+file = "compiler/syntax.nz"
+find = '''if str_byte(p.src, j) == 10 { return false; }
+        j = j + 1;
+    }
+    true
+}
+
+// `dyn Trait`'''
+replace = '''if false { return false; }
+        j = j + 1;
+    }
+    true
+}
+
+// `dyn Trait`'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-names"
+
+[[mutation]]
+name = "cross-other-linux-by-the-host"
+why = "a program for the other Linux architecture is linked by the host's linker, which cannot"
+file = "toolchain/commands/build.nz"
+find = '''if bd_needs_kit(o, target, host) || (other_linux && !o.debug && !o.release) {'''
+replace = '''if bd_needs_kit(o, target, host) {'''
+no_killer = "observed by `toolchain/commands/tests/cross-build.sh`, which CI runs (`cross-build` and `cross-run`) on Linux; the state before the fix, which that job failed on, 2027-01-01 (openspec/changes/cross-build/tasks.md)"
+judged_by = "toolchain/commands/tests/cross-build.sh"
+
+[[mutation]]
+name = "cross-release-by-a-kit"
+why = "a release build for the other Linux architecture is linked by a kit, without its hardening"
+file = "toolchain/commands/build.nz"
+find = '''if bd_needs_kit(o, target, host) || (other_linux && !o.debug && !o.release) {'''
+replace = '''if bd_needs_kit(o, target, host) || (other_linux && !o.debug) {'''
+no_killer = "observed by `toolchain/commands/tests/cross-build.sh`, which CI runs (`cross-build` and `cross-run`) on Linux; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/cross-build/tasks.md)"
+judged_by = "toolchain/commands/tests/cross-build.sh"
+
+[[mutation]]
+name = "capture-generic-not-asked"
+why = "a closure in a generic function captures a list of function values, and owns itself"
+file = "compiler/sema.nz"
+find = '''        gc_ask(c, g, ints_get(c.gcty, i), 1 + ints_get(c.gcmut, i), ints_get(c.gcs, i), ints_get(c.gce, i));'''
+replace = ''''''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (docs/internal/decisions-log.md)"
+judged_by = "tests/language/run.sh NAZM capture-generic"
+
+[[mutation]]
+name = "capture-generic-shared"
+why = "a `let mut` binding a closure shares may be a function value, through a type parameter"
+file = "compiler/sema.nz"
+find = '''1 + ints_get(c.gcmut, i), ints_get(c.gcs'''
+replace = '''1, ints_get(c.gcs'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (docs/internal/decisions-log.md)"
+judged_by = "tests/language/run.sh NAZM capture-generic"
+
+[[mutation]]
+name = "capture-generic-not-passed-on"
+why = "a generic function that calls another is not held to what the other captures"
+file = "compiler/sema.nz"
+find = '''if judge == false { gc_ask(c, g, t, how'''
+replace = '''if false { gc_ask(c, g, t, how'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (docs/internal/decisions-log.md)"
+judged_by = "tests/language/run.sh NAZM capture-generic"
+
+[[mutation]]
+name = "capture-generic-behind"
+why = "a type parameter behind a list may be a function value"
+file = "compiler/sema.nz"
+find = '''                ints_push(how, 1 + held);'''
+replace = '''                ints_push(how, 1);'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (docs/internal/decisions-log.md)"
+judged_by = "tests/language/run.sh NAZM capture-generic"
+
+[[mutation]]
+name = "capture-generic-by-bound"
+why = "a method called through a bound captures what it may not"
+file = "compiler/sema.nz"
+find = '''if ints_get(c.stm, i) >= 0 { gc_method('''
+replace = '''if false { gc_method('''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (docs/internal/decisions-log.md)"
+judged_by = "tests/language/run.sh NAZM capture-generic"
+
+[[mutation]]
+name = "capture-generic-default"
+why = "a trait's default method captures what it may not, called through a bound"
+file = "compiler/sema.nz"
+find = '''return gc_type(c, g, t, ints_get(c.fntpf, d), seen, site, judge);'''
+replace = '''return 0;'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (docs/internal/decisions-log.md)"
+judged_by = "tests/language/run.sh NAZM capture-generic"
+
+[[mutation]]
+name = "niche-the-variants-are-the-other-way-round"
+why = "a `match` on, and a drop of, an enum without a tag takes the null handle for the full variant"
+file = "toolchain/pipeline/ops.nz"
+find = '''else { branch(fx, is_null(fx, load(fx, "ptr", a, n.at)), empty, full) }'''
+replace = '''else { branch(fx, is_null(fx, load(fx, "ptr", a, n.at)), full, empty) }'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/region-allocation/tasks.md)"
+judged_by = "tests/language/run.sh NAZM niches"
+
+[[mutation]]
+name = "niche-the-fields-lie-where-the-tag-was"
+why = "the fields of an enum without a tag are 8 bytes further than its layout has room for"
+file = "toolchain/pipeline/lir.nz"
+find = '''if niche(lx, t).full >= 0 { 0 } else { 8 }'''
+replace = '''8'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/region-allocation/tasks.md)"
+judged_by = "tests/language/run.sh NAZM niches"
+
+[[mutation]]
+name = "niche-two-full-variants"
+why = "an enum of two variants with fields is laid out without a tag, and each is its second"
+file = "toolchain/pipeline/lir.nz"
+find = '''if full >= 0 { return none }
+'''
+replace = ''''''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/region-allocation/tasks.md)"
+judged_by = "tests/language/run.sh NAZM niches"
+
+[[mutation]]
+name = "niche-two-empty-variants"
+why = "an enum of three variants, two of them without fields, is laid out without a tag, which cannot tell those apart"
+file = "toolchain/pipeline/lir.nz"
+find = '''if ints_len(order) > 2 { return none }'''
+replace = '''if ints_len(order) > 3 { return none }'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/region-allocation/tasks.md)"
+judged_by = "tests/language/run.sh NAZM niches"
+
+[[mutation]]
+name = "niche-the-handle-is-the-first-field"
+why = "the handle that says which variant it is is looked for at the first field, whatever lies there"
+file = "toolchain/pipeline/lir.nz"
+find = '''at: ints_get(structure(lx, fs), i)'''
+replace = '''at: 0'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/region-allocation/tasks.md)"
+judged_by = "tests/language/run.sh NAZM niches"
+
+[[mutation]]
+name = "niche-equality-takes-every-value-for-full"
+why = "`==` on an enum without a tag compares the fields of an empty one"
+file = "toolchain/pipeline/ops.nz"
+find = '''select(fx, is_null(fx, load(fx, "ptr", a, n.at)), empty, full)'''
+replace = '''select(fx, is_null(fx, load(fx, "ptr", a, n.at)), full, full)'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/region-allocation/tasks.md)"
+judged_by = "tests/language/run.sh NAZM niches"
+
+[[mutation]]
+name = "small-block-class-rounds-down"
+why = "a block of 17 bytes is given from the class of 16-byte blocks, and its last byte is the next block"
+file = "toolchain/pipeline/rtbox.nz"
+find = '''%n7 = add i64 %n, 7\n'''
+replace = '''%n7 = add i64 %n, 0\n'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/region-allocation/tasks.md)"
+judged_by = "tests/language/run.sh NAZM niches"
+
+[[mutation]]
+name = "niche-a-value-is-given-unlooked-at"
+why = "`give` does not look inside an enum, so one whose storage another name holds is given all the same"
+file = "toolchain/pipeline/ops.nz"
+find = '''variant_switch(fx, t, a, order, arms, done);'''
+replace = '''jump(fx, done);'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/region-allocation/tasks.md)"
+judged_by = "tests/language/run.sh NAZM niches"
+
+[[mutation]]
+name = "niche-the-switch-does-nothing"
+why = "`--no-niche` leaves the tag out all the same, and the comparisons with the seed and the A/B compare two other things"
+file = "toolchain/pipeline/main.nz"
+find = '''&& !fl.no_niche &&'''
+replace = '''&&'''
+no_killer = "observed by `toolchain/commands/tests/no-moves.sh`, which the contained self-build runs; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/region-allocation/tasks.md)"
+judged_by = "toolchain/commands/tests/no-moves.sh BIN WORK"
+
+[[mutation]]
+name = "box-unfilled-owns-what-was-there"
+why = "a box dropped before its value was made releases what the last box of its block held"
+file = "toolchain/pipeline/ops.nz"
+find = '''if owns_ty(fx, t) {
+        let c = class(t)'''
+replace = '''if false {
+        let c = class(t)'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/region-allocation/tasks.md)"
+judged_by = "tests/language/run.sh NAZM boxes-unfilled"

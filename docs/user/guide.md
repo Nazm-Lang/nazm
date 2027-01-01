@@ -39,10 +39,10 @@ failures, the same memory report — and neither ever stands in for the other on
 one cannot compile is refused, never quietly built by the other. (`--backend cranelift`, the seed's third
 generator, is not carried by the toolchain in Nazm.) `--target` names the target
 triple: one of nine (`docs/user/support.md`), built to an executable where this host can link it and to
-objects with `--objects` elsewhere; an unknown triple is refused rather than built for this one. With LLVM's `lld` and a
-folder of *kits* (`scripts/cross-kits/make.py` in the source makes it; the archives do not carry it yet), one command
-builds for another of macOS, Linux and Windows:
-`NAZM_KITS=/path/to/kits nazm build --target x86_64-unknown-linux-gnu hello.nz`.
+objects with `--objects` elsewhere; an unknown triple is refused rather than built for this one. One command builds for
+another of macOS, Linux and Windows: `nazm build --target x86_64-unknown-linux-gnu hello.nz`. It needs LLVM's `lld` and a
+folder of *kits*, which the archives carry since 0.14; a `nazm` built from source is given them by `NAZM_LLD` (or `lld` on
+`PATH`) and `NAZM_KITS` (`scripts/cross-kits/make.py` makes the folder). `nazm doctor` says which systems it can link for.
 
 A native program can call C. `extern "C" fn c_add(a: Int, b: Int) -> Int = "c_add";` declares a
 C function by its signature and its symbol, and `nazm build --link add.o` hands the object that
@@ -287,6 +287,20 @@ Six things to know, and then you know generics:
   and a record holding a `Vec[Str]` are fine — the refusal is only for a circle.
 
 A `Vec` may not be passed to a task, whatever it holds, for the reason an `Ints` may not.
+
+### Values of different types together
+
+A type parameter stands for one type at a time. For a list of circles *and* points, or a field any shape may go in, use a
+trait object (0.14): `dyn Show` is the type, and `dyn Show(value)` makes one from a value whose type implements `Show`.
+
+```nazm
+let shapes: Vec[dyn Show] = [dyn Show(Point(1, 2)), dyn Show(Circle(3))]
+for s in shapes { println(s.show()) }
+```
+
+It has its trait's methods and nothing else. Prefer `[T: Show]` where one call handles one type: it costs nothing when the
+program runs, while making a trait object allocates once for each method of the trait. `docs/user/spec.md`, *Trait
+objects*, says which traits and values can be one.
 
 ## Equality
 
@@ -629,7 +643,7 @@ accepts.
 | `payload` | `field , { "," , field } , [ "," ]` |
 | `parameters` | `parameter , { "," , parameter }` |
 | `parameter` | `IDENT , ":" , type` |
-| `type` | `function_type \| array_type \| tuple_type \| [ qualifier ] , IDENT , [ type_arguments ]` |
+| `type` | `function_type \| array_type \| tuple_type \| [ "dyn" ] , [ qualifier ] , IDENT , [ type_arguments ]` |
 | `tuple_type` | `"(" , type , "," , type , { "," , type } , [ "," ] , ")"` |
 | `array_type` | `"[" , type , ";" , ( INTEGER \| IDENT ) , "]"` |
 | `function_type` | `"fn" , "(" , [ type , { "," , type } ] , ")" , result , [ effect_set ]` |
@@ -641,14 +655,14 @@ accepts.
 | `assignment` | `place , ( "=" \| compound_operator ) , expression , ";"` |
 | `compound_operator` | `"+=" \| "-=" \| "*=" \| "/=" \| "%=" \| "&=" \| "\|=" \| "^=" \| "<<=" \| ">>="` |
 | `place` | `IDENT , { "." , ( IDENT \| INTEGER ) \| "[" , expression , "]" }` |
-| `while_statement` | `"while" , expression , block` |
-| `for_statement` | `"for" , ( IDENT \| tuple_pattern ) , "in" , ( expression , ".." , expression \| expression ) , block` |
+| `while_statement` | `[ IDENT , ":" ] , "while" , expression , block` |
+| `for_statement` | `[ IDENT , ":" ] , "for" , ( IDENT \| tuple_pattern ) , "in" , ( expression , ".." , expression \| expression ) , block` |
 | `return_statement` | `"return" , expression , ";"` |
-| `break_statement` | `"break" , ";"` |
-| `continue_statement` | `"continue" , ";"` |
+| `break_statement` | `"break" , [ IDENT ] , ";"` |
+| `continue_statement` | `"continue" , [ IDENT ] , ";"` |
 | `scope_statement` | `"scope" , block` |
 | `defer_statement` | `"defer" , block` |
-| `spawn_statement` | `"spawn" , IDENT , "(" , [ arguments ] , ")" , ";"` |
+| `spawn_statement` | `"spawn" , IDENT , "(" , [ [ "give" ] , expression , { "," , [ "give" ] , expression } ] , ")" , ";"` |
 | `expression_statement` | `expression , ";"` |
 | `expression` | `disjunction` |
 | `disjunction` | `conjunction , { "\|\|" , conjunction }` |
@@ -662,7 +676,7 @@ accepts.
 | `product` | `unary , { ( "*" \| "/" \| "%" ) , unary }` |
 | `unary` | `[ "-" \| "!" \| "~" ] , primary` |
 | `primary` | `atom , { "." , ( IDENT , [ "(" , [ arguments ] , ")" ] \| INTEGER ) \| "?" \| "[" , expression , "]" }` |
-| `atom` | `INTEGER \| FLOAT \| STRING \| FSTRING \| "true" \| "false" \| IDENT \| qualifier , IDENT \| call \| construction \| variant_construction \| if_expression \| if_let_expression \| match_expression \| closure \| short_closure \| map_literal \| array \| tuple \| "(" , expression , ")"` |
+| `atom` | `INTEGER \| FLOAT \| STRING \| FSTRING \| "true" \| "false" \| IDENT \| qualifier , IDENT \| call \| construction \| "dyn" , [ qualifier ] , IDENT , "(" , expression , ")" \| variant_construction \| if_expression \| if_let_expression \| match_expression \| closure \| short_closure \| map_literal \| array \| tuple \| "(" , expression , ")"` |
 | `tuple` | `"(" , expression , "," , expression , { "," , expression } , [ "," ] , ")"` |
 | `array` | `"[" , expression , ( { "," , expression } , [ "," ] \| ";" , expression ) , "]"` |
 | `closure` | `"fn" , "(" , [ parameters ] , ")" , result , [ effect_set ] , block` |
@@ -797,7 +811,7 @@ A trait (N78): a named set of methods a type may implement. Each method is a sig
 ended by `;`, or since R1b a default body an impl that writes none gets, whose first
 parameter is `self: Self`. A trait
 is in the type namespace and is not a type: it is written as a type parameter's bound,
-`[T: Show]`, and never as the type of a value. See `docs/user/spec.md`, *Traits and methods*.
+`[T: Show]`, or after `dyn`. See `docs/user/spec.md`, *Traits and methods*.
 
 ```nazm
 pub trait Show { fn show(self: Self) -> Str; fn shout(self: Self, n: Int) -> Str ! {}; } fn main() -> Int { 0 }
@@ -1249,7 +1263,7 @@ fn f(n: Int) -> Int { n } fn main() -> Int { f(1) }
 ### `type`
 
 ```ebnf
-type = function_type | array_type | tuple_type | [ qualifier ] , IDENT , [ type_arguments ] ;
+type = function_type | array_type | tuple_type | [ "dyn" ] , [ qualifier ] , IDENT , [ type_arguments ] ;
 ```
 
 A name, applied to type arguments or not. Which names are types — `Int`, `Bool`,
@@ -1259,6 +1273,8 @@ identifier here and the checker reports `N0305` for one that is not a type. A gr
 that listed them would be claiming the parser rejects `fn f(x: Widget)`, which it does
 not — it parses it and then says what is wrong with it, which is how one mistake stays
 one error. How many arguments a name takes is the checker's too (`N0351` – `N0353`).
+0.14: `dyn Show` is the type of a value of any type that implements the trait; the seed's parser, which reads
+these examples, has none. See `docs/user/spec.md`, *Trait objects*.
 
 ```nazm
 fn f(c: Chan) -> Int { 0 } fn main() -> Int { f(chan_new(1)) }
@@ -1454,8 +1470,11 @@ fn main() -> Int { let mut t = ((1, 2), 3); t.0.1 = 5; t.0.1 }
 ### `while_statement`
 
 ```ebnf
-while_statement = "while" , expression , block ;
+while_statement = [ IDENT , ":" ] , "while" , expression , block ;
 ```
+
+0.14: a loop may be labelled, `rows: while …`, `rows: for …`, `rows: loop { … }`, and `break rows`, on one
+line, leaves that one; the seed's parser, which reads these examples, has no labels.
 
 ```nazm
 fn main() -> Int { let mut i = 0; while i < 3 { i = i + 1; } i }
@@ -1464,7 +1483,7 @@ fn main() -> Int { let mut i = 0; while i < 3 { i = i + 1; } i }
 ### `for_statement`
 
 ```ebnf
-for_statement = "for" , ( IDENT | tuple_pattern ) , "in" , ( expression , ".." , expression | expression ) , block ;
+for_statement = [ IDENT , ":" ] , "for" , ( IDENT | tuple_pattern ) , "in" , ( expression , ".." , expression | expression ) , block ;
 ```
 
 R1a. `in` is a word only here; `..` only between a range's bounds. Each form means the
@@ -1491,7 +1510,7 @@ fn f() -> Int { return 1; } fn main() -> Int { f() }
 ### `break_statement`
 
 ```ebnf
-break_statement = "break" , ";" ;
+break_statement = "break" , [ IDENT ] , ";" ;
 ```
 
 ```nazm
@@ -1501,7 +1520,7 @@ fn main() -> Int { let mut i = 0; while true { break; } i }
 ### `continue_statement`
 
 ```ebnf
-continue_statement = "continue" , ";" ;
+continue_statement = "continue" , [ IDENT ] , ";" ;
 ```
 
 ```nazm
@@ -1536,8 +1555,11 @@ fn main() -> Int { let mut n = 0; { defer { n = n + 1; } n = 10; } n }
 ### `spawn_statement`
 
 ```ebnf
-spawn_statement = "spawn" , IDENT , "(" , [ arguments ] , ")" , ";" ;
+spawn_statement = "spawn" , IDENT , "(" , [ [ "give" ] , expression , { "," , [ "give" ] , expression } ] , ")" , ";" ;
 ```
+
+`give` is a word only here, before a local's name: the local's value moves into the task
+(`N0640`, `N0641`).
 
 ```nazm
 fn w(c: Chan, n: Int) -> Int { 0 } fn main(t: SpawnCap) -> Int { let c = chan_new(1); scope { spawn w(c, 1); } 0 }
@@ -1768,7 +1790,7 @@ fn main() -> Int { let t = ((1, 2), 3); t.0.1 + t.1 }
 ### `atom`
 
 ```ebnf
-atom = INTEGER | FLOAT | STRING | FSTRING | "true" | "false" | IDENT | qualifier , IDENT | call | construction | variant_construction | if_expression | if_let_expression | match_expression | closure | short_closure | map_literal | array | tuple | "(" , expression , ")" ;
+atom = INTEGER | FLOAT | STRING | FSTRING | "true" | "false" | IDENT | qualifier , IDENT | call | construction | "dyn" , [ qualifier ] , IDENT , "(" , expression , ")" | variant_construction | if_expression | if_let_expression | match_expression | closure | short_closure | map_literal | array | tuple | "(" , expression , ")" ;
 ```
 
 A `FLOAT` is digits, `.` and digits, and/or an exponent: `1.5`, `2e9` (Gate 2). An
@@ -1778,6 +1800,8 @@ one between `"""` lines (`docs/user/spec.md`, *Multi-line and raw strings*): one
 lexer reads them.
 An `FSTRING` (R1a, L4) is `f"…"` or `f"""…"""` whose `{expr}` and `{expr:spec}` holes are
 expressions (`docs/user/spec.md`, *String interpolation*).
+`dyn Show(value)` is a trait object made of the value (0.14; `docs/user/spec.md`, *Trait objects*). `dyn` is a word
+only before a name on its own line.
 
 ```nazm
 fn main() -> Int { 1 }

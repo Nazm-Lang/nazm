@@ -292,6 +292,39 @@ fn managed_within(tt: TypeTable, t: Str, depth: Int) -> Bool {
         || t == "TaskStart" || t == "TaskHandle" || t == "Region"
 }
 
+/// Whether a value of `t` holds storage that tasks do not share, so it crosses only when given (`give`,
+/// `language-step-9` D2): a sequence's or a `Bytes`' buffer, itself or in what it holds. A channel's queue is not its.
+pub fn stores(tt: TypeTable, t: Str) -> Bool ! {} { stores_any(tt, t, strs_new(), 0) }
+
+/// Every type `t` holds, itself among them, as it is held (`Ints` is `Vec[Int]`): into `out`, each once.
+pub fn held_types(tt: TypeTable, t: Str, out: Strs) ! {} {
+    let s = spell(t)
+    let name = if t == "Ints" { "Vec[Int]" } else if t == "Strs" { "Vec[Str]" } else { t }
+    for x in out { if x == name { return } }
+    strs_push(out, name)
+    if s.kind == "array" || s.kind == "vec" && s.head != "Chan" { held_types(tt, strs_get(s.args, 0), out) }
+    if s.kind == "record" || s.kind == "enum" { for f in fields_of(tt, t) { held_types(tt, f, out) } }
+}
+
+/// Whether `t` holds storage a task can change, or, with `of`, one of these types or what may hold anything: a
+/// function value, a `Select`.
+fn stores_any(tt: TypeTable, t: Str, of: Strs, mode: Int) -> Bool {
+    let all = strs_new()
+    held_types(tt, t, all)
+    for x in all {
+        if mode == 0 {
+            if x == "Bytes" || spell(x).kind == "vec" && spell(x).head != "Chan" { return true }
+        } else {
+            if spell(x).kind == "unknown" || x == "Select" { return true }
+            for y in of { if x == y { return true } }
+        }
+    }
+    false
+}
+
+/// Whether a value of `t` may hold a reference to storage of one of the types `of`.
+pub fn may_hold(tt: TypeTable, t: Str, of: Strs) -> Bool ! {} { strs_len(of) > 0 && stores_any(tt, t, of, 1) }
+
 /// The bytes a value of `t` occupies in a frame, as the checker counts them.
 pub fn data_bytes(tt: TypeTable, t: Str) -> Int ! {} {
     data_within(tt, t, 0)

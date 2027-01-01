@@ -616,6 +616,7 @@ fn a_group_of_tasks_only_each_other_could_wake_is_named() {
                 }
                 [] => Command::new(&exe),
             };
+            let begun = std::time::Instant::now();
             let out = run
                 .env("NAZM_SCHEDULER", "pool")
                 .env("NAZM_WORKERS", workers)
@@ -623,7 +624,8 @@ fn a_group_of_tasks_only_each_other_could_wake_is_named() {
                 .output()
                 .unwrap();
             let said = String::from_utf8_lossy(&out.stderr);
-            let case = format!("{name}, {workers} workers {before:?}: {said}");
+            let took = begun.elapsed();
+            let case = format!("{name}, {workers} workers {before:?}, {took:?}: {said}");
             let named = said.matches("error[N0420]").count();
             if name.starts_with("named-") {
                 assert_eq!((named, out.status.code()), (1, Some(2)), "{case}");
@@ -677,11 +679,11 @@ fn a_task_that_waits_for_standard_input_holds_up_no_other() {
             .map(|name| s.spawn(move || shipped(dir, name)))
             .map(|t| t.join().unwrap())
     });
-    let program = |name: &str| {
+    let program_of = |folder: &str, name: &str| {
         let exe = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
         let out = Command::new(&built[0])
             .arg("build")
-            .arg(root().join(format!("toolchain/commands/tests/stdin-tasks/{name}.nz")))
+            .arg(root().join(format!("toolchain/commands/tests/{folder}/{name}.nz")))
             .arg("--out")
             .arg(&exe)
             .env("NAZM_LIBRARY", root().join("library"))
@@ -707,6 +709,7 @@ fn a_task_that_waits_for_standard_input_holds_up_no_other() {
             .spawn()
             .unwrap()
     };
+    let program = |name: &str| program_of("stdin-tasks", name);
     let (beside, shared, stuck) = (program("beside"), program("shared"), program("stuck"));
     let bytes: Vec<u8> = (0..=255).cycle().take(256 * 400).collect();
     let sum: u64 = bytes.iter().map(|b| u64::from(*b)).sum();
@@ -755,6 +758,81 @@ fn a_task_that_waits_for_standard_input_holds_up_no_other() {
         assert_eq!(out.status.code(), Some(2), "{case}: {said}");
         assert!(said.contains("N0417"), "{case}: {said}");
     }
+
+    // Nor does one that waits for a named pipe opened by path, for a file's lock, or for a child.
+    let program = |name: &str| program_of("waiting-tasks", name);
+    let mut cases = vec![
+        ("lock", program("lock"), "taken\nlet go\nhad\n"),
+        (
+            "child",
+            program("child"),
+            "127.0.0.1:80\nthe child ended with 0\n",
+        ),
+    ];
+    if cfg!(unix) {
+        let said = "a task beside the reader ended\n300000 bytes, sum 37494610\n";
+        cases.push(("pipe", program("pipe"), said));
+    }
+    for (scheduler, workers) in [("pool", "1"), ("pool", "4"), ("threads", "4")] {
+        for (name, exe, want) in &cases {
+            let case = format!("{name}, {scheduler}, {workers} workers");
+            let path = dir.join("waited-for");
+            let _ = std::fs::remove_file(&path);
+            if *name == "pipe" {
+                let made = Command::new("mkfifo").arg(&path).status().unwrap();
+                assert!(made.success());
+            }
+            let mut child = Command::new(exe)
+                .arg(&path)
+                .env("NAZM_SCHEDULER", scheduler)
+                .env("NAZM_WORKERS", workers)
+                .env_remove("NAZM_RESULT_REPORT")
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let end = std::time::Instant::now() + Duration::from_secs(60);
+            while child.try_wait().unwrap().is_none() {
+                if std::time::Instant::now() > end {
+                    child.kill().unwrap();
+                    panic!("{case}: still waiting after a minute");
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let out = child.wait_with_output().unwrap();
+            let said = String::from_utf8_lossy(&out.stdout).replace('\r', "");
+            assert_eq!(said, *want, "{case}");
+        }
+    }
+}
+
+/// Workspaces, advisories, signed registries, and that no package runs code when it is built
+/// (`toolchain/commands/tests/packages.sh`).
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn packages_are_held_to_what_was_recorded_and_signed() {
+    let work = tempfile::tempdir().unwrap();
+    let dir = work.path();
+    let built = std::thread::scope(|s| {
+        ["nazm", "pl", "cg"]
+            .map(|name| s.spawn(move || shipped(dir, name)))
+            .map(|t| t.join().unwrap())
+    });
+    let ran = Command::new("bash")
+        .arg(root().join("toolchain/commands/tests/packages.sh"))
+        .arg(&built[0])
+        .arg(dir.join("out"))
+        .env("NAZM_LIBRARY", root().join("library"))
+        .env("NAZM_PIPELINE", &built[1])
+        .env("NAZM_NZCG", &built[2])
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
 }
 
 /// `--sandbox`: each attack gets through without it and is stopped with it, from Nazm, from C and from a
@@ -822,4 +900,32 @@ fn a_sandboxed_program_keeps_to_what_main_takes_on_windows() {
         .output()
         .unwrap();
     assert!(ran.status.success(), "{}", text(&ran));
+}
+
+/// What the language gained after the seed was frozen: every case interpreted, built by each backend and compared with
+/// what it must write, or refused with exactly its errors (`tests/language`).
+#[cfg(unix)]
+#[test]
+fn the_language_the_seed_does_not_have() {
+    let work = tempfile::tempdir().unwrap();
+    let dir = work.path();
+    let built = std::thread::scope(|s| {
+        ["nazm", "pl", "cg"]
+            .map(|name| s.spawn(move || shipped(dir, name)))
+            .map(|t| t.join().unwrap())
+    });
+    let ran = Command::new("bash")
+        .arg(root().join("tests/language/run.sh"))
+        .arg(&built[0])
+        .env("NAZM_LIBRARY", root().join("library"))
+        .env("NAZM_PIPELINE", &built[1])
+        .env("NAZM_NZCG", &built[2])
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
 }

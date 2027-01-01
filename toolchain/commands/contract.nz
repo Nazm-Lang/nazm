@@ -72,7 +72,7 @@ fn ct_enforce(io: IoCap, proc: ProcessCap, sp: SpawnCap, file: Str, profile: Str
                 strs_push(in_force, p)
             }
         }
-        locked = pf_lock_ok(io, packages)
+        locked = pf_lock_ok(io, proc, sp, packages)
     }
     pf_enforce(io, proc, sp, f, abs, fe_names(f, prefix), in_force, locked, false)
 }

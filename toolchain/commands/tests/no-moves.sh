@@ -1,7 +1,7 @@
 #!/bin/bash
 # `nazm build --no-moves` (small-object-allocator, task 4.1), `nazm build --no-borrows` (region-allocation,
-# design *P1*) and `nazm build --no-regions` (design *R1*): the MIR move pass, the borrowed reads, or the regions,
-# off in a build, for the A/B of what each saves. The
+# design *P1*), `nazm build --no-regions` (design *R1*) and `nazm build --no-niche` (design *H*): the MIR move pass,
+# the borrowed reads, the regions, or the enums without a tag, off in a build, for the A/B of what each saves. The
 # flags are the pipeline's own, carried by `build.nz`; the frozen Rust seed has none, so they are held here
 # and not by build.sh's comparison.
 #
@@ -65,6 +65,7 @@ cases() {
 cases --no-moves "$@"
 cases --no-borrows "$@"
 cases --no-regions "$@"
+cases --no-niche "$@"
 
 printf 'no-moves: %s passed, %s failed\n' "$passed" "$failed"
 [ "$failed" -eq 0 ]

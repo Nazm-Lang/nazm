@@ -1,0 +1,53 @@
+// A failure among enums laid out without a tag (region-allocation, design *H*): in every frame on the way
+// there are values not yet made, moved out of and written over, which are all zero and own nothing, beside
+// ones that own boxes, strings and vectors. Every landing pad releases what is there, so the memory report
+// counts nothing live.
+
+// The empty variant is last by name: had it a tag, a value all zero would be `Cons`.
+enum List { Cons(head: Str, tail: Box[List]), Nil }
+
+enum Only { One(value: Vec[Str]) }
+
+fn upto(n: Int, bad: Int) -> List {
+    let mut l = List.Nil
+    for i in 0..n { l = List.Cons(head: "h" + int_to_str(100 / (i - bad)), tail: box_new(l)) }
+    l
+}
+
+fn sum(l: List, by: Int) -> Int {
+    match l {
+        List.Nil => 7 / by,
+        List.Cons(head: h, tail: t) => str_len(h) + sum(box_get(t), by),
+    }
+}
+
+fn some(n: Int, by: Int) -> Option[Box[List]] { if n / by == 1 { None } else { Some(box_new(upto(n, -1))) } }
+
+fn words(n: Int, by: Int) -> Only {
+    let all = [int_to_str(n), "x" + int_to_str(n)]
+    vec_push(all, int_to_str(n / by))
+    Only.One(value: all)
+}
+
+fn down(n: Int, by: Int) -> Int {
+    let mut before = some(n + 3, 1)
+    let kept: Vec[Option[Box[List]]] = vec_new()
+    vec_push(kept, before)
+    before = None
+    let w = words(n, 1)
+    let k = if n == 0 { sum(upto(4, -1), by) } else { down(n - 1, by) }
+    // None of these is made where the one above fails.
+    let after = some(n, 1)
+    let only = words(k, 1)
+    k + (match after { Some(b) => sum(box_get(b), 1), None => 0 }) + (match only { Only.One(value: v) => vec_len(v) })
+        + (match w { Only.One(value: v) => vec_len(v) }) + (match before { Some(_) => 1, None => 0 }) + vec_len(kept)
+}
+
+fn main(out: OutCap) -> Int ! {io} {
+    println(down(3, 2))
+    println(sum(upto(6, 9), 1))
+    println(match some(2, 2) { Some(_) => "some", None => "none" })
+    println(down(40, 0))
+    println(7)
+    0
+}

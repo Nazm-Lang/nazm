@@ -1,0 +1,11 @@
+# The linker each archive but Windows' carries at libexec/nazm/cc/, for programs of other systems
+# (openspec/changes/cross-build, D4): llvm-mingw's releases for that system, from the one scripts/windows-cc/FILES.txt
+# pins for Windows, whose own linker serves there. `scripts/cross-kits/lld.py` reads this. Of a file for both of a
+# Mac's processors, the part for the archive's is taken, its bytes unchanged.
+#
+# TRIPLE ARCHIVE SHA256 LIBRARY
+aarch64-apple-darwin llvm-mingw-20261006-ucrt-macos-universal.tar.xz a7a19b11048e89372637d26279cdb7c430ed3cf8c1e224310421312bf986ebf6 lib/libLLVM.23.1.dylib
+x86_64-apple-darwin llvm-mingw-20261006-ucrt-macos-universal.tar.xz a7a19b11048e89372637d26279cdb7c430ed3cf8c1e224310421312bf986ebf6 lib/libLLVM.23.1.dylib
+aarch64-unknown-linux-gnu llvm-mingw-20261006-ucrt-ubuntu-22.04-aarch64.tar.xz e77c4acfa44184f6b0c52b814d724ad63b2ecebb3c3f6f842c0846e717cbd23c lib/libLLVM.so.23.1
+x86_64-unknown-linux-gnu llvm-mingw-20261006-ucrt-ubuntu-22.04-x86_64.tar.xz 5f9c6ed95b2d4bdb2869a488c5fd5857fbdabcf288a0aa3eb1da43f6a08d8ab4 lib/libLLVM.so.23.1
+url https://github.com/mstorsjo/llvm-mingw/releases/download/20261006/

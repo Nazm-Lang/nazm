@@ -100,10 +100,11 @@ def statement(archive):
     byproducts.append({"name": "environment.txt", "digest": {"sha256": digest_field(record, "environment-sha256")}})
     # Files nobody built here (`bundled` lines) are named by where they came from, or there is no statement.
     if re.search("(?m)^bundled ", head):
-        m = re.search(r"(?m)^(https://\S+)\n\(SHA-256 ([0-9a-f]{64})\)$", sb)
-        if not m:
+        sources = re.findall(r"(?m)^(https://\S+)\n\(SHA-256 ([0-9a-f]{64})\)$", sb)
+        if not sources:
             stop(2, "SELFBUILD.txt lists bundled files and does not say what they were copied from")
-        inputs.append({"name": "bundled files (copied, not built)", "uri": m.group(1), "digest": {"sha256": m.group(2)}})
+        for uri, sha in sources:
+            inputs.append({"name": "bundled files (copied, not built)", "uri": uri, "digest": {"sha256": sha}})
 
     lines = environment.splitlines()
     tools = [re.sub(r"\s+", " ", x) for x in lines if re.split(r"[:=]", x)[0] in TOOLS]

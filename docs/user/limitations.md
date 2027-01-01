@@ -17,8 +17,8 @@ found only by reading all of it.
   handlers; pass the vector as an argument instead (area 4). *Narrowed from a defect:* Gate 1
   found that such a closure, stored into the `Vec` it captured, was never reclaimed; the refusal
   closes that route and no collector was added.
-- Loop labels (`N0001`) and mutable parameters (`N0311`) are not in 1.0, each refused. `loop` and
-  a `return` without a value exist. *Narrowed in Gate 2:* floating point and integers other than
+- Mutable parameters (`N0311`) are not in 1.0, and are refused; loop labels exist since 0.14 (`spec.md`, *Loop
+  labels*). `loop` and a `return` without a value exist. *Narrowed in Gate 2:* floating point and integers other than
   the 64-bit `Int` exist (`spec.md`, *Numbers*). *Narrowed in R1a:* `for x in e` and `for x in a..b`
   exist (`spec.md`, *`for` loops*); a `for` of any other shape is still refused by name.
 - Patterns (R1a, stable since 0.10.0; guards since R1, 5b.17): no range, record or `@` patterns, no `..`
@@ -88,7 +88,11 @@ found only by reading all of it.
   corpus and no minimisation. `nazm bench` takes one measurement of a fixed count, with no
   warm-up or statistics. Tests run for the host's configuration only.
 
-- Traits and methods (N78) are nominal and static: no trait objects or dynamic dispatch, no
+- Trait objects (0.14; `spec.md`, *Trait objects*): made only where written, never from a type parameter; one trait each; a
+  type holding a list, cell or map of trait objects cannot itself be made one; no equality, no crossing into a task, and no
+  use as a `T` of a `[T: Trait]`. Each is a closure for every method of the trait, so making one of a trait with
+  many methods costs as many allocations; one table a type is a later improvement.
+- Traits and methods (N78) are nominal: no
   associated items, generic traits or supertraits; one bound per type parameter; an impl is usable where its
   module is the caller's or one it imports directly. A check against a persisted interface alone,
   without the module's source, cannot use its traits (a cached check can: N107 checked it). *Narrowed in N78:* until then, no traits or methods. Function values and
@@ -244,7 +248,7 @@ found only by reading all of it.
   and, since Gate 3, a Cortex-M3 board, with no floating point and no 64-bit device access); no
   32-bit hosted target and no CPU-feature selection; the Cortex-M board has no heap in 1.0 (the
   arena's runtime is a 64-bit board's); a program for another of macOS, Linux and Windows is linked with LLD and a kit
-  (`NAZM_KITS`; 0.14, `openspec/changes/cross-build`), which the archives do not carry yet, and without one is built to
+  (0.14, `openspec/changes/cross-build`), which the archives carry, and without one is built to
   objects (`--objects`) for its own toolchain; so linked, no `--debug`, `--release` or `--shared`, no TLS but for
   Windows, and on Linux glibc 2.28 or later, 2.29 for a program that starts others; `x86_64-unknown-linux-gnu` has run only under emulation (Rosetta amd64 in a Linux container), never on an x86_64 Linux machine,
   Windows is run-verified on one Windows 10 host (the differential set, `scripts/windows-host.sh`)
@@ -329,32 +333,38 @@ can, since R1.5 D11, from the system's libraries); one Nazm library per C progra
   container's process ceiling counts every thread — and a `spawn` the host refuses is `N0404`, not a
   wait.
 - A channel carries one element type, and only one that may cross into a task — `Int`, `Bool`,
-  `Str`, channels, and records and enums of those (`N0390`); no unbounded channel, no channel of
-  sequences or closures (area 14). *Narrowed in N53:* until then, `Int` only.
+  `Str`, channels, and records and enums of those — or be given to one (`N0390`); no unbounded channel, no channel of
+  closures (area 14). *Narrowed in N53:* until then, `Int` only.
   *Narrowed in N54:* `select` exists for `Chan[T]` (lowest ready index; receives only).
+- Moving into a task (0.14; `spec.md`, *Moving into a task*): only a local bound by a `let` is given, so a task cannot
+  give on what it took as a parameter, or a part of it: send it work through a channel, and what it receives and pops into a
+  local it may give on. A `Box`, a `Chain`, a `Cell` and a function value are never given. Whether another name holds the storage is found when
+  the program runs (`N0421`), not when it is checked, and an alias that is no longer used still counts until its block ends.
+  In a program that gives a type away, the compiler keeps every reference to a value of that type
+  to the end of its scope, where it would else drop some early or not count them: lists of it cost a little more there.
+  `select` has no case that gives: `sel_send` copies, so it is refused for such a channel.
 - Files and handles (Gate 2): an `OsHandle` is closed by `os_close` or when the process ends,
-  not when its last copy goes; reading a file holds the task's worker on the pool until the system
-  answers, which a named pipe or a device may never do (the network and, since 0.14, standard input do not, §10); listing one directory handle
-  from two tasks at once is serialised by the handle table's lock. The native side is verified on
+  not when its last copy goes; reading a file holds the task's worker on the pool until the disk
+  answers (since 0.14 a named pipe, a device, a lock and a child's end do not: such a wait takes a thread of its
+  own while it lasts); a task killed while it waits for one of those ends only when the system answers;
+  listing one directory handle from two tasks at once is serialised by the handle table's lock. The native side is verified on
   macOS (aarch64) on the host and on Linux in the contained run; x86-64 macOS's `$INODE64` symbols
   are written but unverified. No memory mapping, symbolic-link creation or file times other than
   the modification time; `dir_list` reads a whole directory into memory. *Narrowed in R1d:* a
   path's own facts (`os_lstat`), permissions, canonical paths, temporary directories and advisory
-  whole-file locks exist (`spec.md`, *The platform, further*); a lock waited for holds the task's
-  worker; nothing removes a tree, since the names a directory lists are `file`-origin (`N0372`);
+  whole-file locks exist (`spec.md`, *The platform, further*); nothing removes a tree, since the names a directory lists are `file`-origin (`N0372`);
   the Windows forms are compiled and not executed, and on WASI permissions, canonical paths and
   locks answer `ENOSYS`.
 - Networking (Gate 2): TCP and UDP over literal IPv4 and bracketed IPv6 addresses; no TLS, no
   Unix-domain sockets, no multicast or broadcast, no socket options beyond the deadline and
   address reuse, and no polling of many sockets from one task (a task per socket is the shape).
-  Name resolution holds the worker while the resolver answers, and every resolver failure is
-  `NotFound`. The interpreter notices a close of a socket a task is receiving datagrams on within
+  Every resolver failure is `NotFound`. The interpreter notices a close of a socket a task is receiving datagrams on within
   20 ms rather than at once. The reactor is verified on macOS (kqueue) on the host and on Linux
   (epoll) in the contained run; x86-64 Linux's packed `epoll_event` is written but runs only where
   the contained run is x86-64.
 - Process and environment (Gate 2): no signal handling — a program cannot watch for `SIGINT` or
   `SIGTERM` — and a native program that has started a child ignores `SIGPIPE` from then on.
-  Waiting for a child's exit holds the task's worker. The environment is read, never set.
+  The environment is read, never set.
   *Narrowed in R1d:* a child may be given a directory, an environment (ordered by name), a new
   process group and a null standard input, waited for with a bound, and signalled with its group
   (`spec.md`, *The platform, further*); a bounded wait looks again every 10 ms at most rather than
@@ -403,11 +413,18 @@ can, since R1.5 D11, from the system's libraries); one Nazm library per C progra
 - The Windows archive's own clang and linker (`libexec\nazm\cc`, the release after 0.13.2) are for programs Nazm builds for
   Windows: no C or C++ headers, no C++ library, no debugger, no other target, and only the usual Windows import
   libraries (`scripts/windows-cc/FILES.txt`). `NAZM_CLANG` names a fuller one. `nazm build --shared` builds no DLL.
-- A local registry and four requirement forms (N56); no remote registry or network source, no
-  signatures, no features or pre-releases, one version per package, no multi-root workspaces
+- A local registry and four requirement forms (N56); no public registry, and a remote one
+  (`nazm registry fetch`) only if it is signed, no features or pre-releases, one version per package. A registry may be signed by whoever runs it, not by a package's
+  author; one signature is enough, no public log shows that everybody is given the same state, and the first `nazm lock`
+  has nothing to compare it with. A project without `nazm-trust.toml` checks digests only. Only `check`, `build` and `run`
+  take a registry's packages. Signatures need `ssh-keygen`, and fetching `curl`; neither is tested on Windows. A server
+  that asks for a password is not supported
   (area 26). *Narrowed in N56:* until then, path dependencies only. *Narrowed in N90:* resolution
   backtracks, bounded at 10,000 candidates — past the bound it refuses saying it stopped, which is
   not a proof that no answer exists — and `nazm update` exists.
+- Workspaces list each member; no patterns, no shared keys, and no registry of a member's own. `nazm check --locked` on a library
+  package outside a workspace, with no registry package, does not read the lockfile
+- `nazm audit` reads a local file: no database comes with `nazm` or is fetched, and the file is not signed
 - Project tooling (N74): six templates, a library check, `nazm doc` from semantic definitions, a
   publish dry run; no hosted documentation, no template beyond the six (area 26).
   `nazm bindgen` translates the subset §7.86 lists and reads declarations, not the C preprocessor
@@ -416,16 +433,17 @@ can, since R1.5 D11, from the system's libraries); one Nazm library per C progra
   API, whose importers are other packages; the language server offers its edit only when every file
   it touches is open, and MCP neither plans it nor applies a plan (area 25). *Narrowed in N89:* until
   then, every exported rename was refused.
-- Reproducibility is verified on one host. Across toolchains it is measured, not claimed: Apple
-  clang 21 and clang 19 give the same program objects and a different runtime object (N73, area 32).
-  A provenance record is evidence of what a build read and wrote, not a proof. `nazm attest` signs and
-  verifies in-toto statements of it with OpenSSH keys the user holds — no transparency log, no keyless
-  signing, no SLSA level claimed — and reproducibility is verified on one host and one image, not on
-  independent machines (N94). Releases up to 0.13.2 are unsigned. The next one will carry an in-toto statement for
-  each archive, with no SLSA level claimed, and a script that builds its two Linux toolchains again on another machine and
-  compares the bytes; that comparison has not run yet. The macOS and Windows toolchains cannot be compared so, because
-  their compiler and linker are not pinned. The compiler's bill of materials is what `Cargo.lock` claims; nothing
-  checks a crate against its upstream.
+- Reproducibility of your programs is verified on one host. Across toolchains it is measured, not claimed: Apple
+  clang 21 and clang 19 give the same program objects and a different runtime object (N73, area 32). A provenance
+  record is evidence of what a build read and wrote, not a proof. `nazm attest` signs and verifies in-toto
+  statements of it with OpenSSH keys the user holds — no transparency log, no keyless signing, no SLSA level claimed
+  (N94). Releases up to 0.13.2 are unsigned. The next one will carry an in-toto statement for each archive, with no
+  SLSA level claimed, and a script that builds its two Linux toolchains again on another machine and compares the
+  bytes. It has run for 0.13.2, on one of GitHub's machines, 2027-01-01: every program and file of both archives was
+  the same. That shows the archives are what the sources make with that compiler, not that the sources or the
+  compiler are sound, and nobody but the project has repeated it. The macOS and Windows toolchains cannot be
+  compared so, because their compiler and linker are not pinned. The compiler's bill of materials is what
+  `Cargo.lock` claims; nothing checks a crate against its upstream.
 - Coverage-guided fuzzing covers five targets — the front end, lowering with MIR's validator, the
   interpreter, package manifests and LIR — at 300 s each per campaign; no sanitizer, Miri or Loom run,
   no backend, FFI or registry-archive fuzzing, and the differential generator writes `Int` and
@@ -515,7 +533,7 @@ a diagnostic of that size, with no cap on their number (Q1-B-09, Q1-B-10).
 
 **Packages**: a path dependency may name any directory, and a symlinked `root` or `main` is
 followed (imports are still held inside the canonical source root) (Q1-A2-12); lockfile digests
-are enforced under `--locked` only and are not signatures (Q1-A2-13); writes to a local registry's
+are enforced under `--locked` only and are not signatures (Q1-A2-13; a signed registry's are, always); writes to a local registry's
 index are not locked against a concurrent publish (Q1-A2-14).
 
 **Profiles**: `signed-writes` is syntactic — a condition on the caller that is always true,

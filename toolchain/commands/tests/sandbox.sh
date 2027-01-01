@@ -148,6 +148,8 @@ int64_t attack(int64_t k) {
     case 44: return socket(AF_INET, SOCK_STREAM, 262) >= 0;
     // The system's loader asked to start a program that was not named, and a program made in memory.
 #ifdef __x86_64__
+    // `getpid` by its x32 number: a call the filter allows by the other.
+    case 60: return syscall(0x40000000 | SYS_getpid) > 0;
     case 51: { char *v[] = {"/lib64/ld-linux-x86-64.so.2", "/usr/bin/grep", "--version", 0}; return starts(v); }
 #else
     case 51: { char *v[] = {"/lib/ld-linux-aarch64.so.1", "/usr/bin/grep", "--version", 0}; return starts(v); }
@@ -202,6 +204,7 @@ attack() {
     case $kind in
         19) [ "$(cat /proc/sys/kernel/io_uring_disabled 2> /dev/null || echo 0)" = 0 ] || [ "$a" = got ] || { echo "skipped $name: io_uring is switched off here"; return; } ;;
         44) [ "$(cat /proc/sys/net/mptcp/enabled 2> /dev/null || echo 0)" = 1 ] || { echo "skipped $name: no multipath TCP here"; return; } ;;
+        60) [ "$a" = got ] || { echo "skipped $name: this kernel has no x32 calls"; return; } ;;
         22 | 24) [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2> /dev/null || echo 0)" = 0 ] || [ "$a" = got ] || { echo "skipped $name: namespaces are refused here"; return; } ;;
     esac
     [ "$a" = got ] || { echo "FAILED $name: without the sandbox it must succeed, and said '$a'"; return; }
@@ -298,6 +301,7 @@ run-by-loader 51 p refused --allow-run /usr/bin/true
 run-from-memory 52 p refused --allow-run /usr/bin/true
 run-second-name 53 p got --allow-run ../run
 LIST
+    [ "$os $(uname -m)" != "Linux x86_64" ] || echo "x32-call 60 - refused"
     return 0
 }
 mkdir -p said; rm -f said/*

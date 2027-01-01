@@ -1,0 +1,38 @@
+// A program that starts itself: what the child reads, writes and ends with; see `files.nz`. `CROSS_SELF` is this program's
+// own path, which the script gives.
+use "@std/process"
+use "@std/env"
+use "@std/io"
+use "@std/ioerror"
+
+fn main(io: IoCap, p: ProcessCap, sp: SpawnCap) -> Int ! { io, spawn } {
+    let args = process_args(io)
+    if strs_len(args) > 0 {
+        let mut n = 0
+        match io_stdin_lines(io) {
+            Result.Ok(value: lines) => { for line in lines { n += str_len(line) } }
+            Result.Err(error: _) => { n = 0 - 1 }
+        }
+        for a in args { println("[" + a + "]") }
+        eprintln("read " + int_to_str(n))
+        exit_with(7)
+    }
+    let own = match env_get(io, "CROSS_SELF") { Option.Some(value: s) => s, Option.None() => "" }
+    let give = strs_new()
+    for a in ["plain", "two words", "a \"quote\"", "back\\slash\\", "\u{e9}"] { strs_push(give, a) }
+    let lines = strs_new()
+    for i in 0..20000 { strs_push(lines, "line " + int_to_str(i) + "\n") }
+    match process_run(p, sp, own, give, bytes_from_str(str_join(lines, ""))) {
+        Result.Ok(value: r) => {
+            print(r.stdout)
+            print("its errors: " + r.stderr)
+            println("its status: " + int_to_str(r.status))
+        }
+        Result.Err(error: _) => println("not started"),
+    }
+    match process_spawn(p, "no-such-program-here", strs_new()) {
+        Result.Ok(value: _) => println("started what is not there"),
+        Result.Err(error: e) => println(match e.kind { IoErrorKind.NotFound => "not found", _ => "another error" }),
+    }
+    0
+}

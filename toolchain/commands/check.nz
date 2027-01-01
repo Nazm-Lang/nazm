@@ -28,6 +28,8 @@ use "util.nz"
 use "front.nz"
 use "summary.nz"
 use "lockcheck.nz"
+use "workspace.nz"
+use "wsrun.nz"
 use "profile.nz"
 
 fn nl() -> Str { str_from_byte(10) }
@@ -66,6 +68,7 @@ pub fn check_cli() -> Cli {
             + "its verdict and its witnesses", "")
     cli_flag(c, "", "deny-warnings", "Refuse a program the checker warns of (R1b, L15), as though each warning were an "
             + "error: for a build that must stay free of them", "")
+    cli_list(c, "", "member", "NAME", ",", ws_member_help(), "")
     c
 }
 
@@ -272,14 +275,24 @@ fn profiles_sorted(xs: Strs) -> Strs {
     out
 }
 
+// What `lockcheck.nz` answered: nothing, a refusal, or its errors.
+fn lock_said(io: IoCap, verdict: Str) -> Int {
+    if fe_starts(verdict, "R") { refuse(io, str_slice(verdict, 1, str_len(verdict))) }
+    if fe_starts(verdict, "E") {
+        eprint(str_slice(verdict, 1, str_len(verdict)))
+        exit_with(1)
+    }
+    0
+}
+
 // `checking::library` (N74): each module of a library package's source root checked as a module,
 // with what it imports, each error reported once however many modules reach it.
-fn check_library(io: IoCap, modules: Strs, library: Str, json: Bool) -> Int {
+fn check_library(io: IoCap, modules: Strs, library: Str, json: Bool, held: Strs) -> Int {
     let seen = strs_new()
     let mut errors = 0
     for k in 0..strs_len(modules) {
         let path = strs_get(modules, k)
-        let f = fx_check_module(path, library, fe_host_os(), fe_host_arch(), io)
+        let f = fx_check_held(path, "", strs_new(), strs_new(), library, fe_host_os(), fe_host_arch(), false, strs_new(), held, io)
         if fx_refusal(f) != "" { refuse(io, "a source root the reference refuses") }
         let d = fx_diags(f)
         let names = fe_names(f, "")
@@ -329,8 +342,8 @@ fn check_library(io: IoCap, modules: Strs, library: Str, json: Bool) -> Int {
 }
 
 // `--summary-json`: the summary of what the command reached, in place of its rendering, and the status.
-fn finish_summary(io: IoCap, f: Facts, abs: Str, given: Str, library: Str, which: Ints, status: Str, code: Int, with_map: Bool) -> Int {
-    let g = fx_check_module_in(abs, given, library, fe_host_os(), fe_host_arch(), io)
+fn finish_summary(io: IoCap, f: Facts, abs: Str, given: Str, library: Str, which: Ints, status: Str, code: Int, with_map: Bool, held: Strs) -> Int {
+    let g = fx_check_held(abs, given, strs_new(), strs_new(), library, fe_host_os(), fe_host_arch(), false, strs_new(), held, io)
     if !fx_carried(g) { refuse(io, fx_why(g)) }
     print(sm_summary(f, g, which, status, code, readable_text(io, abs), with_map) + nl())
     exit_with(code)
@@ -349,8 +362,11 @@ pub fn check_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, c: Cli) -> Int {
     let profile = cli_value(c, 7)
     let features = cli_values(c, 8)
     let deny = cli_present(c, 10)
+    if ws_given(io, file) || cli_present(c, 11) { return wr_each(io, proc, sp, c, "check", file, 11, 0 - 1) }
     let library = os_env_get("NAZM_LIBRARY")
     let prefix = fe_prefix(io, file)
+    // The registry's packages this check takes (`held.nz`).
+    let held = strs_new()
 
     // `prepare`: a directory is a package or nothing; a library package — no `main` — is checked as
     // its modules before anything else is asked; a package's directory stands for its `main`.
@@ -375,12 +391,16 @@ pub fn check_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, c: Cli) -> Int {
         let declared = pk_normalise(pk_join(dir, strs_get(m.root, 0)))
         let source_root = fe_canonical(io, declared)
         if source_root == "" { refuse(io, "a package without its source root") }
-        packages = pk_context(declared, io)
+        lock_said(io, lk_held(io, proc, sp, dir, held))
+        packages = pk_context_held(declared, held, io)
         if pk_packages_state(packages) != 1 { refuse(io, "a package that does not resolve here") }
         if ints_get(m.has_main, 0) == 0 {
             let found = strs_new()
             if !fe_walk(io, source_root, found) { refuse(io, "a source root that cannot be read") }
-            check_library(io, fe_sort_paths(found), library, json)
+            // `--locked` was never asked of a library (the reference does not); where the lockfile is a workspace's, or holds a registry's
+            // packages, it is.
+            if locked && (strs_len(held) > 0 || ws_is_member(io, dir)) { lock_said(io, lk_verify(io, proc, sp, dir)) }
+            check_library(io, fe_sort_paths(found), library, json, held)
             return 0
         }
         let main = strs_get(m.main, 0)
@@ -393,7 +413,8 @@ pub fn check_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, c: Cli) -> Int {
     let root = pk_decide(abs, io)
     if pk_root_how(root) == 1 && !entry {
         packaged = true
-        packages = pk_context(pk_root_path(root), io)
+        lock_said(io, lk_held(io, proc, sp, pk_parent(pk_root_path(root)), held))
+        packages = pk_context_held(pk_root_path(root), held, io)
         if pk_packages_state(packages) != 1 { refuse(io, "a package that does not resolve here") }
     }
     if locked && !packaged {
@@ -403,12 +424,7 @@ pub fn check_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, c: Cli) -> Int {
     if locked {
         // `verify_locked`: the lockfile beside the root manifest, held to the resolution (`pkg.nz`).
         let dir = fe_canonical(io, strs_get(packages.dirs, pk_root_package(packages)))
-        let verdict = lk_verify(io, dir)
-        if fe_starts(verdict, "R") { refuse(io, str_slice(verdict, 1, str_len(verdict))) }
-        if fe_starts(verdict, "E") {
-            eprint(str_slice(verdict, 1, str_len(verdict)))
-            exit_with(1)
-        }
+        lock_said(io, lk_verify(io, proc, sp, dir))
     }
     // `profile::enforce`: an unknown profile is refused before anything is checked; the rules of the profiles in force are held after the program
     // has checked (below), before the command says anything.
@@ -436,7 +452,7 @@ pub fn check_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, c: Cli) -> Int {
     if report && !no_cache { refuse(io, "`--cache-report` with the check cache") }
     if !entry && exists(io, file) && opens(io, file) && !readable_text(io, file) { refuse(io, "a root module that is not a readable UTF-8 file") }
 
-    let f = fx_check_profiles(abs, if cli_present(c, 2) { given_prefix + given } else { "" }, library, fe_host_os(), fe_host_arch(), profiles_sorted(in_force), io)
+    let f = fx_check_held(abs, if cli_present(c, 2) { given_prefix + given } else { "" }, strs_new(), strs_new(), library, fe_host_os(), fe_host_arch(), true, profiles_sorted(in_force), held, io)
     // `root::decide`'s refusal: a manifest that is not one, a marker that is not empty, a given root
     // that is not a directory.
     if fx_refusal(f) != "" {
@@ -446,7 +462,7 @@ pub fn check_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, c: Cli) -> Int {
             let unreadable = fe_starts(why, "could not read")
                     || (str_len(why) >= 18 && str_slice(why, str_len(why) - 18, str_len(why)) == "is not a directory")
             finish_summary(io, f, abs, if cli_present(c, 2) { given_prefix + given } else { "" }, library, ints_new(),
-                    if unreadable { "unreadable" } else { "refused" }, if unreadable { 3 } else { 1 }, false)
+                    if unreadable { "unreadable" } else { "refused" }, if unreadable { 3 } else { 1 }, false, held)
         }
         eprint("nazm: " + why + nl())
         let unreadable = fe_starts(why, "could not read")
@@ -468,7 +484,7 @@ pub fn check_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, c: Cli) -> Int {
         }
         if summary {
             finish_summary(io, f, abs, if cli_present(c, 2) { given_prefix + given } else { "" }, library, all,
-                    if missing { "unreadable" } else { "rejected" }, if missing { 3 } else { 1 }, true)
+                    if missing { "unreadable" } else { "rejected" }, if missing { 3 } else { 1 }, true, held)
         }
         emit(f, names, all, json, out)
         eprint(str_join(out, ""))
@@ -485,7 +501,7 @@ pub fn check_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, c: Cli) -> Int {
     if !fx_carried(f) { refuse(io, fx_why(f)) }
     if strs_len(in_force) > 0 || profile_report {
         // The report names a file as the loader did; `locked` is whether the package was held to its lockfile.
-        pf_enforce(io, proc, sp, f, abs, names, in_force, locked || (packaged && pf_lock_ok(io, packages)), profile_report)
+        pf_enforce(io, proc, sp, f, abs, names, in_force, locked || (packaged && pf_lock_ok(io, proc, sp, packages)), profile_report)
     }
     if report {
         let how = if cli_present(c, 2) { "given" } else if pk_root_how(root) == 1 { "package" } else { "derived" }
@@ -505,7 +521,7 @@ pub fn check_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, c: Cli) -> Int {
         for i in 0..ints_len(warnings) { ints_push(all, ints_get(warnings, i)) }
         let ok = ints_len(errors) == 0 && !(deny && ints_len(warnings) > 0)
         finish_summary(io, f, abs, if cli_present(c, 2) { given_prefix + given } else { "" }, library, all,
-                if ok { "success" } else { "rejected" }, if ok { 0 } else { 1 }, true)
+                if ok { "success" } else { "rejected" }, if ok { 0 } else { 1 }, true, held)
     }
     emit(f, names, warnings, json, out)
     let warned = str_join(out, "")

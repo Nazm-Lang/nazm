@@ -632,6 +632,8 @@ fn hover(io: IoCap, s: Server, j: J) -> Str {
         let e = entity_at(f, st, en)
         // A parameter is no use of itself where it is declared: the reference shows nothing there.
         if e >= 0 && fx_ref_kind(f, e) == "local" && fx_ref_decl_start(f, e) == st && fx_ref_decl_end(f, e) == en { return "null" }
+        // A label has no type to show.
+        if ck_label_at(c, st, en) { return "null" }
         if e >= 0 && fx_ref_kind(f, e) == "local" { refuse(io, "hover of a local the facts publish no binding for") }
         // A function named in an import list is a use of it, and the checker's record of what a name calls covers that use.
         if e >= 0 && fx_ref_kind(f, e) == "function" && fx_ref_decl_start(f, e) >= 0 && in_use_item(f, st) {

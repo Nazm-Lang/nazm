@@ -1,0 +1,61 @@
+// A command over a workspace's members (`openspec/changes/packages/design.md`, A6): `check` and `build` each as a `nazm` of its own, one
+// after another in name order, as `nazm test` runs its cases.
+
+use "cli.nz"
+use "pkg.nz"
+use "proc.nz"
+use "test.nz"
+use "util.nz"
+use "workspace.nz"
+
+fn nl() -> Str { str_from_byte(10) }
+
+fn wr_fail(io: IoCap, text: Str, code: Int) -> Int {
+    eprint("nazm: " + text + nl())
+    exit_with(code)
+    code
+}
+
+// `nazm COMMAND` with the options `c` was given, over each chosen member of the workspace at `path`. `member` is `--member`'s place in `c`
+// and `out` is `-o`'s, or -1. The status is the first that is not 0.
+pub fn wr_each(io: IoCap, proc: ProcessCap, sp: SpawnCap, c: Cli, command: Str, path: Str, member: Int, out: Int) -> Int {
+    let w = ws_choose(io, path, cli_values(c, member))
+    let building = out >= 0
+    let named = cli_present(c, member)
+    let chosen = ints_new()
+    for i in 0..strs_len(w.names) { if !building || named || ints_get(w.mains, i) == 1 { ints_push(chosen, i) } }
+    if ints_len(chosen) == 0 { return wr_fail(io, "no member of the workspace `" + path + "` has a `main` to build", 1) }
+    let into = if building { cli_value(c, out) } else { "" }
+    if into != "" {
+        let why = strs_new()
+        if !ut_make_dirs(io, into, why) { return wr_fail(io, "cannot create " + into + ": " + str_join(why, ""), 4) }
+    }
+    let skip = ints_new()
+    ints_push(skip, member)
+    if building { ints_push(skip, out) }
+    let own = tc_own_path(io, proc, sp)
+    if own == "" { return wr_fail(io, "cannot find this executable", 4) }
+    let mut status = 0
+    for k in 0..ints_len(chosen) {
+        let i = ints_get(chosen, k)
+        let args = strs_new()
+        strs_push(args, command)
+        strs_push(args, strs_get(w.dirs, i))
+        let rest = cli_forward(c, skip)
+        // What a program reads holds nothing else.
+        let mut plain = true
+        for a in 0..strs_len(rest) {
+            strs_push(args, strs_get(rest, a))
+            if strs_get(rest, a) == "--json" || strs_get(rest, a) == "--summary-json" { plain = false }
+        }
+        if building { strs_push(args, "--out=" + (if into == "" { strs_get(w.names, i) } else { ut_join(into, strs_get(w.names, i)) })) }
+        if plain { eprint("nazm: " + command + " " + strs_get(w.names, i) + nl()) }
+        let r = pr_run(io, proc, sp, own, args, strs_new(), false, "")
+        if !r.started { return wr_fail(io, "cannot run " + own + ": " + r.why, 4) }
+        print(r.out)
+        eprint(r.err)
+        if status == 0 { status = r.status }
+    }
+    if status != 0 { exit_with(if status > 255 { 2 } else { status }) }
+    status
+}
