@@ -75,7 +75,7 @@ def windows(cc, out):
     os.mkdir(out)
     found = []
     for top, _, files in os.walk(cc):
-        found += [os.path.join(top, f) for f in files if f.endswith(('.a', '.o'))]
+        found += [os.path.join(top, f) for f in files if f.endswith(('.a', '.o')) or f == 'LICENSES.txt']
     if not found:
         refuse(f'{cc} holds no library')
     for f in sorted(found):

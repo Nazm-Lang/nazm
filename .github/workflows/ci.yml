@@ -350,8 +350,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04-arm, targets: "aarch64-apple-darwin x86_64-apple-darwin x86_64-pc-windows-gnu" }
-          - { os: macos-latest, targets: "aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu x86_64-pc-windows-gnu" }
+          - { os: ubuntu-24.04-arm, lld: aarch64-unknown-linux-gnu, targets: "aarch64-apple-darwin x86_64-apple-darwin x86_64-pc-windows-gnu" }
+          - { os: ubuntu-latest, lld: x86_64-unknown-linux-gnu, targets: "aarch64-unknown-linux-gnu aarch64-apple-darwin x86_64-apple-darwin x86_64-pc-windows-gnu" }
+          - { os: macos-latest, lld: aarch64-apple-darwin, targets: "aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu x86_64-pc-windows-gnu" }
           - { os: windows-latest, targets: "aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu aarch64-apple-darwin x86_64-apple-darwin" }
     runs-on: ${{ matrix.os }}
     defaults:
@@ -366,11 +367,16 @@ jobs:
         with:
           shared-key: platforms-${{ matrix.os }}
           save-if: false
+      # Linux and macOS link with the very files a release archive carries (`scripts/cross-kits/LLD.txt`).
       - name: LLD, and the host's clang
         run: |
           case "$RUNNER_OS" in
-            Linux) sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld ;;
-            macOS) brew install lld && echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH" ;;
+            Linux | macOS)
+              [ "$RUNNER_OS" = macOS ] || { sudo apt-get update && sudo apt-get install -y --no-install-recommends clang; }
+              file=$(sed -n 's/^${{ matrix.lld }} \([^ ]*\) .*/\1/p' scripts/cross-kits/LLD.txt)
+              curl -fsSL --proto '=https' --retry 3 -o "$RUNNER_TEMP/lld.tar.xz" "$(sed -n 's/^url //p' scripts/cross-kits/LLD.txt)$file"
+              python3 -I scripts/cross-kits/lld.py ${{ matrix.lld }} "$RUNNER_TEMP/lld.tar.xz" "$RUNNER_TEMP/cc"
+              echo "$RUNNER_TEMP/cc/bin" >> "$GITHUB_PATH" ;;
             Windows)
               /c/msys64/usr/bin/pacman.exe -S --noconfirm --needed mingw-w64-x86_64-gcc mingw-w64-x86_64-clang mingw-w64-x86_64-lld
               echo 'C:\msys64\mingw64\bin' >> "$GITHUB_PATH" ;;
@@ -406,10 +412,10 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu, from: "macos-latest windows-latest" }
-          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, from: "macos-latest windows-latest" }
-          - { os: macos-latest, target: aarch64-apple-darwin, from: "ubuntu-24.04-arm windows-latest" }
-          - { os: macos-15-intel, target: x86_64-apple-darwin, from: "ubuntu-24.04-arm windows-latest" }
-          - { os: windows-latest, target: x86_64-pc-windows-gnu, from: "ubuntu-24.04-arm macos-latest" }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, from: "ubuntu-latest macos-latest windows-latest" }
+          - { os: macos-latest, target: aarch64-apple-darwin, from: "ubuntu-24.04-arm ubuntu-latest windows-latest" }
+          - { os: macos-15-intel, target: x86_64-apple-darwin, from: "ubuntu-24.04-arm ubuntu-latest windows-latest" }
+          - { os: windows-latest, target: x86_64-pc-windows-gnu, from: "ubuntu-24.04-arm ubuntu-latest macos-latest" }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

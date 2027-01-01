@@ -2,7 +2,8 @@
 # The release archive of a cut-over target, from the Nazm-built binaries (R8 slice 18, the cut-over;
 # `openspec/changes/r8-cut-over/design.md`, S18.1-S18.5).
 #
-#   scripts/release-archive.sh [--allow-dirty] [--builder-record DIR] [--precompiled DIR] [--windows-cc ZIP] TRIPLE RECORD_DIR OUTDIR
+#   scripts/release-archive.sh [--allow-dirty] [--builder-record DIR] [--precompiled DIR] [--windows-cc ZIP]
+#       [--kits DIR [--cross-lld TARBALL] | --no-cross] TRIPLE RECORD_DIR OUTDIR
 #
 # TRIPLE is one of the three targets 0.11.0 shipped, aarch64-apple-darwin, x86_64-apple-darwin,
 # x86_64-pc-windows-gnu, or one of the two Linux ones (linux-toolchain L4), aarch64-unknown-linux-gnu,
@@ -36,6 +37,12 @@
 # downloaded: the driver and linker `nazm build` uses there are copied from it to libexec/nazm/cc/
 # (`windows-linker` D3). scripts/windows-cc/FILES.txt pins its SHA-256 and lists every file copied.
 #
+# --kits DIR is what scripts/cross-kits/make.py made with --windows: the files `nazm build --target` links another
+# system's program with, shipped as libexec/nazm/kits/ but for TRIPLE's own. --cross-lld TARBALL, for every TRIPLE but
+# Windows (whose --windows-cc holds one), is llvm-mingw's release for that system: the linker for those programs is
+# copied from it to libexec/nazm/cc/ (`cross-build` D4; scripts/cross-kits/LLD.txt pins it). An archive without them
+# needs --no-cross, so that none is made so by mistake.
+#
 # The Rust seed is never packaged here: it is stage 0, and it is named in the record by its digest only.
 # Nothing here runs a Nazm-built program (the version is read from the source), and nothing is uploaded,
 # tagged or signed: signing is the copyright holder's step (scripts/sign-release.sh), after the gates.
@@ -53,17 +60,20 @@ set -euo pipefail
 say() { printf 'release-archive: %s\n' "$*"; }
 refuse() { printf 'release-archive: refused [%s]: %s\n' "$1" "$2" >&2; exit 2; }
 
-allow_dirty=no builder_rec= precompiled= windows_cc=
+allow_dirty=no builder_rec= precompiled= windows_cc= kits= cross_lld= no_cross=
 while [ $# -gt 0 ]; do
     case $1 in
         --allow-dirty) allow_dirty=yes; shift ;;
         --precompiled) [ $# -ge 2 ] || refuse usage "--precompiled needs a directory"; precompiled=$2; shift 2 ;;
         --windows-cc) [ $# -ge 2 ] || refuse usage "--windows-cc needs a file"; windows_cc=$2; shift 2 ;;
+        --kits) [ $# -ge 2 ] || refuse usage "--kits needs a directory"; kits=$2; shift 2 ;;
+        --cross-lld) [ $# -ge 2 ] || refuse usage "--cross-lld needs a file"; cross_lld=$2; shift 2 ;;
+        --no-cross) no_cross=yes; shift ;;
         --builder-record) [ $# -ge 2 ] || refuse usage "--builder-record needs a directory"; builder_rec=$2; shift 2 ;;
         *) break ;;
     esac
 done
-[ $# -eq 3 ] || { printf 'usage: %s [--allow-dirty] [--builder-record DIR] [--precompiled DIR] [--windows-cc ZIP] TRIPLE RECORD_DIR OUTDIR\n' "$0" >&2; exit 2; }
+[ $# -eq 3 ] || { printf 'usage: %s [--allow-dirty] [--builder-record DIR] [--precompiled DIR] [--windows-cc ZIP] [--kits DIR [--cross-lld TARBALL] | --no-cross] TRIPLE RECORD_DIR OUTDIR\n' "$0" >&2; exit 2; }
 triple=$1 rec_dir=$2 outdir=$3
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 
@@ -85,6 +95,15 @@ if [ $kind = windows ]; then
     [ -n "$windows_cc" ] || refuse no-windows-cc "$triple carries its own clang and linker: name llvm-mingw's release with --windows-cc ZIP (scripts/windows-cc/FILES.txt says which)"
 elif [ -n "$windows_cc" ]; then
     refuse usage "--windows-cc is for x86_64-pc-windows-gnu only"
+fi
+if [ -n "$no_cross" ]; then
+    [ -z "$kits$cross_lld" ] || refuse usage "--no-cross leaves out what --kits and --cross-lld name"
+elif [ -z "$kits" ]; then
+    refuse no-kits "name the kits for other systems' programs with --kits DIR (scripts/cross-kits/make.py makes them), or leave them out with --no-cross"
+elif [ $kind = windows ]; then
+    [ -z "$cross_lld" ] || refuse usage "--cross-lld is not for x86_64-pc-windows-gnu, whose --windows-cc holds a linker"
+elif [ -z "$cross_lld" ]; then
+    refuse no-cross-lld "name llvm-mingw's release for $triple with --cross-lld TARBALL (scripts/cross-kits/LLD.txt says which)"
 fi
 [ -d "$rec_dir" ] || refuse no-record "$rec_dir is not a directory"
 rec_dir=$(CDPATH= cd -- "$rec_dir" && pwd)
@@ -285,6 +304,41 @@ if [ -n "$windows_cc" ]; then
     done < <(find "$dir/libexec/nazm/cc" -type f | LC_ALL=C sort)
 fi
 
+# What `nazm build --target` needs for other systems (`cross-build`): the kits, each file checked against its `kit.txt`,
+# and the linker.
+if [ -n "$kits" ]; then
+    for t in aarch64-apple-darwin aarch64-unknown-linux-gnu x86_64-apple-darwin x86_64-pc-windows-gnu x86_64-unknown-linux-gnu; do
+        list="$kits/$t/kit.txt"
+        [ -f "$list" ] || refuse no-kits "$list is missing: scripts/cross-kits/make.py writes it (with --windows, the Windows one)"
+        [ "$(head -2 "$list")" = "schema nazm.cross-kit/1
+target $t" ] || refuse bad-kit "$list is not the nazm.cross-kit/1 of $t"
+        [ "$t" != "$triple" ] || continue
+        mkdir -p "$dir/libexec/nazm/kits/$t"
+        cp "$list" "$dir/libexec/nazm/kits/$t/kit.txt"
+        n=0
+        while read -r _ want f; do
+            case $f in */* | .* | '') refuse bad-kit "$list names the file '$f'" ;; esac
+            [ -f "$kits/$t/$f" ] || refuse tampered "$list names $f, which is missing"
+            cp "$kits/$t/$f" "$dir/libexec/nazm/kits/$t/$f"
+            [ "$(sha256_of "$dir/libexec/nazm/kits/$t/$f")" = "$want" ] || refuse tampered "$t/$f is not the file $list names"
+            n=$((n + 1))
+        done < <(grep '^file ' "$list" || true)
+        [ "$n" -gt 0 ] || refuse bad-kit "$list names no file"
+    done
+    find "$dir/libexec/nazm/kits" -type f -exec chmod 0644 {} +
+    while IFS= read -r f; do
+        lines="${lines}kit ${f#"$dir/"} $(sha256_of "$f")
+"
+    done < <(find "$dir/libexec/nazm/kits" -type f | LC_ALL=C sort)
+fi
+if [ -n "$cross_lld" ]; then
+    said=$(python3 -I "$root/scripts/cross-kits/lld.py" "$triple" "$cross_lld" "$dir/libexec/nazm/cc" 2>&1) || refuse wrong-cross-lld "$said"
+    while IFS= read -r f; do
+        lines="${lines}bundled ${f#"$dir/"} $(sha256_of "$f")
+"
+    done < <(find "$dir/libexec/nazm/cc" -type f | LC_ALL=C sort)
+fi
+
 if [ $kind = macos ]; then
     install_text="Unpack anywhere and put bin/ on PATH: \`nazm\` finds its stages, libexec/nazm/, beside the bin/
 that PATH names (or set NAZM_LIBEXEC to that directory). The standard library and the runtime are inside
@@ -360,7 +414,7 @@ esac
     cat <<TXT
 nazm $version for $triple: how the binaries in this archive were built (R8 slice 18, the cut-over)
 
-Every binary here was built by Nazm$([ -z "$windows_cc" ] || printf '%s' ", but those in libexec/nazm/cc, which are
+Every binary here was built by Nazm$([ -z "$windows_cc$cross_lld" ] || printf '%s' ", but those in libexec/nazm/cc, which are
 llvm-mingw's (the \`bundled\` lines below)"). The chain starts at the seed, the Rust implementation of the
 same commit (\`cargo build -p nazm-cli\`): the seed builds the builder (stage 0: \`nazm\`, its pipeline
 and its code generator); stage 0 builds the nine programs of toolchain/selfbuild/programs.txt
@@ -400,6 +454,29 @@ libexec/nazm/cc was not built here. Its files are copied from
 $(sed -n 's/^url //p' "$root/scripts/windows-cc/FILES.txt")
 (SHA-256 $(sed -n 's/^sha256 //p' "$root/scripts/windows-cc/FILES.txt"))
 as scripts/windows-cc/FILES.txt lists them, unchanged.
+TXT
+    fi
+    if [ -n "$cross_lld" ]; then
+        cat <<TXT
+
+libexec/nazm/cc, the linker for other systems' programs, was not built here. Its files are copied from
+$(sed -n 's/^url //p' "$root/scripts/cross-kits/LLD.txt")$(sed -n "s/^$triple \([^ ]*\) .*/\1/p" "$root/scripts/cross-kits/LLD.txt")
+(SHA-256 $(sed -n "s/^$triple [^ ]* \([^ ]*\) .*/\1/p" "$root/scripts/cross-kits/LLD.txt"))
+as scripts/cross-kits/LLD.txt lists them, unchanged.
+TXT
+    fi
+    if [ -n "$kits" ]; then
+        cat <<TXT
+
+libexec/nazm/kits holds what those programs are linked with (the \`kit\` lines below). The Linux and macOS
+kits hold names and versions and a start file, and no library's code: scripts/cross-kits/make.py makes
+them from the texts beside it.
+TXT
+        [ $kind = windows ] || cat <<TXT
+The Windows kit's libraries are copied from
+$(sed -n 's/^url //p' "$root/scripts/windows-cc/FILES.txt")
+(SHA-256 $(sed -n 's/^sha256 //p' "$root/scripts/windows-cc/FILES.txt"))
+unchanged.
 TXT
     fi
     cat <<TXT

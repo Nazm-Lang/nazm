@@ -21699,6 +21699,24 @@ no_killer = "observed by `toolchain/commands/tests/cross-build.sh`, which CI run
 judged_by = "toolchain/commands/tests/cross-build.sh"
 
 [[mutation]]
+name = "cross-kit-digest-unread"
+why = "`nazm doctor` calls a damaged kit whole"
+file = "toolchain/commands/crosslink.nz"
+find = '''if sha256_hex(bytes_from_str(read_file(at))) != strs_get(w, 1) {'''
+replace = '''if false {'''
+no_killer = "observed by `toolchain/commands/tests/cross-build.sh`, which CI runs (`cross-build` and `cross-run`); verified by applying the mutant by hand, 2027-01-01 (openspec/changes/cross-build/tasks.md)"
+judged_by = "toolchain/commands/tests/cross-build.sh"
+
+[[mutation]]
+name = "cross-link-unrecorded"
+why = "the provenance record of another system's program does not say what linked it"
+file = "toolchain/commands/buildprov.nz"
+find = '''if kit.lld != "" {'''
+replace = '''if false {'''
+no_killer = "observed by `toolchain/commands/tests/cross-build.sh`, which CI runs (`cross-build` and `cross-run`); verified by applying the mutant by hand, 2027-01-01 (openspec/changes/cross-build/tasks.md)"
+judged_by = "toolchain/commands/tests/cross-build.sh"
+
+[[mutation]]
 name = "label-nearest-loop"
 why = "a labelled `break` leaves the innermost loop, whatever it names"
 file = "compiler/core.nz"

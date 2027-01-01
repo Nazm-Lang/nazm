@@ -133,7 +133,7 @@ while read -r _ path from name want; do
     listed=$((listed + 1))
 done < <(grep '^shipped ' "$sb")
 [ "$listed" -gt 0 ] || bad "SELFBUILD.txt ships nothing"
-present=$(find "$top/bin" "$top/libexec" -type f ! -path "$top/libexec/nazm/objects/*" ! -path "$top/libexec/nazm/cc/*" 2> /dev/null | wc -l | tr -d ' ')
+present=$(find "$top/bin" "$top/libexec" -type f ! -path "$top/libexec/nazm/objects/*" ! -path "$top/libexec/nazm/cc/*" ! -path "$top/libexec/nazm/kits/*" 2> /dev/null | wc -l | tr -d ' ')
 # The precompiled runtime units (`precompiled-runtime` D5): each is a `precompiled` line's file with its digest, and the
 # objects directory holds nothing else (but the manifest it came with).
 pre=0
@@ -145,7 +145,18 @@ while read -r _ path want; do
 done < <(grep '^precompiled ' "$sb" || true)
 held=$({ find "$top/libexec/nazm/objects" -type f ! -name PRECOMPILED.txt 2> /dev/null || true; } | wc -l | tr -d ' ')
 [ "$held" -eq "$pre" ] || bad "the archive holds $held precompiled units, SELFBUILD.txt lists $pre"
-# The C compiler driver of the Windows archive (`windows-linker` D3): each file a `bundled` line's, and no other there.
+# The kits for other systems' programs (`cross-build`): each file a `kit` line's, and no other there.
+kit=0
+while read -r _ path want; do
+    f="$top/$path"
+    case $path in libexec/nazm/kits/*) ;; *) bad "SELFBUILD.txt lists $path as a kit's, outside libexec/nazm/kits" ;; esac
+    [ -f "$f" ] || bad "SELFBUILD.txt lists $path, which the archive does not hold"
+    [ "$(sha256_of "$f")" = "$want" ] || bad "$path is not the file SELFBUILD.txt names"
+    kit=$((kit + 1))
+done < <(grep '^kit ' "$sb" || true)
+held=$({ find "$top/libexec/nazm/kits" -type f 2> /dev/null || true; } | wc -l | tr -d ' ')
+[ "$held" -eq "$kit" ] || bad "the archive holds $held files in libexec/nazm/kits, SELFBUILD.txt lists $kit"
+# The bundled driver and linker (`windows-linker` D3, `cross-build` D4): each file a `bundled` line's, and no other there.
 cc=0
 while read -r _ path want; do
     f="$top/$path"

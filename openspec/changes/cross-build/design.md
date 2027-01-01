@@ -41,7 +41,8 @@ LLD links all three formats. In order: `NAZM_LLD`, an absolute path, where a wro
 `libexec/nazm/cc/bin`; LLD on `PATH`. It is started directly: `clang`'s own choice of start files and libraries differs by host,
 and the kit says what they are. llvm-mingw publishes the pinned release for macOS, and for Linux on both
 architectures, as it does for Windows, so one project supplies every host. Shipping it for macOS and Linux makes their
-archives larger; the size is measured before that is decided.
+archives larger: `lld` and `libLLVM` are 73 to 84 MB, 29 to 33 MB packed (2027-01-01), the kits 9 MB, 2 MB packed. They are shipped: without them a user
+finds LLD and makes the kits by hand, which is the cost this change is to remove. `scripts/cross-kits/LLD.txt` pins the files.
 
 The objects still come from `clang` (or Nazm's own generator), which every host has or is told to install.
 
