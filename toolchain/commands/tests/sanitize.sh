@@ -4,6 +4,7 @@
 #
 #   sanitize.sh NAZM OUT [PART]...     NAZM_PIPELINE, NAZM_NZCG and NAZM_LIBRARY as for any checkout build
 #   SANITIZE_JOBS=N                    `runtime`'s programs at once, 3 unless said
+#   SANITIZE_SHARE=K/N                 `runtime`'s K-th of N equal shares, all unless said
 #
 # `runtime` is every program of the compatibility and the scheduler suites under `address` and `thread`: minutes, so it is not among
 # the parts run by default. Nothing outside OUT is written.
@@ -123,11 +124,14 @@ runtime() {
     done > programs
     ls "$root"/tests/compat/v1/run/*.nz >> programs
     export -f program; export out root nazm
-    for kind in address thread; do xargs -P "${SANITIZE_JOBS:-3}" -I{} bash -c "program $kind {}" < programs; done > runtime.log 2> /dev/null
+    local share=${SANITIZE_SHARE:-1/1}
+    for kind in address thread; do sed "s#^#$kind #" programs; done | awk -v k="${share%/*}" -v n="${share#*/}" 'NR % n == k % n' > runs
+    [ -s runs ] || { fail "no such share: $share"; return; }
+    xargs -P "${SANITIZE_JOBS:-3}" -I{} bash -c "program {}" < runs > runtime.log 2> /dev/null
     grep '^FAILED' runtime.log
     ran=$((ran + $(wc -l < runtime.log))); bad=$((bad + $(grep -c '^FAILED' runtime.log)))
-    echo "runtime: $(grep -c '^quiet' runtime.log) quiet, $(grep -c '^refused' runtime.log) refused by the checker, $(grep -c '^FAILED' runtime.log) reported, of $(wc -l < programs | tr -d ' ') programs under two sanitizers"
-    [ "$(wc -l < runtime.log)" -eq $((2 * $(wc -l < programs))) ] || fail "not every program was run"
+    echo "runtime: $(grep -c '^quiet' runtime.log) quiet, $(grep -c '^refused' runtime.log) refused by the checker, $(grep -c '^FAILED' runtime.log) reported, of $(wc -l < runs | tr -d ' ') runs, a program under one of two sanitizers each (share $share)"
+    [ "$(wc -l < runtime.log)" -eq "$(wc -l < runs)" ] || fail "not every program was run"
 }
 
 for p in "$@"; do "$p"; done

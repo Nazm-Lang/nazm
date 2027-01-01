@@ -324,6 +324,11 @@ jobs:
   sanitizers:
     needs: changes
     if: needs.changes.outputs.code == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        share: [1, 2, 3, 4]
+    name: sanitizers (${{ matrix.share }}/4)
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -346,7 +351,7 @@ jobs:
       - name: the programs
         run: |
           export NAZM_LIBRARY="$PWD/library" NAZM_PIPELINE="$PWD/made-pl" NAZM_NZCG="$PWD/made-cg"
-          SANITIZE_JOBS=4 bash toolchain/commands/tests/sanitize.sh "$PWD/made-nazm" "$PWD/sanitized" faults quiet seen refused runtime
+          SANITIZE_JOBS=4 SANITIZE_SHARE=${{ matrix.share }}/4 bash toolchain/commands/tests/sanitize.sh "$PWD/made-nazm" "$PWD/sanitized" ${{ matrix.share == 1 && 'faults quiet seen refused' || '' }} runtime
 
   # One command builds for every system (`openspec/changes/cross-build`): the kits, made once; every test program
   # built on each system for the others; and each of those run on its own system, x86_64 Linux on a real x86_64
