@@ -633,6 +633,8 @@ fn co_impls(f: Facts, idents: Strs) -> Str {
         if ck_impl_answers(c, i) {
             let key = fx_trait_identity(f, tr);
             let self_ty = json_str(ck_durable(c, ck_impl_type(c, i), idents));
+            // A generic trait's arguments (`language-step-9`, D3), over the type's own parameters where it is generic too.
+            let applied = co_types(c, ck_impl_trait_args(c, i), idents);
             let methods = strs_new();
             let mut whole = true;
             let mut k = 0;
@@ -642,7 +644,10 @@ fn co_impls(f: Facts, idents: Strs) -> Str {
                 let mut default = false;
                 if fun < 0 {
                     fun = ck_trait_method_default(c, tr, k);
-                    args = str_concat(str_concat("[", self_ty), "]");
+                    let of = strs_new();
+                    strs_push(of, self_ty);
+                    co_push_all(of, applied);
+                    args = co_list(of);
                     default = true;
                 }
                 if fun < 0 { whole = false; }
@@ -659,6 +664,7 @@ fn co_impls(f: Facts, idents: Strs) -> Str {
             if whole {
                 let o = strs_new();
                 strs_push(o, co_field_first("trait", json_str(key)));
+                if strs_len(applied) > 0 { strs_push(o, co_field("trait_args", co_list(applied))); }
                 strs_push(o, co_field("self", self_ty));
                 strs_push(o, co_field("methods", co_list(methods)));
                 strs_push(rows, co_object(o));
@@ -667,6 +673,17 @@ fn co_impls(f: Facts, idents: Strs) -> Str {
         i = i + 1;
     }
     co_list(rows)
+}
+
+// Types, each as Core IR writes it.
+fn co_types(c: Ck, types: Ints, idents: Strs) -> Strs {
+    let out = strs_new();
+    let mut i = 0;
+    while i < ints_len(types) {
+        strs_push(out, json_str(ck_durable(c, ints_get(types, i), idents)));
+        i = i + 1;
+    }
+    out
 }
 
 fn co_part(out: Strs, name: Str, value: Str) -> Int {
@@ -766,7 +783,7 @@ fn co_dyn_function(f: Facts, d: DynFn, src: Bool) -> Str {
     let ty = ck_dyn_use_type(c, d.at);
     let lo = co_lowering(f, 0 - 1, ck_dyn_module(c, d.at), src);
     let span = sx_field(lo.t, ck_dyn_node(c, d.at), "span");
-    let ft = ck_dyn_method_ty(c, tr, d.method);
+    let ft = ck_dyn_method_ty(c, ck_dyn_use_ty(c, d.at), d.method);
     let n = ck_type_arg_count(c, ft) - 1;
     let ret = ck_type_arg(c, ft, n);
     let at = co_tree_span(lo, span);
@@ -790,6 +807,7 @@ fn co_dyn_function(f: Facts, d: DynFn, src: Bool) -> Str {
     if target < 0 {
         target = ck_trait_method_default(c, tr, d.method);
         strs_push(targs, json_str(co_durable(lo, ty)));
+        co_push_all(targs, co_types(c, ck_dyn_use_args(c, d.at), lo.idents));
     } else {
         k = 0;
         while k < ck_fn_type_params(c, target) {
@@ -857,6 +875,7 @@ fn co_dyn(lo: Lo, e: Int) -> Str {
     if co_halted(lo) { return ""; }
     let held = co_temp(lo, "object", ck_dyn_use_type(c, u), span);
     let n = ck_trait_method_count(c, tr);
+    let ty = ck_dyn_use_ty(c, u);
     let fields = strs_new();
     let mut k = 0;
     while k < n {
@@ -866,14 +885,13 @@ fn co_dyn(lo: Lo, e: Int) -> Str {
         let o = strs_new();
         strs_push(o, co_field_first("field", int_to_str(k)));
         strs_push(o, co_field("name", json_str(ck_trait_method_name(c, tr, k))));
-        strs_push(o, co_field("value", co_node(lo, "closure", str_join(made, ""), ck_dyn_method_ty(c, tr, k), span)));
+        strs_push(o, co_field("value", co_node(lo, "closure", str_join(made, ""), ck_dyn_method_ty(c, ty, k), span)));
         strs_push(fields, co_object(o));
         k = k + 1;
     }
     let members = strs_new();
     strs_push(members, co_field_first("arity", int_to_str(n)));
     strs_push(members, co_field("fields", co_list(fields)));
-    let ty = ck_dyn_ty(c, tr);
     let record = co_node(lo, "record", str_join(members, ""), ty, span);
     let stmts = strs_new();
     strs_push(stmts, co_let(held, value));
@@ -4125,10 +4143,8 @@ fn co_method(lo: Lo, ms: Int, span: Int, recv: Int, rname: Str, rspan: Int, rest
     let mut ufcs = false;
     if name_span >= 0 { ufcs = ck_binding_at(c, co_abs_s(lo, name_span), co_abs_e(lo, name_span)) < 0; }
     let pre = strs_new();
-    let mut rty = 0 - 1;
     if ufcs == false {
         if recv >= 0 { strs_push(pre, co_expr(lo, recv)); } else { strs_push(pre, co_var(lo, rname, rspan)); }
-        rty = co_last_ty(lo);
     }
     let target = ck_site_fn(c, site);
     // A trait's default body is no impl's method, and is called as one at the receiver's type.
@@ -4138,41 +4154,16 @@ fn co_method(lo: Lo, ms: Int, span: Int, recv: Int, rname: Str, rspan: Int, rest
     co_push_all(args, pre);
     if target < 0 { return co_trait_call(lo, site, args, rest, ms, span); }
     let mut i = 0;
-    let mut first_ty = 0 - 1;
     while i < ints_len(rest) {
         strs_push(args, co_expr(lo, ints_get(rest, i)));
-        if i == 0 { first_ty = co_last_ty(lo); }
         i = i + 1;
     }
     if co_halted(lo) { return ""; }
-    let mut targs = "[]";
-    if co_contains(ck_fn_name(c, target), "/default/") {
-        // Called by its trait's name (`Trait.m(x)`), the receiver is the first argument.
-        let mut on = rty;
-        if ufcs || on < 0 { on = first_ty; }
-        if on < 0 { return co_stopped(lo, "a default method with no receiver"); }
-        targs = co_list_one(json_str(co_durable(lo, on)));
-    }
-    // A generic impl's method (L11b): its type parameters are the receiver type's arguments,
-    // as the checker settled them where it recorded them.
-    if targs == "[]" && ck_fn_type_params(c, target) > 0 {
-        if ck_site_type_arg_count(c, site) == ck_fn_type_params(c, target) {
-            targs = co_site_type_args(lo, site);
-        } else {
-            let mut on = rty;
-            if on < 0 { on = first_ty; }
-            if on < 0 || ck_type_arg_count(c, on) != ck_fn_type_params(c, target) { return co_stopped(lo, "a generic impl's method whose type arguments the checker did not settle"); }
-            let ts = strs_new();
-            let mut k = 0;
-            while k < ck_type_arg_count(c, on) {
-                strs_push(ts, json_str(co_durable(lo, ck_type_arg(c, on, k))));
-                k = k + 1;
-            }
-            targs = co_list(ts);
-        }
-    }
-    let ret = ck_fn_ret_ty(c, target);
-    if co_contains(co_durable(lo, ret), "$") { return co_stopped(lo, "a method whose result names a type parameter"); }
+    // Its type parameters — a generic impl's (L11b) or, for a trait's default, the receiver's type and the trait's own — and
+    // what it makes, as the checker settled them.
+    if ck_site_type_arg_count(c, site) != ck_fn_type_params(c, target) { return co_stopped(lo, "a method whose type arguments the checker did not settle"); }
+    let targs = co_site_type_args(lo, site);
+    let ret = ck_site_ret(c, site);
     let fields = strs_new();
     strs_push(fields, co_field_first("callee", json_str(fx_fn_identity(lo.f, target))));
     strs_push(fields, co_field("type_args", targs));
@@ -4180,12 +4171,12 @@ fn co_method(lo: Lo, ms: Int, span: Int, recv: Int, rname: Str, rspan: Int, rest
     co_node(lo, "call", co_callee_at(lo, str_join(fields, ""), ms), ret, span)
 }
 
-// A method call on a trait object: a call through the function value its record has for the method.
-fn co_dyn_call(lo: Lo, tm: Int, args: Strs, ms: Int, span: Int) -> Str {
+// A method call on a trait object, of the type `on`: a call through the function value its record has for the method.
+fn co_dyn_call(lo: Lo, on: Int, tm: Int, args: Strs, ms: Int, span: Int) -> Str {
     let c = lo.c;
     let tr = ck_method_trait(c, tm);
     let k = tm - ck_trait_method_first(c, tr);
-    let ft = ck_dyn_method_ty(c, tr, k);
+    let ft = ck_dyn_method_ty(c, on, k);
     let read = strs_new();
     strs_push(read, co_field_first("field", int_to_str(k)));
     strs_push(read, co_field("name", json_str(ck_trait_method_name(c, tr, k))));
@@ -4218,12 +4209,14 @@ fn co_trait_call(lo: Lo, site: Int, pre: Strs, rest: Ints, ms: Int, span: Int) -
         i = i + 1;
     }
     if co_halted(lo) { return ""; }
-    if ck_is_dyn(c, ck_type_arg(c, ft, 0)) { return co_dyn_call(lo, tm, args, ms, span); }
+    if ck_is_dyn(c, ck_type_arg(c, ft, 0)) { return co_dyn_call(lo, ck_type_arg(c, ft, 0), tm, args, ms, span); }
     let tr = ck_method_trait(c, tm);
     let key = str_concat(str_concat(fx_trait_identity(lo.f, tr), "."), ck_trait_method_name(c, tr, tm - ck_trait_method_first(c, tr)));
     let fields = strs_new();
     strs_push(fields, co_field_first("method", json_str(key)));
     strs_push(fields, co_field("self", json_str(co_durable(lo, ck_type_arg(c, ft, 0)))));
+    let applied = co_types(c, ck_site_trait_args(c, site), lo.idents);
+    if strs_len(applied) > 0 { strs_push(fields, co_field("trait_args", co_list(applied))); }
     strs_push(fields, co_field("args", co_list(args)));
     co_node(lo, "call_trait", co_callee_at(lo, str_join(fields, ""), ms), ck_type_arg(c, ft, ck_type_arg_count(c, ft) - 1), span)
 }

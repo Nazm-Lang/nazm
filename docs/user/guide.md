@@ -288,6 +288,24 @@ Six things to know, and then you know generics:
 
 A `Vec` may not be passed to a task, whatever it holds, for the reason an `Ints` may not.
 
+### One trait, for several types
+
+A trait may have type parameters (0.14), so that one trait says "can be made into a `T`" for every `T`, and one type may
+implement it more than once:
+
+```nazm
+trait Into[T] { fn into(self: Self) -> T; }
+
+impl Into[Str] for Point { fn into(self: Point) -> Str { f"({self.x}, {self.y})" } }
+
+impl Into[Int] for Point { fn into(self: Point) -> Int { self.x + self.y } }
+
+fn print_all[P: Into[Str]](ps: Vec[P]) { for p in ps { println(p.into()) } }
+```
+
+In `print_all` there is one answer, the bound's. For a `Point` there are two, so `p.into()` is refused (`N0606`) and the
+trait is named: `Into[Str].into(p)`. What the result is used for does not choose. `docs/user/spec.md`, *Generic traits*.
+
 ### Values of different types together
 
 A type parameter stands for one type at a time. For a list of circles *and* points, or a field any shape may go in, use a
@@ -616,7 +634,7 @@ accepts.
 | `attribute` | `"@" , IDENT , [ "(" , [ attribute_arg , { "," , attribute_arg } , [ "," ] ] , ")" ]` |
 | `attribute_arg` | `STRING \| IDENT , [ "=" , STRING \| "(" , [ attribute_arg , { "," , attribute_arg } , [ "," ] ] , ")" ]` |
 | `constant` | `[ visibility ] , ( "const" \| "static" ) , IDENT , ":" , type , "=" , expression , ";"` |
-| `trait_item` | `[ visibility ] , "trait" , IDENT , "{" , { trait_method } , "}"` |
+| `trait_item` | `[ visibility ] , "trait" , IDENT , [ type_parameters ] , "{" , { trait_method } , "}"` |
 | `trait_method` | `"fn" , IDENT , "(" , [ parameters ] , ")" , result , [ effect_set ] , ( ";" \| block )` |
 | `impl_item` | `"impl" , [ type_parameters ] , type , IDENT , type , "{" , { function } , "}"` |
 | `use_item` | `"use" , ( STRING \| standard_path ) , [ IDENT , IDENT ] , ";" \| visibility , "use" , STRING , [ "{" , [ reexport_name , { "," , reexport_name } , [ "," ] ] , "}" ] , ";"` |
@@ -631,7 +649,7 @@ accepts.
 | `effect_set` | `"!" , "{" , [ effect_name , { "," , effect_name } ] , "}"` |
 | `effect_name` | `IDENT \| "spawn"` |
 | `type_parameters` | `"[" , type_parameter , { "," , type_parameter } , "]"` |
-| `type_parameter` | `IDENT , [ ":" , IDENT ] \| "effects" , IDENT` |
+| `type_parameter` | `IDENT , [ ":" , IDENT , [ type_arguments ] ] \| "effects" , IDENT` |
 | `visibility` | `"pub"` |
 | `record` | `[ visibility ] , "struct" , IDENT , [ type_parameters ] , "{" , [ fields ] , "}"` |
 | `foreign_struct` | `[ visibility ] , IDENT , STRING , "struct" , IDENT , ( ";" \| "{" , [ fields ] , "}" )` |
@@ -804,7 +822,7 @@ pub struct K { s: Str, n: Int, } pub const TABLE: [K; 2] = [K(s: "a", n: 1), K(s
 ### `trait_item`
 
 ```ebnf
-trait_item = [ visibility ] , "trait" , IDENT , "{" , { trait_method } , "}" ;
+trait_item = [ visibility ] , "trait" , IDENT , [ type_parameters ] , "{" , { trait_method } , "}" ;
 ```
 
 A trait (N78): a named set of methods a type may implement. Each method is a signature
@@ -812,6 +830,10 @@ ended by `;`, or since R1b a default body an impl that writes none gets, whose f
 parameter is `self: Self`. A trait
 is in the type namespace and is not a type: it is written as a type parameter's bound,
 `[T: Show]`, or after `dyn`. See `docs/user/spec.md`, *Traits and methods*.
+
+0.14: a trait may have type parameters, `trait Into[T] { fn into(self: Self) -> T; }`, and is then written with their
+arguments wherever it is named: `impl Into[Str] for Point`, `[P: Into[Str]]`, `dyn Into[Str]`, `Into[Str].into(p)`.
+The seed's parser, which reads these examples, has none. See `docs/user/spec.md`, *Generic traits*.
 
 ```nazm
 pub trait Show { fn show(self: Self) -> Str; fn shout(self: Self, n: Int) -> Str ! {}; } fn main() -> Int { 0 }
@@ -1076,7 +1098,7 @@ enum Maybe[T] { None, Some(value: T), } fn main() -> Int { 0 }
 ### `type_parameter`
 
 ```ebnf
-type_parameter = IDENT , [ ":" , IDENT ] | "effects" , IDENT ;
+type_parameter = IDENT , [ ":" , IDENT , [ type_arguments ] ] | "effects" , IDENT ;
 ```
 
 `effects E` declares the function's effect parameter (N51): `effects` is a word only

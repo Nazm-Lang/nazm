@@ -22365,8 +22365,8 @@ judged_by = "tests/language/run.sh NAZM dyn-refused"
 name = "dyn-trait-not-imported"
 why = "a trait object has its methods where its trait is not imported, which a cached check does not see change"
 file = "compiler/sema.nz"
-find = '''if tm >= 0 && trait_in_scope(c, b) { return tm; }'''
-replace = '''if tm >= 0 { return tm; }'''
+find = '''if tm >= 0 && trait_in_scope(c, b) {'''
+replace = '''if tm >= 0 {'''
 no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
 judged_by = "tests/language/run.sh NAZM dyn-unseen"
 
@@ -22422,9 +22422,9 @@ judged_by = "tests/language/run.sh NAZM dyn"
 name = "dyn-fields-dropped"
 why = "a trait object has no function for its trait's first method"
 file = "compiler/core.nz"
-find = '''        strs_push(o, co_field("value", co_node(lo, "closure", str_join(made, ""), ck_dyn_method_ty(c, tr, k), span)));
+find = '''        strs_push(o, co_field("value", co_node(lo, "closure", str_join(made, ""), ck_dyn_method_ty(c, ty, k), span)));
         strs_push(fields, co_object(o));'''
-replace = '''        strs_push(o, co_field("value", co_node(lo, "closure", str_join(made, ""), ck_dyn_method_ty(c, tr, k), span)));
+replace = '''        strs_push(o, co_field("value", co_node(lo, "closure", str_join(made, ""), ck_dyn_method_ty(c, ty, k), span)));
         if k > 0 { strs_push(fields, co_object(o)); }'''
 no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
 judged_by = "tests/language/run.sh NAZM dyn"
@@ -22476,3 +22476,177 @@ find = '''if bd_needs_kit(o, target, host) || (other_linux && !o.debug && !o.rel
 replace = '''if bd_needs_kit(o, target, host) || (other_linux && !o.debug) {'''
 no_killer = "observed by `toolchain/commands/tests/cross-build.sh`, which CI runs (`cross-build` and `cross-run`) on Linux; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/cross-build/tasks.md)"
 judged_by = "toolchain/commands/tests/cross-build.sh"
+
+[[mutation]]
+name = "trait-arguments-alike"
+why = "a generic trait at one list of arguments is the trait at another"
+file = "compiler/sema.nz"
+find = '''if ints_get(c.rfargs, ints_get(c.rfaf, r) + i) != ints_get(args, i) { same = false; }'''
+replace = '''if false { same = false; }'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM trait-generic"
+
+[[mutation]]
+name = "trait-impls-overlap"
+why = "two impls of a generic trait that are one for some instance of the type are both accepted"
+file = "compiler/sema.nz"
+find = '''            if same { return i; }
+        }
+        i = i + 1;
+    }
+    0 - 1
+}
+
+// Whether `a` and `b` are one type'''
+replace = '''            if same && ints_get(c.imref, i) == r { return i; }
+        }
+        i = i + 1;
+    }
+    0 - 1
+}
+
+// Whether `a` and `b` are one type'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM trait-refused"
+
+[[mutation]]
+name = "trait-impls-endless"
+why = "a parameter may be a type that holds it, so two impls that never meet are refused"
+file = "compiler/sema.nz"
+find = '''if holds_param(c, x, yp, owner, id, bound) { return false; }'''
+replace = '''if false { return false; }'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM trait-refused"
+
+[[mutation]]
+name = "trait-impl-names"
+why = "two impls shown alike in one module share the names of their functions"
+file = "compiler/sema.nz"
+find = '''            name = cat3(plain, "~", int_to_str(n));
+            i = 0;'''
+replace = '''            i = i + 1;'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM trait-names"
+
+[[mutation]]
+name = "trait-impl-private-argument"
+why = "a public impl's trait may have a private type for an argument"
+file = "compiler/sema.nz"
+find = '''    if ints_get(c.trpub, tr) == 1 && public_type(c, ty) {'''
+replace = '''    if false {'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM trait-refused"
+
+[[mutation]]
+name = "trait-bound-private-argument"
+why = "a public function may require a trait of a private type"
+file = "compiler/sema.nz"
+find = '''                    let b = ints_get(c.tpbound, ints_get(c.fntpf, id) + k);
+                    if b >= 0 {'''
+replace = '''                    let b = ints_get(c.tpbound, ints_get(c.fntpf, id) + k);
+                    if false {'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM trait-refused"
+
+[[mutation]]
+name = "trait-parameter-unbound"
+why = "a trait's method is called on a type parameter that does not require the trait"
+file = "compiler/sema.nz"
+find = '''if tag(c, recv_ty) == tag_param() && param_bound(c, recv_ty) != tr {'''
+replace = '''if false {'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM trait-refused"
+
+[[mutation]]
+name = "trait-bound-not-applied"
+why = "a bound's arguments are left as the function declares them, not as the call settles them"
+file = "compiler/sema.nz"
+find = '''                b = subst_ref(c, b, call.owner, call.oid, partial_args(c, call, g));
+'''
+replace = ''''''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM trait-modules"
+
+[[mutation]]
+name = "trait-ambiguous-accepted"
+why = "a generic trait named without its arguments chooses the first impl"
+file = "compiler/sema.nz"
+find = '''            if ints_len(all) != 1 {'''
+replace = '''            if ints_len(all) == 0 {'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM trait-refused"
+
+[[mutation]]
+name = "trait-object-arguments"
+why = "a trait object of a generic trait is one type whatever its arguments"
+file = "compiler/sema.nz"
+find = '''    intern(c, tag_dyn(), def, 0, 0, "", ref_args(c, tr))'''
+replace = '''    intern(c, tag_dyn(), def, 0, 0, "", ints_new())'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM trait-refused trait-generic"
+
+[[mutation]]
+name = "trait-arity"
+why = "a generic trait may be given more or fewer arguments than it declares"
+file = "compiler/sema.nz"
+find = '''    if ints_len(args) != want { wrong_arity(c, d, name, want, ints_len(args), ns); }
+'''
+replace = ''''''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM trait-refused"
+
+[[mutation]]
+name = "trait-interface-impl"
+why = "an impl's trait arguments are not in the interface, so an importer is not checked again when they change"
+file = "compiler/sema.nz"
+find = '''            applied = str_concat(",\"args\":", applied);'''
+replace = '''            applied = "";'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM trait-interface"
+
+[[mutation]]
+name = "trait-interface-bound"
+why = "a bound's trait arguments are not in the interface"
+file = "compiler/sema.nz"
+find = '''                of = str_concat(",", of);'''
+replace = '''                of = "";'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM trait-interface"
+
+[[mutation]]
+name = "trait-interface-object"
+why = "a trait object's arguments are not in the interface"
+file = "compiler/sema.nz"
+find = '''        if targc(c, t) == 0 { return cat3("{\"dyn\":", json_str(def), "}"); }'''
+replace = '''        if true { return cat3("{\"dyn\":", json_str(def), "}"); }'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM trait-interface"
+
+[[mutation]]
+name = "trait-default-arguments"
+why = "a generic trait's default method runs without the trait's arguments"
+file = "compiler/core.nz"
+find = '''                    co_push_all(of, applied);
+'''
+replace = ''''''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM trait-generic trait-modules"
+
+[[mutation]]
+name = "trait-wrong-impl"
+why = "a call through a bound runs the first impl of the trait, whatever its arguments"
+file = "toolchain/pipeline/traits.nz"
+find = '''        if instantiate(tof(c, at(c, written, i)), own) != strs_get(applied, i) { return false }'''
+replace = '''        if false { return false }'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM trait-generic trait-modules"
+
+[[mutation]]
+name = "trait-unsettled-caller"
+why = "the interpreter copies a function that calls through a generic trait, and not the generic ones that reach it"
+file = "toolchain/interp/settle.nz"
+find = '''                        ints_set(s.needs, i, 1)
+                        more = true'''
+replace = '''                        more = false'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM trait-modules"

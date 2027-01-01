@@ -208,7 +208,7 @@ pub fn table_new() -> TypeTable ! {} {
 }
 
 /// A definition's field type `t` at the type arguments `args`: each `$?J` replaced by `args[J]`.
-fn instantiate(t: Str, args: Strs) -> Str {
+pub fn instantiate(t: Str, args: Strs) -> Str ! {} {
     if !text_contains(t, "$?") { return t }
     if str_len(t) > 4 && str_slice(t, 0, 4) == "?fn(" {
         let parts = fn_parts(t, 1)

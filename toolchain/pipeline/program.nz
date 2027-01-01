@@ -167,8 +167,11 @@ fn plan_sites(c: Cir, n: Int, args: Strs, seen: HashMap[Str, Int], plan: Vec[Ins
         }
     } else if o == "call_trait" {
         let concrete = subst(tval(c, n, "self"), args)
-        if !open(concrete) {
-            let t = method_target(c, sval(c, n, "method"), concrete)
+        let applied = types_in(c, kid(c, n, "trait_args"), args)
+        let mut known = !open(concrete)
+        for a in applied { if open(a) { known = false } }
+        if known {
+            let t = method_target(c, sval(c, n, "method"), concrete, applied)
             if t.index >= 0 && strs_len(t.args) > 0 {
                 target = t.index
                 for a in t.args { strs_push(targs, a) }

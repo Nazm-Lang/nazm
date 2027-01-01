@@ -17,6 +17,10 @@ one() {
         diff "$here/cases/$name.err" "$got.errors" || echo "FAILED $name: other errors (above)"
         return
     fi
+    if [ -e "$here/cases/$name.interface" ]; then
+        "$nazm" interface "$source" 2>&1 | tr -d '\r' | diff "$here/cases/$name.interface" - || echo "FAILED $name: another interface (above)"
+        return
+    fi
     "$nazm" core-ir --json --with-sources "$source" > "$got.cir" 2> /dev/null
     if [ -n "${NAZM_PIPELINE:-}" ]; then
         # The MIR validator against its mutants (`toolchain/pipeline/mutants.nz`), which hold what only these programs have.

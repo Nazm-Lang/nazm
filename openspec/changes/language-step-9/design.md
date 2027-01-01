@@ -1,6 +1,6 @@
 # Design
 
-D1, D2 and D5 are built. D3 and D4 are proposals: their syntax may change when they are built, and each change is recorded here.
+D1, D2, D3 and D5 are built. D4 is a proposal: its syntax may change when it is built, and each change is recorded here.
 
 ## D1. Loop labels (built)
 `rows: for …`, `break rows`, `continue rows` (`docs/user/spec.md`, *Loop labels*). No `'`, which the lexer has no other use
@@ -56,10 +56,36 @@ the giver has it no more.
 - **A parameter cannot be given on.** The caller's reference stands until the call returns, so the count could not be 1. A
   worker that returns what it was given receives it from a channel. Parameters that take ownership are a later step.
 
-## D3. Generic traits
+## D3. Generic traits (built)
 `trait Into[T] { fn into(self: Self) -> T; }`, `impl Into[Str] for Point`, `[P: Into[Str]]`. An impl is looked up by
 trait, arguments and type; today `impl_of` has the trait and type alone. A type may implement `Into[Str]` and `Into[Int]`;
 a call that fits both is `N0606`, and `Into[Str].into(p)` chooses.
+
+### As built
+- **A trait as it is applied is a number** (`compiler/sema.nz`, `trait_ref`): a trait that is not generic is its own, and each
+  list of arguments of a generic one is the next number after them. Every rule that compared traits compares these, so a
+  program with no generic trait takes the same path and has the same Core IR, interface and digests, byte for byte.
+- **Coherence is unification** (`impl_meeting`): two impls for one type are refused where their arguments can be made equal by
+  some choice of the type's parameters, a parameter never being a type that holds itself. `N0600`.
+- **Lookup:** the impls of the receiver's type, each at the receiver's arguments (`applied_for`). `N0606` lists those found, and
+  the written arguments choose; what the result is used for does not. The impls never settle a type parameter: `N0354` asks for
+  it. One impl today would settle it, and adding a second would then break callers in other modules.
+- **Codes:** `N0350` to `N0354` for the arguments, as for types; `N0101` for what a trait's parameter would require; `N0337` for a
+  private type in a public impl's or bound's arguments; no new code.
+- **Core IR:** `call_trait` and an impl's row have `trait_args` where the trait is generic, and only then. A default body has the
+  trait's parameters after `Self`. The schema stays `nazm.core-ir/3`.
+- **Names:** an impl's functions are `Into<Str>/Point/into`. Square brackets would read as an instance's. An impl that would take
+  another's name, for a type of the same name from another module, is numbered, `Name/Same~2/name`: until now such a pair was
+  refused with errors about methods defined twice.
+- **Builds** choose the impl by trait, arguments and type (`toolchain/pipeline/traits.nz`). **The interpreter** chose it by the
+  value it was called on, which does not say which `Into[…]` is meant. `toolchain/interp/settle.nz` copies the generic functions
+  that make such calls, and those that reach them, for each list of types they are used at, before the program starts. A program
+  with no generic trait is not touched.
+- **`dyn Into[Str]`** came with it: a record `dyn Into` with parameters, applied.
+- **Interfaces:** a trait's `generics`, and `args` in impls, bounds and trait objects, written where there are some.
+- **Provenance** needed nothing: a call through a bound counts every impl of the method, whatever the trait's arguments.
+- **Refused now, accepted before by mistake:** `impl Show[Int] for P` where `Show` is not generic; an unknown requirement in an
+  impl with no methods; `Show.show(x)` for an `x: T` with no bound, which failed when it ran.
 
 ## D4. Associated types
 `trait Source { type Item; fn next(self: Self) -> Option[Self.Item]; }`, with `type Item = Int;` in the impl, and `S.Item`

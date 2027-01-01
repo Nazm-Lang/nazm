@@ -598,13 +598,13 @@ given a different meaning. Codes are never reused (*What compatibility means*).
 | `N0512` | `REGISTRY_INVALID` | A registry index that is not `nazm.registry-index/1`, names another package, records a version twice or a digest of the wrong shape; or a publish of a version already … |
 | `N0513` | `VERSION_UNSATISFIABLE` | No version in the registry satisfies every requirement on a package |
 | `N0514` | `PACKAGE_UNSAFE` | A registry package holding a symbolic link or anything but files and directories |
-| `N0600` | `IMPL_CONFLICT` | Two impls of one trait for one type in one compilation |
+| `N0600` | `IMPL_CONFLICT` | Two impls of one trait for one type in one compilation; of a generic trait, two that can be for the same arguments (0.14, *Generic traits*) |
 | `N0601` | `IMPL_ORPHAN` | An impl in a module that declares neither the trait nor the type |
 | `N0602` | `IMPL_MISSING_METHOD` | An impl that does not define every method of its trait that has no default body (narrowed by R1b) |
 | `N0603` | `IMPL_METHOD_MISMATCH` | An impl method its trait does not declare, or one whose signature is not the trait's with `Self` replaced by the impl's type, effects included |
 | `N0604` | `IMPL_TYPE_REFUSED` | An impl for a type that cannot have one, or one with type parameters not written for a generic record or enum applied to exactly them (R1b) |
-| `N0605` | `NO_METHOD` | A method call no trait in scope provides for the receiver's type |
-| `N0606` | `AMBIGUOUS_METHOD` | A method call more than one trait in scope provides |
+| `N0605` | `NO_METHOD` | A method call no trait in scope provides for the receiver's type, or a trait named for a type that does not implement it |
+| `N0606` | `AMBIGUOUS_METHOD` | A method call more than one trait in scope provides, or one generic trait with more than one list of arguments |
 | `N0607` | `TRAIT_NOT_A_TYPE` | A trait written where a type is expected |
 | `N0608` | `METHOD_NOT_A_VALUE` | A method named without being called |
 | `N0609` | `TRAIT_METHOD_SELF` | A trait method whose first parameter is not `self |

@@ -1,0 +1,35 @@
+// Generic traits across modules: an impl in the type's module, a trait under an alias and offered again, and two functions that call
+// each other.
+use "trait-parts/into.nz" as lib
+use "trait-parts/again.nz"
+struct In { v: Int }
+impl lib::Into[Str] for In { fn into(self: In) -> Str { f"{self.v}in" } }
+impl lib::Into[Cm] for In { fn into(self: In) -> Cm { Cm(v: self.v * 2) } }
+fn name[T, P: Into[T]](p: P) -> Option[T] { p.pair() }
+fn ev[T, P: Into[T]](n: Int, p: P) -> T { if n == 0 { p.into() } else { od(n - 1, p) } }
+fn od[T, P: Into[T]](n: Int, p: P) -> T { ev(n - 1, p) }
+fn plain(c: Cm) -> Int { Into[Int].into(c) }
+struct Cell2[T] { a: T }
+impl [T: Into[Str]] Into[Str] for Cell2[T] { fn into(self: Cell2[T]) -> Str { "<" + self.a.into() + ">" } }
+impl [T: Into[Str]] Into[Vec[Str]] for Cell2[T] { fn into(self: Cell2[T]) -> Vec[Str] { [Into[Str].into(self), self.a.into()] } }
+fn main() -> Int {
+    let i = In(v: 3)
+    println(lib::Into[Str].into(i))
+    println(lib::Into[Cm].into(i).v)
+    println(text(i))
+    println(text(Into[Cm].into(i)))
+    println(plain(Cm(v: 9)))
+    match name[Str, In](i) { Some(s) => println(s), None => println("none") }
+    match name[Int, Cm](Cm(v: 5)) { Some(s) => println(s), None => println("none") }
+    for s in all[Str, In]([i, In(v: 4)]) { println(s) }
+    for s in all[Cm, In]([i, In(v: 4)]) { println(s.v) }
+    let a: Str = ev(4, i)
+    let b: Cm = ev(4, i)
+    println(f"{a} {b.v}")
+    for d in boxed(dyn Into[Int](Cm(v: 8))) { println(d.into()) }
+    let c = Cell2[Cell2[In]](a: Cell2[In](a: i))
+    println(text(c))
+    for s in Into[Vec[Str]].into(c) { println(s) }
+    match Into[Str].pair(c) { Some(s) => println(s), None => { } }
+    0
+}

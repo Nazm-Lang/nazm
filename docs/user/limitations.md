@@ -92,8 +92,10 @@ found only by reading all of it.
   type holding a list, cell or map of trait objects cannot itself be made one; no equality, no crossing into a task, and no
   use as a `T` of a `[T: Trait]`. Each is a closure for every method of the trait, so making one of a trait with
   many methods costs as many allocations; one table a type is a later improvement.
+- Generic traits (0.14; `spec.md`, *Generic traits*): a trait's parameter requires nothing; an impl is in the module of the
+  trait or of the type, never of an argument; and no impl settles a type parameter, so where the arguments and the wanted type do not, it is written, `made[Str, Point](p)`.
 - Traits and methods (N78) are nominal: no
-  associated items, generic traits or supertraits; one bound per type parameter; an impl is usable where its
+  associated items, generic methods or supertraits; one bound per type parameter; an impl is usable where its
   module is the caller's or one it imports directly. A check against a persisted interface alone,
   without the module's source, cannot use its traits (a cached check can: N107 checked it). *Narrowed in N78:* until then, no traits or methods. Function values and
   closures exist since N50, and effect parameters since N51 — one per function, named only in

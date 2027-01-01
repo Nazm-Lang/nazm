@@ -65,7 +65,8 @@ historical wording: where a section's own sentence was superseded, the class nam
 | `equality` | STABLE 1.0 | |
 | `equality-requirement` | STABLE 1.0 | traits widened bounds (`traits`) |
 | `v0-2` | STABLE 1.0 | heading of the sections below |
-| `traits` | STABLE 1.0 | nominal and static; trait objects are `trait-objects`; R1b's default bodies and impls of generic types (L11) are stable since R1 closed (0.10.0) |
+| `traits` | STABLE 1.0 | nominal and static; generic traits are `generic-traits`, trait objects `trait-objects`; R1b's default bodies and impls of generic types (L11) are stable since R1 closed (0.10.0) |
+| `generic-traits` | EXPERIMENTAL | 0.14: `trait Into[T]`, `impl Into[Str] for Point`, `[P: Into[Str]]` |
 | `trait-objects` | EXPERIMENTAL | 0.14: `dyn Trait` and `dyn Trait(value)` |
 | `mutation` | STABLE 1.0 | |
 | `while` | STABLE 1.0 | |
@@ -1509,12 +1510,44 @@ fn twice[T: Show](x: T) -> Str { str_concat(x.show(), Show.show(x)) }
 | **Calling** | `recv.m(args)` finds the traits **in scope** — declared in this module, or exported by a module it imports — that declare `m`, keeps those with an impl for the receiver's type in this module or a module it imports directly, and needs exactly one (`N0605` for none, `N0606` for several). `Trait.m(recv, args)` names the trait (UFCS), and may be qualified, `alias::Trait.m(recv)`. An impl's methods are not in the function namespace: `show(p)` is not a call of one |
 | **Bounds** | `[T: Trait]` lets a generic body call the trait's methods on a `T`, and every call site's argument for `T` must have an impl, as for `Equality`. One requirement per parameter |
 | **What a call means** | The impl's function, called with the receiver first. Through a bound, the impl of the type the generic function was instantiated at |
-| **Not here** | A trait as a type (`N0607`): a value of any type that implements one is a trait object, `dyn Trait` (below). A method as a value, `x.show` (`N0608`). Generic traits and methods, associated types and constants, supertraits, impls for one instance of a generic type (`impl Show for Pair[Int, Str]`) and inherent impls are refused. Impls with bounds and for generic types arrive with R1b (above) |
+| **Not here** | A trait as a type (`N0607`): a value of any type that implements one is a trait object, `dyn Trait` (below). A method as a value, `x.show` (`N0608`). Generic traits are below; generic methods, associated types and constants, supertraits, impls for one instance of a generic type (`impl Show for Pair[Int, Str]`) and inherent impls are refused. Impls with bounds and for generic types arrive with R1b (above) |
 | **Unchanged meanings** | `E.A()` is a variant wherever `E` is an enum. `Name.m(…)` with unlabelled arguments, or with `Name` a value, was refused before N78, so no program that checked changed meaning. `r.f(1)` with `f` a field of function type is still refused: bind it first |
 
 A trait method's effects are a promise: an impl's must equal them, so a call through a bound exercises
 no more than the trait declares. For provenance, a call through a bound is of unknown origin joined
 with its arguments, as a call through a function value is.
+
+#### Generic traits
+<!-- id: generic-traits -->
+
+A trait may have type parameters. `Into[Str]` and `Into[Int]` are then two traits with one definition, and a type may
+implement both:
+
+```nazm
+trait Into[T] {
+    fn into(self: Self) -> T;
+    fn twice(self: Self) -> Vec[T] { [self.into(), self.into()] }
+}
+
+impl Into[Str] for Point { fn into(self: Point) -> Str { f"({self.x}, {self.y})" } }
+
+impl Into[Int] for Point { fn into(self: Point) -> Int { self.x + self.y } }
+
+fn text[P: Into[Str]](p: P) -> Str { p.into() }
+```
+
+| | |
+| --- | --- |
+| **Declaring** | the parameters are written after the name and may be used in every method, a default one's body included. None is named `Self` (`N0350`), and none may require anything yet (`N0101`): the function that needs it says so, `[T: Show, P: Into[T]]` |
+| **Naming one** | with exactly its arguments wherever it is named, in an impl, a bound or a `dyn` (`N0352`, `N0353`); a trait that is not generic takes none (`N0351`) |
+| **Implementing** | as for any trait, with the arguments in the place of the parameters. An impl of a generic type may use its parameters: `impl[T] Into[Vec[T]] for Pair[T]`, and in what it requires of them: `impl[T: Into[Str]] Into[Str] for Pair[T]` |
+| **Coherence** | no two impls may be of the same trait *and arguments* for one type (`N0600`). For a generic type that is asked of every instance: `Into[T]` and `Into[Int]` for `Pair[T]` are the same for a `Pair[Int]`, so the second is refused, while `Into[T]` and `Into[Vec[T]]` never are. Where an impl may be written is as before (`N0601`): the module of the trait or of the type; an argument's does not count |
+| **Calling** | `p.into()` is looked for among every `Into[…]` the receiver has. One is the answer; several are `N0606`, and the trait named with its arguments chooses: `Into[Str].into(p)`. `Into.into(p)` is accepted where there is one. What the result is used for never chooses which function runs |
+| **Bounds** | in a function with `[P: Into[Str]]` a `P` has that trait alone. An argument may name another parameter, `fn made[T, P: Into[T]](p: P) -> T`. The impls of `P` do not settle `T`: an argument does, or the type the result is wanted as, `let s: Str = made(p)`, or it is written, `made[Str, Point](p)` (`N0354`) |
+| **Trait objects** | `dyn Into[Str]`, under the rules below; a `dyn Into[Int]` is another type |
+| **Interfaces** | a public function's bound, and the impl of a public trait for a public type, name no private type in the trait's arguments (`N0337`) |
+| **Provenance** | a call through a bound may return what any impl of the method in the program does, whatever its arguments (`N0372`) |
+| **What it costs** | a call is a call of the one function, chosen when the program is built. In the interpreter, a generic function that makes such a call is copied for each list of types it is used at, before the program starts, within the bounds a build has (`N0358`) |
 
 #### Trait objects
 <!-- id: trait-objects -->

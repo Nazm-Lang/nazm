@@ -26,7 +26,13 @@
 - [ ] 3.6 Time of a call and of making one, measured; the same under Linux and Windows; the tree-sitter grammar
 
 ## 4. Generic traits
-- [ ] 4.1 Declarations, impls, lookup; 4.2 bounds; 4.3 persisted interfaces
+- [x] 4.1 Declarations, impls, lookup, in the interpreter and both backends
+- [x] 4.2 Bounds, trait objects, provenance
+- [x] 4.3 Persisted interfaces
+- [x] 4.4 `tests/language` (`trait-generic`, `trait-modules`, `trait-names`, `trait-flow`, `trait-refused`, `trait-interface`),
+  nothing left allocated, 2027-01-01
+- [x] 4.5 Seventeen mutation entries, each applied by hand and caught, 2027-01-01
+- [ ] 4.6 The same under Linux and Windows; the tree-sitter grammar
 
 ## 5. Associated types
 - [ ] 5.1 Declarations and impls; 5.2 `S.Item`; 5.3 `for` over a type with an impl

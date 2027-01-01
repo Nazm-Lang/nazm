@@ -1061,7 +1061,9 @@ fn expr_here(fx: Fx, e: Int, dst: Int) {
         // ordinary call lowered. MIR has no trait call.
         let concrete = ty(fx, tval(c, e, "self"))
         let method = sval(c, e, "method")
-        let t = method_target(c, method, concrete)
+        let applied = strs_new()
+        for a in types_in(c, kid(c, e, "trait_args"), strs_new()) { strs_push(applied, ty(fx, a)) }
+        let t = method_target(c, method, concrete, applied)
         if t.index >= 0 {
             let target = callee_at(fx, vec_get(c.fns, t.index).def, t.args)
             if target < 0 { return }

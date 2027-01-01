@@ -1,0 +1,39 @@
+// A file's contents that come out of a generic trait's method: any impl of the trait in the program, whatever its arguments,
+// and the default one leaves to it (`N0372`).
+trait Source[T] {
+    fn first(self: Self, io: IoCap) -> T ! { io };
+    fn again(self: Self, io: IoCap) -> T ! { io } { self.first(io) }
+    fn named(self: Self) -> Str;
+}
+
+struct File { name: Str }
+
+impl Source[Str] for File {
+    fn first(self: File, io: IoCap) -> Str ! { io } { read_file(self.name) }
+    fn named(self: File) -> Str { self.name }
+}
+
+fn by_bound[T: Source[Str]](x: T, io: IoCap) ! { io } { write_file(x.first(io), "d"); }
+
+fn by_default[T: Source[Str]](x: T, io: IoCap) ! { io } { write_file(x.again(io), "d"); }
+
+fn by_object(x: dyn Source[Str], io: IoCap) ! { io } { write_file(x.first(io), "d"); }
+
+fn by_name(x: File, io: IoCap) ! { io } { write_file(Source[Str].first(x, io), "d"); }
+
+fn through[R, T: Source[R]](x: T, io: IoCap) -> R ! { io } { x.again(io) }
+
+fn by_type(x: File, io: IoCap) ! { io } { write_file(through[Str, File](x, io), "d"); }
+
+fn free[T: Source[Str]](x: T, io: IoCap) ! { io } { write_file("z", x.named()); }
+
+fn main(io: IoCap) -> Int ! { io } {
+    let f = File(name: "a")
+    by_bound(f, io);
+    by_default(f, io);
+    by_object(dyn Source[Str](f), io);
+    by_name(f, io);
+    by_type(f, io);
+    free(f, io);
+    0
+}

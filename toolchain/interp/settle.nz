@@ -1,0 +1,239 @@
+// Calls through a generic trait, settled before the program is loaded (`openspec/changes/language-step-9/design.md`, D3).
+//
+// The interpreter finds the impl a trait call reaches by the receiver's value (`dispatch.nz`): enough where a type has one impl
+// of the trait. A generic trait may have several for one type, and which of them a call is through is in its type arguments,
+// which no value carries. So a generic function that makes such a call, or reaches one, is copied for each list of type
+// arguments it is called with, as a native build copies every generic function, and the call becomes one of the function its
+// arguments name. Every other function is as it was, and so is every program with no generic trait.
+
+use "../pipeline/cir.nz"
+use "../pipeline/traits.nz"
+use "../pipeline/types.nz"
+use "@std/hash"
+use "@std/hashmap"
+use "@std/json"
+
+/// What is settled: the program, by function whether its copies differ by their type arguments, the methods whose calls
+/// do, and the copies made so far, by identity, with each function's object and the arguments still to be written.
+struct Settling {
+    c: Cir,
+    needs: Ints,
+    through: HashMap[Str, Bool],
+    made: HashMap[Str, Bool],
+    todo: Ints,
+    todo_args: Vec[Strs],
+}
+
+/// The document `doc` with every call through a generic trait settled; `doc` itself where no impl is of one.
+pub fn settle(doc: JsonDoc) -> Result[JsonDoc, Str] ! {} {
+    if !generic_rows(doc) { return Ok(doc) }
+    let c = match cir_of(doc) {
+        Ok(x) => x,
+        Err(e) => { return Err(e) },
+    }
+    let s = Settling(c: c, needs: ints_new(), through: hashmap_new(), made: hashmap_new(), todo: ints_new(), todo_args: vec_new())
+    which(s)
+    let functions = ints_new()
+    for i in 0..vec_len(c.fns) {
+        let f = vec_get(c.fns, i)
+        if ints_get(s.needs, i) == 0 {
+            ints_push(functions, f.node)
+        } else if f.type_params == 0 {
+            ints_push(functions, written(s, f, f.def, strs_new()))
+        }
+    }
+    let mut next = 0
+    while next < ints_len(s.todo) {
+        // The bounds a native build has (`N0358`).
+        let args = vec_get(s.todo_args, next)
+        let f = vec_get(c.fns, ints_get(s.todo, next))
+        let id = copy_id(f.def, args)
+        if next > 10000 || str_len(id) > 8192 {
+            return Err("error[N0358]: this program needs more generic function instances than `nazm` makes, or one nested past its bound")
+        }
+        ints_push(functions, written(s, f, id, args))
+        next += 1
+    }
+    Ok(json_with_root(doc, with_field(c, json_root(doc), "functions", json_add_array(doc, functions))))
+}
+
+/// Whether an impl is of a generic trait.
+fn generic_rows(doc: JsonDoc) -> Bool {
+    match json_get(doc, json_root(doc), "impls") {
+        Some(rows) => {
+            for i in 0..json_len(doc, rows) {
+                match json_at(doc, rows, i) {
+                    Some(row) => match json_get(doc, row, "trait_args") { Some(_) => { return true }, None => {} },
+                    None => {},
+                }
+            }
+        },
+        None => {},
+    }
+    false
+}
+
+/// Which functions' copies differ: those with a call through a generic trait, and those that reach one of them that is generic.
+fn which(s: Settling) {
+    let c = s.c
+    let reached: HashMap[Str, Ints] = hashmap_new()
+    let rows = kid(c, json_root(c.doc), "impls")
+    for i in 0..count(c, rows) {
+        let ms = kid(c, at(c, rows, i), "methods")
+        for j in 0..count(c, ms) {
+            let method = sval(c, at(c, ms, j), "method")
+            let to = match hashmap_get(reached, method) { Some(x) => x, None => ints_new() }
+            ints_push(to, fn_index(c, sval(c, at(c, ms, j), "function")))
+            hashmap_set(reached, method, to)
+        }
+    }
+    let edges: Vec[Ints] = vec_new()
+    for f in c.fns {
+        let to = ints_new()
+        ints_push(s.needs, if f.body >= 0 && reaches(c, f.body, to, reached) { 1 } else { 0 })
+        vec_push(edges, to)
+    }
+    let mut more = true
+    while more {
+        more = false
+        for i in 0..vec_len(c.fns) {
+            if ints_get(s.needs, i) == 0 {
+                for g in vec_get(edges, i) {
+                    if g >= 0 && ints_get(s.needs, g) == 1 && vec_get(c.fns, g).type_params > 0 {
+                        ints_set(s.needs, i, 1)
+                        more = true
+                    }
+                }
+            }
+        }
+    }
+    for i in 0..count(c, rows) {
+        let ms = kid(c, at(c, rows, i), "methods")
+        for j in 0..count(c, ms) {
+            let method = sval(c, at(c, ms, j), "method")
+            match hashmap_get(reached, method) {
+                Some(to) => { for g in to { if copied(s, g) { hashmap_set(s.through, method, true) } } },
+                None => {},
+            }
+        }
+    }
+}
+
+/// Whether function `g` is one that is copied.
+fn copied(s: Settling, g: Int) -> Bool {
+    g >= 0 && ints_get(s.needs, g) == 1 && vec_get(s.c.fns, g).type_params > 0
+}
+
+/// The functions node `n` may run, into `to`; and whether it makes a call through a generic trait.
+fn reaches(c: Cir, n: Int, to: Ints, methods: HashMap[Str, Ints]) -> Bool {
+    let kind = json_kind(c.doc, n)
+    let mut found = false
+    if kind == "array" {
+        for i in 0..count(c, n) { if reaches(c, at(c, n, i), to, methods) { found = true } }
+        return found
+    }
+    if kind != "object" { return false }
+    if op(c, n) == "call_trait" {
+        if kid(c, n, "trait_args") >= 0 { found = true }
+        match hashmap_get(methods, sval(c, n, "method")) { Some(all) => { for g in all { ints_push(to, g) } }, None => {} }
+    } else {
+        for key in named_by() { if sval(c, n, key) != "" { ints_push(to, fn_index(c, sval(c, n, key))) } }
+    }
+    for i in 0..json_len(c.doc, n) {
+        match json_value_at(c.doc, n, i) { Some(k) => { if reaches(c, k, to, methods) { found = true } }, None => {} }
+    }
+    found
+}
+
+/// The fields that name a function: a call's or a spawn's, and a closure's or a function value's.
+fn named_by() -> Strs { ["callee", "function"] }
+
+fn copy_id(def: Str, args: Strs) -> Str {
+    let keys = strs_new()
+    for a in args { strs_push(keys, tkey(a)) }
+    def + "[" + str_join(keys, ",") + "]"
+}
+
+/// The name of function `g`'s copy at `args`, which is asked for.
+fn copy_of(s: Settling, g: Int, args: Strs) -> Str {
+    let id = copy_id(vec_get(s.c.fns, g).def, args)
+    if !hashmap_has(s.made, id) {
+        hashmap_set(s.made, id, true)
+        ints_push(s.todo, g)
+        vec_push(s.todo_args, args)
+    }
+    id
+}
+
+/// Function `f`'s object as `def`, at the type arguments `args`.
+fn written(s: Settling, f: CirFn, def: Str, args: Strs) -> Int {
+    let d = s.c.doc
+    with_field(s.c, with_field(s.c, f.node, "def", json_add_str(d, def)), "body", node_at(s, f.body, args))
+}
+
+/// Object `n` with `value` for its field `key`.
+fn with_field(c: Cir, n: Int, key: Str, value: Int) -> Int {
+    let keys = strs_new()
+    let values = ints_new()
+    for i in 0..json_len(c.doc, n) {
+        match json_key_at(c.doc, n, i) {
+            Some(k) => {
+                strs_push(keys, k)
+                ints_push(values, if k == key { value } else { match json_value_at(c.doc, n, i) { Some(v) => v, None => 0 - 1 } })
+            },
+            None => {},
+        }
+    }
+    json_add_object(c.doc, keys, values)
+}
+
+/// Node `n` of a body at the type arguments `args`: itself where nothing in it is settled.
+fn node_at(s: Settling, n: Int, args: Strs) -> Int {
+    let c = s.c
+    let d = c.doc
+    let kind = json_kind(d, n)
+    if kind != "array" && kind != "object" { return n }
+    let mut changed = false
+    let values = ints_new()
+    for i in 0..json_len(d, n) {
+        let was = match if kind == "array" { json_at(d, n, i) } else { json_value_at(d, n, i) } { Some(v) => v, None => 0 - 1 }
+        let now = node_at(s, was, args)
+        if now != was { changed = true }
+        ints_push(values, now)
+    }
+    if kind == "array" { return if changed { json_add_array(d, values) } else { n } }
+    let keys = strs_new()
+    for i in 0..json_len(d, n) { strs_push(keys, match json_key_at(d, n, i) { Some(k) => k, None => "" }) }
+    if op(c, n) == "call_trait" {
+        let method = sval(c, n, "method")
+        if kid(c, n, "trait_args") >= 0 || hashmap_has(s.through, method) {
+            let t = method_target(c, method, subst(tval(c, n, "self"), args), types_in(c, kid(c, n, "trait_args"), args))
+            if t.index >= 0 {
+                // An ordinary call of the function the trait and the type name, with what the trait call had.
+                let to = if copied(s, t.index) { copy_of(s, t.index, t.args) } else { vec_get(c.fns, t.index).def }
+                for i in 0..strs_len(keys) {
+                    if strs_get(keys, i) == "op" { ints_set(values, i, json_add_str(d, "call")) }
+                    if strs_get(keys, i) == "self" {
+                        strs_set(keys, i, "callee")
+                        ints_set(values, i, json_add_str(d, to))
+                    }
+                }
+                return json_add_object(d, keys, values)
+            }
+        }
+        return if changed { json_add_object(d, keys, values) } else { n }
+    }
+    for i in 0..strs_len(keys) {
+        let key = strs_get(keys, i)
+        if (key == "callee" || key == "function") && json_kind(d, ints_get(values, i)) == "string" {
+            let g = fn_index(c, str_of(c, ints_get(values, i)))
+            if copied(s, g) {
+                // A closure's are its function's own; a call writes its own.
+                let given = if key == "function" { args } else { types_in(c, kid(c, n, "type_args"), args) }
+                ints_set(values, i, json_add_str(d, copy_of(s, g, given)))
+                changed = true
+            }
+        }
+    }
+    if changed { json_add_object(d, keys, values) } else { n }
+}
