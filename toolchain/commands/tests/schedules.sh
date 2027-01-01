@@ -11,12 +11,16 @@ unset NAZM_RESULT_REPORT
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 ran=0; bad=0
 check() { ran=$((ran + 1)); [ "$1" = "$2" ] || { bad=$((bad + 1)); echo "FAILED $3: got [$1], not [$2]"; }; }
-# A run takes seconds; one that waits for a clock that does not go on has to end too.
-bounded() { perl -e 'alarm shift; exec @ARGV or exit 127' "$limit" "$@"; }
+# A run that does not end is a failure. The whole group is ended: `nazm test` has each case in a process of its own.
+bounded() {
+  perl -e 'my $s = shift; my $p = fork; if (!$p) { setpgrp(0, 0); exec @ARGV or exit 127 }
+    my $end = sub { kill "KILL", -$p; exit 142 }; $SIG{$_} = $end for qw(ALRM INT TERM); alarm $s;
+    waitpid $p, 0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$limit" "$@"
+}
 limit=300
 verdicts() { grep -E '^(ok|FAIL) ' | awk '{ print $1 ":" $2 }' | paste -s -d ' ' -; }
 
-check "$("$nazm" test --interpret-only orders.nz sockets.nz says.nz 2> /dev/null | verdicts)" \
+check "$(bounded "$nazm" test --interpret-only orders.nz sockets.nz says.nz 2> /dev/null | verdicts)" \
     "ok:orders::first ok:orders::lost ok:orders::locks ok:orders::ended ok:orders::right ok:orders::alone ok:sockets::echo ok:sockets::close ok:says" "in their own order"
 bounded "$nazm" test --interpret-only --schedules 40 orders.nz sockets.nz says.nz > "$work/all" 2>&1
 check "$?" 1 "the status of a run that found a wrong order"
@@ -43,11 +47,11 @@ for seed in 1 2 3; do check "$(bounded "$nazm" test --schedule $seed sleeps.nz 2
 
 # A program without tasks is run once more, which finds that it has none, and not forty times.
 printf '#!/bin/sh\necho x >> "%s/runs"\nexec "%s" "$@"\n' "$work" "$nazm" > "$work/driver"; chmod +x "$work/driver"
-NAZM_TEST_DRIVER="$work/driver" "$nazm" test --interpret-only --schedules 40 --filter alone orders.nz > /dev/null 2>&1
+NAZM_TEST_DRIVER="$work/driver" bounded "$nazm" test --interpret-only --schedules 40 --filter alone orders.nz > /dev/null 2>&1
 check "$(wc -l < "$work/runs" | tr -d ' ')" 2 "runs of a test without tasks"
 
-check "$("$nazm" test --interpret-only --json --schedules 40 --filter first orders.nz 2> /dev/null | grep -cE '"order":\{"seed":[0-9]+,"output":"first: expected 1, found 2"\},"passed":false')" 1 "the order in --json"
-check "$("$nazm" test --interpret-only --summary-json --schedules 40 --filter first orders.nz 2> /dev/null | grep -cE '"native":"not_run","order":[0-9]+\}')" 1 "the order in --summary-json"
-"$nazm" test --schedule 1 --schedules 2 orders.nz > /dev/null 2>&1; check "$?" 5 "both options at once"
+check "$(bounded "$nazm" test --interpret-only --json --schedules 40 --filter first orders.nz 2> /dev/null | grep -cE '"order":\{"seed":[0-9]+,"output":"first: expected 1, found 2"\},"passed":false')" 1 "the order in --json"
+check "$(bounded "$nazm" test --interpret-only --summary-json --schedules 40 --filter first orders.nz 2> /dev/null | grep -cE '"native":"not_run","order":[0-9]+\}')" 1 "the order in --summary-json"
+bounded "$nazm" test --schedule 1 --schedules 2 orders.nz > /dev/null 2>&1; check "$?" 5 "both options at once"
 echo "schedules: $ran checks, $bad failures"
 [ "$bad" -eq 0 ]
