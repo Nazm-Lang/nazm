@@ -92,7 +92,25 @@
       quiet machine (the instruction counts do not depend on it). No heap limit (7 rounds): time -44.7% (control +0.1%),
       instructions -47.8%, **peak memory +30%** (44.3 to 57.7 MiB). With a 2 GiB limit (5 rounds): time -67.1% (control
       -0.4%), instructions -75.1%, peak memory +2.4%. Output the same
-- [ ] 2.10b The same in a quiet window, with 6.1's counts; and why peak memory grows without a limit
+- [ ] 2.10b The same in a quiet window, with 6.1's counts
+- [x] 2.10c Why peak memory grew without a limit, and the fix (design.md, "As built": on macOS a program of one
+      thread keeps every chunk). aarch64 macOS, 2027-01-01, `--opt-level 2`, peak resident MiB (lowest to
+      highest of 3 to 5 runs) and instructions, `--no-regions` / regions before / regions now:
+
+      | program | no regions | before | now |
+      | --- | --- | --- | --- |
+      | `bintrees` 14 | 4.1, 0.66 G | 4.5, 0.35 G | 4.5, 0.35 G |
+      | `bintrees` 16 | 12.1, 3.04 G | 11.5, 1.59 G | 10.6, 1.59 G |
+      | `bintrees` 18 | 44.3, 13.82 G | 36.7 to 57.3, 7.21 G | 34.7, 7.21 G |
+      | `bintrees` 20 | 172.8, 62.04 G | 189.2 to 194.7, 32.32 G | 131.2, 32.29 G |
+      | lists of up to 1,000,000 boxes | 42.2, 2.68 G | 66.6 to 72.4, 1.21 G | 32.0, 1.17 G |
+      | trees of three, then a vector, by turns | 149.9, 1.21 G | 168.0 to 180.8, 0.77 G | 137.2 to 138.8, 0.76 G |
+
+      Held by `toolchain/commands/tests/region-memory.sh BIN WORK` (macOS, run by hand) and by
+      `regions.nz runtime` in `toolchain/pipeline/tests/expected.txt`. A Linux build of `bintrees` is the same
+      file as before. The runtime's contract is as it was, so the revision stays 72; its digest moves
+- [ ] 2.10d The same for a program of more than one thread and under a heap limit, on macOS (design.md, "Still
+      so on macOS"), and peak memory on Windows
 - [x] 2.11 `docs/internal/architecture.md` §7.124 (the law: what a region is, the two analyses, the
       sentinel, the configurations, tasks and FFI)
 

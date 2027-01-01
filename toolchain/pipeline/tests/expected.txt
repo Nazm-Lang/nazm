@@ -1,4 +1,4 @@
-runtime-abi 72 dabf6d177b82220f69472b25d1f933b5b432781f65162c8707a7570c5d66289c
+runtime-abi 72 064aae7e6d0766887fc5ccf834379bb65ea01c25ebd6ad1000e3a833acedf13e
 toolchain/codegen/tests/programs/boxes.nz ops 42a9c510b0aac92ad6e43b148ac47b53c1a5573ef7f4ce9ea8cc339b08eca58d
 toolchain/codegen/tests/programs/boxes.nz runtime ce4939eb46a3de0e990df00a5a902a13cb039c29122059977570ae052287eab5
 toolchain/codegen/tests/programs/boxes.nz runtime-limited 61a0e5df32b925cc68abb7dcb11a961086273b1ad7a702b56461964fccb29bfd
@@ -140,6 +140,6 @@ bench/compare/nazm/bintrees.nz regions: call in bintrees.nz::fn main of `make`: 
 bench/compare/nazm/bintrees.nz regions: call in bintrees.nz::fn main of `make`: a region, freed at 1 place(s)
 bench/compare/nazm/bintrees.nz regions: call in bintrees.nz::fn main of `make`: a region, freed at 1 place(s)
 toolchain/codegen/tests/programs/regions.nz ops e500d611a8048ff9896ad3931d4e6e947e1ce60bed1f390f8713443fcd682748
-toolchain/codegen/tests/programs/regions.nz runtime 9d4d9b5359b69a357e6ea9bf7003f633f8ef85aeef94bcbfcffce94237c6365b
+toolchain/codegen/tests/programs/regions.nz runtime 555a453ca27f0d826c073965893f61ec8647dd5ba77c30f80a82ff35a58583ee
 toolchain/codegen/tests/programs/regions.nz runtime-limited 4ebd42d973567f035aa7c2849da31b5c85afa876cfdca1117d6bbcffe057b783
 toolchain/codegen/tests/programs/regions.nz runtime-wasi 544e1695ac5d3df13955d226e4792dc8e46259f5f2cb2883beab5acd0c87fefd

@@ -10213,8 +10213,8 @@ and its memory report are those of the same program without it. The seed has no 
 - **Chunks** are powers of two from 256 bytes to 1 MiB, each no larger than all before it together; a box of
   more than a quarter of one has a block of its own. Under a heap limit each chunk is the counted heap's, so
   it is reserved before it exists; `N0406` may come earlier by what the last chunk has left. Where the
-  small-block heap is (§7.119) a thread keeps freed chunks, 8 MiB in a program of one thread and 256 KiB
-  otherwise. Elsewhere (C, `--lib`, a prebuilt runtime, a board) there is no cache.
+  small-block heap is (§7.119) a thread keeps freed chunks: in a program of one thread every chunk on macOS,
+  whose `free` leaves their pages with the process, and 8 MiB elsewhere; with more threads 256 KiB. Elsewhere (C, `--lib`, a prebuilt runtime, a board) there is no cache.
 - **The memory report** counts each box as a sequence when it is made and when its region is freed.
 - **Tasks.** A region is its task's: a box crosses no task (`N0321`), and the header's address holds because a
   task's frames are put back where they were. What reaches a thread's kept chunks is `noinline` in a program

@@ -380,8 +380,10 @@ fn rb_region_least() -> Int { 256 }
 fn rb_region_most() -> Int { 1048576 }
 
 /// How many bytes of freed chunks a thread keeps: as many as a tree of 260,000 small boxes in a program of
-/// one thread; few where there may be many threads, for what a thread keeps when it ends is lost.
-fn rb_region_kept(single: Bool) -> Int { if single { 8388608 } else { 262144 } }
+/// one thread; few where there may be many threads, for what a thread keeps when it ends is lost. `mac`'s
+/// `free` leaves a freed chunk's pages with the process and its `malloc` often does not give them out again,
+/// so there a program of one thread keeps every chunk: it then holds no more than its regions held at once.
+fn rb_region_kept(single: Bool, mac: Bool) -> Int { if !single { 262144 } else if mac { 4611686018427387904 } else { 8388608 } }
 
 /// The count a region's box starts with, which no program's releases bring to 0.
 fn rb_region_count() -> Str { "4611686018427387904" }
@@ -409,8 +411,9 @@ fn rb_region_box(link: Str, single: Bool) -> Str {
 /// The `region` unit. `small` where the small-block heap is (§7.119): a thread keeps freed chunks, by size,
 /// and is given them back before `malloc` is asked; elsewhere each chunk is `malloc`'s and `free`'s, which
 /// under a heap limit are the counted heap's, so every chunk's bytes are reserved before it exists. `single`
-/// for a program of one thread; with more, what reaches the thread's chunks is `noinline` (§7.84).
-pub fn rb_region_unit(small: Bool, single: Bool) -> Str ! {} {
+/// for a program of one thread; with more, what reaches the thread's chunks is `noinline` (§7.84). `mac` for a
+/// macOS target, where more is kept (`rb_region_kept`).
+pub fn rb_region_unit(small: Bool, single: Bool, mac: Bool) -> Str ! {} {
     let tls = if single { "" } else { "thread_local " }
     let attr = if single { "" } else { " noinline" }
     let least = int_to_str(rb_region_least())
@@ -467,7 +470,7 @@ pub fn rb_region_unit(small: Bool, single: Bool) -> Str ! {} {
     let keep = if small {
         "keep:\n  %odd = and i64 %size, 1\n  %isown = icmp ne i64 %odd, 0\n  br i1 %isown, label %give, label %room\n"
             + "room:\n  %kept = load i64, ptr @nz.region_spared\n  %kept1 = add i64 %kept, %size\n"
-            + "  %full = icmp ugt i64 %kept1, " + int_to_str(rb_region_kept(single)) + "\n  br i1 %full, label %give, label %spare\n"
+            + "  %full = icmp ugt i64 %kept1, " + int_to_str(rb_region_kept(single, mac)) + "\n  br i1 %full, label %give, label %spare\n"
             + "spare:\n  store i64 %kept1, ptr @nz.region_spared\n"
             + "  %lz = call i64 @llvm.ctlz.i64(i64 %size, i1 true)\n  %class = sub i64 55, %lz\n"
             + "  %slot = getelementptr [13 x ptr], ptr @nz.region_spare, i64 0, i64 %class\n"

@@ -1145,7 +1145,7 @@ fn wasi_units(needs: Needs, entry: Str, roots: Int) -> Vec[Strs] !{} {
     }
     if needs.regions {
         strs_push(names, "region")
-        strs_push(texts, rb_region_unit(false, needs.single))
+        strs_push(texts, rb_region_unit(false, needs.single, false))
     }
     strs_push(names, "entry")
     strs_push(texts, emit_wasi_entry(entry, roots))
@@ -1224,7 +1224,7 @@ pub fn runtime_units(needs: Needs, triple: Str, entry: Str, roots: Int, calls_c:
     // A program with a call that is given a region (region-allocation R1).
     if n.regions {
         strs_push(names, "region")
-        strs_push(texts, rb_region_unit(small, n.single))
+        strs_push(texts, rb_region_unit(small, n.single, darwin(t)))
     }
     // A program that supervises (0.12.0): its starts, handles and exit blocks.
     if n.supervise {

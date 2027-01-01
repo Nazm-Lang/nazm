@@ -21697,3 +21697,12 @@ find = '''if linker != "" && ut_kind(io, linker) != 0 {'''
 replace = '''if false {'''
 no_killer = "observed by `toolchain/commands/tests/cross-build.sh`, which CI runs (`cross-build` and `cross-run`); verified by applying the mutant by hand, 2027-01-01 (openspec/changes/cross-build/tasks.md)"
 judged_by = "toolchain/commands/tests/cross-build.sh"
+
+[[mutation]]
+name = "regions-macos-gives-chunks-back"
+why = "on macOS a program of one thread gives a region's chunks back past 8 MiB, and holds their pages twice"
+file = "toolchain/pipeline/rtbox.nz"
+find = '''else if mac { 4611686018427387904 }'''
+replace = '''else if mac { 8388608 }'''
+no_killer = "observed by `toolchain/commands/tests/region-memory.sh` on a Mac; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/region-allocation/tasks.md)"
+judged_by = "toolchain/commands/tests/region-memory.sh BIN WORK"
