@@ -397,6 +397,20 @@ jobs:
           done < <(grep -v '^ *#' toolchain/selfbuild/programs.txt | tr -d '\r')
           export NAZM_PIPELINE="$here/made-pl$x" NAZM_NZCG="$here/made-cg$x"
           bash toolchain/commands/tests/cross-build.sh build "$here/made-nazm$x" "$here/kits" "$here/crossed" ${{ matrix.targets }}
+      # As an unpacked archive: its own linker and kits, and on Windows its own clang, with nothing set.
+      - name: laid out as an archive
+        run: |
+          x=; cc="$RUNNER_TEMP/cc"
+          if [ "$RUNNER_OS" = Windows ]; then
+            x=.exe
+            curl -fsSL --proto '=https' --retry 3 -o "$RUNNER_TEMP/cc.zip" "$(sed -n 's/^url //p' scripts/windows-cc/FILES.txt | tr -d '\r')"
+            python3 -I scripts/windows-cc/copy.py "$RUNNER_TEMP/cc.zip" "$cc"
+          fi
+          bash toolchain/commands/tests/archive-layout.sh "made-nazm$x" "made-pl$x" "made-cg$x" "$cc" kits laid-out ${{ matrix.targets }}
+      - name: the Windows archive's own clang and linker
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File toolchain/commands/tests/bundled-windows.ps1 laid-out C:\msys64\mingw64\bin
       - if: always()
         uses: actions/upload-artifact@v4
         with:

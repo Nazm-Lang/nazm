@@ -7,7 +7,8 @@
 ## 2. Linux (aarch64, x86_64)
 - [x] 2.1 Landlock and seccomp in the unit, both architectures' call numbers
 - [x] 2.2 The same attacks in an aarch64 container, `io_uring`, `ptrace` and namespaces added; a kernel without Landlock is `N0419` (41 of 41, 2027-01-01; 77 with the narrower grants)
-- [ ] 2.3 x86_64 on a real kernel, the x32 calls with it: an emulated container shows the filter the other architecture's calls, so only CI can
+- [x] 2.3 x86_64 on a real kernel: `sandbox.sh` passes in CI's `host-safe` job (GitHub's x86_64 machine, Ubuntu 26.04, 2027-01-01). The x32
+  calls have a case, `x32-call`, which a kernel without them skips
 - [x] 2.4 `sandbox.sh` in CI on macOS and Linux (`xtask/tests/nazm_tools.rs`)
 
 ## 3. Narrower grants
