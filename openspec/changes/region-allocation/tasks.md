@@ -45,34 +45,51 @@
 
 ## 2. R1: regions
 
-- [ ] 2.1 `regions.nz`, analysis only: region-closed types, producers (the fixpoint), consumer
+- [x] 2.1 `regions.nz`, analysis only: region-closed types, producers (the fixpoint), consumer
       sites and free points. A `pipeline regions` mode lists each accepted site and each refused
-      one with its reason, so tests can hold it
-- [ ] 2.2 Corpus programs for the analysis (`toolchain/codegen/tests/programs/regions*.nz`):
+      one with its reason, so tests can hold it (design.md, *R1*, "As built", for what was decided
+      on the way)
+- [x] 2.2 Corpus programs for the analysis (`toolchain/codegen/tests/programs/regions*.nz`):
       - accepted: bintrees' shapes, a tree made and checked in a loop, nested sites, a producer
         that fails half-way, a site inside a task's body;
       - refused: a tree returned, stored in a `Vec`, passed to a function returning `Box[Tree]`,
-        captured, a tree holding a `Str`, a producer that loops over a result-bound local.
+        captured, a tree holding a `Str`, a producer that may overwrite a result-bound local (one that
+        puts each turn's value in the next one's box is accepted).
 
       `pipeline regions` output held in `expected.txt`
-- [ ] 2.3 `mir.nz`: the `Region` local type; `region_open`, `region_free`, `box_fresh_in`; the
-      producer clones `f@r` with the hidden parameter
-- [ ] 2.4 `rtbox.nz`: the `region` unit (`nz.region_grow`, `nz.region_free`, the chunk cache) in
+- [x] 2.3 `mir.nz`: the `Region` local type; `region_open`, `box_fresh_in`, `box_put` (a region is
+      freed by its `drop`); the producer clones `f@r` with the hidden parameter, the last
+- [x] 2.4 `rtbox.nz`: the `region` unit (`nz.region_grow`, `nz.region_free`, the chunk cache) in
       the small, counted and plain configurations; `Needs.regions` in `rtgen.nz`; the runtime
-      revision (65 or the next free) with its history line; `objcache.nz`'s digest;
+      revision (72) with its history line; `objcache.nz`'s digest;
       `stability.md`'s row
-- [ ] 2.5 `ops.nz`: the inline bump with the sentinel count and the memory-report count; the
-      `Region` drop in failure blocks; `region_free` in place of the dying local's drop
-- [ ] 2.6 `verify.nz`: the four region checks (design.md, *Validator and mutants for R1*)
-- [ ] 2.7 `mutants.nz`: kinds 11–17, each mapped to its check in the mutation campaign; all caught
-- [ ] 2.8 `boxes.sh` gains the region programs, built with and without a heap limit: output, status
+- [x] 2.5 `ops.nz`: the bump (`nz.region_box`, inlined by LLVM) with the sentinel count and the
+      memory-report count; the `Region` drop after the value's, and last in failure blocks
+- [x] 2.6 `verify.nz`: the four region checks (design.md, *Validator and mutants for R1*), that a region
+      goes with its value, and that a clone's boxes reach its result
+- [x] 2.7 `mutants.nz`: kinds 11–23, each caught only by the sentence of its check
+      2027-01-01, on the host: `run.sh -j 1` over the base set and the codegen programs (303 files): 11,842
+      mutants, all caught; kinds 11 to 23 made 19, 19, 1, 2, 7, 16, 19, 13, 16, 16, 16, 19 and 14 times, in
+      the codegen programs and `bintrees` only, since no other input has a site; 219 MIRs with regions
+      valid; every seed comparison agrees
+- [ ] 2.7b The kinds mapped to their checks in the release's mutation campaign, and the same suite with the
+      front end's test programs: `NAZM=PATH/TO/nazm toolchain/pipeline/tests/run.sh -j 1` with no files named
+- [x] 2.8 `boxes.sh` gains the region programs, built with and without a heap limit: output, status
       and the memory report equal the seed's builds; the 256 MiB probe still stops with `N0406`
-- [ ] 2.9 Self-build and corpus with regions on (both self-builds, the Linux one included);
-      `runtime-abi.sh` at the new revision; `run.sh -j 1` with `--no-regions` for the seed
-      comparisons
+      2027-01-01: 20 of 20 in the Linux self-build
+- [x] 2.9 Self-build and corpus with regions on (`selfbuild`, `linux-selfbuild`): stages 1 = 2 = 3;
+      `runtime-abi.sh` at 72; `run.sh -j 1` with `--no-regions` for the seed comparisons
+      2027-01-01, `cargo xtask contained --profile p4t4`: both passed, 111 corpus programs agree with the
+      seed's builds in each, and 113 run by the self-built interpreter; `sched sv.regions
+      sv.borrowed_reads`: 50 of 50. On the host, 303 programs built with and without `--no-regions` under
+      a 256 MiB limit: 136 agree in output, status and memory report and none differs; 114 do not build on
+      their own (refused programs, modules, C), 53 have no heap for the host runner to hold
+- [ ] 2.9b `build.sh`, now with `--no-regions` on the Nazm side, over its whole set, and the Windows and
+      WASI self-builds: `NAZM=PATH/TO/nazm toolchain/commands/tests/build.sh`,
+      `toolchain/selfbuild/windows-selfbuild.sh`, `cargo xtask contained wasi-run`
 - [ ] 2.10 A/B in a quiet window (section 6), `--no-regions` against the default, in both heap
       configurations
-- [ ] 2.11 `docs/internal/architecture.md` §7.123 (the law: what a region is, the two analyses, the
+- [x] 2.11 `docs/internal/architecture.md` §7.124 (the law: what a region is, the two analyses, the
       sentinel, the configurations, tasks and FFI)
 
 ## 3. H: smaller nodes
@@ -97,8 +114,10 @@
 - [ ] 5.1 A Nazm-only program in `bench/programs/` that rebuilds boxed structures from owned values
       (for example, a persistent tree's inserts consumed and rebuilt), with its `.expected`. Without
       one, P2 is not built
-- [ ] 5.2 Check whether `words` or the toolchain's own self-build has consumer sites
+- [x] 5.2 Check whether `words` or the toolchain's own self-build has consumer sites
       (`pipeline regions` over the corpus and `toolchain/`), and report the count
+      2027-01-01: none, in `words`, the pipeline, the code generator or `nazm`; over the base set only
+      `bintrees` has any (3)
 
 ## 6. Measurement (a quiet window the copyright holder chooses; never by the building agent)
 
