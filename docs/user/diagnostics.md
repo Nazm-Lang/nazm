@@ -514,7 +514,7 @@ given a different meaning. Codes are never reused (*What compatibility means*).
 | `N0334` | `MISSING_FIELD` | A construction that does not give every field a value, or a pattern that does not name every payload field |
 | `N0335` | `INVALID_PROJECTION` | `.field` on something that is not a record — including an enum, whose payload is reached by `match` and not by projection |
 | `N0336` | `RECURSIVE_RECORD` | A user-defined type that contains itself by value, directly or through others |
-| `N0337` | `PRIVATE_TYPE_EXPOSED` | A public function, record or enum whose signature, fields or payloads name a private type, which an importer could not resolve |
+| `N0337` | `PRIVATE_TYPE_EXPOSED` | A public function, record, enum or trait whose signature, fields, payloads or methods name a private type, which an importer could not resolve |
 | `N0338` | `TYPE_NESTING_TOO_DEEP` | User-defined types nested inside one another past the stated bound |
 | `N0339` | `EMPTY_ENUM` | An enum with no variants |
 | `N0340` | `DUPLICATE_VARIANT` | Two variants of one enum with one name |

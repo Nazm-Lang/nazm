@@ -444,3 +444,4 @@ the change they belong to.
 | 2027-01-02 | `testing`: does a failing input get saved without being asked? | No: `--save` | A test run that changes the tree surprises in CI and in review |
 | 2027-01-02 | `testing`: which of two inputs is simpler? | The one of which fewer bytes are read, then the one whose first different byte is smaller | By length alone the search went in a circle, since a shorter input can be a larger number |
 | 2027-01-02 | `testing`: who reads and writes a snapshot, the test or `nazm test`? | `nazm test`: the test prints it | A test then needs no authority over files, and a name a program prints is checked once, in one place, before it is a path |
+| 2027-01-02 | May a public trait's method name a private type? | No, `N0337`, as a public function may not | An importer could neither implement the trait nor use what the method gives; the rule had left traits out |

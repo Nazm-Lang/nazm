@@ -1052,7 +1052,7 @@ and only the active variant's payload owns anything.
 
 Visibility is unchanged, and the closure rule recurses through applications: a public
 signature or shape may not mention a private type **anywhere in a type argument** either
-(`N0337`).
+(`N0337`). So may the methods of a public trait not (0.14): an importer may implement the trait and call them.
 
 #### `Vec[T]` — a mutable handle, by the sequence law
 

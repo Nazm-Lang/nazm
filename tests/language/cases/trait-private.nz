@@ -1,0 +1,21 @@
+struct Hidden { n: Int }
+
+enum Kept { A, B }
+
+trait Own { fn own(self: Self) -> Int; }
+
+pub struct Open { n: Int }
+
+pub trait Shows[T] {
+    type Item;
+    fn takes(self: Self, h: Hidden) -> Int;
+    fn gives(self: Self) -> Hidden;
+    fn inside(self: Self, v: Vec[Option[Kept]]) -> Int;
+    fn object(self: Self, o: dyn Own) -> Int;
+    fn open(self: Self, o: Open, t: T, i: Self.Item) -> Option[Open];
+    fn both(self: Self, a: Hidden) -> Kept { Kept.A }
+}
+
+trait Quiet { fn quiet(self: Self, h: Hidden) -> Kept; }
+
+fn main() -> Int { 0 }

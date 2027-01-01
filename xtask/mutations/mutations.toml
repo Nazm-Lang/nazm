@@ -23066,3 +23066,14 @@ replace = '''        all = all
 '''
 no_killer = "observed by `toolchain/commands/tests/fuzzing.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
 judged_by = "toolchain/commands/tests/fuzzing.sh NAZM OUT snapshots"
+
+[[mutation]]
+name = "trait-private-type-exposed"
+why = "a public trait's methods may name a private type, which no importer can"
+file = "compiler/sema.nz"
+find = '''                if ints_get(c.trpub, id) == 1 {
+                    k = 1;'''
+replace = '''                if ints_get(c.trpub, id) == 2 {
+                    k = 1;'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "tests/language/run.sh NAZM trait-private"
