@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # `@fuzz` functions (`openspec/changes/testing`, A and B): an input of every type a value is made for, the smallest input that
-# fails, inputs kept and run again. macOS and Linux.
+# fails, inputs kept and run again; and the snapshots of tests (C). macOS and Linux.
 #
 #   fuzzing.sh NAZM OUT [PART]...     NAZM_PIPELINE, NAZM_NZCG and NAZM_LIBRARY as for any checkout build
 #
 # Nothing outside OUT is written.
 set -u
-[ $# -ge 2 ] || { echo "usage: fuzzing.sh NAZM OUT [smallest|types|saved|refused]..." >&2; exit 5; }
+[ $# -ge 2 ] || { echo "usage: fuzzing.sh NAZM OUT [smallest|types|saved|refused|snapshots]..." >&2; exit 5; }
 case $(uname -s) in Darwin | Linux) ;; *) echo "skipped: macOS and Linux only so far"; exit 0 ;; esac
 unset NAZM_RESULT_REPORT
 nazm=$1; mkdir -p "$2"; out=$(cd "$2" && pwd -P); shift 2
-[ $# -gt 0 ] || set -- smallest types saved refused
+[ $# -gt 0 ] || set -- smallest types saved refused snapshots
 ran=0; bad=0
 
 # `want STATUS TEXT COMMAND...`: the command ends with STATUS and what it writes holds TEXT; `wont`, holds no TEXT.
@@ -128,6 +128,33 @@ refused() {
     want 5 'for one `@fuzz` function' "$nazm" test i.nz --input 00
     want 5 'for one `@fuzz` function' "$nazm" test i.nz --filter i::h --input 00
     want 0 'x = 0' "$nazm" test i.nz --filter i::f --input 00
+}
+
+# A snapshot is held to the accepted one, written by `--accept` alone, and a file of its test's folder whatever it is named.
+snapshots() {
+    part snapshots
+    shot() { printf 'use "@std/snapshot"\n@test fn menu(out: OutCap) -> Result[Int, Str] { snapshot(out, "%s", "%s"); %s Ok(0) }\nfn main() -> Int { 0 }\n' "$1" "$2" "${3:-}" > n.nz; }
+    shot first 'one\ntwo\n'
+    want 1 'no snapshot is accepted in snapshots/n/menu/first.txt' "$nazm" test n.nz
+    ran=$((ran + 1)); [ ! -e snapshots ] || { bad=$((bad + 1)); echo "FAILED: a snapshot was written without --accept"; }
+    want 0 'accepted: snapshots/n/menu/first.txt' "$nazm" test n.nz --accept
+    printf 'one\ntwo\n' > wanted; ran=$((ran + 1)); cmp -s wanted snapshots/n/menu/first.txt || { bad=$((bad + 1)); echo "FAILED: not the text that was made"; }
+    want 0 'ok    n::menu' "$nazm" test n.nz; wont 0 'accepted' "$nazm" test n.nz --accept
+    shot first 'one\n2\n'
+    want 1 'line 2' "$nazm" test n.nz; also 'accepted: two'; also 'now:      2'
+    wont 1 'nazm-snapshot' "$nazm" test n.nz
+    # A failure the snapshot has nothing to do with is still one, and accepting does not hide it.
+    shot first 'one\n2\n' 'if true { return Err("no") };'
+    want 1 'no' "$nazm" test n.nz --accept
+    # Text that looks like a snapshot's first line is text.
+    shot first 'nazm-snapshot: x 3\nabc'; want 0 'ok    n::menu' "$nazm" test n.nz --accept
+    ran=$((ran + 1)); [ "$(ls snapshots/n/menu)" = first.txt ] || { bad=$((bad + 1)); echo "FAILED: more was written than was made"; }
+    for n in ../../../up a/b .hidden ''; do shot "$n" x; want 1 "a snapshot's name is" "$nazm" test n.nz --accept; done
+    ran=$((ran + 1)); [ ! -e ../up.txt ] && [ ! -e up.txt ] || { bad=$((bad + 1)); echo "FAILED: a snapshot was written outside"; }
+    shot first x 'snapshot(out, "first", "y");'; want 1 'two snapshots' "$nazm" test n.nz --accept
+    # The build and the interpreter must print the same.
+    printf 'use "@std/snapshot"\n@test fn menu(out: OutCap, io: IoCap) -> Result[Int, Str] { snapshot(out, "pid", int_to_str(os_pid())); Ok(0) }\nfn main() -> Int { 0 }\n' > n.nz
+    want 1 'not the snapshot accepted' "$nazm" test n.nz --accept
 }
 
 for p in "$@"; do "$p"; done

@@ -22,10 +22,12 @@
 - **Replay.** `nazm test --filter STEM::NAME --input HEX`.
 
 ## C. Snapshots
-`snapshot(io, "name", text)?` of `@std/test`: equal to `snapshots/STEM/name.txt`, or an `Err` with the first line that differs.
+`snapshot(out, "name", text)` of `@std/snapshot`: equal to `snapshots/STEM/FUNCTION/name.txt`, or the test fails with the first line that differs.
 
 - **Accepting** is `nazm test --accept`, which writes what differs and lists it. No test writes one otherwise, and a missing one fails.
-- **Authority.** The test needs `IoCap`, as it reads a file. `--accept` tells it through the environment.
+- **Authority.** The test only prints the text. `nazm test` compares and writes, so a test needs no authority over files. The name
+  comes from the program and becomes a path: letters, digits, `_`, `-` and `.`, with no `.` first.
+- **Where.** `library/preview/`, as `@std/iter`: the 1.0 library's list is not touched.
 
 ## D. Coverage
 `nazm test --coverage`, and `--coverage-out FILE` in LCOV, which editors and CI services read.

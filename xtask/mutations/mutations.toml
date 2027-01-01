@@ -23037,3 +23037,32 @@ replace = '''    if b < 0 {
 '''
 no_killer = "observed by `toolchain/commands/tests/fuzzing.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
 judged_by = "toolchain/commands/tests/fuzzing.sh NAZM OUT types"
+
+[[mutation]]
+name = "snapshot-any-name"
+why = "a snapshot's name may lead out of its folder"
+file = "toolchain/commands/snapshots.nz"
+find = '''        if size < 0 || size > n - end - 1 || !is_name(name) {'''
+replace = '''        if size < 0 || size > n - end - 1 {'''
+no_killer = "observed by `toolchain/commands/tests/fuzzing.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/fuzzing.sh NAZM OUT snapshots"
+
+[[mutation]]
+name = "snapshot-accepted-unasked"
+why = "a snapshot is written without `--accept`"
+file = "toolchain/commands/snapshots.nz"
+find = '''        if accept {'''
+replace = '''        if true {'''
+no_killer = "observed by `toolchain/commands/tests/fuzzing.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/fuzzing.sh NAZM OUT snapshots"
+
+[[mutation]]
+name = "snapshot-differs-passes"
+why = "a snapshot that is not the accepted one passes"
+file = "toolchain/commands/snapshots.nz"
+find = '''        all = false
+'''
+replace = '''        all = all
+'''
+no_killer = "observed by `toolchain/commands/tests/fuzzing.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/fuzzing.sh NAZM OUT snapshots"

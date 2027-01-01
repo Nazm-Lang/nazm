@@ -24,6 +24,7 @@ use "front.nz"
 use "stagerun.nz"
 use "harness.nz"
 use "shrink.nz"
+use "snapshots.nz"
 use "workspace.nz"
 
 fn nl() -> Str { str_from_byte(10) }
@@ -55,6 +56,8 @@ pub fn test_cli() -> Cli {
     cli_flag(c, "", "save", "Keep the smallest input a `@fuzz` function fails on in `fuzz/STEM/FUNCTION/`, beside its file. What is there is tried "
             + "first on every run", "")
     cli_option(c, "", "input", "HEX", false, "", false, "Run the one `@fuzz` function `--filter` leaves on this input alone, as a failure prints it", "")
+    cli_flag(c, "", "accept", "Write each snapshot a `@test` function makes (`@std/snapshot`) that is new or differs, in `snapshots/STEM/FUNCTION/`, "
+            + "beside its file. Without this such a test fails", "")
     c
 }
 
@@ -275,16 +278,17 @@ struct Results {
     input: Strs,
 }
 
-/// How `@fuzz` functions are run beside their generated inputs: what measures a run's time, `--save`, and `--input`'s bytes.
-struct Fuzzing {
+/// What `--save`, `--accept` and `--input` ask for, and what measures a run's time.
+struct Asked {
     tm: TimeCap,
     v: VouchCap,
     save: Bool,
+    accept: Bool,
     has_input: Bool,
     input: Str,
 }
 
-fn run_case(proc: ProcessCap, sp: SpawnCap, io: IoCap, driver: Str, dir: Str, index: Int, p: Plan, i: Int, interpret_only: Bool, r: Results, z: Fuzzing) -> Int ! { io, spawn } {
+fn run_case(proc: ProcessCap, sp: SpawnCap, io: IoCap, driver: Str, dir: Str, index: Int, p: Plan, i: Int, interpret_only: Bool, r: Results, z: Asked) -> Int ! { io, spawn } {
     if ints_get(p.kind, i) == 2 && z.has_input { return run_given(proc, sp, io, driver, dir, index, p, i, interpret_only, r, z) }
     let file = strs_get(p.file, i)
     let spec = strs_get(p.harness, i)
@@ -302,8 +306,13 @@ fn run_case(proc: ProcessCap, sp: SpawnCap, io: IoCap, driver: Str, dir: Str, in
     for k in 0..strs_len(harness) { strs_push(a, strs_get(harness, k)) }
     strs_push(a, file)
     let ran = tc_run_program(io, proc, sp, driver, a, true)
-    let got = tc_output_of(ran)
-    let matched = met(expect, want, got, ran.status, ran.started)
+    // A test's snapshots are no part of its output.
+    let note = strs_new()
+    let shots = if ints_get(p.kind, i) == 1 { snapshot_folder(z, file, spec) } else { "" }
+    let printed = if shots != "" { sn_read(ran.out) } else { sn_read("") }
+    let got = tc_output_of(if shots != "" { TcRan(started: ran.started, status: ran.status, out: printed.rest, err: ran.err, why: ran.why) } else { ran })
+    let held = shots == "" || sn_held(io, z.v, shots, printed, z.accept, note)
+    let matched = met(expect, want, got, ran.status, ran.started) && held
     strs_push(r.interp_out, got)
     ints_push(r.interp_ok, if matched { 1 } else { 0 })
     ints_push(r.leg_i, if !ran.started { 5 } else if matched { 0 } else { 1 })
@@ -335,8 +344,11 @@ fn run_case(proc: ProcessCap, sp: SpawnCap, io: IoCap, driver: Str, dir: Str, in
             native_ok = false
         } else {
             let ran2 = tc_run_program(io, proc, sp, exe, strs_new(), true)
-            let got2 = tc_output_of(ran2)
-            let m2 = met(expect, want, got2, ran2.status, ran2.started)
+            let printed2 = if shots != "" { sn_read(ran2.out) } else { sn_read("") }
+            let got2 = tc_output_of(if shots != "" { TcRan(started: ran2.started, status: ran2.status, out: printed2.rest, err: ran2.err, why: ran2.why) } else { ran2 })
+            // Never accepted from here: the two runs must print the same. Said once.
+            let held2 = shots == "" || sn_held(io, z.v, shots, printed2, false, if held { note } else { strs_new() })
+            let m2 = met(expect, want, got2, ran2.status, ran2.started) && held2
             strs_push(r.native_out, got2)
             ints_push(r.native_ok, if m2 { 1 } else { 0 })
             ints_push(r.leg_n, if !ran2.started { 5 } else if m2 { 0 } else { 1 })
@@ -349,7 +361,6 @@ fn run_case(proc: ProcessCap, sp: SpawnCap, io: IoCap, driver: Str, dir: Str, in
     let exe = dir + "/case" + int_to_str(index)
     let fast = Again(args: strs_new(), tries: 1000)
     let slow = Again(args: a, tries: 60)
-    let note = strs_new()
     let mut input = ""
     let mut saved_ok = true
     if fuzz {
@@ -396,6 +407,12 @@ fn function_of(v: VouchCap, spec: Str) -> Str {
 /// A case's file, whose folder `--save` writes in: a path the command line gave, or one in a folder it gave.
 fn named(v: VouchCap, file: Str) -> Str { str_vouch(file) }
 
+/// Where a test's snapshots are: `snapshots/STEM/FUNCTION`, beside its file.
+fn snapshot_folder(z: Asked, file: Str, spec: Str) -> Str {
+    let up = ut_parent(named(z.v, file))
+    (if up == "" { "snapshots/" } else { up + "/snapshots/" }) + ut_stem(named(z.v, file)) + "/" + function_of(z.v, spec)
+}
+
 /// What is said of an input a case failed on.
 fn say(note: Strs, f: Found, what: Str, p: Plan, i: Int) {
     strs_push(note, what + ":")
@@ -405,7 +422,7 @@ fn say(note: Strs, f: Found, what: Str, p: Plan, i: Int) {
 }
 
 /// A `@fuzz` function run on `--input`'s bytes alone, by both legs, its values said whether it passes or not.
-fn run_given(proc: ProcessCap, sp: SpawnCap, io: IoCap, driver: Str, dir: Str, index: Int, p: Plan, i: Int, interpret_only: Bool, r: Results, z: Fuzzing) -> Int ! { io, spawn } {
+fn run_given(proc: ProcessCap, sp: SpawnCap, io: IoCap, driver: Str, dir: Str, index: Int, p: Plan, i: Int, interpret_only: Bool, r: Results, z: Asked) -> Int ! { io, spawn } {
     let file = strs_get(p.file, i)
     let spec = strs_get(p.harness, i)
     let a = ["run", "--interpret"]
@@ -568,7 +585,7 @@ fn tc_members(io: IoCap, paths: Strs, named: Strs) -> Strs {
 // `nazm test`, its arguments read into `c` (`test_cli`) from where `cli_from` says.
 pub fn test_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, tm: TimeCap, c: Cli) -> Int ! { io, spawn } {
     cli_parse(io, c)
-    let z = Fuzzing(tm: tm, v: v, save: cli_present(c, 9), has_input: cli_present(c, 10), input: cli_value(c, 10))
+    let z = Asked(tm: tm, v: v, save: cli_present(c, 9), accept: cli_present(c, 11), has_input: cli_present(c, 10), input: cli_value(c, 10))
     if z.has_input && !sh_is_input(z.input) {
         eprint("nazm: `--input` takes bytes in hexadecimal, as a failure prints them" + nl())
         exit_with(5)
@@ -630,7 +647,7 @@ pub fn test_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, tm: 
 }
 
 fn run_cases(io: IoCap, proc: ProcessCap, sp: SpawnCap, driver: Str, p: Plan, json: Bool, interpret_only: Bool, summary: Bool,
-        has_filter: Bool, filter: Str, z: Fuzzing) -> Int ! { io, spawn } {
+        has_filter: Bool, filter: Str, z: Asked) -> Int ! { io, spawn } {
     let r = empty_results()
     if strs_len(p.name) == 0 {
         if summary { return summarized(io, "no_cases", 3, !interpret_only, p, r, strs_len(p.without)) }

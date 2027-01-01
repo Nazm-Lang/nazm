@@ -8,8 +8,8 @@
 - [x] 1.5 Cases, mutants, user documents
 
 ## C. Snapshots
-- [ ] 2.1 `snapshot`, `--accept`
-- [ ] 2.2 Cases, mutants, user documents
+- [x] 2.1 `snapshot`, `--accept`
+- [x] 2.2 Cases, mutants, user documents
 
 ## E. Schedules
 - [ ] 3.1 The interpreter's seeded order, at channels, atomics and the outside
