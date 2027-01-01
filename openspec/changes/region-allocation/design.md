@@ -329,6 +329,21 @@ above, and what the text left out:
   (decision (a)).
 - **The cache is 8 MiB only in a program of one thread.** What a thread keeps is lost when it ends, and a
   program may start many, so with more than one thread each keeps at most 256 KiB.
+- **On macOS a program of one thread keeps every chunk** (2027-01-01, task 2.10c). Chunks past the 8 MiB went
+  to `free`. macOS leaves a freed chunk's pages with the process until the system wants them, and its `malloc`
+  often gives the next chunk a new place, so the same bytes were held twice. Counted on `bintrees` at depth 18
+  at the highest resident size: 28.0 MiB of chunks in use, and 26.5 MiB of freed ones, 26.0 of them still
+  resident. The regions themselves ask for less than the boxes did (34.7 MiB at most at once, against 40.0). Kept,
+  the chunks a program holds are what its regions held at once, as the box lists (§7.119) have always kept
+  their blocks. Nothing is added where a box is made. It costs this: after its largest region a program
+  does not give the chunks back, as it did not before regions. On Linux `free` does give them back (a program
+  that makes one large tree and then a large vector peaks at 73 MiB, and at 130 if they are kept or there are
+  no regions), and regions raise `bintrees` by 3% there, so Linux is left as it was; Windows was not measured.
+- **Still so on macOS:** a program with more than one thread, and one with a heap limit, give their chunks
+  back and can hold them twice. The limit's own count is of live chunks, so `N0406` is not earlier for it. It was not
+  seen in the first A/B under a limit because the program without regions is larger there (48 bytes a box,
+  not 32). Chunks of at most 16 KiB hold both kinds to what the boxes took (44 MiB), for up to 2.6% more
+  instructions and 10 MiB more than the best case: a trade-off, not made.
 - **MIR.** The hidden parameter is the *last*, so an argument's place is the same in `f` and `f@r`.
   `region_open` takes nothing and its destination is the region; it emits no code, since the header is zero
   at a function's start and after each free. There is no `region_free`: a region is freed by `drop _r`, and
