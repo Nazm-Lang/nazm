@@ -1243,12 +1243,21 @@ fn one_box(lo: Lo, t: Str) -> Bool {
 /// The bytes of a one-block box of `t`: its count, then the value at `rb_value_offset()`.
 fn box_bytes(fx: Fx, t: Str) -> Int { rb_value_offset() + size_of(fx, t) }
 
-/// `box_fresh`: one block for the count and one `t`, the count 1 (`nz.box_new`).
+/// `box_fresh`: one block for the count and one `t`, the count 1 (`nz.box_new`). What makes the value may fail,
+/// and then the box is dropped as it is, so its value starts as a local does, owning nothing: the block may be
+/// one an earlier box gave back, and hold that box's value. (A region's box needs none of this: its drop never
+/// looks at the value.)
 fn box_fresh(fx: Fx, dst: Int, t: Str) {
     let n = iconst(fx, box_bytes(fx, t))
     let h = rt_v(fx, "nz.box_new", ints_of(n), "ptr")
     let none = is_null(fx, h)
     guard(fx, none, "N0406", "out of memory");
+    if owns_ty(fx, t) {
+        let c = class(t)
+        let at_ = if c == "enum" && niche(fx.lo.lx, t).full >= 0 { niche(fx.lo.lx, t).at } else { 0 - 1 }
+        // Without a tag one null is enough.
+        if at_ >= 0 { store(fx, h, rb_value_offset() + at_, null(fx)) } else { zero(fx, ptr_off(fx, h, rb_value_offset()), size_of(fx, t)) }
+    }
     set(fx, dst, h);
 }
 

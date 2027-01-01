@@ -22317,3 +22317,14 @@ find = '''&& !fl.no_niche &&'''
 replace = '''&&'''
 no_killer = "observed by `toolchain/commands/tests/no-moves.sh`, which the contained self-build runs; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/region-allocation/tasks.md)"
 judged_by = "toolchain/commands/tests/no-moves.sh BIN WORK"
+
+[[mutation]]
+name = "box-unfilled-owns-what-was-there"
+why = "a box dropped before its value was made releases what the last box of its block held"
+file = "toolchain/pipeline/ops.nz"
+find = '''if owns_ty(fx, t) {
+        let c = class(t)'''
+replace = '''if false {
+        let c = class(t)'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/region-allocation/tasks.md)"
+judged_by = "tests/language/run.sh NAZM boxes-unfilled"
