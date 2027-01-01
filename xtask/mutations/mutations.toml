@@ -21407,10 +21407,16 @@ judged_by = "cargo test -p xtask --test nazm_tools a_task_that_waits_for_standar
 name = "stdin-task-read-live-for-ever"
 why = "a program stuck after its input ended is not told so"
 file = "toolchain/pipeline/rtext.nz"
-find = '''call i32 @pthread_mutex_unlock(ptr %s)
+find = '''store i64 1, ptr @nz.os_in_done
+  %cv = getelementptr i8, ptr %s, i64 128
+  call void @nz.cwake(ptr %cv)
+  %u = call i32 @pthread_mutex_unlock(ptr %s)
   call void @nz.dl_dec()
   ret ptr null'''
-replace = '''call i32 @pthread_mutex_unlock(ptr %s)
+replace = '''store i64 1, ptr @nz.os_in_done
+  %cv = getelementptr i8, ptr %s, i64 128
+  call void @nz.cwake(ptr %cv)
+  %u = call i32 @pthread_mutex_unlock(ptr %s)
   ret ptr null'''
 no_killer = "observed by `xtask/tests/nazm_tools.rs` (a_task_that_waits_for_standard_input_holds_up_no_other), which builds the programs of `toolchain/commands/tests/stdin-tasks` with the tools it builds; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/stuck-tasks/tasks.md)"
 judged_by = "cargo test -p xtask --test nazm_tools a_task_that_waits_for_standard_input_holds_up_no_other"
