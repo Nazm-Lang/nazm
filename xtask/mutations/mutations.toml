@@ -21147,3 +21147,146 @@ find = '''if some_ports(g) { return "`--allow-port` is not'''
 replace = '''if false && some_ports(g) { return "`--allow-port` is not'''
 no_killer = "observed by `toolchain/commands/tests/sandbox-windows.sh` and its `run.ps1` on Windows, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/enforced-capabilities/tasks.md)"
 judged_by = "toolchain/commands/tests/sandbox-windows.sh NAZM OUT"
+
+[[mutation]]
+name = "stuck-group-search-late"
+why = "the search for a stuck group comes ten times later than once a second"
+file = "toolchain/pipeline/rtext.nz"
+find = '''%then = add i64 %now, 1000000000'''
+replace = '''%then = add i64 %now, 10000000000'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (a_group_of_tasks_only_each_other_could_wake_is_named), which builds the programs of `toolchain/commands/tests/stuck-groups` with the tools it builds; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/stuck-tasks/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools a_group_of_tasks_only_each_other_could_wake_is_named"
+
+[[mutation]]
+name = "stuck-group-count-ignored"
+why = "a channel somebody outside the group can use counts as the group's alone"
+file = "toolchain/pipeline/rtext.nz"
+find = '''%all = icmp eq i64 %r, %a'''
+replace = '''%all = icmp sge i64 %r, %a'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (a_group_of_tasks_only_each_other_could_wake_is_named), which builds the programs of `toolchain/commands/tests/stuck-groups` with the tools it builds; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/stuck-tasks/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools a_group_of_tasks_only_each_other_could_wake_is_named"
+
+[[mutation]]
+name = "stuck-group-frame-uncounted"
+why = "the channels a joining frame owns are not accounted for, so no group below a scope is named"
+file = "toolchain/pipeline/rtext.nz"
+find = '''br i1 %nof, label %out, label %framed'''
+replace = '''br i1 true, label %out, label %framed'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (a_group_of_tasks_only_each_other_could_wake_is_named), which builds the programs of `toolchain/commands/tests/stuck-groups` with the tools it builds; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/stuck-tasks/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools a_group_of_tasks_only_each_other_could_wake_is_named"
+
+[[mutation]]
+name = "stuck-group-block-uncounted"
+why = "the channels a spawn was given are not accounted for"
+file = "toolchain/pipeline/rtext.nz"
+find = '''br i1 %nolist, label %frame, label %listed'''
+replace = '''br i1 true, label %frame, label %listed'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (a_group_of_tasks_only_each_other_could_wake_is_named), which builds the programs of `toolchain/commands/tests/stuck-groups` with the tools it builds; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/stuck-tasks/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools a_group_of_tasks_only_each_other_could_wake_is_named"
+
+[[mutation]]
+name = "stuck-group-join-any"
+why = "a join of a task that still runs counts as waiting for ever"
+file = "toolchain/pipeline/rtext.nz"
+find = '''br i1 %marked, label %yes, label %next'''
+replace = '''br i1 true, label %yes, label %next'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (a_group_of_tasks_only_each_other_could_wake_is_named), which builds the programs of `toolchain/commands/tests/stuck-groups` with the tools it builds; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/stuck-tasks/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools a_group_of_tasks_only_each_other_could_wake_is_named"
+
+[[mutation]]
+name = "stuck-group-join-none"
+why = "a join of a stuck task does not count as waiting for it"
+file = "toolchain/pipeline/rtext.nz"
+find = '''br i1 %marked, label %yes, label %next'''
+replace = '''br i1 false, label %yes, label %next'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (a_group_of_tasks_only_each_other_could_wake_is_named), which builds the programs of `toolchain/commands/tests/stuck-groups` with the tools it builds; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/stuck-tasks/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools a_group_of_tasks_only_each_other_could_wake_is_named"
+
+[[mutation]]
+name = "stuck-group-one-round"
+why = "a task whose waker was taken out of the group stays in it"
+file = "toolchain/pipeline/rtext.nz"
+find = '''br i1 %moved, label %again, label %yes'''
+replace = '''br i1 false, label %again, label %yes'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (a_group_of_tasks_only_each_other_could_wake_is_named), which builds the programs of `toolchain/commands/tests/stuck-groups` with the tools it builds; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/stuck-tasks/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools a_group_of_tasks_only_each_other_could_wake_is_named"
+
+[[mutation]]
+name = "stuck-group-every-look"
+why = "a group is named again at every look"
+file = "toolchain/pipeline/rtext.nz"
+find = '''store i64 1, ptr %stp'''
+replace = '''store i64 0, ptr %stp'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (a_group_of_tasks_only_each_other_could_wake_is_named), which builds the programs of `toolchain/commands/tests/stuck-groups` with the tools it builds; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/stuck-tasks/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools a_group_of_tasks_only_each_other_could_wake_is_named"
+
+[[mutation]]
+name = "stuck-group-senders-missed"
+why = "tasks that send into a full channel are not looked at"
+file = "toolchain/pipeline/rtext.nz"
+find = '''%either = or i1 %recv, %send'''
+replace = '''%either = or i1 %recv, %recv'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (a_group_of_tasks_only_each_other_could_wake_is_named), which builds the programs of `toolchain/commands/tests/stuck-groups` with the tools it builds; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/stuck-tasks/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools a_group_of_tasks_only_each_other_could_wake_is_named"
+
+[[mutation]]
+name = "stuck-group-any-wait"
+why = "a wait that is not on one channel, a select's, is taken for one"
+file = "toolchain/pipeline/rtext.nz"
+find = '''br i1 %either, label %put, label %skip'''
+replace = '''br i1 true, label %put, label %skip'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (a_group_of_tasks_only_each_other_could_wake_is_named), which builds the programs of `toolchain/commands/tests/stuck-groups` with the tools it builds; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/stuck-tasks/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools a_group_of_tasks_only_each_other_could_wake_is_named"
+
+[[mutation]]
+name = "stuck-group-borrowed-owned"
+why = "a frame accounts for channels it does not own, so the counts never agree and a group is missed"
+file = "toolchain/pipeline/ops.nz"
+find = '''for i in 0..vec_len(fx.f.locals) { ints_push(owned, 0) }'''
+replace = '''for i in 0..vec_len(fx.f.locals) { ints_push(owned, if is_channel(ty(fx, i)) { 1 } else { 0 }) }'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (a_group_of_tasks_only_each_other_could_wake_is_named), which builds the programs of `toolchain/commands/tests/stuck-groups` with the tools it builds; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/stuck-tasks/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools a_group_of_tasks_only_each_other_could_wake_is_named"
+
+[[mutation]]
+name = "stdin-task-always-ready"
+why = "a task waits for standard input in the system's read, and holds its worker"
+file = "toolchain/pipeline/rtext.nz"
+find = '''%r = call i32 @poll(ptr %p, i64 1, i32 0)
+  %some = icmp ne i32 %r, 0'''
+replace = '''%r = call i32 @poll(ptr %p, i64 1, i32 0)
+  %some = icmp sge i32 %r, 0'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (a_task_that_waits_for_standard_input_holds_up_no_other), which builds the programs of `toolchain/commands/tests/stdin-tasks` with the tools it builds; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/stuck-tasks/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools a_task_that_waits_for_standard_input_holds_up_no_other"
+
+[[mutation]]
+name = "stdin-task-read-not-live"
+why = "a program that waits for its input is called stuck"
+file = "toolchain/pipeline/rtext.nz"
+find = '''store i64 0, ptr @nz.os_in_done
+  call void @nz.dl_inc()'''
+replace = '''store i64 0, ptr @nz.os_in_done'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (a_task_that_waits_for_standard_input_holds_up_no_other), which builds the programs of `toolchain/commands/tests/stdin-tasks` with the tools it builds; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/stuck-tasks/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools a_task_that_waits_for_standard_input_holds_up_no_other"
+
+[[mutation]]
+name = "stdin-task-read-live-for-ever"
+why = "a program stuck after its input ended is not told so"
+file = "toolchain/pipeline/rtext.nz"
+find = '''call i32 @pthread_mutex_unlock(ptr %s)
+  call void @nz.dl_dec()
+  ret ptr null'''
+replace = '''call i32 @pthread_mutex_unlock(ptr %s)
+  ret ptr null'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (a_task_that_waits_for_standard_input_holds_up_no_other), which builds the programs of `toolchain/commands/tests/stdin-tasks` with the tools it builds; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/stuck-tasks/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools a_task_that_waits_for_standard_input_holds_up_no_other"
+
+[[mutation]]
+name = "stdin-task-release-wakes-none"
+why = "a second reader of standard input is never woken"
+file = "toolchain/pipeline/rtext.nz"
+find = '''store atomic i32 0, ptr @nz.os_in_lock release, align 4
+  %cv = getelementptr i8, ptr %s, i64 128
+  call void @nz.cwake(ptr %cv)'''
+replace = '''store atomic i32 0, ptr @nz.os_in_lock release, align 4'''
+no_killer = "observed by `xtask/tests/nazm_tools.rs` (a_task_that_waits_for_standard_input_holds_up_no_other), which builds the programs of `toolchain/commands/tests/stdin-tasks` with the tools it builds; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/stuck-tasks/tasks.md)"
+judged_by = "cargo test -p xtask --test nazm_tools a_task_that_waits_for_standard_input_holds_up_no_other"

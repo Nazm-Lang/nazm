@@ -228,7 +228,7 @@ fn pool_hooked(text: Str, need_join: Bool, need_attr: Bool, need_yield: Bool) ->
                 } else if line == "  %jrc = call i32 @pthread_join(ptr %tid, ptr null)" {
                     // The toolchain's (SV8): by the spawn block, with the join's site.
                     joins = joins + 1
-                    strs_push(out, "  %jrc = call i32 @nz.join_one(ptr %blk, ptr %at)")
+                    strs_push(out, "  %jrc = call i32 @nz.join_one(ptr %blk, ptr %at, ptr %frame)")
                 } else if line == "  %ai = call i32 @pthread_attr_init(ptr %attr)" {
                     attrs = attrs + 1
                     strs_push(out, rt_core_POOL_SPAWN())
