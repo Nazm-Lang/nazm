@@ -124,7 +124,12 @@
       hashed, under `--layout soa` and on wasm32 (4-byte handles); every self-build
 - [ ] 3.4 A/B in a quiet window (section 6), `--no-niche` and the previous classes against the default
 
-## 4. P2: in-place reuse (only after 0.3 and 5.1)
+## 4. P2: in-place reuse: not built (2027-01-01)
+
+`bench/programs/rebuild.nz` (5.1) is the program it was for: a search tree's inserts, removals and a pass that rebuilds it all.
+It makes 8,086,366 boxes, and its MIR has no `drop` of a box followed by a `box_fresh`: a parameter is borrowed, so the old tree
+is let go by the caller after the new one is made. The rule would find nothing there. What would is a parameter a function
+owns (design.md, open question 3), which is a change to how calls own their arguments; the tasks below wait for it.
 
 - [ ] 4.1 `reuse.nz`, `nz.box_reuse`, `nz.box_token_free`, the `Token` local type; the runtime
       revision
@@ -133,9 +138,8 @@
 
 ## 5. Programs to measure what binary-trees does not
 
-- [ ] 5.1 A Nazm-only program in `bench/programs/` that rebuilds boxed structures from owned values
-      (for example, a persistent tree's inserts consumed and rebuilt), with its `.expected`. Without
-      one, P2 is not built
+- [x] 5.1 A Nazm-only program in `bench/programs/` that rebuilds boxed structures, with its `.expected`: `rebuild.nz`.
+      P2 would do nothing for it (section 4)
 - [x] 5.2 Check whether `words` or the toolchain's own self-build has consumer sites
       (`pipeline regions` over the corpus and `toolchain/`), and report the count
       2027-01-01: none, in `words`, the pipeline, the code generator or `nazm`; over the base set only
