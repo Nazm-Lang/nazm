@@ -50,6 +50,7 @@ use "live.nz"
 use "bench.nz"
 use "accel.nz"
 use "contract.nz"
+use "audit.nz"
 
 fn nl() -> Str { str_from_byte(10) }
 
@@ -158,6 +159,8 @@ fn commands() -> Strs {
     strs_push(s, "Publish a package into a local registry (N56): copy its manifest and sources and record the version and its digest. A published version never changes")
     strs_push(s, "yank")
     strs_push(s, "Withdraw a published version (N56): never chosen anew, still used where a lockfile names it")
+    strs_push(s, "audit")
+    strs_push(s, "Look up every package in a lockfile in a local database of security advisories; a finding ends it with status 1, and so does anything that kept it from checking")
     strs_push(s, "help")
     strs_push(s, "Print this message or the help of the given subcommand(s)")
     s
@@ -268,6 +271,7 @@ fn command_cli(name: Str) -> Cli {
     if name == "update" { return update_cli() }
     if name == "publish" { return publish_cli() }
     if name == "yank" { return yank_cli() }
+    if name == "audit" { return audit_cli() }
     if name == "context" { return context_cli() }
     if name == "repo" { return repo_cli() }
     if name == "snapshot" { return snapshot_cli() }
@@ -397,6 +401,7 @@ fn nazm_main(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, tm: TimeCap
     if s == "update" { return update_command(io, proc, sp, tm, c) }
     if s == "publish" { return publish_command(io, proc, sp, tm, c) }
     if s == "yank" { return yank_command(io, proc, sp, tm, c) }
+    if s == "audit" { return audit_command(io, proc, sp, tm, c) }
     if s == "context" { return context_command(io, c) }
     if s == "repo" { return repo_command(io, c) }
     if s == "snapshot" { return snapshot_command(io, c) }

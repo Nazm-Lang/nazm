@@ -33,6 +33,7 @@ Left out: patterns, inherited keys, default members.
 ```toml
 schema = "nazm.advisory-db/1"
 updated = "2027-01-01"
+count = 1                                 # how many follow: a file cut short is seen
 
 [[advisory]]
 id = "NZSEC-2027-1"
@@ -49,7 +50,7 @@ withdrawn = false                         # optional
    packages is no answer. Then each locked package is matched by name and version. A path package is matched too: a
    copy in the repository has the same defect.
 3. **Statuses.** 0: checked, and nothing found. 1: a finding, or a database or lockfile that is not valid. 3: a database
-   that is not there. Every failure says "nothing was checked".
+   that is not there or cannot be read. Every failure says "nothing was checked".
 4. **Stale.** `updated` more than `--max-age DAYS` ago (30 unless given), or more than a day ahead, is a refusal.
 5. **`--ignore ID`** lets one advisory pass; the finding is still printed, as ignored. An ID the database does not hold is
    refused, so a mistyped one does not go unseen.

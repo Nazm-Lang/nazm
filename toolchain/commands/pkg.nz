@@ -937,7 +937,19 @@ pub fn tr_digest(t: Tr, name: Str) -> Str {
 
 pub fn pkg_bytes_digest(text: Str) -> Str { "blake3:" + blake3_hex(bytes_from_str(text)) }
 
-// The size `lstat` gives, or -1.
+// A count written in at most fifteen decimal digits, or -1.
+pub fn pkg_count(s: Str) -> Int {
+    if str_len(s) == 0 || str_len(s) > 15 { return 0 - 1 }
+    let mut v = 0
+    for i in 0..str_len(s) {
+        let b = str_byte(s, i)
+        if b < 48 || b > 57 { return 0 - 1 }
+        v = v * 10 + (b - 48)
+    }
+    v
+}
+
+// The size `stat` gives, or -1.
 pub fn pkg_size(io: IoCap, path: Str) -> Int {
     let st = bytes_new(32)
     if os_stat(path, st) != 0 { return 0 - 1 }

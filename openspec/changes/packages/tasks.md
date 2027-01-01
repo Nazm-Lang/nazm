@@ -7,8 +7,8 @@
 - [ ] A.4 Tests and mutation entries; documents
 
 ## B. Advisories
-- [ ] B.1 The database, the ranges, the match
-- [ ] B.2 `nazm audit`, text and JSON, its failures
+- [x] B.1 The database, the ranges, the match
+- [x] B.2 `nazm audit`, text and JSON, its failures
 - [ ] B.3 Tests and mutation entries; documents
 
 ## C. Signatures
