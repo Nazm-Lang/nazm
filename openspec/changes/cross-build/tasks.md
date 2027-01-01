@@ -2,10 +2,10 @@
 
 ## 1. Kits
 - [x] 1.1 One program linked for every release target from macOS by hand, and run (design, *What was tried first*)
-- [ ] 1.2 The names every runtime part and the toolchain's own programs need, per target
-- [ ] 1.3 Linux kits: the text of names and versions, the start files, the maker; the same bytes each time
-- [ ] 1.4 macOS kits: the symbol list, both architectures
-- [ ] 1.5 Windows kit: the libraries of `windows-linker`
+- [x] 1.2 The names every runtime part and the toolchain's own programs need, per target
+- [x] 1.3 Linux kits: the text of names and versions, the start files, the maker; the same bytes each time
+- [x] 1.4 macOS kits: the symbol list, both architectures
+- [x] 1.5 Windows kit: the libraries of `windows-linker`
 
 ## 2. The link
 - [ ] 2.1 `NAZM_LLD` and the choice of linker; `nazm doctor` names it and the kits

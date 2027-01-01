@@ -17,8 +17,14 @@ program, and any host but macOS.
 The kit has a start file (`_start`, which hands `__libc_start_main` our own walk of `.init_array`) and, for `libc.so.6`,
 `libm.so.6`, `libpthread.so.0` and `libgcc_s.so.1`, a shared object that holds only names and their versions. The program
 loads the real libraries of the machine it runs on.
-- Each name has the version of an old glibc, so that the program runs on old and new systems. The names and versions
-  are read once from that glibc and written to a text file in the repository; the objects are made from the text.
+- Each name has the version of an old glibc, 2.28 (2018), so that the program runs on old and new systems. All its
+  names, about 3,500 an architecture, were read once (`scripts/cross-kits/names.py`) into a text in the repository; the
+  objects are made from the text (`make.py`), the same bytes each time.
+- One name is newer: `posix_spawn_file_actions_addchdir_np`, glibc 2.29 (2019). A program that starts others needs that
+  one; the loader says so on an older system. Any other runs on 2.28.
+- `stat`, `lstat`, `fstat`, `fstatat` and `atexit` have no shared symbol before 2.33. The start file has its own, which call
+  the functions glibc's static part called.
+- The 128-bit arithmetic `clang` calls by name comes from `libgcc_s.so.1`, which every program needs for unwinding anyway.
 - Rejected: glibc's own `crt1.o`, `libc_nonshared.a` and `libc.so.6`. They bind a program to the version they came from,
   and are LGPL files to ship.
 - Rejected for now: a static link with musl. It is another C library under the runtime, and needs a target of its own.
@@ -41,10 +47,10 @@ The objects still come from `clang` (or Nazm's own generator), which every host 
 
 ## D5. What is refused
 By name, before anything is compiled: TLS for another system until its libraries' names are in the kit; `--shared` and
-`--debug` until each is tested; a kit whose files do not have the digests `kit.txt` gives. A `--link` object that needs a name the
+`--debug` until each is tested, and `--release`, as before; a kit that lacks a file. Its digests are for `nazm doctor` and the
+provenance record: the other files beside `nazm` are not digested on every build either. A `--link` object that needs a name the
 kit lacks fails the link, and the message says so.
 
 ## D6. Open
-- The oldest glibc to support. 2.28 (2018) is the proposal.
 - Atomics that `clang` calls out of line on aarch64 Linux (`__aarch64_*`) are in no shared library.
 - The licence of each shipped file, with the points already open in `windows-linker`.
