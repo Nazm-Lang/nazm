@@ -835,6 +835,35 @@ fn packages_are_held_to_what_was_recorded_and_signed() {
     );
 }
 
+/// `@fuzz` functions: a value of every type, the smallest input that fails, inputs kept and run again
+/// (`toolchain/commands/tests/fuzzing.sh`).
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn a_fuzz_function_gets_typed_inputs_and_its_failure_is_made_small() {
+    let work = tempfile::tempdir().unwrap();
+    let dir = work.path();
+    let built = std::thread::scope(|s| {
+        ["nazm", "pl", "cg"]
+            .map(|name| s.spawn(move || shipped(dir, name)))
+            .map(|t| t.join().unwrap())
+    });
+    let ran = Command::new("bash")
+        .arg(root().join("toolchain/commands/tests/fuzzing.sh"))
+        .arg(&built[0])
+        .arg(dir.join("out"))
+        .env("NAZM_LIBRARY", root().join("library"))
+        .env("NAZM_PIPELINE", &built[1])
+        .env("NAZM_NZCG", &built[2])
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
+}
+
 /// `--sandbox`: each attack gets through without it and is stopped with it, from Nazm, from C and from a
 /// child program (`toolchain/commands/tests/sandbox.sh`).
 #[cfg(any(target_os = "macos", target_os = "linux"))]

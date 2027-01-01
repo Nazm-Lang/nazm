@@ -22977,3 +22977,63 @@ replace = '''        k = ints_len(refs);
 // Every function's provenance'''
 no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (docs/internal/decisions-log.md)"
 judged_by = "tests/language/run.sh NAZM capture-generic"
+
+[[mutation]]
+name = "fuzz-fails-another-way"
+why = "a smaller input that fails in another way takes the first one's place"
+file = "toolchain/commands/shrink.nz"
+find = '''t.how == how && simpler('''
+replace = '''t.how != "" && simpler('''
+no_killer = "observed by `toolchain/commands/tests/fuzzing.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/fuzzing.sh NAZM OUT smallest"
+
+[[mutation]]
+name = "fuzz-smaller-by-length"
+why = "two inputs are ordered by length alone, so the search goes in a circle"
+file = "toolchain/commands/shrink.nz"
+find = '''    ut_less(x, y)
+'''
+replace = '''    x != y
+'''
+no_killer = "observed by `toolchain/commands/tests/fuzzing.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/fuzzing.sh NAZM OUT saved"
+
+[[mutation]]
+name = "fuzz-saved-not-tried"
+why = "an input that was kept is not tried again"
+file = "toolchain/commands/test.nz"
+find = '''for k in 0..strs_len(inputs) {'''
+replace = '''for k in 0..0 {'''
+no_killer = "observed by `toolchain/commands/tests/fuzzing.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/fuzzing.sh NAZM OUT saved"
+
+[[mutation]]
+name = "fuzz-saved-unasked"
+why = "a failing input is written without `--save`"
+file = "toolchain/commands/test.nz"
+find = '''if z.save {'''
+replace = '''if true {'''
+no_killer = "observed by `toolchain/commands/tests/fuzzing.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/fuzzing.sh NAZM OUT saved"
+
+[[mutation]]
+name = "fuzz-foreign-type"
+why = "a type no value can be made for passes the check"
+file = "compiler/configure.nz"
+find = '''if why != "" {
+                            refuse(c, field(c, field(c, ints_get(params, k), "ty"), "span"),'''
+replace = '''if false {
+                            refuse(c, field(c, field(c, ints_get(params, k), "ty"), "span"),'''
+no_killer = "observed by `toolchain/commands/tests/fuzzing.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/fuzzing.sh NAZM OUT refused"
+
+[[mutation]]
+name = "fuzz-no-edges"
+why = "the least and the greatest values are never made on purpose"
+file = "toolchain/commands/fuzzgen.nz"
+find = '''    if b < 224 {
+'''
+replace = '''    if b < 0 {
+'''
+no_killer = "observed by `toolchain/commands/tests/fuzzing.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/fuzzing.sh NAZM OUT types"

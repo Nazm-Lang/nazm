@@ -1,0 +1,267 @@
+// The input a `@fuzz` function failed on, made smaller, saved and run again (`openspec/changes/testing/design.md`, B).
+//
+// A trap ends the process, so all of it is done from outside: the built case is run again with one input given
+// (`fuzzgen.nz`). A smaller input counts only where it fails as the first did. The number of tries is bounded, and not the
+// time, so two runs on one program give the same answer.
+
+use "@std/file"
+use "@std/blake3"
+use "@std/hashmap"
+use "@std/text"
+use "front.nz"
+use "util.nz"
+
+/// How a case is run again: its program's arguments, and how many tries it gets. The program stands apart: it is a path.
+pub struct Again {
+    args: Strs,
+    tries: Int,
+}
+
+/// An input a case failed on: its bytes in hexadecimal, its values as `NAME = VALUE`, and what the run said and ended with.
+pub struct Found {
+    input: Str,
+    values: Strs,
+    out: Str,
+    status: Int,
+    // Whether a reader past its end reads zeros: of every input but plain `Bytes`.
+    padded: Bool,
+}
+
+/// What a run of one input came to, and how it failed: "" where it did not.
+struct Tried {
+    found: Found,
+    how: Str,
+}
+
+fn told() -> Str { "nazm-fuzz-input: " }
+
+fn value_mark() -> Str { "nazm-fuzz: " }
+
+fn gather_from(from: OsHandle, into: Chan[Str]) -> Int ! { io } {
+    chan_send_of(into, match file_read_rest(File(handle: from)) { Ok(b) => bytes_to_str(b), Err(_) => "" })
+    0
+}
+
+/// The case run with `name=value` in its environment: what it wrote and its status, or -1 where it ran for more than 20 s.
+fn run_with(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, program: Str, a: Again, name: Str, value: Str) -> (Str, Int) ! { io, spawn } {
+    let env = strs_new()
+    for i in 0..os_env_count() {
+        let e = os_env_at(i)
+        if !ut_starts(e, "NAZM_FUZZ_") && !ut_starts(e, "NAZM_RESULT_REPORT=") { strs_push(env, e) }
+    }
+    strs_push(env, "NAZM_RESULT_REPORT=1")
+    strs_push(env, name + "=" + value)
+    let h = os_spawn_with(program, a.args, "", env, 2)
+    if os_status(h) < 0 { return ("", 0) }
+    let (o, e) = (os_child_pipe(h, 1), os_child_pipe(h, 2))
+    let (outs, errs) = (chan_new_of[Str](1), chan_new_of[Str](1))
+    let mut status = 0
+    scope {
+        spawn gather_from(o, outs)
+        spawn gather_from(e, errs)
+        status = os_wait_until(h, time_now_ms() + 20000)
+        if status < 0 {
+            os_kill(h)
+            os_wait(h)
+            status = 0 - 1
+        }
+    }
+    os_close(o)
+    os_close(e)
+    os_close(h)
+    let got = vec_new[Str]()
+    chan_recv_of(outs, got)
+    chan_recv_of(errs, got)
+    (ut_lossy(vec_get(got, 0)) + ut_lossy(vec_get(got, 1)), status)
+}
+
+/// How a run failed: the code of its trap, `Err`, or that it did not end; "" for one that passed.
+fn kind_of(out: Str, status: Int) -> Str {
+    if status == 0 { return "" }
+    if status < 0 { return "it does not end" }
+    let mark = "error["
+    for i in 0..str_len(out) - 11 {
+        if str_byte(out, i) == 101 && str_slice(out, i, i + 6) == mark { return str_slice(out, i + 6, i + 11) }
+    }
+    "ended " + int_to_str(status)
+}
+
+/// The case run on `input` alone.
+fn one(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, program: Str, a: Again, input: Str) -> Tried ! { io, spawn } {
+    let (out, status) = run_with(io, proc, sp, tm, program, a, "NAZM_FUZZ_INPUT", "x" + input)
+    let values = strs_new()
+    let rest = strs_new()
+    let mut padded = false
+    let mut read = 0
+    for l in out.split("\n") {
+        if ut_starts(l, "nazm-fuzz-read: ") {
+            padded = true
+            read = match text_parse_int(str_slice(l, 16, str_len(l))) { Ok(n) => n, Err(_) => 0 }
+        } else if ut_starts(l, value_mark()) { strs_push(values, str_slice(l, str_len(value_mark()), str_len(l))) } else { strs_push(rest, l) }
+    }
+    let how = kind_of(out, status)
+    let said = if status < 0 { "it had not ended after 20 s" } else { ut_trim(str_join(rest, "\n")) }
+    // As long as what is read of it.
+    let mut full = input
+    if padded && how != "" {
+        let parts = [input]
+        for _ in str_len(input) / 2..read { strs_push(parts, "00") }
+        full = str_slice(str_join(parts, ""), 0, read * 2)
+    }
+    Tried(found: Found(input: full, padded: padded, values: values, out: said, status: status), how: how)
+}
+
+/// `input` run by itself, as `--input` and a saved input are; whether it passed.
+pub fn sh_replay(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, program: Str, a: Again, input: Str) -> (Found, Bool) ! { io, spawn } {
+    let t = one(io, proc, sp, tm, program, a, input)
+    (t.found, t.how == "")
+}
+
+/// The input a failing case failed on, and the smallest found from it that fails the same way; `None` where the failure does not
+/// happen again.
+pub fn sh_smallest(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, program: Str, a: Again) -> Option[Found] ! { io, spawn } {
+    let (out, _) = run_with(io, proc, sp, tm, program, a, "NAZM_FUZZ_TELL", "1")
+    let mut input = ""
+    let mut any = false
+    for l in out.split("\n") {
+        if ut_starts(l, told()) {
+            input = str_slice(l, str_len(told()), str_len(l))
+            any = true
+        }
+    }
+    if !any { return None }
+    let first = one(io, proc, sp, tm, program, a, input)
+    if first.how == "" { return None }
+    let mut best = first.found
+    let mut left = a.tries
+    // Once per input: trying one again says nothing new.
+    let tried: HashMap[Str, Bool] = hashmap_new()
+    let mut better = true
+    while better && left > 0 {
+        better = false
+        // Parts left out, from half of it down to one byte.
+        let mut part = (str_len(best.input) / 2 + 1) / 2
+        while part > 0 && left > 0 {
+            let mut at = 0
+            while at < str_len(best.input) / 2 && left > 0 {
+                let n = str_len(best.input) / 2
+                let end = if at + part < n { at + part } else { n }
+                let with = str_slice(best.input, 0, at * 2) + str_slice(best.input, end * 2, str_len(best.input))
+                match keeps(io, proc, sp, tm, program, a, with, first.how, best, tried) {
+                    Some(f) => { best = f; better = true },
+                    None => { at += part },
+                }
+                left -= 1
+            }
+            // Every small length: an element of a list is often two or three bytes.
+            part = if part > 5 { part / 2 } else { part - 1 }
+        }
+        // Then each byte made as small as it can be.
+        let mut at = 0
+        while at < str_len(best.input) / 2 && left > 0 {
+            let was = byte_at(best.input, at)
+            let mut low = 0
+            while low < was && left > 0 {
+                let with = str_slice(best.input, 0, at * 2) + hex(low) + str_slice(best.input, at * 2 + 2, str_len(best.input))
+                left -= 1
+                match keeps(io, proc, sp, tm, program, a, with, first.how, best, tried) {
+                    Some(f) => { best = f; better = true; break },
+                    None => {},
+                }
+                // 0 and 1, then ever nearer to what it was; the last try is one less.
+                low = if low == 0 { 1 } else if was - low > 1 { low + (was - low + 1) / 2 } else { was }
+            }
+            // One less with the next byte as large as it can be, for a number of several bytes: 0x0200 to 0x01ff.
+            if at + 1 < str_len(best.input) / 2 && left > 0 {
+                let now = byte_at(best.input, at)
+                if now > 0 && byte_at(best.input, at + 1) < 255 {
+                    left -= 1
+                    let with = str_slice(best.input, 0, at * 2) + hex(now - 1) + "ff" + str_slice(best.input, at * 2 + 4, str_len(best.input))
+                    match keeps(io, proc, sp, tm, program, a, with, first.how, best, tried) {
+                        Some(f) => { best = f; better = true },
+                        None => {},
+                    }
+                }
+            }
+            at += 1
+        }
+    }
+    // The zeros at the end say nothing: a reader past the end reads zeros.
+    let mut n = str_len(best.input)
+    while best.padded && n > 0 && str_slice(best.input, n - 2, n) == "00" { n -= 2 }
+    best = Found(input: str_slice(best.input, 0, n), values: best.values, out: best.out, status: best.status, padded: best.padded)
+    Some(best)
+}
+
+fn keeps(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, program: Str, a: Again, input: Str, how: Str, best: Found, tried: HashMap[Str, Bool]) -> Option[Found] ! { io, spawn } {
+    if hashmap_has(tried, input) { return None }
+    hashmap_set(tried, input, true)
+    let t = one(io, proc, sp, tm, program, a, input)
+    if t.how == how && simpler(t.found.input, best.input) { Some(t.found) } else { None }
+}
+
+/// Whether the input `x` is simpler than `y`, both as long as what is read of them: less is read, or the same with the first byte
+/// that differs smaller. Every step goes down this order, so no step is undone by a later one.
+fn simpler(x: Str, y: Str) -> Bool {
+    if str_len(x) != str_len(y) { return str_len(x) < str_len(y) }
+    ut_less(x, y)
+}
+
+fn digit(b: Int) -> Int { if b >= 97 { b - 87 } else { b - 48 } }
+
+fn byte_at(x: Str, i: Int) -> Int { digit(str_byte(x, i * 2)) * 16 + digit(str_byte(x, i * 2 + 1)) }
+
+fn hex(b: Int) -> Str {
+    let d = "0123456789abcdef"
+    str_slice(d, b / 16, b / 16 + 1) + str_slice(d, b % 16, b % 16 + 1)
+}
+
+/// Whether `x` is bytes in hexadecimal, as `--input` and a saved file must be.
+pub fn sh_is_input(x: Str) -> Bool {
+    if str_len(x) % 2 != 0 { return false }
+    for i in 0..str_len(x) {
+        let b = str_byte(x, i)
+        if !((b >= 48 && b <= 57) || (b >= 97 && b <= 102)) { return false }
+    }
+    true
+}
+
+/// Where the saved inputs of the function `name` of the file at `path` are: `fuzz/STEM/NAME`, beside it.
+pub fn sh_folder(path: Str, name: Str) -> Str {
+    let up = ut_parent(path)
+    (if up == "" { "fuzz/" } else { up + "/fuzz/" }) + ut_stem(path) + "/" + name
+}
+
+/// The saved inputs of `folder`, each one's file name to its own list; those whose text is no input are left out.
+pub fn sh_saved(io: IoCap, folder: Str, files: Strs) -> Strs {
+    let inputs = strs_new()
+    if ut_kind(io, folder) != 1 { return inputs }
+    let h = os_dir_open(folder)
+    if os_status(h) < 0 { return inputs }
+    let found = strs_new()
+    let buf = bytes_new(1024)
+    let mut n = os_dir_next(h, buf)
+    while n > 0 {
+        let name = bytes_to_str(bytes_slice(buf, 0, n))
+        if ut_extension(name) == "hex" { strs_push(found, name) }
+        n = os_dir_next(h, buf)
+    }
+    os_close(h)
+    for name in fe_sort_paths(found) {
+        let ok = [1]
+        let text = ut_trim(ut_read_text(io, folder + "/" + name, ok))
+        if ints_get(ok, 0) == 1 && sh_is_input(text) {
+            strs_push(files, name)
+            strs_push(inputs, text)
+        }
+    }
+    inputs
+}
+
+/// `input` saved in `folder`, named by its digest: the file's path, or why it could not be.
+pub fn sh_save(io: IoCap, folder: Str, input: Str) -> Result[Str, Str] {
+    let why = strs_new()
+    if !ut_make_dirs(io, folder, why) { return Err(folder + ": " + str_join(why, "")) }
+    let path = folder + "/" + str_slice(blake3_hex(bytes_from_str(input)), 0, 16) + ".hex"
+    if ut_write_all(io, path, input + "\n") { Ok(path) } else { Err(path + ": it could not be written") }
+}

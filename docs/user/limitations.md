@@ -83,9 +83,12 @@ found only by reading all of it.
   `--features` reaches the root package alone; the lockfile records the manifests' sets, not a
   command's `--features`.
 - Tests (Gate 2): a test or fuzz target answers `Result[Int, Str]` and takes only capabilities
-  (and a fuzz target's `Bytes`); each test is built separately, so a module of many tests builds
-  many times. Fuzzing is a fixed sequence of inputs up to 64 bytes, with no coverage feedback, no
-  corpus and no minimisation. `nazm bench` takes one measurement of a fixed count, with no
+  (and a fuzz target its inputs); each test is built separately, so a module of many tests builds
+  many times. A fuzz target's inputs are of the types `docs/user/spec.md` lists: no generic record,
+  none another file declares, no function or channel, no 128-bit integer. They are a fixed sequence, with
+  no coverage feedback. The smallest input found is not always the smallest there is: the search
+  stops after 1,000 runs of a build, or 60 of the interpreter. A run that does not end is stopped after
+  20 seconds only while an input is made smaller or run again. `nazm bench` takes one measurement of a fixed count, with no
   warm-up or statistics. Tests run for the host's configuration only.
 
 - Trait objects (0.14; `spec.md`, *Trait objects*): made only where written, never from a type parameter; one trait each; a

@@ -1,0 +1,167 @@
+// Which types a `@fuzz` function may take (`openspec/changes/testing/design.md`, A), by the file's own text: the checker refuses
+// any other (`configure.nz`), and `nazm test` writes a reader for each of these (`toolchain/commands/fuzzgen.nz`).
+
+use "syntax.nz";
+
+fn absent(t: Tree, n: Int, field: Str) -> Bool { sx_is_some(t, sx_field(t, n, field)) == false }
+
+// A written type's arguments: a tuple's elements, `Vec[T]`'s `T`.
+pub fn fz_args(t: Tree, ty: Int) -> Ints {
+    if absent(t, ty, "args") { return ints_new(); }
+    sx_items(t, sx_unwrap(t, sx_field(t, ty, "args")))
+}
+
+// A written type as its text, the same for the same type: `(Int, Vec[Str])`.
+pub fn fz_text(t: Tree, ty: Int) -> Str {
+    let args = fz_args(t, ty);
+    let name = sx_name(t, ty, "name");
+    if ints_len(args) == 0 { return name; }
+    let parts = strs_new();
+    let mut i = 0;
+    while i < ints_len(args) {
+        strs_push(parts, fz_text(t, ints_get(args, i)));
+        i = i + 1;
+    }
+    let inside = str_join(parts, ", ");
+    if name == "()" { return str_concat(str_concat("(", inside), ")"); }
+    str_concat(str_concat(str_concat(name, "["), inside), "]")
+}
+
+pub fn fz_integer(n: Str) -> Bool {
+    n == "Int" || n == "Int8" || n == "Int16" || n == "Int32" || n == "UInt8" || n == "UInt16" || n == "UInt32" || n == "UInt64"
+}
+
+pub fn fz_plain(n: Str) -> Bool {
+    fz_integer(n) || n == "Bool" || n == "Float64" || n == "Float32" || n == "Str" || n == "Bytes" || n == "Ints" || n == "Strs"
+}
+
+// How many arguments a container takes, or 0 for what is none.
+pub fn fz_container(n: Str) -> Int {
+    if n == "Vec" || n == "Option" || n == "Box" { return 1; }
+    if n == "Result" { return 2; }
+    0
+}
+
+// The record or the enum the file declares as `name`, in `list` (`records` or `enums`), or -1.
+pub fn fz_declared(t: Tree, program: Int, list: Str, name: Str) -> Int {
+    let all = sx_items(t, sx_field(t, program, list));
+    let mut i = 0;
+    while i < ints_len(all) {
+        if sx_name(t, ints_get(all, i), "name") == name { return ints_get(all, i); }
+        i = i + 1;
+    }
+    0 - 1
+}
+
+// The first part of the type `ty` nothing can be made for, as its text, or "". `seen`: the declarations already looked at.
+pub fn fz_unreadable(t: Tree, program: Int, ty: Int, seen: Strs) -> Str {
+    let text = fz_text(t, ty);
+    if absent(t, ty, "qualifier") == false || absent(t, ty, "function") == false || absent(t, ty, "length") == false { return text; }
+    let name = sx_name(t, ty, "name");
+    let args = fz_args(t, ty);
+    let record = fz_declared(t, program, "records", name);
+    let en = fz_declared(t, program, "enums", name);
+    if record < 0 && en < 0 {
+        if name != "()" && ints_len(args) != fz_container(name) { return text; }
+        if ints_len(args) == 0 {
+            if fz_plain(name) { return ""; }
+            return text;
+        }
+        let mut i = 0;
+        while i < ints_len(args) {
+            let why = fz_unreadable(t, program, ints_get(args, i), seen);
+            if why != "" { return why; }
+            i = i + 1;
+        }
+        return "";
+    }
+    let mut i = 0;
+    while i < strs_len(seen) {
+        if strs_get(seen, i) == name { return ""; }
+        i = i + 1;
+    }
+    strs_push(seen, name);
+    if record >= 0 {
+        if generic(t, record) || absent(t, record, "foreign") == false { return text; }
+        return fields(t, program, record, seen);
+    }
+    if generic(t, en) || fz_leaf(t, program, en) < 0 { return text; }
+    let variants = sx_items(t, sx_field(t, en, "variants"));
+    i = 0;
+    while i < ints_len(variants) {
+        let why = fields(t, program, ints_get(variants, i), seen);
+        if why != "" { return why; }
+        i = i + 1;
+    }
+    ""
+}
+
+fn generic(t: Tree, n: Int) -> Bool { sx_count(t, sx_field(t, n, "type_params")) > 0 }
+
+fn fields(t: Tree, program: Int, n: Int, seen: Strs) -> Str {
+    let fs = sx_items(t, sx_field(t, n, "fields"));
+    let mut i = 0;
+    while i < ints_len(fs) {
+        let why = fz_unreadable(t, program, sx_field(t, ints_get(fs, i), "ty"), seen);
+        if why != "" { return why; }
+        i = i + 1;
+    }
+    ""
+}
+
+// The first variant of the enum `en` that holds no value of a type that holds one of `en`, where a value too deep stops; or -1.
+pub fn fz_leaf(t: Tree, program: Int, en: Int) -> Int {
+    let variants = sx_items(t, sx_field(t, en, "variants"));
+    let mut i = 0;
+    while i < ints_len(variants) {
+        if leads(t, program, ints_get(variants, i), sx_name(t, en, "name"), strs_new()) == false { return i; }
+        i = i + 1;
+    }
+    0 - 1
+}
+
+// Whether a record's or a variant's fields always lead to a value of `name`: a list or an `Option` need not.
+fn leads(t: Tree, program: Int, n: Int, name: Str, seen: Strs) -> Bool {
+    let fs = sx_items(t, sx_field(t, n, "fields"));
+    let mut i = 0;
+    while i < ints_len(fs) {
+        if type_leads(t, program, sx_field(t, ints_get(fs, i), "ty"), name, seen) { return true; }
+        i = i + 1;
+    }
+    false
+}
+
+fn type_leads(t: Tree, program: Int, ty: Int, name: Str, seen: Strs) -> Bool {
+    let n = sx_name(t, ty, "name");
+    if n == name { return true; }
+    if n == "Vec" || n == "Option" { return false; }
+    let args = fz_args(t, ty);
+    let mut i = 0;
+    while i < ints_len(args) {
+        if type_leads(t, program, ints_get(args, i), name, seen) { return true; }
+        i = i + 1;
+    }
+    i = 0;
+    while i < strs_len(seen) {
+        if strs_get(seen, i) == n { return false; }
+        i = i + 1;
+    }
+    strs_push(seen, n);
+    let record = fz_declared(t, program, "records", n);
+    if record >= 0 { return leads(t, program, record, name, seen); }
+    let en = fz_declared(t, program, "enums", n);
+    if en < 0 { return false; }
+    let variants = sx_items(t, sx_field(t, en, "variants"));
+    i = 0;
+    while i < ints_len(variants) {
+        if leads(t, program, ints_get(variants, i), name, seen) == false { return false; }
+        i = i + 1;
+    }
+    true
+}
+
+// A capability, which a marked function holds as `main` does.
+pub fn fz_capability(n: Str) -> Bool {
+    n == "IoCap" || n == "SpawnCap" || n == "ForeignCap" || n == "VouchCap" || n == "TimeCap" || n == "MmioCap" || n == "OutCap" || n == "NetCap" || n == "RandomCap"
+            || n == "ProcessCap"
+}

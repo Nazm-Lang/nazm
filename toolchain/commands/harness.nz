@@ -8,6 +8,8 @@
 
 use "../../compiler/syntax.nz"
 use "../../compiler/diag.nz"
+use "../../compiler/fuzzing.nz"
+use "fuzzgen.nz"
 
 fn hs_nl() -> Str { str_from_byte(10) }
 
@@ -97,8 +99,20 @@ pub fn hs_text(original: Str, h: Strs) -> Result[Str, Str] {
         if main < 0 && sx_name(t, f, "name") == "main" { main = i }
     }
     if target < 0 { return Err("no top-level function `" + name + "` to run") }
-    let skip = if kind == "fuzz" { 1 } else { 0 }
     let params = sx_items(t, sx_field(t, ints_get(fns, target), "params"))
+    // A fuzz function's input: what stands before its capabilities.
+    let inputs = ints_new()
+    if kind == "fuzz" {
+        for p in params {
+            if fz_capability(sx_name(t, sx_field(t, p, "ty"), "name")) { break }
+            ints_push(inputs, p)
+        }
+        if ints_len(inputs) == 0 { return Err("`" + name + "` takes no input") }
+        for p in inputs {
+            if fz_unreadable(t, program, sx_field(t, p, "ty"), strs_new()) != "" { return Err("no value can be made for a parameter of `" + name + "`") }
+        }
+    }
+    let skip = ints_len(inputs)
     let mut plist = ""
     let mut alist = ""
     let mut args_alone = ""
@@ -145,33 +159,7 @@ pub fn hs_text(original: Str, h: Strs) -> Result[Str, Str] {
         hs_line(out, 4, "}")
         hs_line(out, 0, "}")
     } else if kind == "fuzz" {
-        hs_line(out, 0, "fn nz_harness_next(s: UInt64) -> UInt64 {")
-        hs_line(out, 4, "let a = s ^ (s << 13);")
-        hs_line(out, 4, "let b = a ^ (a >> 7);")
-        hs_line(out, 4, "b ^ (b << 17)")
-        hs_line(out, 0, "}")
-        hs_line(out, 0, "")
-        hs_line(out, 0, "fn main(nz_harness_io: IoCap, nz_harness_out: OutCap" + plist + ") -> Int {")
-        hs_line(out, 4, "let mut state = UInt64(88172645463325252);")
-        hs_line(out, 4, "let mut case = 0;")
-        hs_line(out, 4, "while case < " + count + " {")
-        hs_line(out, 8, "state = nz_harness_next(state);")
-        hs_line(out, 8, "let len = Int(state % UInt64(65));")
-        hs_line(out, 8, "let input = bytes_new(len);")
-        hs_line(out, 8, "let mut i = 0;")
-        hs_line(out, 8, "while i < len {")
-        hs_line(out, 12, "state = nz_harness_next(state);")
-        hs_line(out, 12, "bytes_set(input, i, UInt8(state & UInt64(255)));")
-        hs_line(out, 12, "i = i + 1;")
-        hs_line(out, 8, "}")
-        hs_line(out, 8, "match " + name + "(input" + alist + ") {")
-        hs_line(out, 12, "Result.Ok(value: v) => 0,")
-        hs_line(out, 12, "Result.Err(error: e) => { print(str_concat(str_concat(str_concat(" + q + "case " + q + ", int_to_str(case)), " + q + ": " + q + "), str_concat(e, " + q + nlx + q + "))); exit_with(2) }")
-        hs_line(out, 8, "};")
-        hs_line(out, 8, "case = case + 1;")
-        hs_line(out, 4, "}")
-        hs_line(out, 4, "0")
-        hs_line(out, 0, "}")
+        strs_push(out, fuzz_entry(t, program, name, count, inputs, plist, alist))
     } else {
         hs_line(out, 0, "fn main(nz_harness_io: IoCap, nz_harness_out: OutCap, nz_harness_time: TimeCap" + plist + ") -> Int {")
         hs_line(out, 4, "let start = time_now_ns();")

@@ -22,6 +22,8 @@ use "cli.nz"
 use "util.nz"
 use "front.nz"
 use "stagerun.nz"
+use "harness.nz"
+use "shrink.nz"
 use "workspace.nz"
 
 fn nl() -> Str { str_from_byte(10) }
@@ -50,6 +52,9 @@ pub fn test_cli() -> Cli {
     let depth = cli_option(c, "", "max-depth", "N", false, "512", true, "Stop an interpreted case after this many nested calls", "")
     cli_vkind(c, depth, 7)
     cli_list(c, "", "member", "NAME", ",", ws_member_help(), "")
+    cli_flag(c, "", "save", "Keep the smallest input a `@fuzz` function fails on in `fuzz/STEM/FUNCTION/`, beside its file. What is there is tried "
+            + "first on every run", "")
+    cli_option(c, "", "input", "HEX", false, "", false, "Run the one `@fuzz` function `--filter` leaves on this input alone, as a failure prints it", "")
     c
 }
 
@@ -265,9 +270,22 @@ struct Results {
     passed: Ints,
     leg_i: Ints,
     leg_n: Ints,
+    // What a failing `@fuzz` function's input was, a line each, and its bytes; "" for none.
+    note: Strs,
+    input: Strs,
 }
 
-fn run_case(proc: ProcessCap, sp: SpawnCap, io: IoCap, driver: Str, dir: Str, index: Int, p: Plan, i: Int, interpret_only: Bool, r: Results) -> Int ! { io, spawn } {
+/// How `@fuzz` functions are run beside their generated inputs: what measures a run's time, `--save`, and `--input`'s bytes.
+struct Fuzzing {
+    tm: TimeCap,
+    v: VouchCap,
+    save: Bool,
+    has_input: Bool,
+    input: Str,
+}
+
+fn run_case(proc: ProcessCap, sp: SpawnCap, io: IoCap, driver: Str, dir: Str, index: Int, p: Plan, i: Int, interpret_only: Bool, r: Results, z: Fuzzing) -> Int ! { io, spawn } {
+    if ints_get(p.kind, i) == 2 && z.has_input { return run_given(proc, sp, io, driver, dir, index, p, i, interpret_only, r, z) }
     let file = strs_get(p.file, i)
     let spec = strs_get(p.harness, i)
     let expect = ints_get(p.expect, i)
@@ -325,7 +343,101 @@ fn run_case(proc: ProcessCap, sp: SpawnCap, io: IoCap, driver: Str, dir: Str, in
             native_ok = m2
         }
     }
-    ints_push(r.passed, if matched && native_ok { 1 } else { 0 })
+    let fuzz = ints_get(p.kind, i) == 2
+    // The build, which runs a case faster, and the interpreter.
+    let built = !interpret_only && ints_get(r.leg_n, ints_len(r.leg_n) - 1) < 2
+    let exe = dir + "/case" + int_to_str(index)
+    let fast = Again(args: strs_new(), tries: 1000)
+    let slow = Again(args: a, tries: 60)
+    let note = strs_new()
+    let mut input = ""
+    let mut saved_ok = true
+    if fuzz {
+        let folder = sh_folder(named(z.v, file), function_of(z.v, spec))
+        let names = strs_new()
+        let inputs = sh_saved(io, folder, names)
+        for k in 0..strs_len(inputs) {
+            for leg in 0..2 {
+                if !saved_ok || (leg == 0 && !built) { continue }
+                let x = strs_get(inputs, k)
+                let (f, passed) = if leg == 0 { sh_replay(io, proc, sp, z.tm, exe, fast, x) } else { sh_replay(io, proc, sp, z.tm, driver, slow, x) }
+                if !passed {
+                    saved_ok = false
+                    input = f.input
+                    say(note, f, "fails again on " + folder + "/" + strs_get(names, k), p, i);
+                }
+            }
+        }
+        if saved_ok && !(matched && native_ok) {
+            match if built && !native_ok { sh_smallest(io, proc, sp, z.tm, exe, fast) } else { sh_smallest(io, proc, sp, z.tm, driver, slow) } {
+                Some(f) => {
+                    input = f.input
+                    say(note, f, "the smallest input found that fails so", p, i);
+                    if z.save {
+                        strs_push(note, match sh_save(io, folder, f.input) { Ok(path) => "saved: " + path, Err(why) => "not saved: " + why })
+                    }
+                },
+                None => {},
+            }
+        }
+    }
+    strs_push(r.note, str_join(note, nl()))
+    strs_push(r.input, input)
+    ints_push(r.passed, if matched && native_ok && saved_ok { 1 } else { 0 })
+    0
+}
+
+/// The function a `--harness` spec names, which becomes a folder's name: `hs_parse` takes letters, digits and `_` alone.
+fn function_of(v: VouchCap, spec: Str) -> Str {
+    let h = hs_parse(spec)
+    if strs_len(h) == 3 { str_vouch(strs_get(h, 1)) } else { "" }
+}
+
+/// A case's file, whose folder `--save` writes in: a path the command line gave, or one in a folder it gave.
+fn named(v: VouchCap, file: Str) -> Str { str_vouch(file) }
+
+/// What is said of an input a case failed on.
+fn say(note: Strs, f: Found, what: Str, p: Plan, i: Int) {
+    strs_push(note, what + ":")
+    for v in f.values { strs_push(note, "    " + v) }
+    strs_push(note, "it says: " + f.out)
+    strs_push(note, "again: nazm test " + strs_get(p.file, i) + " --filter " + strs_get(p.name, i) + " --input " + (if f.input == "" { "''" } else { f.input }))
+}
+
+/// A `@fuzz` function run on `--input`'s bytes alone, by both legs, its values said whether it passes or not.
+fn run_given(proc: ProcessCap, sp: SpawnCap, io: IoCap, driver: Str, dir: Str, index: Int, p: Plan, i: Int, interpret_only: Bool, r: Results, z: Fuzzing) -> Int ! { io, spawn } {
+    let file = strs_get(p.file, i)
+    let spec = strs_get(p.harness, i)
+    let a = ["run", "--interpret"]
+    for l in p.limits { strs_push(a, l) }
+    for x in ["--harness", spec, file] { strs_push(a, x) }
+    let (f, ok) = sh_replay(io, proc, sp, z.tm, driver, Again(args: a, tries: 1), z.input)
+    strs_push(r.interp_out, f.out)
+    ints_push(r.interp_ok, if ok { 1 } else { 0 })
+    ints_push(r.leg_i, if ok { 0 } else { 1 })
+    let mut native_ok = true
+    ints_push(r.native_run, if interpret_only { 0 } else { 1 })
+    if interpret_only {
+        strs_push(r.native_out, "")
+        ints_push(r.leg_n, 2)
+    } else {
+        let exe = dir + "/case" + int_to_str(index)
+        let built = tc_run_program(io, proc, sp, driver, ["build", "--harness", spec, file, "-o", exe], false)
+        if built.status != 0 || !built.started {
+            native_ok = false
+            strs_push(r.native_out, "`nazm build` refused it: " + ut_trim(ut_lossy(built.err)))
+            ints_push(r.leg_n, 3)
+        } else {
+            let (g, passed) = sh_replay(io, proc, sp, z.tm, exe, Again(args: strs_new(), tries: 1), z.input)
+            native_ok = passed
+            strs_push(r.native_out, g.out)
+            ints_push(r.leg_n, if passed { 0 } else { 1 })
+        }
+    }
+    ints_push(r.native_ok, if native_ok && !interpret_only { 1 } else { 0 })
+    ints_push(r.passed, if ok && native_ok { 1 } else { 0 })
+    strs_push(r.input, z.input)
+    strs_push(r.note, if strs_len(f.values) == 0 { "" } else { "the input:" + nl() + "    " + str_join(f.values, nl() + "    ") })
     0
 }
 
@@ -370,7 +482,7 @@ fn summarized(io: IoCap, status: Str, code: Int, native: Bool, p: Plan, r: Resul
 
 fn empty_results() -> Results {
     Results(interp_out: strs_new(), interp_ok: ints_new(), native_run: ints_new(), native_out: strs_new(), native_ok: ints_new(),
-            passed: ints_new(), leg_i: ints_new(), leg_n: ints_new())
+            passed: ints_new(), leg_i: ints_new(), leg_n: ints_new(), note: strs_new(), input: strs_new())
 }
 
 fn report(io: IoCap, p: Plan, r: Results, failed: Int, json: Bool) -> Int {
@@ -388,11 +500,15 @@ fn report(io: IoCap, p: Plan, r: Results, failed: Int, json: Bool) -> Int {
             } else {
                 strs_push(out, ",\"native\":null")
             }
+            if strs_get(r.note, i) != "" {
+                strs_push(out, ",\"input\":{\"bytes\":" + json_str(strs_get(r.input, i)) + ",\"said\":" + json_str(strs_get(r.note, i)) + "}")
+            }
             strs_push(out, ",\"passed\":" + ut_bool(ok) + "}" + nl())
             continue
         }
         if ok {
             strs_push(out, "ok    " + name + nl())
+            if strs_get(r.note, i) != "" { strs_push(out, "      " + strs_get(r.note, i).replace(nl(), nl() + "      ") + nl()) }
             continue
         }
         strs_push(out, "FAIL  " + name + "  (" + strs_get(p.file, i) + ")" + nl())
@@ -401,6 +517,7 @@ fn report(io: IoCap, p: Plan, r: Results, failed: Int, json: Bool) -> Int {
         if ints_get(r.native_run, i) == 1 && ints_get(r.native_ok, i) == 0 {
             strs_push(out, "      native:   " + strs_get(r.native_out, i) + nl())
         }
+        if strs_get(r.note, i) != "" { strs_push(out, "      " + strs_get(r.note, i).replace(nl(), nl() + "      ") + nl()) }
     }
     print(str_join(out, ""))
     for i in 0..strs_len(p.without) {
@@ -449,8 +566,13 @@ fn tc_members(io: IoCap, paths: Strs, named: Strs) -> Strs {
 }
 
 // `nazm test`, its arguments read into `c` (`test_cli`) from where `cli_from` says.
-pub fn test_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, c: Cli) -> Int ! { io, spawn } {
+pub fn test_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, tm: TimeCap, c: Cli) -> Int ! { io, spawn } {
     cli_parse(io, c)
+    let z = Fuzzing(tm: tm, v: v, save: cli_present(c, 9), has_input: cli_present(c, 10), input: cli_value(c, 10))
+    if z.has_input && !sh_is_input(z.input) {
+        eprint("nazm: `--input` takes bytes in hexadecimal, as a failure prints them" + nl())
+        exit_with(5)
+    }
     let paths = tc_members(io, cli_values(c, 0), cli_values(c, 8))
     let json = cli_present(c, 1)
     let interpret_only = cli_present(c, 2)
@@ -502,13 +624,13 @@ pub fn test_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, c: C
                 ints_push(keep.kind, ints_get(p.kind, i))
             }
         }
-        return run_cases(io, proc, sp, driver, keep, json, interpret_only, summary, has_filter, filter)
+        return run_cases(io, proc, sp, driver, keep, json, interpret_only, summary, has_filter, filter, z)
     }
-    run_cases(io, proc, sp, driver, p, json, interpret_only, summary, has_filter, filter)
+    run_cases(io, proc, sp, driver, p, json, interpret_only, summary, has_filter, filter, z)
 }
 
 fn run_cases(io: IoCap, proc: ProcessCap, sp: SpawnCap, driver: Str, p: Plan, json: Bool, interpret_only: Bool, summary: Bool,
-        has_filter: Bool, filter: Str) -> Int ! { io, spawn } {
+        has_filter: Bool, filter: Str, z: Fuzzing) -> Int ! { io, spawn } {
     let r = empty_results()
     if strs_len(p.name) == 0 {
         if summary { return summarized(io, "no_cases", 3, !interpret_only, p, r, strs_len(p.without)) }
@@ -517,6 +639,10 @@ fn run_cases(io: IoCap, proc: ProcessCap, sp: SpawnCap, driver: Str, p: Plan, js
         exit_with(3)
         return 3
     }
+    if z.has_input && (strs_len(p.name) != 1 || ints_get(p.kind, 0) != 2) {
+        eprint("nazm: `--input` is for one `@fuzz` function: name it with `--filter STEM::FUNCTION`" + nl())
+        exit_with(5)
+    }
     let dir = os_mkdtemp(ut_temp_dir(io))
     if str_len(dir) == 0 {
         if summary { return summarized(io, "toolchain_failed", 4, !interpret_only, p, r, strs_len(p.without)) }
@@ -524,7 +650,7 @@ fn run_cases(io: IoCap, proc: ProcessCap, sp: SpawnCap, driver: Str, p: Plan, js
         exit_with(4)
         return 4
     }
-    for i in 0..strs_len(p.name) { run_case(proc, sp, io, driver, dir, i, p, i, interpret_only, r) }
+    for i in 0..strs_len(p.name) { run_case(proc, sp, io, driver, dir, i, p, i, interpret_only, r, z) }
     tc_remove_tree(io, dir)
     let mut failed = 0
     for i in 0..ints_len(r.passed) { if ints_get(r.passed, i) == 0 { failed += 1 } }

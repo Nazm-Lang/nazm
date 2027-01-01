@@ -16,6 +16,7 @@
 use "syntax.nz";
 use "diag.nz";
 use "derive.nz";
+use "fuzzing.nz";
 
 // The build the conditions are asked of (`BuildConfig::host`): outside a package, no feature and
 // no profile is enabled.
@@ -192,7 +193,7 @@ pub fn cf_configure(t: Tree, programs: Ints, bases: Ints, d: Diags, cfg: Config)
             } else {
                 if admitted(c, items(c, f, "attrs"), tg_function(), has(c, f, "pub_span")) {
                     ints_push(kept, f);
-                    shaped(c, f);
+                    shaped(c, p, f);
                     handler(c, f);
                     failure_hook(c, f);
                     task(c, f);
@@ -855,12 +856,7 @@ fn has_empty_value(c: Cf, ty: Int) -> Bool {
 // Whether a written type is `name`, plainly: no qualifier and no arguments.
 fn plain(c: Cf, ty: Int, name: Str) -> Bool { has(c, ty, "qualifier") == false && has(c, ty, "args") == false && text_of(c, ty, "name") == name }
 
-fn is_cap_name(n: Str) -> Bool {
-    n == "IoCap" || n == "SpawnCap" || n == "ForeignCap" || n == "VouchCap" || n == "TimeCap" || n == "MmioCap" || n == "OutCap" || n == "NetCap" || n == "RandomCap"
-            || n == "ProcessCap"
-}
-
-fn cap(c: Cf, ty: Int) -> Bool { has(c, ty, "qualifier") == false && has(c, ty, "args") == false && is_cap_name(text_of(c, ty, "name")) }
+fn cap(c: Cf, ty: Int) -> Bool { has(c, ty, "qualifier") == false && has(c, ty, "args") == false && fz_capability(text_of(c, ty, "name")) }
 
 // `Result[Int, Str]`, written so.
 fn result_ty(c: Cf, ty: Int) -> Bool {
@@ -882,7 +878,7 @@ fn quiet(c: Cf, f: Int) -> Bool {
 }
 
 // A test's, a benchmark's or a fuzz target's shape (`shaped`).
-fn shaped(c: Cf, f: Int) -> Int {
+fn shaped(c: Cf, p: Int, f: Int) -> Int {
     let attrs = items(c, f, "attrs");
     let params = items(c, f, "params");
     let mut i = 0;
@@ -898,8 +894,18 @@ fn shaped(c: Cf, f: Int) -> Int {
                 if ints_len(params) == 0 {
                     held = false;
                 } else {
-                    held = plain(c, field(c, ints_get(params, 0), "ty"), "Bytes");
-                    k = 1;
+                    // Its input: the parameters before the capabilities, each of a type a value can be made for.
+                    while k < ints_len(params) && cap(c, field(c, ints_get(params, k), "ty")) == false {
+                        let why = fz_unreadable(c.t, p, field(c, ints_get(params, k), "ty"), strs_new());
+                        if why != "" {
+                            refuse(c, field(c, field(c, ints_get(params, k), "ty"), "span"),
+                                    cf_cat3("`nazm test --fuzz` makes no value of `", why, "`"),
+                                    "it makes integers, floats, `Bool`, `Str`, `Bytes`, `Vec`, `Option`, `Result`, `Box`, tuples, and the records and enums this file declares without type parameters");
+                            return 0;
+                        }
+                        k = k + 1;
+                    }
+                    held = k > 0;
                 }
             }
             while k < ints_len(params) {

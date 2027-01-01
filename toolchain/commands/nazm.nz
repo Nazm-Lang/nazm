@@ -396,7 +396,7 @@ fn nazm_main(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, tm: TimeCap
     if s == "doc" { return doc_command(io, c) }
     if s == "fix" { return fix_command(io, c) }
     if s == "lsp" { return lsp_command(io, c) }
-    if s == "test" { return test_command(io, proc, sp, v, c) }
+    if s == "test" { return test_command(io, proc, sp, v, tm, c) }
     if s == "interface" { return interface_command(io, c) }
     if s == "docs" { return docs_command(io, c) }
     if s == "bindgen" { return bindgen_command(io, c) }
