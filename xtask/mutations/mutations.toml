@@ -21426,6 +21426,224 @@ replace = '''store atomic i32 0, ptr @nz.os_in_lock release, align 4'''
 no_killer = "observed by `xtask/tests/nazm_tools.rs` (a_task_that_waits_for_standard_input_holds_up_no_other), which builds the programs of `toolchain/commands/tests/stdin-tasks` with the tools it builds; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/stuck-tasks/tasks.md)"
 judged_by = "cargo test -p xtask --test nazm_tools a_task_that_waits_for_standard_input_holds_up_no_other"
 
+# --- release-trust: a release is verified link by link, and a rebuild compared byte by byte (2027-01-01)
+
+[[mutation]]
+name = "release-trust-a-changed-archive-is-verified"
+why = "a downloaded file is not held to the digest SHA256SUMS gives"
+file = "scripts/verify-release.sh"
+find = '''[ -f "$f" ] && [ "$(sha256_of "$f")" = "$want" ] ||'''
+replace = '''[ -f "$f" ] ||'''
+no_killer = "observed by `xtask/tests/release.rs`, which runs case `verify_tampered_archive` of `toolchain/selfbuild/tests/release-trust.sh`; it needs git, which the contained image has not; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/release-trust/tasks.md)"
+judged_by = "cargo test -p xtask --test release a_release_is_verified_only_when_every_link_holds"
+
+[[mutation]]
+name = "release-trust-any-signer-will-do"
+why = "a signature of another than the named signer is accepted"
+file = "scripts/verify-release.sh"
+find = '''    || refuse 4 "SHA256SUMS is not signed by $identity ($issuer)"'''
+replace = '''    || true'''
+no_killer = "observed by `xtask/tests/release.rs`, which runs case `verify_wrong_identity` of `toolchain/selfbuild/tests/release-trust.sh`; it needs git, which the contained image has not; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/release-trust/tasks.md)"
+judged_by = "cargo test -p xtask --test release a_release_is_verified_only_when_every_link_holds"
+
+[[mutation]]
+name = "release-trust-the-download-names-its-signer"
+why = "the signer is read from the directory that is being checked"
+file = "scripts/verify-release.sh"
+find = '''dir=$1 identity=$2 issuer=$3'''
+replace = '''dir=$1 identity=$2 issuer=$3; [ ! -f "$1/SIGNER" ] || identity=$(sed -n 's/^identity //p' "$1/SIGNER")'''
+no_killer = "observed by `xtask/tests/release.rs`, which runs case `verify_wrong_identity` of `toolchain/selfbuild/tests/release-trust.sh`; it needs git, which the contained image has not; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/release-trust/tasks.md)"
+judged_by = "cargo test -p xtask --test release a_release_is_verified_only_when_every_link_holds"
+
+[[mutation]]
+name = "release-trust-an-unsigned-release-goes-on"
+why = "a release without a signature is not refused as unsigned"
+file = "scripts/verify-release.sh"
+find = '''[ -f "$sums.sigstore.json" ] || refuse 3'''
+replace = '''true || refuse 3'''
+no_killer = "observed by `xtask/tests/release.rs`, which runs case `verify_missing_signature` of `toolchain/selfbuild/tests/release-trust.sh`; it needs git, which the contained image has not; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/release-trust/tasks.md)"
+judged_by = "cargo test -p xtask --test release a_release_is_verified_only_when_every_link_holds"
+
+[[mutation]]
+name = "release-trust-no-cosign-is-verified"
+why = "without cosign the release is called verified, though nobody looked at the signature"
+file = "scripts/verify-release.sh"
+find = '''if [ "$signed" = no ]; then'''
+replace = '''if false; then'''
+no_killer = "observed by `xtask/tests/release.rs`, which runs case `verify_without_cosign` of `toolchain/selfbuild/tests/release-trust.sh`; it needs git, which the contained image has not; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/release-trust/tasks.md)"
+judged_by = "cargo test -p xtask --test release a_release_is_verified_only_when_every_link_holds"
+
+[[mutation]]
+name = "release-trust-an-unlisted-file-is-passed-over"
+why = "a file SHA256SUMS does not list is left out in silence"
+file = "scripts/verify-release.sh"
+find = '''[ -n "$want" ] || refuse 5 "$name is not listed in SHA256SUMS"'''
+replace = '''[ -n "$want" ] || continue'''
+no_killer = "observed by `xtask/tests/release.rs`, which runs case `verify_unlisted_file` of `toolchain/selfbuild/tests/release-trust.sh`; it needs git, which the contained image has not; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/release-trust/tasks.md)"
+judged_by = "cargo test -p xtask --test release a_release_is_verified_only_when_every_link_holds"
+
+[[mutation]]
+name = "release-trust-no-archive-is-verified"
+why = "a directory with no archive is verified"
+file = "scripts/verify-release.sh"
+find = '''[ "$archives" -gt 0 ] || refuse 5'''
+replace = '''true || refuse 5'''
+no_killer = "observed by `xtask/tests/release.rs`, which runs case `verify_no_archive` of `toolchain/selfbuild/tests/release-trust.sh`; it needs git, which the contained image has not; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/release-trust/tasks.md)"
+judged_by = "cargo test -p xtask --test release a_release_is_verified_only_when_every_link_holds"
+
+[[mutation]]
+name = "release-trust-a-missing-statement-is-passed-over"
+why = "an archive without its provenance statement is verified"
+file = "scripts/verify-release.sh"
+find = '''[ -f "$f.intoto.json" ] || refuse 6 "$name.intoto.json, the provenance statement of $name, is missing"'''
+replace = '''[ -f "$f.intoto.json" ] || continue'''
+no_killer = "observed by `xtask/tests/release.rs`, which runs case `verify_missing_statement` of `toolchain/selfbuild/tests/release-trust.sh`; it needs git, which the contained image has not; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/release-trust/tasks.md)"
+judged_by = "cargo test -p xtask --test release a_release_is_verified_only_when_every_link_holds"
+
+[[mutation]]
+name = "release-trust-a-refused-statement-is-passed-over"
+why = "a provenance statement the check refuses does not stop the verification"
+file = "scripts/verify-release.sh"
+find = '''check "$f" "$f.intoto.json" || refuse 6 "the provenance statement of $name"'''
+replace = '''check "$f" "$f.intoto.json" || true'''
+no_killer = "observed by `xtask/tests/release.rs`, which runs case `verify_untrue_statement` of `toolchain/selfbuild/tests/release-trust.sh`; it needs git, which the contained image has not; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/release-trust/tasks.md)"
+judged_by = "cargo test -p xtask --test release a_release_is_verified_only_when_every_link_holds"
+
+[[mutation]]
+name = "release-trust-any-statement-is-true"
+why = "a statement about another archive, or one that says what the record does not, is accepted"
+file = "scripts/release-provenance.py"
+find = '''    if have != want:'''
+replace = '''    if False:'''
+no_killer = "observed by `xtask/tests/release.rs`, which runs case `verify_statement_of_another_archive` of `toolchain/selfbuild/tests/release-trust.sh`; it needs git, which the contained image has not; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/release-trust/tasks.md)"
+judged_by = "cargo test -p xtask --test release a_release_is_verified_only_when_every_link_holds"
+
+[[mutation]]
+name = "release-trust-bundled-files-are-not-named"
+why = "files copied into an archive are left out of its statement of inputs"
+file = "scripts/release-provenance.py"
+find = '''    if re.search("(?m)^bundled ", head):'''
+replace = '''    if False:'''
+no_killer = "observed by `xtask/tests/release.rs`, which runs case `statement_names_bundled_files` of `toolchain/selfbuild/tests/release-trust.sh`; it needs git, which the contained image has not; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/release-trust/tasks.md)"
+judged_by = "cargo test -p xtask --test release a_release_is_signed_only_with_its_provenance"
+
+[[mutation]]
+name = "release-trust-an-archive-is-signed-without-its-statement"
+why = "sign-release.sh signs an archive that has no provenance statement"
+file = "scripts/sign-release.sh"
+find = '''  [ -f "$f.intoto.json" ] || { echo "$(basename "$f") has no provenance statement" >&2; exit 3; }'''
+replace = '''  [ -f "$f.intoto.json" ] || continue'''
+no_killer = "observed by `xtask/tests/release.rs`, which runs case `sign_needs_the_statement` of `toolchain/selfbuild/tests/release-trust.sh`; it needs git, which the contained image has not; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/release-trust/tasks.md)"
+judged_by = "cargo test -p xtask --test release a_release_is_signed_only_with_its_provenance"
+
+[[mutation]]
+name = "release-trust-a-different-program-is-the-same"
+why = "a rebuilt program with other bytes counts as the same"
+file = "scripts/rebuild-compare.sh"
+find = '''if [ -n "$2" ] && [ "$2" = "$3" ]; then'''
+replace = '''if [ -n "$2" ] && [ -n "$3" ]; then'''
+no_killer = "observed by `xtask/tests/release.rs`, which runs case `compare_different_program` of `toolchain/selfbuild/tests/release-trust.sh`; it needs git, which the contained image has not; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/release-trust/tasks.md)"
+judged_by = "cargo test -p xtask --test release a_rebuild_is_the_release_only_when_every_byte_is"
+
+[[mutation]]
+name = "release-trust-a-difference-passes"
+why = "a comparison that found a difference ends with success"
+file = "scripts/rebuild-compare.sh"
+find = '''    [ "$wrong" -eq 0 ] || { printf'''
+replace = '''    true || { printf'''
+no_killer = "observed by `xtask/tests/release.rs`, which runs case `compare_different_program` of `toolchain/selfbuild/tests/release-trust.sh`; it needs git, which the contained image has not; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/release-trust/tasks.md)"
+judged_by = "cargo test -p xtask --test release a_rebuild_is_the_release_only_when_every_byte_is"
+
+[[mutation]]
+name = "release-trust-an-empty-comparison-is-not-named"
+why = "a rebuild that holds no program is not refused as an empty comparison"
+file = "scripts/rebuild-compare.sh"
+find = '''    [ "$programs" -gt 0 ] || refuse nothing-compared "no program of $triple was compared"'''
+replace = '''    true'''
+no_killer = "observed by `xtask/tests/release.rs`, which runs case `compare_empty` of `toolchain/selfbuild/tests/release-trust.sh`; it needs git, which the contained image has not; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/release-trust/tasks.md)"
+judged_by = "cargo test -p xtask --test release a_rebuild_is_the_release_only_when_every_byte_is"
+
+[[mutation]]
+name = "release-trust-an-extra-program-is-not-seen"
+why = "a program only the rebuild made is not noticed"
+file = "scripts/rebuild-compare.sh"
+find = '''"$released" "$named" "$made" | sort -u'''
+replace = '''"$released" "$named" "" | sort -u'''
+no_killer = "observed by `xtask/tests/release.rs`, which runs case `compare_extra_program` of `toolchain/selfbuild/tests/release-trust.sh`; it needs git, which the contained image has not; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/release-trust/tasks.md)"
+judged_by = "cargo test -p xtask --test release a_rebuild_is_the_release_only_when_every_byte_is"
+
+[[mutation]]
+name = "release-trust-an-extra-file-is-not-seen"
+why = "a file nobody builds or writes is let into an archive"
+file = "scripts/rebuild-compare.sh"
+find = '''            *) hold "file $f" "$sha" "" ;;'''
+replace = '''            *) ;;'''
+no_killer = "observed by `xtask/tests/release.rs`, which runs case `compare_extra_file` of `toolchain/selfbuild/tests/release-trust.sh`; it needs git, which the contained image has not; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/release-trust/tasks.md)"
+judged_by = "cargo test -p xtask --test release a_rebuild_is_the_release_only_when_every_byte_is"
+
+[[mutation]]
+name = "release-trust-a-missing-document-is-not-seen"
+why = "an archive without its licence or notices compares as whole"
+file = "scripts/rebuild-compare.sh"
+find = '''        [ -f "$top/$f" ] || hold "file $f" ""'''
+replace = '''        true || hold "file $f" ""'''
+no_killer = "observed by `xtask/tests/release.rs`, which runs case `compare_missing_document` of `toolchain/selfbuild/tests/release-trust.sh`; it needs git, which the contained image has not; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/release-trust/tasks.md)"
+judged_by = "cargo test -p xtask --test release a_rebuild_is_the_release_only_when_every_byte_is"
+
+[[mutation]]
+name = "release-trust-a-dirty-source-is-built"
+why = "programs built from a tree with changes are compared as the commit's"
+file = "scripts/rebuild-compare.sh"
+find = '''    [ -z "$(git -C "$1" status --porcelain)" ] || refuse dirty'''
+replace = '''    true || refuse dirty'''
+no_killer = "observed by `xtask/tests/release.rs`, which runs case `compare_dirty_source` of `toolchain/selfbuild/tests/release-trust.sh`; it needs git, which the contained image has not; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/release-trust/tasks.md)"
+judged_by = "cargo test -p xtask --test release a_rebuild_is_the_release_only_when_every_byte_is"
+
+[[mutation]]
+name = "release-trust-another-commit-is-compared"
+why = "the source is not held to the commit the release names"
+file = "scripts/rebuild-compare.sh"
+find = '''    [ "$(git -C "$source" rev-parse HEAD)" = "$commit" ] || refuse'''
+replace = '''    true || refuse'''
+no_killer = "observed by `xtask/tests/release.rs`, which runs case `compare_wrong_source` of `toolchain/selfbuild/tests/release-trust.sh`; it needs git, which the contained image has not; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/release-trust/tasks.md)"
+judged_by = "cargo test -p xtask --test release a_rebuild_is_the_release_only_when_every_byte_is"
+
+[[mutation]]
+name = "release-trust-the-source-digest-is-not-compared"
+why = "the files of the source are not held to the release's build-input digest"
+file = "scripts/rebuild-compare.sh"
+find = '''    [ "$(sh "$source/scripts/source-digest.sh" --root "$source")" = "$digest" ] || refuse'''
+replace = '''    true || refuse'''
+no_killer = "observed by `xtask/tests/release.rs`, which runs case `compare_wrong_digest` of `toolchain/selfbuild/tests/release-trust.sh`; it needs git, which the contained image has not; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/release-trust/tasks.md)"
+judged_by = "cargo test -p xtask --test release a_rebuild_is_the_release_only_when_every_byte_is"
+
+[[mutation]]
+name = "release-trust-a-rebuild-of-another-tree-is-compared"
+why = "a rebuild made from another tree is compared"
+file = "scripts/rebuild-compare.sh"
+find = '''&& [ "$(field build-input-digest "$rebuilt")" = "$digest" ] || refuse wrong-rebuild'''
+replace = '''|| refuse wrong-rebuild'''
+no_killer = "observed by `xtask/tests/release.rs`, which runs case `compare_rebuild_of_another_tree` of `toolchain/selfbuild/tests/release-trust.sh`; it needs git, which the contained image has not; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/release-trust/tasks.md)"
+judged_by = "cargo test -p xtask --test release a_rebuild_is_the_release_only_when_every_byte_is"
+
+[[mutation]]
+name = "release-trust-a-changed-rebuild-is-compared"
+why = "the x86_64 programs are not held to the record of their own build"
+file = "scripts/rebuild-compare.sh"
+find = '''[ -f "$built/$f" ] && [ "$(sha256_of "$built/$f")" = "$want" ] || refuse bad-rebuild'''
+replace = '''true || refuse bad-rebuild'''
+no_killer = "observed by `xtask/tests/release.rs`, which runs case `compare_broken_rebuild` of `toolchain/selfbuild/tests/release-trust.sh`; it needs git, which the contained image has not; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/release-trust/tasks.md)"
+judged_by = "cargo test -p xtask --test release a_rebuild_is_the_release_only_when_every_byte_is"
+
+[[mutation]]
+name = "release-trust-a-changed-download-is-compared"
+why = "the archive compared is not the one SHA256SUMS lists"
+file = "scripts/rebuild-compare.sh"
+find = '''    [ "$(sha256_of "$archive")" = "$archive_sha" ] || refuse'''
+replace = '''    true || refuse'''
+no_killer = "observed by `xtask/tests/release.rs`, which runs case `compare_wrong_archive` of `toolchain/selfbuild/tests/release-trust.sh`; it needs git, which the contained image has not; verified by applying the mutant by hand on macOS, 2027-01-01 (openspec/changes/release-trust/tasks.md)"
+judged_by = "cargo test -p xtask --test release a_rebuild_is_the_release_only_when_every_byte_is"
+
 [[mutation]]
 name = "windows-paths-by-code-page"
 why = "on Windows, `read_file`, `write_file` and `file_exists` read a path in the machine's code page"

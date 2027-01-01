@@ -1,0 +1,131 @@
+# Build a release again on GitHub's machines and compare it, byte for byte, with what was published
+# (`openspec/changes/release-trust/`, D1). Started by hand and by nothing else: no push, tag or release
+# starts it. It publishes nothing and signs nothing; its result is the run, and the comparison it uploads.
+#
+# The work is scripts/rebuild-compare.sh's, which a person can run too. What is here is only the machine:
+# an arm runner (the self-build runs natively on aarch64), and a Docker whose storage limit is real.
+#
+# A green run says that one other machine, from the source at the commit the release names, in an image
+# built from that commit's docker/contained.Dockerfile, wrote the same programs. A red one is read before
+# it is believed: Debian's packages in the image move, and the log names every tool that differs.
+name: rebuild
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "The release's tag (v0.13.2)"
+        required: true
+        type: string
+      commit:
+        description: "Optional: the full commit its programs must name as their source"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rebuild-${{ inputs.release }}
+  cancel-in-progress: false
+
+env:
+  TARGETS: aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04-arm
+    # GitHub's limit for one job.
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # The scripts are this workflow's own; the source is checked out beside them.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: tools
+          persist-credentials: false
+
+      - name: the published archives
+        id: release
+        env:
+          RELEASE: ${{ inputs.release }}
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          # shellcheck disable=SC2086
+          tools/scripts/rebuild-compare.sh fetch "$RELEASE" "$RUNNER_TEMP/release" $TARGETS
+          # shellcheck disable=SC2086
+          source=$(tools/scripts/rebuild-compare.sh commit "$RUNNER_TEMP/release" $TARGETS)
+          if [ -n "$COMMIT" ] && [ "$COMMIT" != "$source" ]; then
+            echo "::error::$RELEASE was built from $source, not from $COMMIT"; exit 1
+          fi
+          echo "commit=$source" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ steps.release.outputs.commit }}
+          path: source
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The programs of a release come from a commit its tag contains.
+      - name: the commit is in the tag's history
+        env:
+          RELEASE: ${{ inputs.release }}
+        run: git -C source merge-base --is-ancestor HEAD "refs/tags/$RELEASE^{commit}"
+
+      # The runner's rustup, the source's rust-toolchain.toml: before anything heavy.
+      - name: the source's Rust
+        working-directory: source
+        run: rustup toolchain install && cargo --version
+
+      # The contained runner bounds a container's writable layer with `--storage-opt size`, which Docker
+      # enforces for overlay2 only on XFS mounted with pquota. The runner's disk is ext4, so Docker is given
+      # an XFS volume in a file. The image, its cache volume and the run need about 30 GB; GitHub promises 14,
+      # so what this job never uses is removed first, and too little left is a failure, not a smaller limit.
+      - name: a Docker that can keep the storage limit
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache /usr/share/swift
+          df -h /
+          free=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)
+          [ "$free" -ge 34 ] || { echo "::error::$free GB free; the image and the run need 34"; exit 1; }
+          command -v mkfs.xfs > /dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends xfsprogs; }
+          sudo systemctl stop docker.socket docker
+          sudo truncate -s 30G /docker.xfs
+          sudo mkfs.xfs -q /docker.xfs
+          sudo mkdir -p /mnt/docker
+          sudo mount -o loop,pquota /docker.xfs /mnt/docker
+          echo '{"data-root":"/mnt/docker","storage-driver":"overlay2","features":{"containerd-snapshotter":false}}' | sudo tee /etc/docker/daemon.json
+          sudo systemctl start docker
+          docker info --format '{{.Driver}} {{.DockerRootDir}} {{json .DriverStatus}}' | tee /dev/stderr | grep '^overlay2 /mnt/docker .*xfs'
+
+      - name: the contained image, from the release's own source
+        working-directory: source
+        run: |
+          docker build -f docker/contained.Dockerfile --build-arg WARM_JOBS=4 -t nazm-contained:1.98.1 .
+          # `contained probe` does not try the storage limit, so it is tried here: 128 MB into 64.
+          if docker run --rm --network none --storage-opt size=64M nazm-contained:1.98.1 dd if=/dev/zero of=/work/fill bs=1M count=128; then
+            echo "::error::the storage limit is not enforced"; exit 1
+          fi
+
+      - name: build the programs again
+        run: |
+          # shellcheck disable=SC2086
+          tools/scripts/rebuild-compare.sh build source "$RUNNER_TEMP/rebuilt" $TARGETS
+
+      - name: compare
+        run: |
+          mkdir -p result
+          bad=0
+          for target in $TARGETS; do
+            tools/scripts/rebuild-compare.sh compare "$RUNNER_TEMP/release" source "$RUNNER_TEMP/rebuilt" "$target" "result/$target.txt" || bad=1
+          done
+          exit "$bad"
+
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rebuild-${{ inputs.release }}
+          path: result/
+          if-no-files-found: warn

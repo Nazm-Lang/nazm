@@ -74,7 +74,8 @@ Nothing contained may be running. Use one worktree, clean, on the merged commit.
 
    Each checks the record, the stage digests, the image format and architecture, the 2 GiB counted
    heap, the signature and that no debug map ships; it writes `OUTDIR/nazm-TRIPLE.tar.gz` and
-   rewrites `OUTDIR/SHA256SUMS` over every archive there. Reproducibility is shown by the records
+   rewrites `OUTDIR/SHA256SUMS` over every archive there. (Since 2027-01-01 it also writes and lists
+   `nazm-TRIPLE.tar.gz.intoto.json`, the archive's provenance statement; publish it with the archive.) Reproducibility is shown by the records
    themselves: stage 2 equals stage 3 on macOS, and the Windows build equals its second build.
 4. **Clean-install check** of each Mac archive on the host:
    `scripts/clean-install-test.sh OUTDIR/nazm-aarch64-apple-darwin.tar.gz` (and the x86_64 one);
