@@ -65,7 +65,8 @@ build)
     check "kits by a relative path" 4 'NAZM_KITS. names .kits., which is not an absolute path' env NAZM_KITS=kits "${b[@]}"
     check "a linker by a relative path" 4 'NAZM_LLD. names .lld., which is not an absolute path' env NAZM_LLD=lld "${b[@]}"
     check "a linker that is not there" 4 'NAZM_LLD. names .*, which is not a file' env NAZM_LLD="$out.work/nowhere" "${b[@]}"
-    check "a linker that fails" 4 "the linker failed (.*/false., for .$t.)" env NAZM_LLD="$(type -P false)" "${b[@]}"
+    false=$(type -P false); [ ! -f "$false.exe" ] || false=${false%.exe}.exe
+    check "a linker that fails" 4 "the linker failed (.*false.*, for .$t.)" env NAZM_LLD="$false" "${b[@]}"
     check "--debug" 5 '.--debug. is for a program of this system' "${b[@]}" --debug
     check "--release" 5 'another target is not hardened yet' "${b[@]}" --release
     rm -rf "$out.work" "$out.user" "$out.store" "$out.failed"

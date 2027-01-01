@@ -17,7 +17,7 @@
 - [x] 3.1 From macOS
 - [x] 3.2 From aarch64 Linux
 - [ ] 3.2b From x86_64 Linux
-- [ ] 3.3 From Windows
+- [x] 3.3 From Windows: built in CI for the two Linux and the two macOS targets, 2027-01-01; running them there is 4.2
 
 ## 4. Tests
 - [x] 4.1 `cross-build.sh`: 59 programs of the corpus (tasks, failures, memory), and nine refusals. Run 2027-01-01: from macOS
