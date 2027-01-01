@@ -83,6 +83,7 @@
 // CORE.json is `nazm core-ir --json FILE`. `openspec/changes/r3-pipeline/` is the design.
 
 use "sandbox.nz"
+use "sampler.nz"
 use "cir.nz"
 use "types.nz"
 use "program.nz"
@@ -146,7 +147,7 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
     // LLVM backend's flags (`--llvm`, `--debug`, `--release`, `--no-small`), which `build` reads.
     let mut target = "aarch64-apple-darwin"
     let mut from = 0
-    let mut fl = Flags(llvm: false, debug: false, release: false, sanitize: "", small_ok: true, soa: false, prebuilt: false, lib: false, seed_boxes: false, seed_runtime: false, moves: false, no_moves: false, borrows: false, no_borrows: false, regions: false, no_regions: false, niche: false, no_niche: false, unroll: true, range: true, sandbox: false, grants: no_grants(), abi: "", gen_id: "", reached: false)
+    let mut fl = Flags(llvm: false, debug: false, release: false, sanitize: "", sample: false, small_ok: true, soa: false, prebuilt: false, lib: false, seed_boxes: false, seed_runtime: false, moves: false, no_moves: false, borrows: false, no_borrows: false, regions: false, no_regions: false, niche: false, no_niche: false, unroll: true, range: true, sandbox: false, grants: no_grants(), abi: "", gen_id: "", reached: false)
     let mut more = true
     while more && from < strs_len(given) {
         let a = strs_get(given, from)
@@ -178,6 +179,9 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
         } else if a == "--sanitize" && from + 1 < strs_len(given) {
             fl.sanitize = strs_get(given, from + 1)
             from += 2
+        } else if a == "--sample" {
+            fl.sample = true
+            from += 1
         } else if a == "--sandbox" {
             fl.sandbox = true
             from += 1
@@ -489,6 +493,8 @@ struct Flags {
     release: Bool,
     /// `--sanitize KIND`: every function of the units and of the runtime checked by LLVM's sanitizer of that name.
     sanitize: Str,
+    /// `--sample`: the runtime notes where the running threads are (`sampler.nz`), and every function keeps its frame pointer.
+    sample: Bool,
     small_ok: Bool,
     soa: Bool,
     prebuilt: Bool,
@@ -611,6 +617,7 @@ fn llvm_unit(t: Str, target: Str, single: Bool, renaming: Str, fl: Flags, defs: 
             if renaming == "heap" { x = count_heap(x) } else if renaming == "small" { x = small_heap(x) }
             if fl.release { x = lp_stack_protected(x) }
             x = lp_sanitized(x, fl.sanitize)
+            if fl.sample { x = lp_framed(x) }
             // A release build on Linux is a PIE (`nazm build` links it so), and its text says so to LLVM.
             if fl.release && text_contains(target, "-linux-") { x = lp_position_independent(x) }
             // Windows (runtime ABI 63): `exit_with` ends the process through the runtime's `nz_os_exit`
@@ -778,6 +785,14 @@ fn build(io: IoCap, v: VouchCap, c: Cir, tt: TypeTable, p: MirProgram, target: S
         strs_push(rt_names, "sandbox")
         strs_push(rt_texts, sandbox_unit(target, main_params, tls, fl.grants))
     }
+    // `--sample`: its unit, started before all else, the sandbox too.
+    if fl.sample {
+        for i in 0..strs_len(rt_names) {
+            if strs_get(rt_names, i) == "entry" { strs_set(rt_texts, i, sampler_entry(strs_get(rt_texts, i))) }
+        }
+        strs_push(rt_names, "sampler")
+        strs_push(rt_texts, sampler_unit(target))
+    }
     // A library has no process entry: C's `main` is the caller's.
     if fl.lib {
         let kept_names = strs_new()
@@ -890,6 +905,7 @@ fn build(io: IoCap, v: VouchCap, c: Cir, tt: TypeTable, p: MirProgram, target: S
         // A release build: every function the runtime defines carries a stack canary too.
         if fl.llvm && fl.release { text = lp_stack_protected(text) }
         text = lp_sanitized(text, fl.sanitize)
+        if fl.sample { text = lp_framed(text) }
         if fl.llvm && fl.release && text_contains(target, "-linux-") { text = lp_position_independent(text) }
         if write_file(str_vouch(dir + "/rt/" + name + ".ll"), text) < 0 {
             eprint("pipeline: cannot write " + dir + "/rt/" + name + ".ll" + nl())
