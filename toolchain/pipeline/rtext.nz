@@ -2622,7 +2622,8 @@ tick:
   call void @nz.timed_nap(ptr %ts, ptr %nap)
   %w = call i32 @pthread_cond_timedwait(ptr %cv, ptr %s, ptr %nap)
   call void @nz.pool_watch()
-  call void @nz.sg_tick(i64 %now)
+  %woke = call i64 @nz.pool_now()
+  call void @nz.sg_tick(i64 %woke)
   br label %tick
 }
 
@@ -4882,7 +4883,8 @@ out:
   ret void
 }
 
-; A second by the clock, not by the monitor's naps: a busy machine makes each of them longer.
+; A second by the clock, not by the monitor's naps: a busy machine makes each of them longer. A look that found a lock taken
+; is made again at the next tick (`nz.sg_look` puts 1 in `nz.sg_at`), not a second later.
 define hidden void @nz.sg_tick(i64 %now) {
 entry:
   %at = load i64, ptr @nz.sg_at
@@ -4892,8 +4894,10 @@ ask:
   %due = icmp sge i64 %now, %at
   br i1 %due, label %look, label %out
 look:
+  %again = add i64 %now, 1000000000
+  store i64 %again, ptr @nz.sg_at
   call void @nz.sg_look()
-  br label %next
+  br label %out
 next:
   %then = add i64 %now, 1000000000
   store i64 %then, ptr @nz.sg_at
@@ -5283,7 +5287,10 @@ start:
   %wl = load ptr, ptr @nz.pool_wait
   %jl = call i32 @pthread_mutex_trylock(ptr %js)
   %jbusy = icmp ne i32 %jl, 0
-  br i1 %jbusy, label %out, label %lock
+  br i1 %jbusy, label %later, label %lock
+later:
+  store i64 1, ptr @nz.sg_at
+  br label %out
 lock:
   %i = phi i64 [ 0, %start ], [ %i1, %got ]
   %lm = icmp slt i64 %i, 64
@@ -5293,7 +5300,10 @@ try:
   %lk = getelementptr i8, ptr %wl, i64 %loff
   %tl = call i32 @pthread_mutex_trylock(ptr %lk)
   %busy = icmp ne i32 %tl, 0
-  br i1 %busy, label %unlock, label %got
+  br i1 %busy, label %crowded, label %got
+crowded:
+  store i64 1, ptr @nz.sg_at
+  br label %unlock
 got:
   %i1 = add i64 %i, 1
   br label %lock
@@ -5311,7 +5321,7 @@ lines:
   call void @nz.sg_lines(ptr %ls, ptr %buf, i64 %n, i64 %stamp)
   br label %unlock
 unlock:
-  %held = phi i64 [ %i, %try ], [ 64, %search ], [ 64, %settle ], [ 64, %lines ]
+  %held = phi i64 [ %i, %crowded ], [ 64, %search ], [ 64, %settle ], [ 64, %lines ]
   br label %uloop
 uloop:
   %u = phi i64 [ 0, %unlock ], [ %u1, %uone ]

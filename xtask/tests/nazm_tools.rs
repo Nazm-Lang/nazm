@@ -616,6 +616,7 @@ fn a_group_of_tasks_only_each_other_could_wake_is_named() {
                 }
                 [] => Command::new(&exe),
             };
+            let begun = std::time::Instant::now();
             let out = run
                 .env("NAZM_SCHEDULER", "pool")
                 .env("NAZM_WORKERS", workers)
@@ -623,7 +624,8 @@ fn a_group_of_tasks_only_each_other_could_wake_is_named() {
                 .output()
                 .unwrap();
             let said = String::from_utf8_lossy(&out.stderr);
-            let case = format!("{name}, {workers} workers {before:?}: {said}");
+            let took = begun.elapsed();
+            let case = format!("{name}, {workers} workers {before:?}, {took:?}: {said}");
             let named = said.matches("error[N0420]").count();
             if name.starts_with("named-") {
                 assert_eq!((named, out.status.code()), (1, Some(2)), "{case}");

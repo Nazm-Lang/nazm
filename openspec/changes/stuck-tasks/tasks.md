@@ -24,3 +24,6 @@
   supervises nothing changes, as such a program's spawns list no channels: no entry; `quiet-supervised` holds the behaviour
 - [x] B.7 One worker and the interpreter: left out, documented (decisions log, 2027-01-01)
 - [x] B.8 Windows and Linux: in CI on macOS, Windows and Linux, x86_64 and aarch64 (2027-01-01)
+- [x] B.9 A look that finds a lock taken is made again 10 ms later, not a second later, and by the clock after the nap
+  (2027-01-01). Found by reading, after one unexplained miss of the test; the miss was not reproduced in 480 runs of the old
+  runtime, so whether this was its cause is not known. The test now says how long the run took
