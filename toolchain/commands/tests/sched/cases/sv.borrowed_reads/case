@@ -1,0 +1,4 @@
+# region-allocation P1: borrowed reads in a task that fails, is killed or ends: each frame's deferred block reads through the borrow on the way out, before what it was borrowed from is released; nothing is live at the end
+main prog.nz
+builds llvm0 llvm2 nazm0 nazm2 interp
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1

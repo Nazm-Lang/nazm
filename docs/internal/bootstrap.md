@@ -88,6 +88,7 @@ share, which is why the expectations are also written by hand.
   changes only by a recorded exemption; it is never shipped.
 - **Not independence from external tools.** `clang`, the macOS SDK and libc are inputs. The macOS
   fixpoint is a claim about that host's SDK and clang; reproducing across machines or toolchains is not claimed.
+- **Not a second machine's word.** Until the rebuild of section 4 has run, one machine says all of this.
 - **Not a Windows fixpoint.** Windows programs are built by the macOS stage 3 and run on a Windows host.
 
 ## 4. Reproducing it
@@ -96,6 +97,12 @@ share, which is why the expectations are also written by hand.
 without one: a stage written in Nazm allocates without bound and reaches the machine rather than the
 process, and setting `NAZM_CONTAINED=1` on the host to satisfy a refusal is exactly the mistake the
 refusal exists to prevent.
+
+**On another machine** (`openspec/changes/release-trust/`). `scripts/rebuild-compare.sh` builds the two Linux targets
+of a release again, in the container, from the commit the archive names, and compares every byte;
+`.github/workflows/rebuild.yml`, started by hand, does it on a GitHub arm runner. **It has not run yet**, so nothing is claimed
+from it. The macOS and Windows programs are left out: Apple's clang and SDK, and Homebrew's MinGW-w64, are not pinned
+here, and other versions write other bytes.
 
 ## 5. History
 
@@ -126,3 +133,25 @@ containment rules it produced; those rules apply to every stage written in Nazm 
 memory model has since changed: storage is reclaimed under `docs/user/spec.md`'s memory constitution, and a loop
 of appends to a `let mut` string is linear. The containment rules stay because a stage that allocates without
 bound still reaches the machine rather than the process.
+
+## 6. The provenance statement
+
+Each archive has a statement beside it, `nazm-TRIPLE.tar.gz.intoto.json`: an in-toto Statement v1 with the SLSA
+provenance v1 predicate, written by `scripts/release-archive.sh` and listed in the signed `SHA256SUMS`. It is made from the
+archive's `SELFBUILD.txt` and from nothing else, so `scripts/release-provenance.py check ARCHIVE STATEMENT` makes it
+again and compares the bytes. The first release to carry one is the one after 0.13.2.
+
+### Nazm self-build v1
+
+The `buildType`: the chain of section 1. `externalParameters` are the source commit, the target and the version;
+`internalParameters` the self-build's script, backend, heap limit, build-input digest and tools; `resolvedDependencies`
+the source, the seed and, for a target that is cross-built, the builder; `byproducts` the digests of the self-build's
+records. The precompiled runtime units of the macOS archives are built after the chain by its last stage, and are listed in
+`SELFBUILD.txt`. If what any field means changes, the type becomes v2.
+
+### The release builder
+
+The `builder.id`: the maintainer's own machine, running the repository's self-build scripts (in the contained runner for
+Linux). It is not a hosted build service, and nobody but the maintainer says what it did. **No SLSA level is claimed**:
+level 2 needs a hosted platform that signs the provenance itself. What a reader can do without trusting that machine is
+build the programs again (section 4).

@@ -1,0 +1,34 @@
+// A failure with a region open in every frame (region-allocation, `toolchain/pipeline/regions.nz`): at a
+// leaf of a tree that is being read, deep under functions that each have a tree of their own. Each frame's
+// landing pad frees its region after what it owns, so the memory report counts nothing live.
+// `fail_regions_task.nz` fails while a tree is being made.
+
+enum Tree { Leaf(value: Int), Node(left: Box[Tree], right: Box[Tree]) }
+
+fn make(depth: Int, k: Int) -> Tree {
+    if depth > 0 {
+        Tree.Node(left: box_new(make(depth - 1, k * 2)), right: box_new(make(depth - 1, k * 2 + 1)))
+    } else {
+        Tree.Leaf(value: 1000 / k)
+    }
+}
+
+fn add(t: Tree, by: Int) -> Int {
+    match t {
+        Tree.Leaf(value: v) => v / by,
+        Tree.Node(left: l, right: r) => add(box_get(l), by) + add(box_get(r), by),
+    }
+}
+
+fn down(n: Int, by: Int) -> Int {
+    let t = make(2, 5)
+    if n == 0 { add(t, by) } else { down(n - 1, by) + add(t, 1) }
+}
+
+fn main(out: OutCap) -> Int ! {io} {
+    println(add(make(3, 2), 1))
+    println(down(30, 2))
+    println(down(40, 0))
+    println(7)
+    0
+}

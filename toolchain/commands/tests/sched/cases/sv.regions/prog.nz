@@ -1,0 +1,50 @@
+// Regions in a task that fails or is killed (region-allocation, `toolchain/pipeline/regions.nz`): a tree
+// in every frame of the task, each in a region of its own, when it fails half-way through one more, when
+// it is killed as it waits, and when it ends. Every block made is released by the end.
+
+enum Tree { Leaf(value: Int), Node(left: Box[Tree], right: Box[Tree]) }
+
+fn make(depth: Int, k: Int) -> Tree {
+    if depth > 0 { Tree.Node(left: box_new(make(depth - 1, k + 1)), right: box_new(make(depth - 1, k))) } else { Tree.Leaf(value: 60 / k) }
+}
+
+fn add(t: Tree) -> Int {
+    match t { Tree.Leaf(value: v) => v, Tree.Node(left: l, right: r) => add(box_get(l)) + add(box_get(r)) }
+}
+
+fn down(n: Int, k: Int, seen: Chan, hold: Chan) -> Int {
+    let t = make(3, 2)
+    if n > 0 { return down(n - 1, k, seen, hold) + add(t) }
+    if k == 1 {
+        chan_send(seen, add(t))
+        let buf = ints_new()
+        chan_recv(hold, buf)
+    }
+    add(make(4, k)) + add(t)
+}
+
+fn worker(n: Int, k: Int, seen: Chan, hold: Chan) -> Int {
+    chan_send(seen, down(n, k, seen, hold))
+    0
+}
+
+fn main(tasks: SpawnCap, out: OutCap) -> Int {
+    for k in 0..3 {
+        let seen = chan_new(4)
+        let hold = chan_new(1)
+        let buf = ints_new()
+        scope {
+            let t = task_spawn(tasks, task_start(worker, 5, k, seen, hold))
+            if k == 1 {
+                chan_recv(seen, buf)
+                task_kill(t)
+            }
+            println(f"k {k} ended {task_wait(t)}");
+        }
+        chan_close(seen)
+        let mut sum = 0
+        while chan_recv(seen, buf) { sum = sum * 3 + ints_pop(buf) }
+        println(f"seen {sum}")
+    }
+    0
+}

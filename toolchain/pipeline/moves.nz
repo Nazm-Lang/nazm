@@ -169,6 +169,7 @@ pub fn rvalue_names(v: Rvalue, l: Int) -> Bool ! {} {
         Rvalue.Field(base: b, f: _) => op_is(b, l),
         Rvalue.FieldBorrow(base: b, f: _) => op_is(b, l),
         Rvalue.Payload(base: b, ty: _, variant: _, vname: _, field: _, fname: _) => b == l,
+        Rvalue.PayloadBorrow(base: b, ty: _, variant: _, vname: _, field: _, fname: _) => b == l,
     }
 }
 
