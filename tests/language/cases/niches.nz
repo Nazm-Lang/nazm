@@ -1,0 +1,152 @@
+// Enums laid out without a tag (region-allocation, design *H*): which variant one is is read from a handle
+// that is never null. Each line below comes out wrong, or the storage does, if one place of the many that
+// read or write an enum still thinks of a tag, or trusts a value that was moved away.
+
+// The empty variant is last by name, and the handle after an `Int`: all zero would be a `Cons` with a tag.
+enum List {
+    Cons(head: Int, tail: Box[List]),
+    Nil,
+}
+
+// Its handle is the last field of five.
+enum Load {
+    Nothing,
+    Full(a: Bool, b: Str, c: Int, d: Float32, rows: Vec[Ints]),
+}
+
+enum Only { One(at: Ints, name: Str) }
+
+// These keep their tag.
+enum Word {
+    Blank,
+    Of(text: Str),
+}
+
+enum Three {
+    Free,
+    Held(by: Ints),
+    Shut,
+}
+
+// Two variants with a handle each.
+enum Either {
+    Left(of: Ints),
+    Right(of: Ints),
+}
+
+// Nine bytes after the count of its box.
+struct Nine { a: Bool, b: Bool, c: Bool, d: Bool, e: Bool, f: Bool, g: Bool, h: Bool, i: Bool }
+
+fn upto(n: Int) -> List {
+    let mut l = List.Nil
+    for i in 0..n { l = List.Cons(head: i, tail: box_new(l)) }
+    l
+}
+
+fn total(l: List) -> Int {
+    match l {
+        List.Nil => 0,
+        List.Cons(head: h, tail: t) => h + 1 + total(box_get(t)),
+    }
+}
+
+fn load(n: Int) -> Load {
+    if n == 0 { return Load.Nothing }
+    Load.Full(a: true, b: f"b{n}", c: n, d: 0.5, rows: [[n], [n, n]])
+}
+
+fn size(l: Load) -> Int {
+    match l {
+        Load.Nothing => 0 - 1,
+        Load.Full(a: a, b: b, c: c, d: d, rows: r) => if a && d == 0.5 { c * 100 + str_len(b) * 10 + vec_len(r) } else { 0 },
+    }
+}
+
+fn only(o: Only) -> Str { match o { Only.One(at: a, name: n) => f"{n}{ints_len(a)}" } }
+
+fn word(w: Word) -> Str { match w { Word.Blank => "blank", Word.Of(text: t) => f"'{t}'" } }
+
+fn three(t: Three) -> Int { match t { Three.Free => 1, Three.Held(by: b) => ints_len(b) * 10, Three.Shut => 3 } }
+
+fn either(e: Either) -> Int { match e { Either.Left(of: l) => ints_len(l), Either.Right(of: r) => 0 - ints_len(r) } }
+
+fn nines(n: Int) -> Int {
+    let all: Vec[Box[Nine]] = []
+    for i in 0..n {
+        let b = i % 2 == 0
+        vec_push(all, box_new(Nine(a: true, b: true, c: true, d: true, e: true, f: true, g: true, h: true, i: b)));
+    }
+    let mut last = 0
+    for b in all { if box_get(b).a && box_get(b).i { last += 1 } }
+    last
+}
+
+// Written over by turns, each value gone once.
+fn turns(n: Int) -> Int {
+    let mut l = load(1)
+    let mut sum = 0
+    for i in 0..n {
+        let was = l
+        l = load(i % 3)
+        sum += size(was) + size(l)
+    }
+    sum
+}
+
+fn weigh(to: Chan[Int], l: Load, o: Only) { chan_send_of(to, size(l) + str_len(only(o))); }
+
+fn pass(from: Chan[Load], to: Chan[Load]) {
+    let got: Vec[Load] = []
+    while chan_recv_of(from, got) {
+        let l = vec_pop(got)
+        chan_give(to, l);
+    }
+    chan_close_of(to);
+}
+
+// Two names hold the rows inside, so the value cannot be given: N0421, and not a wrong variant let through.
+fn twice(to: Chan[Load]) {
+    let l = load(3)
+    let other = match l { Load.Full(a: _, b: _, c: _, d: _, rows: r) => r, Load.Nothing => [] }
+    chan_give(to, l);
+    vec_push(other, [1]);
+}
+
+fn alone() ! { io } {
+    println(f"lists {total(upto(10))} {total(upto(0))} loads {size(load(0))} {size(load(2))} turns {turns(10)}")
+    println(f"{only(Only.One(at: [1, 2], name: f"o{1}"))} {word(Word.Blank)} {word(Word.Of(text: ""))} {three(Three.Free)} {three(Three.Held(by: [1]))} {three(Three.Shut)} {either(Either.Left(of: [1]))} {either(Either.Right(of: [1]))} nines {nines(1000)}")
+    println(f"same {upto(3) == upto(3)} {upto(3) == upto(2)} {upto(0) == upto(0)} {upto(3) == upto(0)} {upto(1) == upto(0)}")
+}
+
+fn main(out: OutCap, sp: SpawnCap) ! { io, spawn } {
+    alone();
+    let sums: Chan[Int] = chan_new_of(4)
+    let got: Ints = []
+    scope {
+        let l = load(2)
+        let o = Only.One(at: [1], name: "n")
+        spawn weigh(sums, give l, give o)
+        let none = load(0)
+        let p = Only.One(at: [], name: "")
+        spawn weigh(sums, give none, give p)
+    }
+    while ints_len(got) < 2 { chan_recv_of(sums, got); }
+    println(f"weighed {ints_get(got, 0) + ints_get(got, 1)}")
+
+    let a: Chan[Load] = chan_new_of(4)
+    let b: Chan[Load] = chan_new_of(4)
+    scope {
+        spawn pass(a, b)
+        for i in 0..4 {
+            let l = load(i % 3)
+            chan_give(a, l);
+        }
+        chan_close_of(a);
+        let back: Vec[Load] = []
+        while chan_recv_of(b, back) { println(f"back {size(vec_pop(back))}") }
+    }
+    scope {
+        let t = task_spawn(sp, task_start(twice, chan_new_of[Load](1)))
+        println(f"twice {task_wait(t)} {task_exit_code(t)}");
+    }
+}

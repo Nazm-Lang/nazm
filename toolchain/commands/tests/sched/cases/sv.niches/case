@@ -1,0 +1,4 @@
+# region-allocation H: enums without a tag in a task that fails, is killed or ends, and given to a task and through a channel: what is moved out of or not yet made owns nothing, and nothing is live at the end
+main prog.nz
+builds llvm0 llvm2 nazm0 nazm2 interp
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1

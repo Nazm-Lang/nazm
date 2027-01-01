@@ -1243,12 +1243,21 @@ fn one_box(lo: Lo, t: Str) -> Bool {
 /// The bytes of a one-block box of `t`: its count, then the value at `rb_value_offset()`.
 fn box_bytes(fx: Fx, t: Str) -> Int { rb_value_offset() + size_of(fx, t) }
 
-/// `box_fresh`: one block for the count and one `t`, the count 1 (`nz.box_new`).
+/// `box_fresh`: one block for the count and one `t`, the count 1 (`nz.box_new`). What makes the value may fail,
+/// and then the box is dropped as it is, so its value starts as a local does, owning nothing: the block may be
+/// one an earlier box gave back, and hold that box's value. (A region's box needs none of this: its drop never
+/// looks at the value.)
 fn box_fresh(fx: Fx, dst: Int, t: Str) {
     let n = iconst(fx, box_bytes(fx, t))
     let h = rt_v(fx, "nz.box_new", ints_of(n), "ptr")
     let none = is_null(fx, h)
     guard(fx, none, "N0406", "out of memory");
+    if owns_ty(fx, t) {
+        let c = class(t)
+        let at_ = if c == "enum" && niche(fx.lo.lx, t).full >= 0 { niche(fx.lo.lx, t).at } else { 0 - 1 }
+        // Without a tag one null is enough.
+        if at_ >= 0 { store(fx, h, rb_value_offset() + at_, null(fx)) } else { zero(fx, ptr_off(fx, h, rb_value_offset()), size_of(fx, t)) }
+    }
     set(fx, dst, h);
 }
 
@@ -3394,22 +3403,16 @@ fn sole(fx: Fx, a: Int, t: Str, shared: Int) {
         let st = structure(lx, fs)
         for i in 0..strs_len(fs) { sole(fx, ptr_off(fx, a, ints_get(st, i)), strs_get(fs, i), shared) }
     } else if k == "enum" {
-        let tg = load(fx, "i64", a, 0)
         let done = new_lblock(fx.fb)
-        let cases = strs_new()
         let arms = ints_new()
         let order = enum_variants(lx, t)
-        for v in order {
-            let blk = new_lblock(fx.fb)
-            strs_push(cases, int_to_str(ints_len(arms)) + ": b" + int_to_str(blk))
-            ints_push(arms, blk)
-        }
-        term(fx.fb, "switch " + vn(tg) + " [" + str_join(cases, ", ") + "] else b" + int_to_str(done));
+        for v in order { ints_push(arms, new_lblock(fx.fb)) }
+        variant_switch(fx, t, a, order, arms, done);
         for i in 0..ints_len(arms) {
             switch_to(fx.fb, ints_get(arms, i));
             let fs = variant_fields(lx, t, ints_get(order, i))
             let st = structure(lx, fs)
-            for j in 0..strs_len(fs) { sole(fx, ptr_off(fx, a, 8 + ints_get(st, j)), strs_get(fs, j), shared) }
+            for j in 0..strs_len(fs) { sole(fx, ptr_off(fx, a, payload_at(lx, t) + ints_get(st, j)), strs_get(fs, j), shared) }
             jump(fx, done);
         }
         switch_to(fx.fb, done);
@@ -3690,13 +3693,45 @@ fn tag(fx: Fx, t: Str, v: Int) -> Int {
     position_of(enum_variants(fx.lo.lx, t), v)
 }
 
+/// The tag of the value of enum `t` at `a`: read, or made from its handle where it has none (`niche`).
+fn tag_of(fx: Fx, t: Str, a: Int) -> Int {
+    let n = niche(fx.lo.lx, t)
+    if n.full < 0 { return load(fx, "i64", a, 0) }
+    let full = iconst(fx, tag(fx, t, n.full))
+    if n.empty < 0 { return full }
+    let empty = iconst(fx, tag(fx, t, n.empty))
+    select(fx, is_null(fx, load(fx, "ptr", a, n.at)), empty, full)
+}
+
+/// To the block in `blocks` of the variant in `vs` (by declaration) that the value of enum `t` at `a` is, or
+/// to `other` for one that is not there. A local moved out of or not yet written is all zero: the empty
+/// variant where there is no tag, or, where there is no such variant, `other`.
+fn variant_switch(fx: Fx, t: Str, a: Int, vs: Ints, blocks: Ints, other: Int) {
+    let n = niche(fx.lo.lx, t)
+    if n.full < 0 { tag_switch(fx, t, load(fx, "i64", a, 0), vs, blocks, other); return }
+    let mut full = other
+    let mut empty = other
+    for i in 0..ints_len(vs) {
+        if ints_get(vs, i) == n.full { full = ints_get(blocks, i) }
+        if ints_get(vs, i) == n.empty { empty = ints_get(blocks, i) }
+    }
+    if full == empty { jump(fx, full) } else { branch(fx, is_null(fx, load(fx, "ptr", a, n.at)), empty, full) }
+}
+
+/// The same by a tag already read.
+fn tag_switch(fx: Fx, t: Str, tg: Int, vs: Ints, blocks: Ints, other: Int) {
+    let cases = strs_new()
+    for i in 0..ints_len(vs) { strs_push(cases, int_to_str(tag(fx, t, ints_get(vs, i))) + ": b" + int_to_str(ints_get(blocks, i))) }
+    term(fx.fb, "switch " + vn(tg) + " [" + str_join(cases, ", ") + "] else b" + int_to_str(other))
+}
+
 /// Where field `f` (by declaration) of variant `v` sits in a value of enum `t`.
 fn payload_offset(fx: Fx, t: Str, v: Int, f: Int) -> Int {
     let lx = fx.lo.lx
     let vn_ = at(lx.c, kid(lx.c, def_node(lx, t), "variants"), v)
     let pos = position_of(canonical_order(lx, vn_), f)
     let st = structure(lx, variant_fields(lx, t, v))
-    8 + (if pos < ints_len(st) - 2 { ints_get(st, pos) } else { 0 })
+    payload_at(lx, t) + (if pos < ints_len(st) - 2 { ints_get(st, pos) } else { 0 })
 }
 
 fn read_borrowed(fx: Fx, dst: Int, a: Int, t: Str) {
@@ -4719,9 +4754,13 @@ fn assign(fx: Fx, dst: Int, v: Rvalue) {
         },
         Rvalue.Variant(ty: t, variant: v, vname: _, fields: fs, names: _, locals: ls) => {
             let d = addr(fx, dst)
-            let tg = tag(fx, t, v)
-            let k = iconst(fx, tg)
-            store(fx, d, 0, k);
+            let n = niche(fx.lo.lx, t)
+            if n.full < 0 {
+                let k = iconst(fx, tag(fx, t, v))
+                store(fx, d, 0, k);
+            } else if v == n.empty {
+                store(fx, d, n.at, null(fx));
+            }
             for i in 0..ints_len(fs) {
                 let off = payload_offset(fx, t, v, ints_get(fs, i))
                 let a = ptr_off(fx, d, off)
@@ -4855,16 +4894,10 @@ fn terminator(fx: Fx, t: Term) {
         Term.Unwind => { term(fx.fb, "fail"); },
         Term.Switch(scrutinee: s, ty: t, variants: vs, names: _, blocks: bs) => {
             let a = addr(fx, s)
-            let tg = load(fx, "i64", a, 0)
-            let cases = strs_new()
-            let mut first = 0 - 1
-            for i in 0..ints_len(vs) {
-                let b = ints_get(fx.blocks, ints_get(bs, i))
-                if first < 0 { first = b }
-                strs_push(cases, int_to_str(tag(fx, t, ints_get(vs, i))) + ": b" + int_to_str(b))
-            }
-            let default = if first >= 0 { first } else { new_lblock(fx.fb) }
-            term(fx.fb, "switch " + vn(tg) + " [" + str_join(cases, ", ") + "] else b" + int_to_str(default));
+            let to = ints_new()
+            for b in bs { ints_push(to, ints_get(fx.blocks, b)) }
+            let default = if ints_len(to) > 0 { ints_get(to, 0) } else { new_lblock(fx.fb) }
+            variant_switch(fx, t, a, vs, to, default);
         },
         Term.Exit(o: o) => {
             let c = opvalue(fx, o)
@@ -5145,24 +5178,18 @@ fn each_owned(fx: Fx, a: Int, t: Str, retain: Bool) {
             }
         }
     } else if k == "enum" {
-        let tg = load(fx, "i64", a, 0)
         let done = new_lblock(fx.fb)
-        let cases = strs_new()
         let arms = ints_new()
         let arm_variants = ints_new()
-        let order = enum_variants(lx, t)
-        for tagno in 0..ints_len(order) {
-            let v = ints_get(order, tagno)
+        for v in enum_variants(lx, t) {
             let mut any = false
             for f in variant_fields(lx, t, v) { if owns_ty(fx, f) { any = true } }
             if any {
-                let blk = new_lblock(fx.fb)
-                strs_push(cases, int_to_str(tagno) + ": b" + int_to_str(blk))
-                ints_push(arms, blk)
+                ints_push(arms, new_lblock(fx.fb))
                 ints_push(arm_variants, v)
             }
         }
-        term(fx.fb, "switch " + vn(tg) + " [" + str_join(cases, ", ") + "] else b" + int_to_str(done));
+        variant_switch(fx, t, a, arm_variants, arms, done);
         for i in 0..ints_len(arms) {
             switch_to(fx.fb, ints_get(arms, i));
             let v = ints_get(arm_variants, i)
@@ -5171,7 +5198,7 @@ fn each_owned(fx: Fx, a: Int, t: Str, retain: Bool) {
             for j in 0..strs_len(fs) {
                 let ft = strs_get(fs, j)
                 if owns_ty(fx, ft) {
-                    let at_ = ptr_off(fx, a, 8 + ints_get(st, j))
+                    let at_ = ptr_off(fx, a, payload_at(lx, t) + ints_get(st, j))
                     one_owned(fx, at_, ft, retain);
                 }
             }
@@ -5250,31 +5277,26 @@ fn equal(fx: Fx, a: Int, b: Int, t: Str, differ: Int) {
             field_equal(fx, x, y, strs_get(fs, i), differ);
         }
     } else if k == "enum" {
-        let ta = load(fx, "i64", a, 0)
-        let tb = load(fx, "i64", b, 0)
+        let ta = tag_of(fx, t, a)
+        let tb = tag_of(fx, t, b)
         next_if(fx, cmp(fx, "eq", ta, tb), differ);
         let equal_blk = new_lblock(fx.fb)
-        let cases = strs_new()
         let arms = ints_new()
         let arm_v = ints_new()
-        let order_ = enum_variants(lx, t)
-        for tagno in 0..ints_len(order_) {
-            let v = ints_get(order_, tagno)
+        for v in enum_variants(lx, t) {
             if strs_len(variant_fields(lx, t, v)) > 0 {
-                let blk = new_lblock(fx.fb)
-                strs_push(cases, int_to_str(tagno) + ": b" + int_to_str(blk))
-                ints_push(arms, blk)
+                ints_push(arms, new_lblock(fx.fb))
                 ints_push(arm_v, v)
             }
         }
-        term(fx.fb, "switch " + vn(ta) + " [" + str_join(cases, ", ") + "] else b" + int_to_str(equal_blk));
+        tag_switch(fx, t, ta, arm_v, arms, equal_blk);
         for i in 0..ints_len(arms) {
             switch_to(fx.fb, ints_get(arms, i));
             let fs = variant_fields(lx, t, ints_get(arm_v, i))
             let st = structure(lx, fs)
             for j in 0..strs_len(fs) {
-                let x = ptr_off(fx, a, 8 + ints_get(st, j))
-                let y = ptr_off(fx, b, 8 + ints_get(st, j))
+                let x = ptr_off(fx, a, payload_at(lx, t) + ints_get(st, j))
+                let y = ptr_off(fx, b, payload_at(lx, t) + ints_get(st, j))
                 field_equal(fx, x, y, strs_get(fs, j), differ);
             }
             jump(fx, equal_blk);
@@ -5440,33 +5462,28 @@ fn order(fx: Fx, a: Int, b: Int, t: Str, less: Int, greater: Int) {
             field_order(fx, x, y, strs_get(fs, i), less, greater);
         }
     } else if k == "enum" {
-        // The tag is the canonical position, by name.
-        let ta = load(fx, "i64", a, 0)
-        let tb = load(fx, "i64", b, 0)
+        // The tag is the canonical position, by name, so a niche's empty variant is on the side its name puts it.
+        let ta = tag_of(fx, t, a)
+        let tb = tag_of(fx, t, b)
         split_less(fx, cmp(fx, "lt", ta, tb), less);
         split_greater(fx, cmp(fx, "gt", ta, tb), greater);
         let tied = new_lblock(fx.fb)
-        let cases = strs_new()
         let arms = ints_new()
         let arm_v = ints_new()
-        let order_ = enum_variants(lx, t)
-        for tagno in 0..ints_len(order_) {
-            let v = ints_get(order_, tagno)
+        for v in enum_variants(lx, t) {
             if strs_len(variant_fields(lx, t, v)) > 0 {
-                let blk = new_lblock(fx.fb)
-                strs_push(cases, int_to_str(tagno) + ": b" + int_to_str(blk))
-                ints_push(arms, blk)
+                ints_push(arms, new_lblock(fx.fb))
                 ints_push(arm_v, v)
             }
         }
-        term(fx.fb, "switch " + vn(ta) + " [" + str_join(cases, ", ") + "] else b" + int_to_str(tied));
+        tag_switch(fx, t, ta, arm_v, arms, tied);
         for i in 0..ints_len(arms) {
             switch_to(fx.fb, ints_get(arms, i));
             let fs = variant_fields(lx, t, ints_get(arm_v, i))
             let st = structure(lx, fs)
             for j in 0..strs_len(fs) {
-                let x = ptr_off(fx, a, 8 + ints_get(st, j))
-                let y = ptr_off(fx, b, 8 + ints_get(st, j))
+                let x = ptr_off(fx, a, payload_at(lx, t) + ints_get(st, j))
+                let y = ptr_off(fx, b, payload_at(lx, t) + ints_get(st, j))
                 field_order(fx, x, y, strs_get(fs, j), less, greater);
             }
             jump(fx, tied);
@@ -5636,17 +5653,11 @@ fn hash_of(fx: Fx, a: Int, t: Str) -> Int {
         let out = new_var(fx.fb, "i64")
         let zero = iconst(fx, 0)
         set_var(fx, out, zero);
-        let tag = load(fx, "i64", a, 0)
         let done = new_lblock(fx.fb)
-        let cases = strs_new()
         let arms = ints_new()
         let order_ = enum_variants(lx, t)
-        for tagno in 0..ints_len(order_) {
-            let blk = new_lblock(fx.fb)
-            strs_push(cases, int_to_str(tagno) + ": b" + int_to_str(blk))
-            ints_push(arms, blk)
-        }
-        term(fx.fb, "switch " + vn(tag) + " [" + str_join(cases, ", ") + "] else b" + int_to_str(done));
+        for v in order_ { ints_push(arms, new_lblock(fx.fb)) }
+        variant_switch(fx, t, a, order_, arms, done);
         for tagno in 0..ints_len(order_) {
             switch_to(fx.fb, ints_get(arms, tagno));
             let v = ints_get(order_, tagno)
@@ -5654,7 +5665,7 @@ fn hash_of(fx: Fx, a: Int, t: Str) -> Int {
             let fs = variant_fields(lx, t, v)
             let st = structure(lx, fs)
             for j in 0..strs_len(fs) {
-                let x = ptr_off(fx, a, 8 + ints_get(st, j))
+                let x = ptr_off(fx, a, payload_at(lx, t) + ints_get(st, j))
                 let fh = field_hash(fx, x, strs_get(fs, j))
                 h = mix_combine(fx, h, fh)
             }

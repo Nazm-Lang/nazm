@@ -22530,3 +22530,96 @@ find = '''return gc_type(c, g, t, ints_get(c.fntpf, d), seen, site, judge);'''
 replace = '''return 0;'''
 no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (docs/internal/decisions-log.md)"
 judged_by = "tests/language/run.sh NAZM capture-generic"
+
+[[mutation]]
+name = "niche-the-variants-are-the-other-way-round"
+why = "a `match` on, and a drop of, an enum without a tag takes the null handle for the full variant"
+file = "toolchain/pipeline/ops.nz"
+find = '''else { branch(fx, is_null(fx, load(fx, "ptr", a, n.at)), empty, full) }'''
+replace = '''else { branch(fx, is_null(fx, load(fx, "ptr", a, n.at)), full, empty) }'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/region-allocation/tasks.md)"
+judged_by = "tests/language/run.sh NAZM niches"
+
+[[mutation]]
+name = "niche-the-fields-lie-where-the-tag-was"
+why = "the fields of an enum without a tag are 8 bytes further than its layout has room for"
+file = "toolchain/pipeline/lir.nz"
+find = '''if niche(lx, t).full >= 0 { 0 } else { 8 }'''
+replace = '''8'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/region-allocation/tasks.md)"
+judged_by = "tests/language/run.sh NAZM niches"
+
+[[mutation]]
+name = "niche-two-full-variants"
+why = "an enum of two variants with fields is laid out without a tag, and each is its second"
+file = "toolchain/pipeline/lir.nz"
+find = '''if full >= 0 { return none }
+'''
+replace = ''''''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/region-allocation/tasks.md)"
+judged_by = "tests/language/run.sh NAZM niches"
+
+[[mutation]]
+name = "niche-two-empty-variants"
+why = "an enum of three variants, two of them without fields, is laid out without a tag, which cannot tell those apart"
+file = "toolchain/pipeline/lir.nz"
+find = '''if ints_len(order) > 2 { return none }'''
+replace = '''if ints_len(order) > 3 { return none }'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/region-allocation/tasks.md)"
+judged_by = "tests/language/run.sh NAZM niches"
+
+[[mutation]]
+name = "niche-the-handle-is-the-first-field"
+why = "the handle that says which variant it is is looked for at the first field, whatever lies there"
+file = "toolchain/pipeline/lir.nz"
+find = '''at: ints_get(structure(lx, fs), i)'''
+replace = '''at: 0'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/region-allocation/tasks.md)"
+judged_by = "tests/language/run.sh NAZM niches"
+
+[[mutation]]
+name = "niche-equality-takes-every-value-for-full"
+why = "`==` on an enum without a tag compares the fields of an empty one"
+file = "toolchain/pipeline/ops.nz"
+find = '''select(fx, is_null(fx, load(fx, "ptr", a, n.at)), empty, full)'''
+replace = '''select(fx, is_null(fx, load(fx, "ptr", a, n.at)), full, full)'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/region-allocation/tasks.md)"
+judged_by = "tests/language/run.sh NAZM niches"
+
+[[mutation]]
+name = "small-block-class-rounds-down"
+why = "a block of 17 bytes is given from the class of 16-byte blocks, and its last byte is the next block"
+file = "toolchain/pipeline/rtbox.nz"
+find = '''%n7 = add i64 %n, 7\n'''
+replace = '''%n7 = add i64 %n, 0\n'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/region-allocation/tasks.md)"
+judged_by = "tests/language/run.sh NAZM niches"
+
+[[mutation]]
+name = "niche-a-value-is-given-unlooked-at"
+why = "`give` does not look inside an enum, so one whose storage another name holds is given all the same"
+file = "toolchain/pipeline/ops.nz"
+find = '''variant_switch(fx, t, a, order, arms, done);'''
+replace = '''jump(fx, done);'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/region-allocation/tasks.md)"
+judged_by = "tests/language/run.sh NAZM niches"
+
+[[mutation]]
+name = "niche-the-switch-does-nothing"
+why = "`--no-niche` leaves the tag out all the same, and the comparisons with the seed and the A/B compare two other things"
+file = "toolchain/pipeline/main.nz"
+find = '''&& !fl.no_niche &&'''
+replace = '''&&'''
+no_killer = "observed by `toolchain/commands/tests/no-moves.sh`, which the contained self-build runs; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/region-allocation/tasks.md)"
+judged_by = "toolchain/commands/tests/no-moves.sh BIN WORK"
+
+[[mutation]]
+name = "box-unfilled-owns-what-was-there"
+why = "a box dropped before its value was made releases what the last box of its block held"
+file = "toolchain/pipeline/ops.nz"
+find = '''if owns_ty(fx, t) {
+        let c = class(t)'''
+replace = '''if false {
+        let c = class(t)'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/region-allocation/tasks.md)"
+judged_by = "tests/language/run.sh NAZM boxes-unfilled"

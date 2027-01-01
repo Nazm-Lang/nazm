@@ -1,0 +1,53 @@
+// A failure in a task while an enum without a tag is half made (region-allocation, design *H*): its first
+// box is there and its second is not, in every frame of the recursion, and a message with a channel in it
+// waits in a queue that nobody reads. The scope's join fails `main`, which holds such values too.
+
+enum Tree { Leaf, Node(left: Box[Tree], right: Box[Tree], value: Int) }
+
+enum Ask { Of(number: Int, reply: Chan[Int]), Stop }
+
+fn make(depth: Int, k: Int) -> Tree {
+    if depth == 0 { return if 100 / k > 0 { Tree.Leaf } else { Tree.Leaf } }
+    Tree.Node(left: box_new(make(depth - 1, k)), right: box_new(make(depth - 1, k - 1)), value: k)
+}
+
+fn add(t: Tree) -> Int {
+    match t {
+        Tree.Leaf => 1,
+        Tree.Node(left: l, right: r, value: v) => v + add(box_get(l)) + add(box_get(r)),
+    }
+}
+
+fn worker(n: Int, k: Int, asks: Chan[Ask], last: Option[Chan[Int]]) -> Int {
+    let held: Vec[Tree] = vec_new()
+    let t = make(4, 9)
+    vec_push(held, t)
+    chan_send_of(asks, if n % 2 == 0 { Ask.Stop } else { Ask.Of(number: n, reply: chan_new_of(1)) })
+    if n > 0 { return worker(n - 1, k, asks, last) + add(t) % 2 }
+    vec_push(held, make(6, k))
+    let sum = add(vec_pop(held)) + add(t)
+    match last {
+        Some(c) => { chan_send_of(c, sum) },
+        None => {},
+    }
+    0
+}
+
+fn main(tasks: SpawnCap, out: OutCap) -> Int {
+    let mine = make(3, 8)
+    let asks: Chan[Ask] = chan_new_of(64)
+    let sums: Chan[Int] = chan_new_of(4)
+    scope {
+        spawn worker(3, 9, asks, Some(sums))
+        spawn worker(5, 8, asks, None)
+    }
+    let got: Vec[Int] = vec_new()
+    chan_recv_of(sums, got)
+    println(vec_pop(got) + add(mine))
+    let waiting: Vec[Ask] = vec_new()
+    for i in 0..3 { chan_recv_of(asks, waiting) }
+    println(vec_len(waiting))
+    scope { spawn worker(20, 6, asks, Some(sums)) }
+    println(7)
+    0
+}
