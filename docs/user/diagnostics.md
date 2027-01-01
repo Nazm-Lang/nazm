@@ -609,7 +609,7 @@ given a different meaning. Codes are never reused (*What compatibility means*).
 | `N0613` | `ERRNO_UNAVAILABLE` | `c_errno()` in a build for a target with no `errno` |
 | `N0614` | `CONTRACT_SHAPE` | A contract clause that is not made only of literals, names, operators, field reads and calls of pure functions |
 | `N0615` | `PRECONDITION_REFUTED` | A call whose arguments are all literals and that breaks its callee's precondition |
-| `N0616` | `CAPTURE_CYCLE` | A closure capturing a value that can hold a function value behind a counted handle — a `Vec[fn() -> Int]`, a `Vec` of records with a function field, a record holding one |
+| `N0616` | `CAPTURE_CYCLE` | A closure capturing a value that can hold a function value behind a counted handle — a `Vec[fn() -> Int]`, a `Vec` of records with a function field, a record holding one; or a trait object made of such a value (0.14), for which a trait object counts as a function value |
 | `N0617` | `SHIFT_AMOUNT_REFUSED` | A shift whose amount is a constant outside `0..width` (Gate 2) |
 | `N0618` | `ARRAY_TOO_LARGE` | An array over 64 KiB, or of no elements (Gate 2) |
 | `N0619` | `ATTRIBUTE` | An attribute the language does not have, on a declaration it does not apply to, or with arguments it does not take (Gate 2, `docs/user/spec.md`, *Attributes*) |
@@ -654,6 +654,8 @@ given another meaning.
 | `N0638` | `TASK_START_CALLEE` | `task_start`'s first argument is not a named function written by name — a binding, a closure, an expression, a built-in, a foreign, generic or effect-polymorphic function (supervision, 0.12.0, *Supervision*) |
 | `N0640` | `GIVE_REFUSED` | What is given is not a local's name, or is not the local's to give: a parameter, what a pattern or a `for` bound, a local that a closure captured, that a `defer` before it names, or that the `for` or `match` around it reads (0.14, *Moving into a task*) |
 | `N0641` | `USED_AFTER_GIVE` | A local named after it was given away, on any path, a later round of a loop among them (0.14, *Moving into a task*) |
+| `N0642` | `TRAIT_OBJECT_REFUSED` | A `dyn` of a trait that cannot be a trait object: a method names `Self` outside `self`, or there are no methods (0.14, *Trait objects*) |
+| `N0643` | `TRAIT_OBJECT_VALUE` | A trait object made of a value whose type has no impl of the trait here, has a type parameter in it, or is that trait object already (0.14, *Trait objects*) |
 
 **Applied to supervision (0.12.0).** Three codes appeared, all compatible: `N0638`, a checker refusal
 of a start that does not name its function; `N0418`, the run-time failure `fail_with` makes; and

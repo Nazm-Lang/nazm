@@ -7097,7 +7097,7 @@ refused before this milestone. A field of function type is not a method: `r.f(1)
 `f` is refused as before, with the existing help to bind it first.
 
 **Not here, deliberately.** A trait is not a type (`N0607`): no trait objects, no dynamic dispatch,
-no `dyn`. Default method bodies, associated types and constants, generic traits, generic methods,
+no `dyn` (*since 0.14 there is: `dyn Trait`, in Core IR a record of a closure a method; `compiler/core.nz`*). Default method bodies, associated types and constants, generic traits, generic methods,
 supertraits, impls with bounds, inherent impls without a trait, and methods as values (`x.m`
 without a call, `N0608`) are all out. Each is a language decision this milestone does not need, and
 each is refused by name rather than half-supported. Generic function values and closures inside

@@ -65,7 +65,8 @@ historical wording: where a section's own sentence was superseded, the class nam
 | `equality` | STABLE 1.0 | |
 | `equality-requirement` | STABLE 1.0 | traits widened bounds (`traits`) |
 | `v0-2` | STABLE 1.0 | heading of the sections below |
-| `traits` | STABLE 1.0 | nominal and static; trait objects are not in 1.0; R1b's default bodies and impls of generic types (L11) are stable since R1 closed (0.10.0) |
+| `traits` | STABLE 1.0 | nominal and static; trait objects are `trait-objects`; R1b's default bodies and impls of generic types (L11) are stable since R1 closed (0.10.0) |
+| `trait-objects` | EXPERIMENTAL | 0.14: `dyn Trait` and `dyn Trait(value)` |
 | `mutation` | STABLE 1.0 | |
 | `while` | STABLE 1.0 | |
 | `blocks` | STABLE 1.0 | |
@@ -1503,12 +1504,43 @@ fn twice[T: Show](x: T) -> Str { str_concat(x.show(), Show.show(x)) }
 | **Calling** | `recv.m(args)` finds the traits **in scope** — declared in this module, or exported by a module it imports — that declare `m`, keeps those with an impl for the receiver's type in this module or a module it imports directly, and needs exactly one (`N0605` for none, `N0606` for several). `Trait.m(recv, args)` names the trait (UFCS), and may be qualified, `alias::Trait.m(recv)`. An impl's methods are not in the function namespace: `show(p)` is not a call of one |
 | **Bounds** | `[T: Trait]` lets a generic body call the trait's methods on a `T`, and every call site's argument for `T` must have an impl, as for `Equality`. One requirement per parameter |
 | **What a call means** | The impl's function, called with the receiver first. Through a bound, the impl of the type the generic function was instantiated at |
-| **Not here** | A trait as a type (`N0607`): no trait objects, no dynamic dispatch. A method as a value, `x.show` (`N0608`). Generic traits and methods, associated types and constants, supertraits, impls for one instance of a generic type (`impl Show for Pair[Int, Str]`) and inherent impls are refused. Impls with bounds and for generic types arrive with R1b (above) |
+| **Not here** | A trait as a type (`N0607`): a value of any type that implements one is a trait object, `dyn Trait` (below). A method as a value, `x.show` (`N0608`). Generic traits and methods, associated types and constants, supertraits, impls for one instance of a generic type (`impl Show for Pair[Int, Str]`) and inherent impls are refused. Impls with bounds and for generic types arrive with R1b (above) |
 | **Unchanged meanings** | `E.A()` is a variant wherever `E` is an enum. `Name.m(…)` with unlabelled arguments, or with `Name` a value, was refused before N78, so no program that checked changed meaning. `r.f(1)` with `f` a field of function type is still refused: bind it first |
 
 A trait method's effects are a promise: an impl's must equal them, so a call through a bound exercises
 no more than the trait declares. For provenance, a call through a bound is of unknown origin joined
 with its arguments, as a call through a function value is.
+
+#### Trait objects
+<!-- id: trait-objects -->
+
+`dyn Trait` is the type of a value of *any* type that implements the trait, and `dyn Trait(value)` makes one. So one list
+holds values of different types, and a method call runs the method of whichever type the value has:
+
+```nazm
+struct Circle { r: Int }
+
+impl Show for Circle { fn show(self: Circle) -> Str { f"circle {self.r}" } }
+
+let shapes: Vec[dyn Show] = [dyn Show(Point(1, 2)), dyn Show(Circle(3))]
+for s in shapes { println(s.show()) }
+```
+
+| | |
+| --- | --- |
+| **Which traits** | one with a method at least, whose methods name `Self` only as `self` (`N0642`): not as another parameter, a result, or inside one (`Vec[Self]`). Two objects may hold different types, so what such a `Self` is would not be known |
+| **Making one** | only where it is written. A `Point` where a `dyn Show` is wanted is `N0300`, in a list, an argument or a `return` as anywhere. The value's type has an impl of the trait that the module may use, as for a method call, or is an instance of a generic type that has one (`N0643`) |
+| **Of what** | not of a type that has a type parameter in it (`N0643`): make the object where the type is known. Not of a value that can hold trait objects or function values behind a handle that can change, a `Vec`, a `Cell` or a map (`N0616`, a closure's rule): the object could be stored into what it holds, and own itself. A record with a `dyn` field, and a `Box` or `Chain` of them, may be made one |
+| **Calling** | `d.show()`, or `Show.show(d)`, where the trait is in scope (`N0605`). An object has its trait's methods, default ones too, and nothing else: no fields, and no way back to the type it was made from |
+| **Bounds** | a `dyn Show` does not implement `Show`, so it is no `T` of a `[T: Show]` (`N0364`), and has no impl (`N0604`). `Vec[dyn Show]`, `Option[dyn Show]` and a generic function with no bound take one as any type |
+| **Copying one** | copies a reference to the value's handles, as copying the value does: two objects made from one `Cell` see one `Cell` |
+| **Equality, order, printing** | none, as a function value has none (`N0304`). `f"{d}"` is refused too: call the method that gives the text |
+| **Tasks** | an object does not cross into a task or a channel, and is not given to one (`N0321`, `N0390`): what it holds is not known there |
+| **Effects, authority and provenance** | a call performs the effects the trait declares for the method, which every impl's equal. What it returns is what any impl of the method in the program, or its default, may return, with what the object was made of (`N0372` follows both) |
+| **Interfaces** | a public function or record may name `dyn Trait` if the trait is public (`N0337`) |
+| **What it costs** | making one allocates a closure for each method the trait has, each with its own copy of the value: a field by field copy, and a count for each handle in it. A call reads the closure and calls it, which calls the method, and allocates nothing. `nazm explain-cost` shows both |
+
+`dyn` is a word only before a name on its own line; it may be the name of anything.
 
 ### Mutation is opt-in and visible at the binding
 <!-- id: mutation -->
@@ -5642,11 +5674,12 @@ and a built-in to do it is left for when the harness needs one.
 ### Not in Nazm 1.0, and unsupported rather than half-present
 <!-- id: not-in-v0-3 -->
 
-Mutable parameters, trait objects and dynamic dispatch, effect
+Mutable parameters, effect
 handlers, user-defined effects, and effect variables beyond one effect parameter per function. A
 program using any of them is refused rather than misparsed into something else.
 
-**Corrected 2027-01-01.** Labelled `break` and `continue` left this list (*Loop labels*, above).
+**Corrected 2027-01-01.** Labelled `break` and `continue` left this list (*Loop labels*, above), and so did trait
+objects and dynamic dispatch (*Trait objects*, above).
 
 **Corrected 2026-12-31.** `loop` and a `return` without a value left this list, which had not said so:
 both exist, in the interpreter and compiled.

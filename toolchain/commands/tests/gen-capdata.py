@@ -27,6 +27,12 @@ def run(*args):
 
 text = run()
 js = run('--json')
+# The seed has no trait objects (`language-step-9`, D5); `cap-repoint.py` takes this back before the comparison.
+SEED_TRAITS = 'nominal and static, no trait objects (N0607)'
+OWN_TRAITS = 'nominal; `dyn Trait` for a value of any of them (0.14), a trait alone is no type (N0607)'
+assert text.count(SEED_TRAITS) == 1 and js.count(SEED_TRAITS) == 1
+text = text.replace(SEED_TRAITS, OWN_TRAITS)
+js = js.replace(SEED_TRAITS, OWN_TRAITS)
 assert js.endswith('\n') and js.count('\n') == 1
 assert text.endswith('\n')
 

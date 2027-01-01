@@ -88,7 +88,11 @@ found only by reading all of it.
   corpus and no minimisation. `nazm bench` takes one measurement of a fixed count, with no
   warm-up or statistics. Tests run for the host's configuration only.
 
-- Traits and methods (N78) are nominal and static: no trait objects or dynamic dispatch, no
+- Trait objects (0.14; `spec.md`, *Trait objects*): made only where written, never from a type parameter; one trait each; a
+  type holding a list, cell or map of trait objects cannot itself be made one; no equality, no crossing into a task, and no
+  use as a `T` of a `[T: Trait]`. Each is a closure for every method of the trait, so making one of a trait with
+  many methods costs as many allocations; one table a type is a later improvement.
+- Traits and methods (N78) are nominal: no
   associated items, generic traits or supertraits; one bound per type parameter; an impl is usable where its
   module is the caller's or one it imports directly. A check against a persisted interface alone,
   without the module's source, cannot use its traits (a cached check can: N107 checked it). *Narrowed in N78:* until then, no traits or methods. Function values and

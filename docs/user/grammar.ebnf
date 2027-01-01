@@ -65,7 +65,7 @@ constant = [ visibility ] , ( "const" | "static" ) , IDENT , ":" , type , "=" , 
  * ended by `;`, or since R1b a default body an impl that writes none gets, whose first
  * parameter is `self: Self`. A trait
  * is in the type namespace and is not a type: it is written as a type parameter's bound,
- * `[T: Show]`, and never as the type of a value. See `docs/user/spec.md`, *Traits and methods*.
+ * `[T: Show]`, or after `dyn`. See `docs/user/spec.md`, *Traits and methods*.
  *)
 (* @example pub trait Show { fn show(self: Self) -> Str; fn shout(self: Self, n: Int) -> Str ! {}; } fn main() -> Int { 0 } *)
 trait_item = [ visibility ] , "trait" , IDENT , "{" , { trait_method } , "}" ;
@@ -280,7 +280,9 @@ parameter = IDENT , ":" , type ;
 (* @example fn f(xs: Vec[Vec[Int]]) -> Int { vec_len(xs) } fn main() -> Int { f(vec_new[Vec[Int]]()) } *)
 (* @example fn say(io: IoCap, s: Str) -> Int ! { io } { print(s) } fn main(io: IoCap) -> Int { say(io, "hi") } *)
 (* @example fn f(xs: [Int; 4]) -> Int { xs[0] } fn main() -> Int { f([1, 2, 3, 4]) } *)
-type = function_type | array_type | tuple_type | [ qualifier ] , IDENT , [ type_arguments ] ;
+(* 0.14: `dyn Show` is the type of a value of any type that implements the trait; the seed's parser, which reads
+ * these examples, has none. See `docs/user/spec.md`, *Trait objects*. *)
+type = function_type | array_type | tuple_type | [ "dyn" ] , [ qualifier ] , IDENT , [ type_arguments ] ;
 
 (* R1a: a tuple type, two to eight elements; `(T)` is `T`, parenthesised, and `(T,)` or a ninth
  * element is refused (`N0101`). See `docs/user/spec.md`, *Tuples*.
@@ -493,6 +495,8 @@ primary = atom , { "." , ( IDENT , [ "(" , [ arguments ] , ")" ] | INTEGER ) | "
  * expressions (`docs/user/spec.md`, *String interpolation*).
  *)
 (* @example fn main() -> Int { let n = 4; str_len(f"n = {n:>3}, half = {Float64(n) / 2.0:.1}") } *)
+(* `dyn Show(value)` is a trait object made of the value (0.14; `docs/user/spec.md`, *Trait objects*). `dyn` is a word
+ * only before a name on its own line. *)
 atom = INTEGER
      | FLOAT
      | STRING
@@ -503,6 +507,7 @@ atom = INTEGER
      | qualifier , IDENT
      | call
      | construction
+     | "dyn" , [ qualifier ] , IDENT , "(" , expression , ")"
      | variant_construction
      | if_expression
      | if_let_expression

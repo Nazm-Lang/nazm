@@ -1,6 +1,6 @@
 # Design
 
-D1 and D2 are built. D3 to D5 are proposals: their syntax may change when they are built, and each change is recorded here.
+D1, D2 and D5 are built. D3 and D4 are proposals: their syntax may change when they are built, and each change is recorded here.
 
 ## D1. Loop labels (built)
 `rows: for …`, `break rows`, `continue rows` (`docs/user/spec.md`, *Loop labels*). No `'`, which the lexer has no other use
@@ -67,7 +67,7 @@ in a function with `[S: Source]`. One per impl, so it follows from the type and 
 is instantiated, as `S` itself is; before that it is a type of its own, equal only to itself. `for x in e` over any
 type with `Source` is the use that justifies it, and comes with it.
 
-## D5. Trait objects
+## D5. Trait objects (built)
 `dyn Show` is a type; `dyn Show(p)` makes one from a value whose type has the impl. Explicit, since Nazm converts nothing
 silently. `xs: Vec[dyn Show]` holds points beside circles.
 
@@ -77,6 +77,37 @@ silently. `xs: Vec[dyn Show]` holds points beside circles.
 - **Which traits:** those whose methods mention `Self` only as `self`, and have no associated type.
 - **What is known of a call:** the trait's declared effects, and unknown origin: what a call through a bound has now.
 - **Crossing into a task, equality:** neither, as a function value.
+
+### As built
+- **Codes:** `N0642` a trait that cannot be one, `N0643` a value one cannot be made of; `N0616` for a value that could hold
+  the object; `N0300`, `N0304`, `N0321`, `N0364`, `N0390`, `N0605` as for any type. `compiler/sema.nz` (`dyn_written`,
+  `check_dyn`).
+- **Core IR as proposed:** `dyn Show` is the record `MODULE::record dyn Show`, its fields function values, one a method.
+  Making one is a block that holds the value and a record of closures over it; a call is `call_indirect` of a field. The
+  closures' functions, `Show/dyn/Point/show#0`, are written by `core.nz` (`co_dyn_function`), once for a trait and type in
+  each module that makes one: the checker has no function for them. `#` is how the interpreter knows a closure's
+  function by its name. The schema is unchanged, `nazm.core-ir/3`.
+- **One change in the engines:** a closure's function made in a generic function is now linked across units
+  (`lir.nz`, `generic_uses`). Until now such a function was part of the instance; a trait object's belongs to none, and
+  the program did not link.
+- **Refused beyond the proposal, for soundness:** a value that can hold a function value or a trait object behind a handle
+  that changes. `Group { items: Vec[dyn Show] }` made a `dyn Show` and pushed into its own `items` would own itself, and
+  counts never free that. It is `N0616`, a closure's rule, and a trait object is a function value to it everywhere. A value
+  whose type has a type parameter in it is refused too, since the parameter may become such a type.
+- **The trait must be in scope to call a method**, as for a call on any value: else a module's check would depend on a
+  trait it does not import, and a cached check would miss its changes.
+- **`dyn Show` does not implement `Show`** and may not be given an impl. Forwarding could be added later.
+- **Provenance:** better than unknown. A call may run any impl of the method in the program, or the trait's default, and
+  carries what the value did. A call through a *bound* leaves the default out, which was so before.
+- **Interfaces:** a type has the new form `{"dyn": TRAIT}`. The schema's number stays `nazm.interface/13`: no interface
+  written before changes.
+- **What it costs, counted** (`NAZM_MEMORY_REPORT`, a record of an `Ints` and an `Int`): 1 000 objects of a trait with one
+  method allocate 1 000 closures, of one with three, 3 000, and nothing else; 1 000 calls on one object allocate nothing.
+  Each closure copies the value, so a value with H handles is counted up M × H times for M methods. A call is two calls:
+  the closure's function, through its pointer, then the method. One table a type and one shared box would make it one
+  allocation and one call, and would change no program and no interface.
+- **For D3 and D4:** a `dyn` type is its trait and a list of arguments, empty now, so `dyn Into[Str]` has a place. A trait
+  with an associated type is to be refused by `N0642`, until `dyn Source[Item = Int]` is wanted.
 
 ## Order
 D1, D2, D5, D3, D4. D2 and D5 give programs something they cannot do; D3 and D4 shorten what they can.

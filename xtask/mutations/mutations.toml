@@ -21929,3 +21929,196 @@ find = '''if linker != "" && ut_kind(io, linker) != 0 {'''
 replace = '''if false {'''
 no_killer = "observed by `toolchain/commands/tests/cross-build.sh`, which CI runs (`cross-build` and `cross-run`); verified by applying the mutant by hand, 2027-01-01 (openspec/changes/cross-build/tasks.md)"
 judged_by = "toolchain/commands/tests/cross-build.sh"
+
+[[mutation]]
+name = "dyn-owns-itself"
+why = "a list of trait objects, or what holds one, may be made a trait object and stored in itself, which nothing frees"
+file = "compiler/sema.nz"
+find = '''    let holder = function_holder(c, vt);
+    if holder >= 0 {
+        let mut through = "";'''
+replace = '''    let holder = function_holder(c, vt);
+    if false {
+        let mut through = "";'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-refused"
+
+[[mutation]]
+name = "dyn-held-by-a-closure"
+why = "a closure may capture a list of trait objects, one of which may hold the closure"
+file = "compiler/sema.nz"
+find = '''if is_fn(c, ty) || is_dyn(c, ty) {
+                if holder'''
+replace = '''if is_fn(c, ty) {
+                if holder'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-refused"
+
+[[mutation]]
+name = "dyn-of-a-parameter"
+why = "a trait object may be made of a type parameter, which a caller may make a list of them"
+file = "compiler/sema.nz"
+find = '''if concrete(c, vt) == false {
+        err(c, "N0643"'''
+replace = '''if false {
+        err(c, "N0643"'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-refused"
+
+[[mutation]]
+name = "dyn-crosses"
+why = "a trait object may be an argument of a task"
+file = "compiler/sema.nz"
+find = ''' || g == tag_fn() || g == tag_dyn() { return false; }'''
+replace = ''' || g == tag_fn() { return false; }'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-refused"
+
+[[mutation]]
+name = "dyn-other-self"
+why = "a trait with a method that takes another `Self` can be a trait object"
+file = "compiler/sema.nz"
+find = '''        let mut mentions_self = names_self(c, ints_get(c.tmret, tm));
+        let mut p = 0;'''
+replace = '''        let mut mentions_self = names_self(c, ints_get(c.tmret, tm));
+        let mut p = ints_get(c.tmpc, tm);'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-refused"
+
+[[mutation]]
+name = "dyn-self-inside"
+why = "`Self` inside a method's type, `Vec[Self]`, is not seen"
+file = "compiler/sema.nz"
+find = '''if names_self(c, targ(c, t, i)) { return true; }'''
+replace = '''if false { return true; }'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-refused"
+
+[[mutation]]
+name = "dyn-without-impl"
+why = "a trait object may be made of a value whose type does not implement the trait"
+file = "compiler/sema.nz"
+find = '''if satisfies(c, tr, vt) == false || applying(c, tr, vt) < 0 {
+        err(c, "N0643"'''
+replace = '''if false {
+        err(c, "N0643"'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-refused"
+
+[[mutation]]
+name = "dyn-in-a-field"
+why = "a trait that cannot be a trait object is not refused in a field, which is read before its methods are"
+file = "compiler/sema.nz"
+find = '''while i < ints_len(c.dwty) {
+        dyn_refusal'''
+replace = '''while i < 0 {
+        dyn_refusal'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-refused"
+
+[[mutation]]
+name = "dyn-private-trait"
+why = "a public function may take a trait object of a private trait"
+file = "compiler/sema.nz"
+find = '''if is_dyn(c, u) && ints_get(c.trpub, ta(c, u)) == 0 {'''
+replace = '''if false {'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-refused"
+
+[[mutation]]
+name = "dyn-trait-not-imported"
+why = "a trait object has its methods where its trait is not imported, which a cached check does not see change"
+file = "compiler/sema.nz"
+find = '''if tm >= 0 && trait_in_scope(c, b) { return tm; }'''
+replace = '''if tm >= 0 { return tm; }'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-unseen"
+
+[[mutation]]
+name = "dyn-flow-of-the-value"
+why = "a method of a trait object made of a file's contents is not known to return them"
+file = "compiler/sema.nz"
+find = '''if k == "Dyn" { return sh_whole(w, w_expr(c, pf, w, bloc, fld(c, e, "value"))); }'''
+replace = '''if k == "Dyn" { return sh_whole(w, fl_new()); }'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-flow"
+
+[[mutation]]
+name = "dyn-flow-of-a-default"
+why = "a default method that reads a file is not known to return its contents when a trait object's call runs it"
+file = "compiler/sema.nz"
+find = '''if run < 0 { run = ck_trait_method_default(c, tr, m); }'''
+replace = '''if false { run = ck_trait_method_default(c, tr, m); }'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-flow"
+
+[[mutation]]
+name = "dyn-same-name"
+why = "two types of one name made trait objects in one module share the first's functions"
+file = "compiler/core.nz"
+find = '''if ck_dyn_module(c, v) == m && co_dyn_owner(c, v) == owner { n = n + 1; }'''
+replace = '''if false { n = n + 1; }'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-modules dyn"
+
+[[mutation]]
+name = "dyn-default-type"
+why = "a default method runs without the type of the value"
+file = "compiler/core.nz"
+find = '''        target = ck_trait_method_default(c, tr, d.method);
+        strs_push(targs, json_str(co_durable(lo, ty)));'''
+replace = '''        target = ck_trait_method_default(c, tr, d.method);'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn"
+
+[[mutation]]
+name = "dyn-wrong-method"
+why = "a call on a trait object runs the trait's first method"
+file = "compiler/core.nz"
+find = '''let k = tm - ck_trait_method_first(c, tr);
+    let ft'''
+replace = '''let k = 0;
+    let ft'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn"
+
+[[mutation]]
+name = "dyn-fields-dropped"
+why = "a trait object has no function for its trait's first method"
+file = "compiler/core.nz"
+find = '''        strs_push(o, co_field("value", co_node(lo, "closure", str_join(made, ""), ck_dyn_method_ty(c, tr, k), span)));
+        strs_push(fields, co_object(o));'''
+replace = '''        strs_push(o, co_field("value", co_node(lo, "closure", str_join(made, ""), ck_dyn_method_ty(c, tr, k), span)));
+        if k > 0 { strs_push(fields, co_object(o)); }'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn"
+
+[[mutation]]
+name = "dyn-in-generic-code"
+why = "the functions of a trait object made in a generic function are private to a unit that does not hold all its instances"
+file = "toolchain/pipeline/lir.nz"
+find = '''if o == "closure" { hashmap_set(lx.from_generic'''
+replace = '''if false { hashmap_set(lx.from_generic'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-generic"
+
+[[mutation]]
+name = "dyn-across-lines"
+why = "`dyn` at the end of a line takes the next line's first name for its trait"
+file = "compiler/syntax.nz"
+find = '''if str_byte(p.src, j) == 10 { return false; }
+        j = j + 1;
+    }
+    true
+}
+
+// `dyn Trait`'''
+replace = '''if false { return false; }
+        j = j + 1;
+    }
+    true
+}
+
+// `dyn Trait`'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-01 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM dyn-names"
