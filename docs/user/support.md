@@ -256,7 +256,7 @@ program (its pipeline gives Windows the same unit), and TLS 1.3.
 | JIT | **blocked**; not part of this release | an in-process JIT needs `unsafe`, which the workspace forbids; the interactive tier (`nazm repl`, `nazm comptime`) is the interpreter |
 | Formal proof | **blocked**; bounded model checking verified, scoped | every program of a small core up to stated bounds is checked against the interpreter and the checker (`formal-core.md`); no proof assistant is installed, so nothing is proved |
 | Debugging | verified, scoped | DWARF from both backends; lldb (statically) and gdb (live) as above; no debug adapter (DAP) |
-| Profiling (`nazm profile --sample`) | verified, scoped | macOS's `sample` only; refused elsewhere |
+| Profiling (`nazm profile --sample`, `--heap`) | verified, scoped | macOS and Linux, LLVM builds; refused elsewhere |
 | Restriction profiles | verified, scoped | `embedded`, `realtime`, `critical`, `cyber`, `web3` and others enforce stated rules; **not certification** of any kind |
 
 "Verified, scoped" means verified within the scope stated beside it and nothing more;

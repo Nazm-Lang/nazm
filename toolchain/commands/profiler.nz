@@ -1,5 +1,5 @@
 // `nazm profile` (`openspec/changes/finding-problems`, A): a program built and run once, and what its run cost. Its counters of memory
-// and tasks; with `--sample`, where its running threads were and who had called them, as `nazm.profile/3`, as the folded
+// and tasks; with `--sample`, where its running threads were and who had called them; with `--heap`, who allocated what it held; as `nazm.profile/3`, as the folded
 // lines other tools read, or as a flame graph. The program writes the samples itself (`toolchain/pipeline/sampler.nz`) and this
 // names them, from the symbols of its executable.
 
@@ -22,17 +22,21 @@ fn smaller(a: Int, b: Int) -> Int { if a < b { a } else { b } }
 
 pub fn profile_cli() -> Cli {
     let c = cli_command("profile", "Build a program, run it once and print what the run cost as `nazm.profile/3`: its status, time, and what it allocated and how its tasks were "
-            + "run; with `--sample`, also where its time went. What it writes to standard output is counted and not shown; its errors are shown", "")
+            + "run; with `--sample`, also where its time went, and with `--heap`, who allocated its memory. What it writes to standard output is counted and not shown; its errors are shown", "")
     cli_positional(c, "FILE", true, false, true, "", "")
     cli_last(c, cli_positional(c, "ARGS", false, true, false, "The program's own arguments", ""))
     let backend = cli_option(c, "", "backend", "BACKEND", false, "llvm", true, "The code generator, as `nazm build --backend`: `llvm` or `nazm`. Samples need `llvm`", "")
     cli_possible(c, backend, "llvm,nazm")
     let level = cli_option(c, "", "opt-level", "LEVEL", false, "2", true, "As `nazm build --opt-level`. What is inlined counts as its caller's; `0` inlines nothing", "")
     cli_vkind(c, level, 3)
-    cli_flag(c, "", "sample", "Note about 99 times a second of a thread's time where it is, and who called it. macOS and Linux", "")
-    cli_option(c, "", "flame", "FILE", false, "", false, "With the samples: a flame graph, one SVG file", "")
-    cli_option(c, "", "folded", "FILE", false, "", false, "With the samples: one line for each chain of calls and its count, as `flamegraph.pl` and speedscope read", "")
+    let time = cli_flag(c, "", "sample", "Note about 99 times a second of a thread's time where it is, and who called it. macOS and Linux", "")
+    cli_option(c, "", "flame", "FILE", false, "", false, "A flame graph of the time, or with `--heap` of the memory: one SVG file", "")
+    cli_option(c, "", "folded", "FILE", false, "", false, "One line for each chain of calls and its samples, or with `--heap` its bytes, as `flamegraph.pl` and speedscope read", "")
     cli_list(c, "", "link", "OBJECT", "", "As `nazm build --link`: an object or library that defines the C functions the program calls", "")
+    let heap = cli_option(c, "", "heap", "WHAT", false, "", false, "Note who allocates memory, one allocation in about 512 KiB. Both are in the report; WHAT is what the "
+            + "pictures show: `held` at the moment most was, or all that was `allocated`. macOS and Linux", "")
+    cli_possible(c, heap, "held,allocated")
+    cli_conflicts(c, heap, time)
     c
 }
 
@@ -226,36 +230,114 @@ fn taken_of(file: Bytes, s: Symbols) -> Taken {
     let base = word(file, 8, 8)
     let all = word(file, 16, 8)
     let mut kept = 0
-    let names = vec_new[Str]()
-    for n in s.names { vec_push(names, shown(n)) }
+    let names = names_of(s)
     for i in 0..smaller(all, smp_slots()) {
         let r = (512 + i * 128) * 8
         let n = word(file, r, 8)
         // Cut short by the program's end.
         if n < 2 || n > 127 { continue }
         kept += 1
-        let frames = strs_new()
-        let pc = holding(s, word(file, r + 8, 8) - base)
-        frame(frames, s, names, pc)
-        // A return address in the register says who called a function with no frame of its own. In one with a frame it is where that
-        // function called last, which is in itself, or what the frame holds too.
-        let lr = word(file, r + 16, 8)
-        if lr != 0 && (n < 3 || lr != word(file, r + 24, 8)) {
-            let by = holding(s, lr - base - 1)
-            if by >= 0 && by != pc { frame(frames, s, names, by) }
-        }
-        // The address a call returns to is after the call, and may be in the next function: one back is in the caller.
-        for k in 3..n + 1 { frame(frames, s, names, holding(s, word(file, r + k * 8, 8) - base - 1)) }
-        let line = strs_new()
-        let mut k = strs_len(frames) - 1
-        while k >= 0 {
-            strs_push(line, strs_get(frames, k))
-            k -= 1
-        }
-        let key = str_join(line, ";")
+        let key = chain_at(file, r, n, base, s, names, 0)
         hashmap_set(t.chains, key, hashmap_at_or(t.chains, key, 0) + 1)
     }
     Taken(chains: t.chains, kept: kept, lost: larger(0, all - smp_slots()), interval: word(file, 24, 8))
+}
+
+fn names_of(s: Symbols) -> Vec[Str] {
+    let names = vec_new[Str]()
+    for n in s.names { vec_push(names, shown(n)) }
+    names
+}
+
+// The chain of calls of the sample at `r`, of `n` addresses. Its first is `back` bytes after the place it is for: one where that is a
+// return address too.
+fn chain_at(file: Bytes, r: Int, n: Int, base: Int, s: Symbols, names: Vec[Str], back: Int) -> Str {
+    let frames = strs_new()
+    let pc = holding(s, word(file, r + 8, 8) - base - back)
+    frame(frames, s, names, pc)
+    // A return address in the register says who called a function with no frame of its own. In one with a frame it is where that
+    // function called last, which is in itself, or what the frame holds too.
+    let lr = word(file, r + 16, 8)
+    if lr != 0 && (n < 3 || lr != word(file, r + 24, 8)) {
+        let by = holding(s, lr - base - 1)
+        if by >= 0 && by != pc { frame(frames, s, names, by) }
+    }
+    // The address a call returns to is after the call, and may be in the next function: one back is in the caller.
+    for k in 3..n + 1 { frame(frames, s, names, holding(s, word(file, r + k * 8, 8) - base - 1)) }
+    let line = strs_new()
+    let mut k = strs_len(frames) - 1
+    while k >= 0 {
+        strs_push(line, strs_get(frames, k))
+        k -= 1
+    }
+    str_join(line, ";")
+}
+
+// --- the heap -------------------------------------------------------------------------------------
+
+// What the samples of a heap come to, in bytes: all that was allocated, and what was held at the moment most was.
+struct Held {
+    allocated: Taken,
+    held: Taken,
+    all: Int,
+    most: Int,
+}
+
+// What one noted allocation of `n` bytes stands for, where the points are `every` apart: `n` over the chance it had
+// (`smp_heap`), `n/T - n*n/(4*T*T)`.
+fn stands_for(n: Int, every: Int) -> Int { if n >= 2 * every { n } else { every + every * n / (4 * every - n) } }
+
+fn held_of(file: Bytes, s: Symbols) -> Held {
+    let (a, h) = (no_samples(), no_samples())
+    if word(file, 0, 8) != smp_mark() { return Held(allocated: a, held: h, all: 0, most: 0) }
+    let base = word(file, 8, 8)
+    let taken = word(file, 16, 8)
+    let names = names_of(s)
+    // The events by their numbers: what each adds to what is held, and the sample it is of.
+    let count = word(file, 32, 8)
+    let (change, kept) = (ints_new(), ints_new())
+    for _ in 0..count + 1 { ints_push(change, 0) }
+    let mut lost = larger(0, taken - smp_slots())
+    let mut all = 0
+    for i in 0..smaller(taken, smp_slots()) {
+        let r = (512 + i * 128) * 8
+        let n = word(file, r, 8)
+        let size = word(file, r + 1000, 8)
+        let (from, to) = (word(file, r + 1008, 8), word(file, r + 1016, 8))
+        if n < 2 || n > 123 || size <= 0 || from < 1 || from > count || to > count {
+            lost += 1
+            continue
+        }
+        let bytes = stands_for(size, word(file, r + 992, 8))
+        ints_push(kept, i)
+        all += bytes
+        ints_set(change, from, bytes)
+        if to > 0 { ints_set(change, to, 0 - bytes) }
+    }
+    let mut now = 0
+    let mut most = 0
+    let mut at = 0
+    for k in 0..count + 1 {
+        now += ints_get(change, k)
+        if now > most {
+            most = now
+            at = k
+        }
+    }
+    let mut still = 0
+    for i in kept {
+        let r = (512 + i * 128) * 8
+        let bytes = stands_for(word(file, r + 1000, 8), word(file, r + 992, 8))
+        let (from, to) = (word(file, r + 1008, 8), word(file, r + 1016, 8))
+        let key = chain_at(file, r, word(file, r, 8), base, s, names, 1)
+        hashmap_set(a.chains, key, hashmap_at_or(a.chains, key, 0) + bytes)
+        if from <= at && (to == 0 || to > at) {
+            still += 1
+            hashmap_set(h.chains, key, hashmap_at_or(h.chains, key, 0) + bytes)
+        }
+    }
+    Held(allocated: Taken(chains: a.chains, kept: ints_len(kept), lost: lost, interval: 0), held: Taken(chains: h.chains, kept: still, lost: 0, interval: 0),
+            all: all, most: most)
 }
 
 // One frame more, outwards. The system's are one, however many they are; and a function whose body is one of its own is one.
@@ -315,35 +397,37 @@ fn bars_of(t: Taken, chains: Strs, widths: Ints) -> Vec[Bar] {
 
 fn escaped(s: Str) -> Str { text_replace(text_replace(text_replace(text_replace(s, "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), "\"", "&quot;") }
 
+// `n` of `all`, as `of` is of it: bytes may be many.
+fn part(n: Int, of: Int, all: Int) -> Int { Int(Int128(n) * Int128(of) / Int128(larger(1, all))) }
+
 // Tenths, as a decimal.
 fn tenths(n: Int) -> Str { int_to_str(n / 10) + "." + int_to_str(n % 10) }
 
 /// One SVG with no script, link or font of its own: each call above its caller, as wide as its samples.
-fn flame_svg(t: Taken, chains: Strs, title: Str) -> Str {
+fn flame_svg(t: Taken, chains: Strs, title: Str, said: Str, all: Int, unit: Str) -> Str {
     let widths = ints_new()
     let bars = bars_of(t, chains, widths)
     let mut deep = 0
     for b in bars { deep = larger(deep, b.depth + 1) }
     let high = deep * 18 + 64
-    let all = larger(1, t.kept)
     let out = strs_new()
     strs_push(out, f"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1200 {high}\" font-family=\"ui-monospace, Menlo, Consolas, monospace\" font-size=\"11\">\n")
     strs_push(out, f"<rect width=\"1200\" height=\"{high}\" fill=\"#fff\"/>\n<text x=\"10\" y=\"20\" font-size=\"14\">{escaped(title)}</text>\n")
-    strs_push(out, f"<text x=\"10\" y=\"36\" fill=\"#555\">{t.kept} samples of running threads, {t.interval} microseconds apart on average. Width is time; a call is above its caller.</text>\n")
+    strs_push(out, f"<text x=\"10\" y=\"36\" fill=\"#555\">{said} A call is above its caller.</text>\n")
     for i in 0..vec_len(bars) {
         let b = vec_get(bars, i)
         let count = ints_get(widths, i)
-        let wide = count * 11800 / all
+        let wide = part(count, 11800, all)
         // Under a fifth of a pixel nothing is seen.
         if wide < 2 { continue }
         let y = high - 10 - (b.depth + 1) * 18
-        let share = count * 1000 / all
+        let share = part(count, 1000, all)
         let colour = if text_starts_with(b.name, "[system]") { "#d9d9d9" } else if text_starts_with(b.name, "[") { "#c9d3e6" } else if text_contains(b.name, "::") { "#f2b66d" } else { "#f0d58c" }
-        strs_push(out, f"<g><title>{escaped(b.name)}: {count} samples, {tenths(share)}%</title><rect x=\"{tenths(100 + b.left * 11800 / all)}\" y=\"{y}\" width=\"{tenths(wide)}\" height=\"17\" fill=\"{colour}\" stroke=\"#fff\" stroke-width=\"0.5\"/>")
+        strs_push(out, f"<g><title>{escaped(b.name)}: {count} {unit}, {tenths(share)}%</title><rect x=\"{tenths(100 + part(b.left, 11800, all))}\" y=\"{y}\" width=\"{tenths(wide)}\" height=\"17\" fill=\"{colour}\" stroke=\"#fff\" stroke-width=\"0.5\"/>")
         let fit = (wide / 10 - 6) * 10 / 67
         if fit >= 3 {
             let name = if str_len(b.name) <= fit { b.name } else { str_slice(b.name, 0, str_floor(b.name, fit - 2)) + ".." }
-            strs_push(out, f"<text x=\"{tenths(130 + b.left * 11800 / all)}\" y=\"{y + 12}\">{escaped(name)}</text>")
+            strs_push(out, f"<text x=\"{tenths(130 + part(b.left, 11800, all))}\" y=\"{y + 12}\">{escaped(name)}</text>")
         }
         strs_push(out, "</g>\n")
     }
@@ -437,6 +521,28 @@ fn samples_json(d: JsonDoc, t: Taken, chains: Strs) -> Int {
     ])
 }
 
+// Of each function and of each chain, in bytes: what was held at the moment most was, and all that was allocated.
+fn heap_json(d: JsonDoc, h: Held) -> Int {
+    let chains = chains_of(h.allocated)
+    let stacks = ints_new()
+    for chain in chains {
+        let frames = ints_new()
+        for f in text_split(chain, ";") { ints_push(frames, json_add_str(d, f)) }
+        ints_push(stacks, object(d, [("held", json_add_int(d, hashmap_at_or(h.held.chains, chain, 0))), ("allocated", json_add_int(d, hashmap_at(h.allocated.chains, chain))),
+            ("frames", json_add_array(d, frames))]))
+    }
+    object(d, [
+        ("every_bytes", json_add_int(d, smp_every())),
+        ("kept", json_add_int(d, h.allocated.kept)),
+        ("lost", json_add_int(d, h.allocated.lost)),
+        ("allocated_bytes", json_add_int(d, h.all)),
+        ("most_held_bytes", json_add_int(d, h.most)),
+        ("held", functions_json(d, h.held, chains_of(h.held))),
+        ("allocated", functions_json(d, h.allocated, chains)),
+        ("stacks", json_add_array(d, stacks)),
+    ])
+}
+
 fn memory_json(d: JsonDoc, errors: Str) -> Int {
     // `allocated`, `reclaimed` and `live` of each kind, in this order.
     let all = counts(errors, "nazm-memory:")
@@ -523,16 +629,20 @@ pub fn profile_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, t
     let flame = cli_value(c, 5)
     let folded = cli_value(c, 6)
     // A picture is asked for by its file's name alone.
-    let sample = cli_present(c, 4) || cli_present(c, 5) || cli_present(c, 6)
+    let heap = cli_present(c, 8)
+    let sample = heap || cli_present(c, 4) || cli_present(c, 5) || cli_present(c, 6)
     if sample && backend != "llvm" { return stop(io, "", "samples need `--backend llvm`: Nazm's own code generator keeps no frame pointers", 5) }
-    if sample && !sampler_target(bd_host()) { return stop(io, "", "samples are taken on macOS and Linux so far; without `--sample` the counts are printed", 5) }
+    if sample && !sampler_target(bd_host()) { return stop(io, "", "samples are taken on macOS and Linux so far; without them the counts are printed", 5) }
     let driver = str_vouch(tc_own_path(io, proc, sp))
     if driver == "" { return stop(io, "", "cannot find this executable: no such file or directory (os error 2)", 4) }
     let dir = os_mkdtemp(ut_temp_dir(io))
     if str_len(dir) == 0 { return stop(io, "", "a scratch directory could not be made", 4) }
     let exe = dir + "/profiled"
     let build = ["build", "--backend", backend, "--opt-level", cli_value(c, 3), file, "-o", exe]
-    if sample { strs_push(build, "--sample") }
+    if sample {
+        strs_push(build, "--sample")
+        strs_push(build, if heap { "heap" } else { "time" })
+    }
     for l in cli_values(c, 7) {
         strs_push(build, "--link")
         strs_push(build, l)
@@ -563,19 +673,28 @@ pub fn profile_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, t
         for (k, n) in counts(r.err, of) { vec_push(scheduler, (k, json_add_int(d, n))) }
     }
     let mut samples = json_add_null(d)
+    let mut memory = json_add_null(d)
     if sample {
         let image = match file_read_all(io, exe) { Ok(b) => b, Err(_) => bytes_new(0) }
-        let t = taken_of(noted(io, notes), symbols_of(image))
+        let all = if heap { held_of(noted(io, notes), symbols_of(image)) } else { Held(allocated: no_samples(), held: no_samples(), all: 0, most: 0) }
+        let held = cli_value(c, 8) == "held"
+        let t = if !heap { taken_of(noted(io, notes), symbols_of(image)) } else if held { all.held } else { all.allocated }
         let chains = chains_of(t)
-        samples = samples_json(d, t, chains)
+        if heap { memory = heap_json(d, all) } else { samples = samples_json(d, t, chains) }
+        let whole = if !heap { t.kept } else if held { all.most } else { all.all }
+        let said = if !heap { f"{t.kept} samples of running threads, {t.interval} microseconds apart on average. Width is time." }
+                else if held { f"What was held at the moment most was, about {whole / 1048576} MiB, from {t.kept} samples. Width is bytes." }
+                else { f"All that was allocated, about {whole / 1048576} MiB, from {t.kept} samples. Width is bytes." }
         if folded != "" {
             let lines = strs_new()
             for chain in chains { strs_push(lines, chain + " " + int_to_str(hashmap_at(t.chains, chain)) + nl()) }
             if !written(io, str_vouch(folded), str_join(lines, "")) { return stop(io, dir, "cannot write " + folded, 3) }
         }
-        if flame != "" && !written(io, str_vouch(flame), flame_svg(t, chains, ut_file_name(file))) { return stop(io, dir, "cannot write " + flame, 3) }
-        if t.kept == 0 { eprint("nazm: no samples: the program used less than about 10 ms of a processor" + nl()) }
-        if t.lost > 0 { eprint("nazm: " + int_to_str(t.lost) + " samples were lost: there is room for " + int_to_str(smp_slots()) + nl()) }
+        if flame != "" && !written(io, str_vouch(flame), flame_svg(t, chains, ut_file_name(file), said, larger(1, whole), if heap { "bytes" } else { "samples" })) { return stop(io, dir, "cannot write " + flame, 3) }
+        let lost = if heap { all.allocated.lost } else { t.lost }
+        if !heap && t.kept == 0 { eprint("nazm: no samples: the program used less than about 10 ms of a processor" + nl()) }
+        if heap && all.allocated.kept == 0 { eprint("nazm: no samples: the program allocated less than about 512 KiB" + nl()) }
+        if lost > 0 { eprint("nazm: " + int_to_str(lost) + " samples were lost: there is room for " + int_to_str(smp_slots()) + nl()) }
     }
     print(json_encode(json_with_root(d, object(d, [
         ("schema", json_add_str(d, "nazm.profile/3")),
@@ -586,6 +705,7 @@ pub fn profile_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, t
         ("memory", memory_json(d, r.err)),
         ("scheduler", object(d, scheduler)),
         ("samples", samples),
+        ("heap", memory),
     ]))) + nl())
     tc_remove_tree(io, dir)
     0

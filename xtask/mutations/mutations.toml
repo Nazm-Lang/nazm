@@ -23106,6 +23106,58 @@ no_killer = "observed by `toolchain/commands/tests/sanitize.sh`, which `xtask/te
 judged_by = "toolchain/commands/tests/sanitize.sh NAZM OUT refused"
 
 [[mutation]]
+name = "profile-heap-never-freed"
+why = "a block that is freed stays in the books"
+file = "toolchain/pipeline/sampler.nz"
+find = '''  br i1 %it, label %found, label %next
+'''
+replace = '''  br i1 %it, label %out, label %next
+'''
+no_killer = "observed by `toolchain/commands/tests/profile.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/profile.sh NAZM OUT heap"
+
+[[mutation]]
+name = "profile-heap-grown-is-two"
+why = "a block that grew is held twice, as it was and as it is"
+file = "toolchain/pipeline/sampler.nz"
+find = '''  call void @nz.hp_gone(ptr %old)
+'''
+replace = ''''''
+no_killer = "observed by `toolchain/commands/tests/profile.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/profile.sh NAZM OUT heap"
+
+[[mutation]]
+name = "profile-heap-bytes-as-noted"
+why = "an allocation counts for its own bytes, not for those it stands for"
+file = "toolchain/commands/profiler.nz"
+find = '''{ n } else { every + every * n / (4 * every - n) }'''
+replace = '''{ n } else { n }'''
+no_killer = "observed by `toolchain/commands/tests/profile.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/profile.sh NAZM OUT heap"
+
+[[mutation]]
+name = "profile-heap-room-runs-out"
+why = "samples stay as close as they began, and a long run has no room for its end"
+file = "toolchain/pipeline/sampler.nz"
+find = '''  %every = shl i64 524288, %h
+'''
+replace = '''  %every = shl i64 524288, 0
+'''
+no_killer = "observed by `toolchain/commands/tests/profile.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/profile.sh NAZM OUT busy"
+
+[[mutation]]
+name = "profile-heap-at-the-end"
+why = "what is held is that at the end of the run, not at the moment most was"
+file = "toolchain/commands/profiler.nz"
+find = '''        if now > most {
+'''
+replace = '''        if now > 0 - 1 {
+'''
+no_killer = "observed by `toolchain/commands/tests/profile.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/profile.sh NAZM OUT heap"
+
+[[mutation]]
 name = "profile-no-callers"
 why = "a walk stops at the first frame, so nobody is anybody's caller"
 file = "toolchain/pipeline/sampler.nz"

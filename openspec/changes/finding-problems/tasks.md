@@ -7,8 +7,8 @@
 - [ ] 1.4 Checks: a program whose time is known by its making, mutants, user documents
 
 ## B. Heap
-- [ ] 2.1 Sampling by bytes, in all and at the largest moment
-- [ ] 2.2 Checks against programs that allocate a known amount; mutants, documents
+- [x] 2.1 Sampling by bytes, in all and at the largest moment
+- [x] 2.2 Checks against programs that allocate a known amount; mutants, documents
 
 ## C. Tasks of a running program
 - [ ] 3.1 The signal and the list

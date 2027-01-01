@@ -147,7 +147,7 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
     // LLVM backend's flags (`--llvm`, `--debug`, `--release`, `--no-small`), which `build` reads.
     let mut target = "aarch64-apple-darwin"
     let mut from = 0
-    let mut fl = Flags(llvm: false, debug: false, release: false, sanitize: "", sample: false, small_ok: true, soa: false, prebuilt: false, lib: false, seed_boxes: false, seed_runtime: false, moves: false, no_moves: false, borrows: false, no_borrows: false, regions: false, no_regions: false, niche: false, no_niche: false, unroll: true, range: true, sandbox: false, grants: no_grants(), abi: "", gen_id: "", reached: false)
+    let mut fl = Flags(llvm: false, debug: false, release: false, sanitize: "", sample: false, notes: false, small_ok: true, soa: false, prebuilt: false, lib: false, seed_boxes: false, seed_runtime: false, moves: false, no_moves: false, borrows: false, no_borrows: false, regions: false, no_regions: false, niche: false, no_niche: false, unroll: true, range: true, sandbox: false, grants: no_grants(), abi: "", gen_id: "", reached: false)
     let mut more = true
     while more && from < strs_len(given) {
         let a = strs_get(given, from)
@@ -179,9 +179,11 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
         } else if a == "--sanitize" && from + 1 < strs_len(given) {
             fl.sanitize = strs_get(given, from + 1)
             from += 2
-        } else if a == "--sample" {
+        } else if a == "--sample" && from + 1 < strs_len(given) {
             fl.sample = true
-            from += 1
+            fl.notes = strs_get(given, from + 1) == "heap"
+            if fl.notes { fl.small_ok = false }
+            from += 2
         } else if a == "--sandbox" {
             fl.sandbox = true
             from += 1
@@ -493,8 +495,10 @@ struct Flags {
     release: Bool,
     /// `--sanitize KIND`: every function of the units and of the runtime checked by LLVM's sanitizer of that name.
     sanitize: Str,
-    /// `--sample`: the runtime notes where the running threads are (`sampler.nz`), and every function keeps its frame pointer.
+    /// `--sample time`: the runtime notes where the running threads are (`sampler.nz`), and every function keeps its frame pointer.
     sample: Bool,
+    /// `--sample heap`: as `sample`, but what is noted is what the program allocates, and every block is C's.
+    notes: Bool,
     small_ok: Bool,
     soa: Bool,
     prebuilt: Bool,
@@ -614,7 +618,7 @@ fn llvm_unit(t: Str, target: Str, single: Bool, renaming: Str, fl: Flags, defs: 
             if fl.debug { x = ld_attach(x, llvm_files(t)) }
             if single { x = lp_single_state(x) }
             x = rb_inline_region_box(lp_inline_counting(x, single, defs), single)
-            if renaming == "heap" { x = count_heap(x) } else if renaming == "small" { x = small_heap(x) }
+            if renaming == "heap" { x = count_heap(x) } else if renaming == "held" { x = held_heap(x) } else if renaming == "small" { x = small_heap(x) }
             if fl.release { x = lp_stack_protected(x) }
             x = lp_sanitized(x, fl.sanitize)
             if fl.sample { x = lp_framed(x) }
@@ -767,7 +771,7 @@ fn build(io: IoCap, v: VouchCap, c: Cir, tt: TypeTable, p: MirProgram, target: S
     if hashmap_has(names, "regions") { hashmap_set(all, "regions", true) }
     if single { hashmap_set(all, "single", true) }
     let small = fl.small_ok && !fl.lib && !fl.prebuilt && heap < 0 && switch_target(target) != "" && !calls_c
-    let renaming = if heap >= 0 { "heap" } else if small { "small" } else { "" }
+    let renaming = if fl.notes { "held" } else if heap >= 0 { "heap" } else if small { "small" } else { "" }
     // The LLVM backend's runtime is what its units reach, and the program's own `single`.
     if (fl.llvm || fl.reached) && single { hashmap_set(names, "single", true) }
     // What the program reaches of the runtime, by name, as a runtime artifact's manifest lists them.
@@ -785,13 +789,15 @@ fn build(io: IoCap, v: VouchCap, c: Cir, tt: TypeTable, p: MirProgram, target: S
         strs_push(rt_names, "sandbox")
         strs_push(rt_texts, sandbox_unit(target, main_params, tls, fl.grants))
     }
-    // `--sample`: its unit, started before all else, the sandbox too.
+    // `--sample WHAT`: its unit, started before all else, the sandbox too.
     if fl.sample {
         for i in 0..strs_len(rt_names) {
-            if strs_get(rt_names, i) == "entry" { strs_set(rt_texts, i, sampler_entry(strs_get(rt_texts, i))) }
+            let name = strs_get(rt_names, i)
+            if name == "entry" { strs_set(rt_texts, i, sampler_entry(strs_get(rt_texts, i))) }
+            if fl.notes && name != "stack" && name != "tls" { strs_set(rt_texts, i, held_heap(strs_get(rt_texts, i))) }
         }
         strs_push(rt_names, "sampler")
-        strs_push(rt_texts, sampler_unit(target))
+        strs_push(rt_texts, sampler_unit(target, fl.notes))
     }
     // A library has no process entry: C's `main` is the caller's.
     if fl.lib {

@@ -3866,6 +3866,7 @@ foreign function or unsafe code (*Open*, *Capabilities*).
 | `memory` | of `sequences`, `strings`, `channels` and `closures`: `allocated`, `reclaimed` and `live`, in numbers of them |
 | `scheduler` | tasks `spawned` and `joined`, `selects`, `timeouts`, and the pool's `workers` where it has one |
 | `samples` | `null` without `--sample`; else `interval_us`, `kept`, `lost`, `functions` (each with its samples in `self`, and in `total` with what it calls) and `stacks` (each chain of calls, outermost first, with its `count`) |
+| `heap` | `null` without `--heap`; else in bytes: `allocated_bytes` in all, `most_held_bytes` at the moment most was held, `held` and `allocated` by function (`self` and `total`, as above) and `stacks` with both; and `every_bytes`, `kept`, `lost` of the samples |
 
 `--sample` notes, about 99 times a second, where each running thread is and who called it. `--flame FILE` draws the same as a flame graph, one SVG with no
 script or link, and `--folded FILE` writes it as the lines `flamegraph.pl` and speedscope read; each asks for samples by itself.
@@ -3876,6 +3877,14 @@ script or link, and `--folded FILE` writes it as the lines `flamegraph.pl` and s
 - **What is inlined counts as its caller's.** The build is at `--opt-level 2` unless told; at `0` every function shows, in a slower program.
 - **Who called a C function** is known as far as that C keeps frame pointers (`-fno-omit-frame-pointer`); from there outwards the chain ends.
 - There is room for 65,536 samples, eleven minutes of one thread; those after are counted in `lost`. What was noted is there however the program ends.
+
+`--heap held` or `--heap allocated` notes who allocates memory instead: one allocation in about 512 KiB, until it is freed. The report has what was held
+at the moment most was, and all that was allocated; the word says which of them `--flame` and `--folded` show, in bytes.
+
+- **The numbers are estimates**, which lean neither way: of 100 samples, give or take a tenth. An allocation of 1 MiB or more is always noted, and exact.
+- **What is counted** is what the program and Nazm's runtime ask for. What C allocates for itself is not, nor are the stacks of tasks.
+- **Each block is C's own.** A plain build hands out small blocks from Nazm's pool, so it may hold a little more than is shown.
+- **A long run** is noted to its end: as the room fills, samples come to be further apart.
 
 Samples are taken on macOS and Linux, from the LLVM backend's builds. They are estimates: a function with 100 samples of 1,000 had
 ten per cent of the time, give or take two. A program built by `nazm build` has none of this in it.
