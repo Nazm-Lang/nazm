@@ -144,9 +144,9 @@ pub fn term_text(t: Term) -> Str ! {} {
     }
 }
 
-/// A local's type, as text: its key, or `Tasks`.
+/// A local's type, as text: its key, or `Tasks` or `Region`.
 pub fn local_ty_text(t: Str) -> Str ! {} {
-    if t == "Tasks" { t } else { key(t) }
+    if t == "Tasks" || t == region_ty() { t } else { key(t) }
 }
 
 fn term_of(b: Block) -> Term {

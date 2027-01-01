@@ -8,6 +8,7 @@
 use "cir.nz"
 use "types.nz"
 use "mir.nz"
+use "rtbox.nz"
 use "@std/hash"
 use "@std/hashmap"
 use "@std/json"
@@ -154,7 +155,7 @@ pub fn is_cap(t: Str) -> Bool ! {} {
 }
 
 /// LIR's machine type of a spelling, as a class: `int`, `num`, `bool`, `str`, `word` (a
-/// pointer: a sequence, a channel, a function), `record`, `enum`, `array`.
+/// pointer: a sequence, a channel, a function), `record`, `enum`, `array`, `region`.
 pub fn class(t: Str) -> Str ! {} {
     let s = spell(t)
     if s.kind == "record" || s.kind == "enum" || s.kind == "array" { return s.kind }
@@ -164,6 +165,8 @@ pub fn class(t: Str) -> Str ! {} {
     if t == "Bool" { return "bool" }
     if t == "Str" || t == "Bytes" || t == "Text" || t == "Atomic" { return "str" }
     if is_num(t) { return "num" }
+    // A region's header (`regions.nz`), which only a local or a clone's last parameter is.
+    if t == region_ty() { return "region" }
     "word"
 }
 
@@ -194,12 +197,14 @@ pub fn symbol_of(f: MirFn) -> Str ! {} {
     } else {
         "nz.m." + encode(module) + "." + encode(name)
     }
-    if vec_len(f.type_args) == 0 { return base }
+    // A clone that makes its result in its caller's region (`regions.nz`).
+    let tail = if region_clone(f) { ".r" } else { "" }
+    if vec_len(f.type_args) == 0 { return base + tail }
     let keys = strs_new()
     for a in f.type_args { strs_push(keys, tkey(a)) }
     let joined = str_join(keys, ",")
     let spelled = encode(joined)
-    if str_len(spelled) <= 512 { base + ".g." + spelled } else { base + ".d." + blake3_hex(bytes_from_str(joined)) }
+    (if str_len(spelled) <= 512 { base + ".g." + spelled } else { base + ".d." + blake3_hex(bytes_from_str(joined)) }) + tail
 }
 
 fn attribute_set(lx: Lx, f: MirFn) -> Bool {
@@ -319,6 +324,7 @@ pub fn lay(lx: Lx, t: Str) -> Lay ! {} {
     if k == "word" { return Lay(size: lx.p.pointer, align: lx.p.pointer) }
     if k == "bool" { return Lay(size: 1, align: 1) }
     if k == "str" { return Lay(size: 24, align: 8) }
+    if k == "region" { return Lay(size: rb_region_header(), align: 8) }
     if k == "num" {
         let b = num_bits(t) / 8
         return Lay(size: b, align: if b < 8 { b } else { 8 })
@@ -490,7 +496,7 @@ fn unit_seen(lx: Lx, fns: Ints, module: Str, owns_module: Bool, externals: Strs,
     for i in 0..ints_len(fns) {
         let f = vec_get(lx.p.fns, ints_get(fns, i))
         strs_push(used, f.ret)
-        for l in f.locals { if l.ty != "Tasks" { strs_push(used, l.ty) } }
+        for l in f.locals { if l.ty != "Tasks" && l.ty != region_ty() { strs_push(used, l.ty) } }
         for b in f.blocks {
             for s in b.stmts {
                 match s {

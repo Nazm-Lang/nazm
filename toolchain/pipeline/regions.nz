@@ -1,0 +1,984 @@
+// Regions in MIR (region-allocation, design *R1*; `docs/internal/architecture.md` §7.124).
+//
+// A tree of boxes that is made by one call, read, and dropped whole need not be freed box by box. Such a
+// call is given a region: every box of its result is made there by a bump, and all of them go at once
+// where the result is dropped.
+//
+//   - A *producer* is a function that makes every box of its result itself, and whose every such box ends
+//     up in its result. It gets a clone with one more parameter, the region.
+//   - A *site* is a call of a producer whose result never leaves the function: it is read, lent to
+//     functions that cannot keep it, and dropped. It opens a region, calls the clone, and frees the region
+//     right after the drop that ends the value.
+//
+// Where this cannot be shown, the call is left as it was. What decides is said at each check below, and
+// `pipeline regions` prints it for every producer and site.
+//
+// Two rules keep the memory what it was. Every region box reaches the result, so a region holds nothing
+// that a box of its own would not have held; and a region is freed at the drop that would have freed the
+// value, never later: a part of the value that outlives the whole refuses the site.
+//
+// The pass runs after `moves.nz` and `borrows.nz`. The validator (`verify.nz`) checks what it makes by an
+// analysis of its own.
+
+use "mir.nz"
+use "types.nz"
+use "ops.nz"
+use "@std/hashmap"
+use "@std/text"
+
+/// Every function of `p`, with the sites this pass takes opening regions and the clones they call after
+/// the functions there were; `p` itself is not changed.
+pub fn regions(p: MirProgram, tt: TypeTable) -> MirProgram ! {} {
+    let g = decide(p, tt)
+    if ints_len(g.sites) == 0 { return p }
+    rewrite(g)
+}
+
+/// What the pass decides, a line for each function whose result has boxes and for each call of a producer.
+pub fn region_lines(p: MirProgram, tt: TypeTable) -> Strs ! {} { decide(p, tt).lines }
+
+/// What the pass knows of a program.
+struct Rg {
+    p: MirProgram,
+    tt: TypeTable,
+    /// `reach`'s answers.
+    reached: HashMap[Str, HashMap[Str, Bool]],
+    /// For each function: `""` for a producer, `"-"` where the result has no box, or why it is none.
+    why: Strs,
+    /// For each producer, the locals whose boxes are its result's (1 each), and the producers it calls for them.
+    bound: Vec[Ints],
+    asks: Vec[Ints],
+    /// Whether a function's failure paths only drop and join (1).
+    plain: Ints,
+    /// The sites taken, five numbers each: the function, the block, the statement, the callee, and where
+    /// its free points start in `frees`.
+    sites: Ints,
+    /// Each site's free points: block and statement pairs, the region freed after the statement; -1 ends a
+    /// site's.
+    frees: Ints,
+    lines: Strs,
+}
+
+// --- types --------------------------------------------------------------------------------------------
+
+/// What a value of `t` can reach: each `Box` type, `!` where it owns something that is no box, and `?`
+/// where it can hold a value of any type (a function's captures, a start's arguments, what this table
+/// does not know).
+fn reach(g: Rg, t: Str) -> HashMap[Str, Bool] {
+    match hashmap_get(g.reached, t) {
+        Some(r) => { return r },
+        None => {},
+    }
+    let out: HashMap[Str, Bool] = hashmap_new()
+    let seen: HashMap[Str, Bool] = hashmap_new()
+    let work = strs_new()
+    strs_push(work, t)
+    let mut steps = 0
+    while strs_len(work) > 0 {
+        let x = strs_pop(work)
+        if hashmap_has(seen, x) { continue }
+        hashmap_set(seen, x, true)
+        steps += 1
+        let s = spell(x)
+        if steps > 1000 {
+            hashmap_set(out, "!", true)
+            hashmap_set(out, "?", true)
+            break
+        }
+        if s.kind == "record" || s.kind == "enum" {
+            for f in fields_of(g.tt, x) { strs_push(work, f) }
+        } else if s.kind == "array" {
+            strs_push(work, strs_get(s.args, 0))
+        } else if s.kind == "vec" {
+            hashmap_set(out, if s.head == "Box" { x } else { "!" }, true)
+            for a in s.args { strs_push(work, a) }
+        } else if x == "Str" || x == "Bytes" || x == "Text" || x == "Ints" || x == "Strs" || x == "Chan" {
+            hashmap_set(out, "!", true)
+        } else if !(x == "Int" || x == "Bool" || x == "OsHandle" || is_num(x) || s.kind == "builtin" && strs_len(s.args) == 0 && text_ends_with(x, "Cap")) {
+            hashmap_set(out, "!", true)
+            hashmap_set(out, "?", true)
+        }
+    }
+    hashmap_set(g.reached, t, out)
+    out
+}
+
+fn has_box(r: HashMap[Str, Bool]) -> Bool {
+    for k in hashmap_keys(r) { if k != "!" && k != "?" { return true } }
+    false
+}
+
+/// Whether a value of `t` can hold a box that a value of `r` is made of.
+fn holds(g: Rg, t: Str, r: Str) -> Bool {
+    let a = reach(g, t)
+    if hashmap_has(a, "?") { return true }
+    let b = reach(g, r)
+    for k in hashmap_keys(a) { if k != "!" && hashmap_has(b, k) { return true } }
+    false
+}
+
+fn ty_of(f: MirFn, l: Int) -> Str { if l >= 0 && l < vec_len(f.locals) { vec_get(f.locals, l).ty } else { "" } }
+
+// --- deciding -----------------------------------------------------------------------------------------
+
+fn decide(p: MirProgram, tt: TypeTable) -> Rg {
+    let g = Rg(p: p, tt: tt, reached: hashmap_new(), why: strs_new(), bound: vec_new(), asks: vec_new(), plain: ints_new(), sites: ints_new(), frees: ints_new(), lines: strs_new())
+    let n = vec_len(p.fns)
+    for i in 0..n {
+        let f = vec_get(p.fns, i)
+        vec_push(g.bound, ints_new())
+        vec_push(g.asks, ints_new())
+        ints_push(g.plain, if plain_failures(f) { 1 } else { 0 })
+        strs_push(g.why, if f.foreign != "" || !has_box(reach(g, f.ret)) { "-" } else { produces(g, i) })
+    }
+    // A producer whose result's boxes come from a function that is none is none; the rest stand together,
+    // recursion among them.
+    let mut more = true
+    while more {
+        more = false
+        for i in 0..n {
+            if strs_get(g.why, i) == "" {
+                for c in vec_get(g.asks, i) {
+                    if strs_get(g.why, i) == "" && strs_get(g.why, c) != "" {
+                        strs_set(g.why, i, "its result has boxes of `" + vec_get(p.fns, c).name + "`'s, which is no producer")
+                        more = true
+                    }
+                }
+            }
+        }
+    }
+    let many = makes_many(g)
+    for i in 0..n {
+        let w = strs_get(g.why, i)
+        if w != "-" { strs_push(g.lines, "function " + vec_get(p.fns, i).identity + ": " + if w == "" { if ints_get(many, i) == 1 { "a producer" } else { "a producer of a few boxes" } } else { "no producer: " + w }) }
+    }
+    for i in 0..n {
+        let f = vec_get(p.fns, i)
+        for bi in 0..vec_len(f.blocks) {
+            let b = vec_get(f.blocks, bi)
+            for si in 0..vec_len(b.stmts) {
+                match vec_get(b.stmts, si) {
+                    Stmt.Assign(dst: v, value: Rvalue.Call(callee: c, args: _), unwind: _) => {
+                        if c >= 0 && c < n && strs_get(g.why, c) == "" {
+                            let at = ints_len(g.frees)
+                            let r = if ints_get(many, c) == 0 { "it makes only a few boxes" } else { taken(g, i, bi, si, v) }
+                            if r == "" {
+                                ints_push(g.sites, i)
+                                ints_push(g.sites, bi)
+                                ints_push(g.sites, si)
+                                ints_push(g.sites, c)
+                                ints_push(g.sites, at)
+                                ints_push(g.frees, 0 - 1)
+                            } else { while ints_len(g.frees) > at { ints_pop(g.frees) } }
+                            strs_push(g.lines, "call in " + f.identity + " of `" + vec_get(p.fns, c).name + "`: " + if r == "" { "a region, freed at " + int_to_str((ints_len(g.frees) - 1 - at) / 2) + " place(s)" } else { "no region: " + r })
+                        }
+                    },
+                    _ => {},
+                }
+            }
+        }
+    }
+    g
+}
+
+/// Whether what runs when `f` fails only drops and joins. A deferred block could end the program between a
+/// producer's failure and the free of its region, and the memory report would then differ.
+fn plain_failures(f: MirFn) -> Bool {
+    for b in f.blocks {
+        if b.origin != origin_source() {
+            for s in b.stmts {
+                match s {
+                    Stmt.Drop(l: _) => {},
+                    Stmt.ScopeJoin(list: _) => {},
+                    _ => { return false },
+                }
+            }
+            for t in b.term {
+                match t {
+                    Term.Goto(b: _) => {},
+                    Term.Unwind => {},
+                    _ => { return false },
+                }
+            }
+        }
+    }
+    true
+}
+
+/// The producers that can make any number of boxes (1 each): one that calls itself for its result, makes
+/// a box or calls a producer for it in a loop, or calls such a one. For the others a region costs as much
+/// as it saves.
+fn makes_many(g: Rg) -> Ints {
+    let n = vec_len(g.p.fns)
+    let many = ints_new()
+    for i in 0..n { ints_push(many, if strs_get(g.why, i) == "" && (comes_back(g, i) || makes_in_loop(g, i)) { 1 } else { 0 }) }
+    let mut more = true
+    while more {
+        more = false
+        for i in 0..n {
+            if strs_get(g.why, i) == "" && ints_get(many, i) == 0 {
+                for c in vec_get(g.asks, i) {
+                    if ints_get(many, c) == 1 && ints_get(many, i) == 0 {
+                        ints_set(many, i, 1)
+                        more = true
+                    }
+                }
+            }
+        }
+    }
+    many
+}
+
+/// Whether producer `i` reaches itself through the calls its result's boxes come from.
+fn comes_back(g: Rg, i: Int) -> Bool {
+    let seen: HashMap[Int, Bool] = hashmap_new()
+    let work = ints_new()
+    for c in vec_get(g.asks, i) { ints_push(work, c) }
+    while ints_len(work) > 0 {
+        let c = ints_pop(work)
+        if c == i { return true }
+        if !hashmap_has(seen, c) {
+            hashmap_set(seen, c, true)
+            for x in vec_get(g.asks, c) { ints_push(work, x) }
+        }
+    }
+    false
+}
+
+fn makes_in_loop(g: Rg, i: Int) -> Bool {
+    let f = vec_get(g.p.fns, i)
+    let bound = vec_get(g.bound, i)
+    for bi in 0..vec_len(f.blocks) {
+        for s in vec_get(f.blocks, bi).stmts {
+            match s {
+                Stmt.Assign(dst: d, value: v, unwind: _) => { if ints_get(bound, d) == 1 && makes(v) && in_loop(f, bi) { return true } },
+                _ => {},
+            }
+        }
+    }
+    false
+}
+
+/// Whether an rvalue makes boxes of a producer's result: a `box_fresh`, or a call.
+fn makes(v: Rvalue) -> Bool {
+    match v {
+        Rvalue.Call(callee: _, args: _) => true,
+        Rvalue.Primitive(op: op, elem: _, args: _) => op == "box_fresh",
+        _ => false,
+    }
+}
+
+/// Whether block `bi` can come back to itself.
+fn in_loop(f: MirFn, bi: Int) -> Bool {
+    let seen = ints_new()
+    for b in f.blocks { ints_push(seen, 0) }
+    let work = ints_new()
+    for t in vec_get(f.blocks, bi).term { for x in successors(t) { ints_push(work, x) } }
+    while ints_len(work) > 0 {
+        let b = ints_pop(work)
+        if b == bi { return true }
+        if b >= 0 && b < ints_len(seen) && ints_get(seen, b) == 0 {
+            ints_set(seen, b, 1)
+            for t in vec_get(f.blocks, b).term { for x in successors(t) { ints_push(work, x) } }
+        }
+    }
+    false
+}
+
+// --- producers ----------------------------------------------------------------------------------------
+
+/// Why function `i` is no producer, or `""`, leaving the locals of its result's boxes in `bound` and the
+/// functions it calls for them in `asks`.
+fn produces(g: Rg, i: Int) -> Str {
+    let f = vec_get(g.p.fns, i)
+    let r = f.ret
+    let of = reach(g, r)
+    if hashmap_has(of, "!") || hashmap_has(of, "?") { return "its result owns more than boxes and plain data" }
+    if i == g.p.entry || f.export != "" { return "it is called from outside the program" }
+    if ints_len(f.captures) > 0 { return "it has captures" }
+    for k in 0..f.params { if holds(g, ty_of(f, k), r) { return "parameter `" + vec_get(f.locals, k).name + "` can hold a box of its result" } }
+    if ints_get(g.plain, i) == 0 { return "a deferred block runs when it fails" }
+    let bound = vec_get(g.bound, i)
+    for l in f.locals { ints_push(bound, 0) }
+    // Back from what is returned to everything a box of it can come from.
+    let work = ints_new()
+    for b in f.blocks { for t in b.term { match t {
+        Term.Return(l: l) => { ints_push(work, l) },
+        _ => {},
+    } } }
+    while ints_len(work) > 0 {
+        let l = ints_pop(work)
+        if ints_get(bound, l) == 1 || !holds(g, ty_of(f, l), r) { continue }
+        if l < f.params { return "it returns a parameter" }
+        ints_set(bound, l, 1)
+        for b in f.blocks {
+            for s in b.stmts {
+                match s {
+                    Stmt.Assign(dst: d, value: v, unwind: _) => {
+                        if d == l {
+                            match v {
+                                Rvalue.Copy(l: x) => { ints_push(work, x) },
+                                Rvalue.Move(l: x) => { ints_push(work, x) },
+                                Rvalue.Record(ty: _, fields: _, names: _, locals: ls) => { for x in ls { ints_push(work, x) } },
+                                Rvalue.Variant(ty: _, variant: _, vname: _, fields: _, names: _, locals: ls) => { for x in ls { ints_push(work, x) } },
+                                Rvalue.Call(callee: c, args: _) => {
+                                    if vec_get(g.p.fns, c).foreign != "" { return "its result has boxes of a foreign function's" }
+                                    ints_push(vec_get(g.asks, i), c)
+                                },
+                                Rvalue.Primitive(op: op, elem: _, args: _) => { if op != "box_fresh" { return "its result comes out of `" + op + "`" } },
+                                _ => { return "its result comes out of another value" },
+                            }
+                        }
+                        // What a box of the result is filled with.
+                        let into = filled(v)
+                        if into == l { for x in mentions(s) { if x != l { ints_push(work, x) } } }
+                    },
+                    _ => {},
+                }
+            }
+        }
+    }
+    let used = bound_uses(g, i)
+    if used != "" { return used }
+    placed(f, bound)
+}
+
+/// The box a `box_fill` fills, or -1.
+fn filled(v: Rvalue) -> Int {
+    match v {
+        Rvalue.Primitive(op: op, elem: _, args: args) => { if op == "box_fill" && vec_len(args) == 2 { local_of(vec_get(args, 0)) } else { 0 - 1 } },
+        _ => 0 - 1,
+    }
+}
+
+fn local_of(o: Operand) -> Int {
+    match o {
+        Operand.Local(l: l) => l,
+        Operand.Const(c: _) => 0 - 1,
+    }
+}
+
+/// What a producer does with the boxes of its result besides handing them on: nothing, but for lending
+/// them to a function that cannot keep them, comparing or switching on them, and reading plain data.
+fn bound_uses(g: Rg, i: Int) -> Str {
+    let f = vec_get(g.p.fns, i)
+    let bound = vec_get(g.bound, i)
+    for b in f.blocks {
+        for s in b.stmts {
+            let ms = mentions(s)
+            let mut any = false
+            for x in ms { if ints_get(bound, x) == 1 { any = true } }
+            match s {
+                Stmt.Assign(dst: d, value: v, unwind: _) => {
+                    let into = filled(v)
+                    if into >= 0 && ints_get(bound, into) == 0 && any { return "a box of its result goes into a box that is not its result's" }
+                    let hands_on = match v {
+                        Rvalue.Call(callee: _, args: _) => false,
+                        _ => ints_get(bound, d) == 1,
+                    }
+                    if any && into < 0 && !hands_on {
+                        let e = lends(g, f, v, bound, f.ret)
+                        if e != "" { return "a box of its result " + e }
+                        if reads_part(v) >= 0 && holds(g, ty_of(f, d), f.ret) { return "it reads a part of its result back" }
+                        match v {
+                            Rvalue.Copy(l: _) => { return "a copy of its result goes elsewhere" },
+                            Rvalue.Move(l: _) => { return "its result goes elsewhere" },
+                            _ => {},
+                        }
+                    }
+                    // A box of the result that another name also fills.
+                    if into >= 0 && ints_get(bound, into) == 1 && !only_fresh(f, into) { return "a box of its result is filled by another name" }
+                },
+                Stmt.Drop(l: _) => {},
+                _ => { if any { return "a box of its result is written into or given to a task" } },
+            }
+        }
+    }
+    ""
+}
+
+/// Whether `box_fresh` is all that assigns `l`.
+fn only_fresh(f: MirFn, l: Int) -> Bool {
+    for b in f.blocks {
+        for s in b.stmts {
+            match s {
+                Stmt.Assign(dst: d, value: v, unwind: _) => {
+                    if d == l {
+                        match v {
+                            Rvalue.Primitive(op: op, elem: _, args: _) => { if op != "box_fresh" { return false } },
+                            _ => { return false },
+                        }
+                    }
+                },
+                _ => {},
+            }
+        }
+    }
+    true
+}
+
+/// The local an rvalue reads a part of, or -1.
+fn reads_part(v: Rvalue) -> Int {
+    match v {
+        Rvalue.Payload(base: b, ty: _, variant: _, vname: _, field: _, fname: _) => b,
+        Rvalue.PayloadBorrow(base: b, ty: _, variant: _, vname: _, field: _, fname: _) => b,
+        Rvalue.Field(base: b, f: _) => local_of(b),
+        Rvalue.FieldBorrow(base: b, f: _) => local_of(b),
+        Rvalue.Primitive(op: op, elem: _, args: args) => if (op == "box_get" || op == op_box_get_borrow()) && vec_len(args) == 1 { local_of(vec_get(args, 0)) } else { 0 - 1 },
+        _ => 0 - 1,
+    }
+}
+
+/// What is wrong with a use of the locals `of` in `v`, which hold boxes of a value of type `r`: `""` for a
+/// copy, a move, a read of a part, a comparison, a hash, and a call that cannot keep them. A callee keeps
+/// what it borrows only in its result or in something another argument reaches (spec, memory rule 2; a
+/// static holds no box), so the types decide.
+fn lends(g: Rg, f: MirFn, v: Rvalue, of: Ints, r: Str) -> Str {
+    match v {
+        Rvalue.Copy(l: _) => "",
+        Rvalue.Move(l: _) => "",
+        Rvalue.Compare(op: _, law: _, operand: _, a: _, b: _) => "",
+        Rvalue.Hash(operand: _, value: _) => "",
+        Rvalue.Call(callee: c, args: args) => {
+            let h = vec_get(g.p.fns, c)
+            if h.foreign != "" { return "goes to a foreign function" }
+            if holds(g, h.ret, r) { return "goes to `" + h.name + "`, whose result can keep it" }
+            for k in 0..vec_len(args) {
+                let l = local_of(vec_get(args, k))
+                if l >= 0 && ints_get(of, l) != 0 {
+                    for j in 0..h.params { if j != k && holds(g, ty_of(h, j), r) { return "goes to `" + h.name + "`, where another argument can keep it" } }
+                }
+            }
+            ""
+        },
+        Rvalue.Record(ty: _, fields: _, names: _, locals: _) => "is stored in a record",
+        Rvalue.Variant(ty: _, variant: _, vname: _, fields: _, names: _, locals: _) => "is stored in a variant",
+        Rvalue.Closure(func: _, captures: _) => "is captured by a closure",
+        Rvalue.CallIndirect(callee: _, args: _) => "goes to a function value",
+        Rvalue.Primitive(op: op, elem: _, args: _) => if reads_part(v) >= 0 { "" } else { "goes to `" + op + "`" },
+        _ => if reads_part(v) >= 0 { "" } else { "is used as more than a borrow" },
+    }
+}
+
+/// Whether every box of the result reaches it: on each path to a `return`, what a local of `bound` holds is
+/// put into the result, or into what is, before the local is dropped or assigned again. So a region never
+/// holds a box that the function threw away.
+fn placed(f: MirFn, bound: Ints) -> Str {
+    let n = vec_len(f.blocks)
+    // Each block's entry: the locals that may hold a box not yet put anywhere (1 each).
+    let entry: Vec[Ints] = vec_new()
+    for i in 0..n { vec_push(entry, ints_new()) }
+    for l in f.locals { ints_push(vec_get(entry, 0), 0) }
+    let work = ints_new()
+    ints_push(work, 0)
+    while ints_len(work) > 0 {
+        let bi = ints_pop(work)
+        let b = vec_get(f.blocks, bi)
+        let loose = ints_new()
+        for x in vec_get(entry, bi) { ints_push(loose, x) }
+        for s in b.stmts {
+            match s {
+                Stmt.Drop(l: l) => { if ints_get(loose, l) == 1 { return "a box of its result may be dropped before it returns" } },
+                Stmt.Assign(dst: d, value: v, unwind: _) => {
+                    let mut got = 0
+                    for x in mentions(s) {
+                        if ints_get(bound, x) == 1 && (ints_get(bound, d) == 1 || filled(v) >= 0) {
+                            if x != filled(v) { ints_set(loose, x, 0) }
+                            got = 1
+                        }
+                    }
+                    if ints_get(bound, d) == 1 {
+                        if ints_get(loose, d) == 1 { return "a box of its result may be overwritten before it returns" }
+                        // A value with no box in it has nothing to put anywhere.
+                        ints_set(loose, d, if makes(v) { 1 } else { got })
+                    }
+                },
+                _ => {},
+            }
+        }
+        for t in b.term {
+            match t {
+                Term.Return(l: l) => { for x in 0..ints_len(loose) { if x != l && ints_get(loose, x) == 1 { return "a box of its result may not be in what it returns" } } },
+                _ => {},
+            }
+            for x in successors(t) {
+                let e = vec_get(entry, x)
+                let mut changed = false
+                if ints_len(e) == 0 {
+                    for y in loose { ints_push(e, y) }
+                    changed = true
+                } else {
+                    for y in 0..ints_len(loose) {
+                        if ints_get(loose, y) == 1 && ints_get(e, y) == 0 {
+                            ints_set(e, y, 1)
+                            changed = true
+                        }
+                    }
+                }
+                if changed { ints_push(work, x) }
+            }
+        }
+    }
+    ""
+}
+
+// --- sites --------------------------------------------------------------------------------------------
+
+/// What `v` reads from the value: 1 the whole (a copy or a move of a local of kind 1), 2 a part, 0 neither.
+/// `kind` says it of each local; `d` is what `v` is assigned to.
+fn derives(g: Rg, f: MirFn, kind: Ints, d: Int, v: Rvalue, r: Str) -> Int {
+    match v {
+        Rvalue.Copy(l: x) => ints_get(kind, x),
+        Rvalue.Move(l: x) => ints_get(kind, x),
+        _ => {
+            let b = reads_part(v)
+            if b >= 0 && ints_get(kind, b) != 0 && holds(g, ty_of(f, d), r) { 2 } else { 0 }
+        },
+    }
+}
+
+fn borrows_read(v: Rvalue) -> Bool {
+    match v {
+        Rvalue.PayloadBorrow(base: _, ty: _, variant: _, vname: _, field: _, fname: _) => true,
+        Rvalue.FieldBorrow(base: _, f: _) => true,
+        Rvalue.Primitive(op: op, elem: _, args: _) => op == op_box_get_borrow(),
+        _ => false,
+    }
+}
+
+/// Why the call at statement `si` of block `bi` of function `i`, assigned to `v`, gets no region, or `""`,
+/// with its free points pushed on `frees`.
+fn taken(g: Rg, i: Int, bi: Int, si: Int, v: Int) -> Str {
+    let f = vec_get(g.p.fns, i)
+    let n = vec_len(f.locals)
+    let r = ty_of(f, v)
+    if ints_get(g.plain, i) == 0 { return "a deferred block runs when its function fails" }
+    if v < f.params { return "it is assigned to a parameter" }
+    // Every local that can hold a box of the value: 1 for the whole of it, 2 for a part.
+    let kind = ints_new()
+    let lent = ints_new()
+    for l in 0..n {
+        ints_push(kind, 0)
+        ints_push(lent, 0)
+    }
+    ints_set(kind, v, 1)
+    let mut more = true
+    while more {
+        more = false
+        for b in f.blocks {
+            for s in b.stmts {
+                match s {
+                    Stmt.Assign(dst: d, value: x, unwind: _) => {
+                        let k = derives(g, f, kind, d, x, r)
+                        if k != 0 && ints_get(kind, d) == 0 {
+                            ints_set(kind, d, k)
+                            more = true
+                        }
+                    },
+                    _ => {},
+                }
+            }
+        }
+    }
+    for c in f.captures { if c >= 0 && c < n && ints_get(kind, c) != 0 { return "a capture can hold it" } }
+    for b2 in 0..vec_len(f.blocks) {
+        let b = vec_get(f.blocks, b2)
+        for s2 in 0..vec_len(b.stmts) {
+            let s = vec_get(b.stmts, s2)
+            let mut any = false
+            for x in mentions(s) { if ints_get(kind, x) != 0 { any = true } }
+            match s {
+                Stmt.Assign(dst: d, value: x, unwind: _) => {
+                    if ints_get(kind, d) != 0 {
+                        let here = b2 == bi && s2 == si
+                        if !here && derives(g, f, kind, d, x, r) != ints_get(kind, d) { return "`" + vec_get(f.locals, d).name + "` also holds another value" }
+                        if d < f.params { return "a parameter holds it" }
+                        if borrows_read(x) { ints_set(lent, d, 1) }
+                    }
+                    if any {
+                        let e = lends(g, f, x, kind, r)
+                        if e != "" { return "it " + e }
+                    }
+                },
+                Stmt.Drop(l: _) => {},
+                Stmt.Spawn(list: _, callee: _, args: _, unwind: _) => { if any { return "it goes to a task" } },
+                _ => { if any { return "it is written into or stored" } },
+            }
+        }
+        for t in b.term {
+            match t {
+                Term.Return(l: l) => { if ints_get(kind, l) != 0 { return "it is returned" } },
+                _ => {},
+            }
+        }
+    }
+    for b in f.blocks {
+        for s in b.stmts {
+            match s {
+                Stmt.Assign(dst: d, value: x, unwind: _) => { if ints_get(lent, d) == 1 && !borrows_read(x) { return "`" + vec_get(f.locals, d).name + "` is sometimes a borrow" } },
+                _ => {},
+            }
+        }
+    }
+    free_points(g, f, kind, lent, bi, si)
+}
+
+/// Follow which locals own the value or a part of it (0 none, 1 it does, 2 on some paths), and find each
+/// drop after which the whole has no owner: a free point. Refused when a part is still owned there, when a
+/// path leaves the region open, or when it cannot be said which.
+fn free_points(g: Rg, f: MirFn, kind: Ints, lent: Ints, bi: Int, si: Int) -> Str {
+    let n = vec_len(f.blocks)
+    let entry: Vec[Ints] = vec_new()
+    for i in 0..n { vec_push(entry, ints_new()) }
+    for l in kind { ints_push(vec_get(entry, 0), 0) }
+    let work = ints_new()
+    ints_push(work, 0)
+    while ints_len(work) > 0 {
+        let b = ints_pop(work)
+        let own = ints_new()
+        for x in vec_get(entry, b) { ints_push(own, x) }
+        let blk = vec_get(f.blocks, b)
+        for k in 0..vec_len(blk.stmts) { owners(vec_get(blk.stmts, k), b == bi && k == si, kind, lent, own) }
+        for t in blk.term {
+            for x in successors(t) {
+                let e = vec_get(entry, x)
+                let mut changed = false
+                if ints_len(e) == 0 {
+                    for y in own { ints_push(e, y) }
+                    changed = true
+                } else {
+                    for y in 0..ints_len(own) {
+                        if ints_get(e, y) != ints_get(own, y) && ints_get(e, y) != 2 {
+                            ints_set(e, y, 2)
+                            changed = true
+                        }
+                    }
+                }
+                if changed { ints_push(work, x) }
+            }
+        }
+    }
+    for b in 0..n {
+        if ints_len(vec_get(entry, b)) == 0 { continue }
+        let own = ints_new()
+        for x in vec_get(entry, b) { ints_push(own, x) }
+        let blk = vec_get(f.blocks, b)
+        for k in 0..vec_len(blk.stmts) {
+            let s = vec_get(blk.stmts, k)
+            if b == bi && k == si && (owned(own, kind, 1) != 0 || owned(own, kind, 2) != 0) { return "the last round's value may still be there" }
+            match s {
+                Stmt.Drop(l: l) => {
+                    if ints_get(kind, l) == 1 && ints_get(own, l) != 0 {
+                        if ints_get(own, l) == 2 { return "a path reaches its drop without it" }
+                        owners(s, false, kind, lent, own)
+                        let whole = owned(own, kind, 1)
+                        if whole == 2 { return "another name holds it on some paths" }
+                        if whole == 0 {
+                            if owned(own, kind, 2) != 0 { return "a part of it outlives it" }
+                            ints_push(g.frees, b)
+                            ints_push(g.frees, k)
+                        }
+                    } else { owners(s, false, kind, lent, own); }
+                },
+                _ => { owners(s, b == bi && k == si, kind, lent, own); },
+            }
+        }
+        for t in blk.term {
+            match t {
+                Term.Return(l: _) => { if owned(own, kind, 1) != 0 || owned(own, kind, 2) != 0 { return "a path returns without its drop" } },
+                _ => {},
+            }
+        }
+    }
+    ""
+}
+
+/// Whether any local of kind `k` owns something: 1 when one does, 2 when one only may, else 0.
+fn owned(own: Ints, kind: Ints, k: Int) -> Int {
+    let mut out = 0
+    for l in 0..ints_len(own) {
+        if ints_get(kind, l) == k && ints_get(own, l) != 0 { if ints_get(own, l) == 1 { return 1 } else { out = 2 } }
+    }
+    out
+}
+
+fn owners(s: Stmt, here: Bool, kind: Ints, lent: Ints, own: Ints) {
+    match s {
+        Stmt.Assign(dst: d, value: v, unwind: _) => {
+            match v {
+                Rvalue.Move(l: x) => { if ints_get(kind, x) != 0 { ints_set(own, x, 0) } },
+                _ => {},
+            }
+            if ints_get(kind, d) != 0 && ints_get(lent, d) == 0 { ints_set(own, d, 1) }
+        },
+        Stmt.Drop(l: l) => { if ints_get(kind, l) != 0 { ints_set(own, l, 0) } },
+        _ => {},
+    }
+}
+
+// --- rewriting ----------------------------------------------------------------------------------------
+
+/// A block's statements with their positions, as they are written.
+struct Out {
+    stmts: Vec[Stmt],
+    ats: Strs,
+}
+
+fn put(o: Out, s: Stmt, at: Str) {
+    vec_push(o.stmts, s)
+    strs_push(o.ats, at)
+}
+
+fn at_of(b: Block, si: Int) -> Str { if si < strs_len(b.ats) { strs_get(b.ats, si) } else { "" } }
+
+fn with_body(f: MirFn, locals: Vec[LocalDecl], blocks: Vec[Block]) -> MirFn {
+    MirFn(identity: f.identity, name: f.name, effects: f.effects, params: f.params, ret: f.ret, type_args: f.type_args,
+        foreign: f.foreign, export: f.export, module: f.module, def: f.def, node: f.node, captures: f.captures,
+        locals: locals, blocks: blocks)
+}
+
+fn rewrite(g: Rg) -> MirProgram {
+    let n = vec_len(g.p.fns)
+    // The clones: the producers the sites call, and those they call for their results.
+    let clone_of = ints_new()
+    for i in 0..n { ints_push(clone_of, 0 - 1) }
+    let cloned = ints_new()
+    let mut k = 0
+    while k < ints_len(g.sites) {
+        want_clone(ints_get(g.sites, k + 3), n, clone_of, cloned)
+        k += 5
+    }
+    let mut j = 0
+    while j < ints_len(cloned) {
+        for c in vec_get(g.asks, ints_get(cloned, j)) { want_clone(c, n, clone_of, cloned) }
+        j += 1
+    }
+    let fns: Vec[MirFn] = vec_new()
+    for i in 0..n { vec_push(fns, with_sites(g, i, clone_of)) }
+    // A clone is its producer as rewritten: a site inside one has a region of its own.
+    for i in cloned { vec_push(fns, clone(g, i, vec_get(fns, i), clone_of)) }
+    MirProgram(fns: fns, entry: g.p.entry, seed_boxes: g.p.seed_boxes, index_seed: g.p.index_seed, pointer: g.p.pointer)
+}
+
+fn want_clone(c: Int, n: Int, clone_of: Ints, cloned: Ints) {
+    if ints_get(clone_of, c) < 0 {
+        ints_set(clone_of, c, n + ints_len(cloned))
+        ints_push(cloned, c)
+    }
+}
+
+/// Function `i` with its sites opening regions.
+fn with_sites(g: Rg, i: Int, clone_of: Ints) -> MirFn {
+    let f = vec_get(g.p.fns, i)
+    let mine = ints_new()
+    let mut k = 0
+    while k < ints_len(g.sites) {
+        if ints_get(g.sites, k) == i { ints_push(mine, k) }
+        k += 5
+    }
+    if ints_len(mine) == 0 { return f }
+    let base = vec_len(f.locals)
+    let locals: Vec[LocalDecl] = vec_new()
+    for l in f.locals { vec_push(locals, l) }
+    for m in 0..ints_len(mine) { vec_push(locals, LocalDecl(ty: region_ty(), name: "region#" + int_to_str(base + m), origin: "temp", at: "", region: "")) }
+    let blocks: Vec[Block] = vec_new()
+    for bi in 0..vec_len(f.blocks) {
+        let b = vec_get(f.blocks, bi)
+        let o = Out(stmts: vec_new(), ats: strs_new())
+        for si in 0..vec_len(b.stmts) {
+            let mut s = vec_get(b.stmts, si)
+            for m in 0..ints_len(mine) {
+                let at = ints_get(mine, m)
+                if ints_get(g.sites, at + 1) == bi && ints_get(g.sites, at + 2) == si {
+                    match s {
+                        Stmt.Assign(dst: d, value: Rvalue.Call(callee: c, args: args), unwind: u) => {
+                            put(o, Stmt.Assign(dst: base + m, value: Rvalue.Primitive(op: op_region_open(), elem: "", args: vec_new()), unwind: u), at_of(b, si))
+                            s = Stmt.Assign(dst: d, value: Rvalue.Call(callee: ints_get(clone_of, c), args: and_region(args, base + m)), unwind: u)
+                        },
+                        _ => {},
+                    }
+                }
+            }
+            put(o, s, at_of(b, si))
+            for m in 0..ints_len(mine) { if frees_at(g, ints_get(g.sites, ints_get(mine, m) + 4), bi, si) { put(o, Stmt.Drop(l: base + m), at_of(b, si)) } }
+        }
+        // A failing path drops every local that owns something, and after them the regions.
+        for t in b.term {
+            match t {
+                Term.Unwind => { for m in 0..ints_len(mine) { put(o, Stmt.Drop(l: base + m), "") } },
+                _ => {},
+            }
+        }
+        vec_push(blocks, Block(stmts: o.stmts, term: b.term, origin: b.origin, ats: o.ats, term_at: b.term_at))
+    }
+    with_body(f, locals, blocks)
+}
+
+fn frees_at(g: Rg, from: Int, bi: Int, si: Int) -> Bool {
+    let mut k = from
+    while ints_get(g.frees, k) >= 0 {
+        if ints_get(g.frees, k) == bi && ints_get(g.frees, k + 1) == si { return true }
+        k += 2
+    }
+    false
+}
+
+fn and_region(args: Vec[Operand], r: Int) -> Vec[Operand] {
+    let out: Vec[Operand] = vec_new()
+    for a in args { vec_push(out, a) }
+    vec_push(out, Operand.Local(l: r))
+    out
+}
+
+/// Producer `i`'s clone, from `f`, its body as rewritten: one more parameter, the region, which the boxes of
+/// its result are made in and the clones it calls for them are handed.
+fn clone(g: Rg, i: Int, f: MirFn, clone_of: Ints) -> MirFn {
+    let bound = vec_get(g.bound, i)
+    let r = f.params
+    let locals: Vec[LocalDecl] = vec_new()
+    for l in 0..vec_len(f.locals) {
+        if l == r { vec_push(locals, LocalDecl(ty: region_ty(), name: "region", origin: "param", at: "", region: "")) }
+        vec_push(locals, vec_get(f.locals, l))
+    }
+    if r == vec_len(f.locals) { vec_push(locals, LocalDecl(ty: region_ty(), name: "region", origin: "param", at: "", region: "")) }
+    let blocks: Vec[Block] = vec_new()
+    for b in f.blocks {
+        let stmts: Vec[Stmt] = vec_new()
+        let ats = strs_new()
+        for si in 0..vec_len(b.stmts) {
+            let s = vec_get(b.stmts, si)
+            // A box filled with a value that is dropped next is given it: nothing in a region is counted to
+            // be freed, so a reference taken and given back would be work for nothing.
+            if si > 0 && put_by(vec_get(b.stmts, si - 1), s, bound) { continue }
+            strs_push(ats, at_of(b, si))
+            let mut now = shifted(s, r)
+            match s {
+                Stmt.Assign(dst: d, value: v, unwind: u) => {
+                    if d < ints_len(bound) && ints_get(bound, d) == 1 {
+                        match v {
+                            Rvalue.Primitive(op: _, elem: e, args: _) => { if makes(v) { now = Stmt.Assign(dst: up(d, r), value: Rvalue.Primitive(op: op_box_fresh_in(), elem: e, args: and_region(vec_new(), r)), unwind: u) } },
+                            Rvalue.Call(callee: c, args: args) => { now = Stmt.Assign(dst: up(d, r), value: Rvalue.Call(callee: ints_get(clone_of, c), args: and_region(ups(args, r), r)), unwind: u) },
+                            _ => {},
+                        }
+                    }
+                    if si + 1 < vec_len(b.stmts) && put_by(s, vec_get(b.stmts, si + 1), bound) {
+                        match v {
+                            Rvalue.Primitive(op: _, elem: e, args: args) => { now = Stmt.Assign(dst: up(d, r), value: Rvalue.Primitive(op: op_box_put(), elem: e, args: ups(args, r)), unwind: u) },
+                            _ => {},
+                        }
+                    }
+                },
+                _ => {},
+            }
+            vec_push(stmts, now)
+        }
+        let term: Vec[Term] = vec_new()
+        for t in b.term { vec_push(term, shifted_term(t, r)) }
+        vec_push(blocks, Block(stmts: stmts, term: term, origin: b.origin, ats: ats, term_at: b.term_at))
+    }
+    MirFn(identity: f.identity + "@r", name: f.name, effects: f.effects, params: f.params + 1, ret: f.ret, type_args: f.type_args,
+        foreign: "", export: "", module: f.module, def: f.def, node: f.node, captures: f.captures, locals: locals, blocks: blocks)
+}
+
+/// Whether `next` drops what `s` has filled a box of the result with.
+fn put_by(s: Stmt, next: Stmt, bound: Ints) -> Bool {
+    match s {
+        Stmt.Assign(dst: _, value: Rvalue.Primitive(op: op, elem: e, args: args), unwind: _) => {
+            let h = filled(Rvalue.Primitive(op: op, elem: e, args: args))
+            if h < 0 || h >= ints_len(bound) || ints_get(bound, h) != 1 { return false }
+            let x = local_of(vec_get(args, 1))
+            match next {
+                Stmt.Drop(l: l) => x >= 0 && l == x,
+                _ => false,
+            }
+        },
+        _ => false,
+    }
+}
+
+// --- a parameter more: every local from `r` on is one further ------------------------------------------
+
+fn up(l: Int, r: Int) -> Int { if l >= r { l + 1 } else { l } }
+
+fn upo(o: Operand, r: Int) -> Operand {
+    match o {
+        Operand.Local(l: l) => Operand.Local(l: up(l, r)),
+        Operand.Const(c: _) => o,
+    }
+}
+
+fn ups(os: Vec[Operand], r: Int) -> Vec[Operand] {
+    let out: Vec[Operand] = vec_new()
+    for o in os { vec_push(out, upo(o, r)) }
+    out
+}
+
+fn upi(ls: Ints, r: Int) -> Ints {
+    let out = ints_new()
+    for l in ls { ints_push(out, up(l, r)) }
+    out
+}
+
+fn shifted_value(v: Rvalue, r: Int) -> Rvalue {
+    match v {
+        Rvalue.Use(o: o) => Rvalue.Use(o: upo(o, r)),
+        Rvalue.Copy(l: l) => Rvalue.Copy(l: up(l, r)),
+        Rvalue.Move(l: l) => Rvalue.Move(l: up(l, r)),
+        Rvalue.Neg(o: o) => Rvalue.Neg(o: upo(o, r)),
+        Rvalue.Arith(op: op, a: a, b: b) => Rvalue.Arith(op: op, a: upo(a, r), b: upo(b, r)),
+        Rvalue.Bits(op: op, a: a, b: b) => Rvalue.Bits(op: op, a: upo(a, r), b: upo(b, r)),
+        Rvalue.Complement(o: o) => Rvalue.Complement(o: upo(o, r)),
+        Rvalue.Convert(mode: m, to: t, o: o) => Rvalue.Convert(mode: m, to: t, o: upo(o, r)),
+        Rvalue.Fits(to: t, o: o) => Rvalue.Fits(to: t, o: upo(o, r)),
+        Rvalue.Array(elems: es) => Rvalue.Array(elems: ups(es, r)),
+        Rvalue.ArrayRepeat(value: x, count: n) => Rvalue.ArrayRepeat(value: upo(x, r), count: n),
+        Rvalue.Index(base: a, index: b) => Rvalue.Index(base: upo(a, r), index: upo(b, r)),
+        Rvalue.Compare(op: op, law: law, operand: t, a: a, b: b) => Rvalue.Compare(op: op, law: law, operand: t, a: upo(a, r), b: upo(b, r)),
+        Rvalue.Hash(operand: t, value: x) => Rvalue.Hash(operand: t, value: upo(x, r)),
+        Rvalue.Call(callee: c, args: args) => Rvalue.Call(callee: c, args: ups(args, r)),
+        Rvalue.CallIndirect(callee: c, args: args) => Rvalue.CallIndirect(callee: upo(c, r), args: ups(args, r)),
+        Rvalue.Closure(func: f, captures: cs) => Rvalue.Closure(func: f, captures: ups(cs, r)),
+        Rvalue.Capture(env: e, index: i) => Rvalue.Capture(env: up(e, r), index: i),
+        Rvalue.Primitive(op: op, elem: e, args: args) => Rvalue.Primitive(op: op, elem: e, args: ups(args, r)),
+        Rvalue.Record(ty: t, fields: fs, names: ns, locals: ls) => Rvalue.Record(ty: t, fields: fs, names: ns, locals: upi(ls, r)),
+        Rvalue.Variant(ty: t, variant: vi, vname: vn, fields: fs, names: ns, locals: ls) => Rvalue.Variant(ty: t, variant: vi, vname: vn, fields: fs, names: ns, locals: upi(ls, r)),
+        Rvalue.Field(base: b, f: f) => Rvalue.Field(base: upo(b, r), f: f),
+        Rvalue.FieldBorrow(base: b, f: f) => Rvalue.FieldBorrow(base: upo(b, r), f: f),
+        Rvalue.Payload(base: b, ty: t, variant: vi, vname: vn, field: fi, fname: fnm) => Rvalue.Payload(base: up(b, r), ty: t, variant: vi, vname: vn, field: fi, fname: fnm),
+        Rvalue.PayloadBorrow(base: b, ty: t, variant: vi, vname: vn, field: fi, fname: fnm) => Rvalue.PayloadBorrow(base: up(b, r), ty: t, variant: vi, vname: vn, field: fi, fname: fnm),
+    }
+}
+
+fn shifted(s: Stmt, r: Int) -> Stmt {
+    match s {
+        Stmt.Assign(dst: d, value: v, unwind: u) => Stmt.Assign(dst: up(d, r), value: shifted_value(v, r), unwind: u),
+        Stmt.SetField(base: b, path: path, value: v) => Stmt.SetField(base: up(b, r), path: path, value: up(v, r)),
+        Stmt.SetElement(base: b, path: path, value: v, unwind: u) => {
+            let ps: Vec[PathRef] = vec_new()
+            for x in path {
+                vec_push(ps, match x {
+                    PathRef.Field(f: _) => x,
+                    PathRef.Index(local: l, len: n) => PathRef.Index(local: up(l, r), len: n),
+                })
+            }
+            Stmt.SetElement(base: up(b, r), path: ps, value: up(v, r), unwind: u)
+        },
+        Stmt.Drop(l: l) => Stmt.Drop(l: up(l, r)),
+        Stmt.ScopeOpen(list: l, unwind: u) => Stmt.ScopeOpen(list: up(l, r), unwind: u),
+        Stmt.Spawn(list: l, callee: c, args: args, unwind: u) => Stmt.Spawn(list: up(l, r), callee: c, args: ups(args, r), unwind: u),
+        Stmt.ScopeJoin(list: l) => Stmt.ScopeJoin(list: up(l, r)),
+        Stmt.CheckFailed(unwind: _) => s,
+        Stmt.StackCheck(unwind: _) => s,
+    }
+}
+
+fn shifted_term(t: Term, r: Int) -> Term {
+    match t {
+        Term.Goto(b: _) => t,
+        Term.Branch(cond: c, then: a, other: b) => Term.Branch(cond: upo(c, r), then: a, other: b),
+        Term.Switch(scrutinee: s, ty: ty, variants: vs, names: ns, blocks: bs) => Term.Switch(scrutinee: up(s, r), ty: ty, variants: vs, names: ns, blocks: bs),
+        Term.Return(l: l) => Term.Return(l: up(l, r)),
+        Term.Unwind => t,
+        Term.Exit(o: o) => Term.Exit(o: upo(o, r)),
+    }
+}

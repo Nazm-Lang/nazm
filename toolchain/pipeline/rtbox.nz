@@ -138,18 +138,24 @@ use "@std/text"
 /// join's frame at 184, its mark at 192 and whether it was named at 200; a spawn leaves the offsets of its
 /// block's channels in the block's failure length, read only once the task has failed; and
 /// `nz.scope_join_to_at` and `nz.join_one` take the frame's channels.
-pub fn rb_abi_revision() -> Int ! {} { 71 }
+///
+/// 72 is regions (region-allocation R1, 2027-01-01): a program in which a call's whole result dies at once
+/// has the `region` unit. A frame holds a region's 40-byte header `{next free, end, chunks, boxes, bytes}`,
+/// which `nz.region_box` bumps, `nz.region_grow` gives a chunk and `nz.region_free` empties; a box made there
+/// has a count of 2^62, so `nz.box_retain` and `nz.box_release` work on it as on any other and never free it.
+/// The rest of a program without one is as it was.
+pub fn rb_abi_revision() -> Int ! {} { 72 }
 
 /// The entries the toolchain's runtime added since the freeze that LIR may import, as `runtime.nz`'s
-/// table spells a row: symbol, then signature — the box's, string equality's (ABI 64) and the byte
-/// scan's (ABI 66).
+/// table spells a row: symbol, then signature — the box's, the region's (ABI 72), string equality's
+/// (ABI 64) and the byte scan's (ABI 66).
 pub fn rb_runtime_table() -> Str ! {} {
-    "nz.box_new|plain (i64) -> ptr\nnz.box_retain|plain (ptr)\nnz.box_release|plain (ptr, ptr, i64, ptr)\nnz.str_eq|plain (ptr, ptr, i64) -> bit\nnz.str_scan|plain (ptr, i64, i64, i64) -> i64"
+    "nz.box_new|plain (i64) -> ptr\nnz.box_retain|plain (ptr)\nnz.box_release|plain (ptr, ptr, i64, ptr)\nnz.region_box|plain (ptr, i64) -> ptr\nnz.region_free|plain (ptr)\nnz.str_eq|plain (ptr, ptr, i64) -> bit\nnz.str_scan|plain (ptr, i64, i64, i64) -> i64"
 }
 
-/// The part each defines: `Boxes`, which a program reaching it needs (`Needs.boxes`), and `Strings`.
+/// The part each defines: `Boxes`, which a program reaching it needs (`Needs.boxes`), `Regions` (`Needs.regions`), and `Strings`.
 pub fn rb_runtime_parts() -> Str ! {} {
-    "nz.box_new|Boxes\nnz.box_retain|Boxes\nnz.box_release|Boxes\nnz.str_eq|Strings\nnz.str_scan|Strings"
+    "nz.box_new|Boxes\nnz.box_retain|Boxes\nnz.box_release|Boxes\nnz.region_box|Regions\nnz.region_free|Regions\nnz.str_eq|Strings\nnz.str_scan|Strings"
 }
 
 /// A box's value is at 8, after its count: no Nazm layout is aligned past 8.
@@ -358,6 +364,149 @@ fn rb_obj_small(single: Bool) -> Str {
             + "  store ptr %b, ptr %sp\n" + rb_unlock() + "  ret void\n}\n")
     }
     str_join(out, "")
+}
+
+// --- regions (region-allocation, design *R1*) ----------------------------------------------------------
+
+/// A region's header, in the frame of the function that opened it: where the next box goes (0), the end of
+/// the chunk it goes into (8), the chunks (16), how many boxes were made (24), and the chunks' bytes (32).
+/// All zero is an empty region.
+pub fn rb_region_header() -> Int ! {} { 40 }
+
+/// The smallest chunk and the largest, in bytes. A chunk is the largest power of two no larger than all
+/// before it together, between these two, so what a region holds beyond its boxes is at most what they
+/// take, a quarter of each chunk and the smallest one.
+fn rb_region_least() -> Int { 256 }
+fn rb_region_most() -> Int { 1048576 }
+
+/// How many bytes of freed chunks a thread keeps: as many as a tree of 260,000 small boxes in a program of
+/// one thread; few where there may be many threads, for what a thread keeps when it ends is lost.
+fn rb_region_kept(single: Bool) -> Int { if single { 8388608 } else { 262144 } }
+
+/// The count a region's box starts with, which no program's releases bring to 0.
+fn rb_region_count() -> Str { "4611686018427387904" }
+
+/// `nz.region_box`: a box of `n` bytes (a multiple of 8) in region `r`, its count set, one sequence counted
+/// allocated as `nz.box_new` counts it; null when there is no memory.
+fn rb_region_box(link: Str, single: Bool) -> Str {
+    "define " + link + "hidden ptr @nz.region_box(ptr %r, i64 %n) {\nentry:\n"
+        + "  %cur = load ptr, ptr %r\n"
+        + "  %endp = getelementptr i8, ptr %r, i64 8\n  %end = load ptr, ptr %endp\n"
+        + "  %ci = ptrtoint ptr %cur to i64\n  %ei = ptrtoint ptr %end to i64\n"
+        + "  %room = sub i64 %ei, %ci\n  %fits = icmp uge i64 %room, %n\n"
+        + "  br i1 %fits, label %bump, label %grow\n"
+        + "bump:\n  %next = getelementptr i8, ptr %cur, i64 %n\n  store ptr %next, ptr %r\n  br label %made\n"
+        + "grow:\n  %g = call ptr @nz.region_grow(ptr %r, i64 %n)\n"
+        + "  %none = icmp eq ptr %g, null\n  br i1 %none, label %out, label %made\n"
+        + "made:\n  %p = phi ptr [ %cur, %bump ], [ %g, %grow ]\n"
+        + "  store i64 " + rb_region_count() + ", ptr %p\n"
+        + "  %boxesp = getelementptr i8, ptr %r, i64 24\n  %boxes = load i64, ptr %boxesp\n"
+        + "  %boxes1 = add i64 %boxes, 1\n  store i64 %boxes1, ptr %boxesp\n"
+        + rb_count("c", "@nz.seq_allocated", single)
+        + "  ret ptr %p\nout:\n  ret ptr null\n}\n"
+}
+
+/// The `region` unit. `small` where the small-block heap is (§7.119): a thread keeps freed chunks, by size,
+/// and is given them back before `malloc` is asked; elsewhere each chunk is `malloc`'s and `free`'s, which
+/// under a heap limit are the counted heap's, so every chunk's bytes are reserved before it exists. `single`
+/// for a program of one thread; with more, what reaches the thread's chunks is `noinline` (§7.84).
+pub fn rb_region_unit(small: Bool, single: Bool) -> Str ! {} {
+    let tls = if single { "" } else { "thread_local " }
+    let attr = if single { "" } else { " noinline" }
+    let least = int_to_str(rb_region_least())
+    let most = int_to_str(rb_region_most())
+    let out = strs_new()
+    strs_push(out, "; Generated by nazm build. Do not edit.\nsource_filename = \"region\"\n\n"
+        + "@nz.seq_allocated = external global i64\n@nz.seq_reclaimed = external global i64\n")
+    // A chunk's size is 256 shifted by 0 to 12, which is its list.
+    if small {
+        strs_push(out, "@nz.region_spare = internal " + tls + "global [13 x ptr] zeroinitializer\n"
+            + "@nz.region_spared = internal " + tls + "global i64 0\n")
+    }
+    strs_push(out, "\ndeclare ptr @malloc(i64)\ndeclare void @free(ptr)\ndeclare i64 @llvm.ctlz.i64(i64, i1)\n\n")
+    strs_push(out, rb_region_box("", single) + "\n")
+    // A chunk is `{the one before it, its size}` and its boxes. A box larger than a quarter of the next
+    // chunk gets one of its own (its size odd), and the chunk in use stays in use: so less than a quarter
+    // of a chunk is ever left behind.
+    let take = if small {
+        "  %lz = call i64 @llvm.ctlz.i64(i64 %size, i1 true)\n  %class = sub i64 55, %lz\n"
+            + "  %slot = getelementptr [13 x ptr], ptr @nz.region_spare, i64 0, i64 %class\n"
+            + "  %spare = load ptr, ptr %slot\n  %nospare = icmp eq ptr %spare, null\n"
+            + "  br i1 %nospare, label %ask, label %reuse\n"
+            + "reuse:\n  %after = load ptr, ptr %spare\n  store ptr %after, ptr %slot\n"
+            + "  %kept = load i64, ptr @nz.region_spared\n  %kept1 = sub i64 %kept, %size\n  store i64 %kept1, ptr @nz.region_spared\n"
+            + "  br label %have\n"
+    } else { "  br label %ask\n" }
+    let have = if small { "  %chunk = phi ptr [ %spare, %reuse ], [ %new, %ask ]\n" } else { "  %chunk = phi ptr [ %new, %ask ]\n" }
+    strs_push(out, "define hidden ptr @nz.region_grow(ptr %r, i64 %n)" + attr + " {\nentry:\n"
+        + "  %chunksp = getelementptr i8, ptr %r, i64 16\n  %chunks = load ptr, ptr %chunksp\n"
+        + "  %bytesp = getelementptr i8, ptr %r, i64 32\n  %bytes = load i64, ptr %bytesp\n"
+        + "  %least = or i64 %bytes, 1\n  %hz = call i64 @llvm.ctlz.i64(i64 %least, i1 true)\n"
+        + "  %top = sub i64 63, %hz\n  %pow = shl i64 1, %top\n"
+        + "  %low = icmp ult i64 %pow, " + least + "\n  %s1 = select i1 %low, i64 " + least + ", i64 %pow\n"
+        + "  %high = icmp ugt i64 %s1, " + most + "\n  %size = select i1 %high, i64 " + most + ", i64 %s1\n"
+        + "  %quarter = lshr i64 %size, 2\n  %big = icmp ugt i64 %n, %quarter\n"
+        + "  br i1 %big, label %own, label %chunked\n"
+        + "own:\n  %obytes = add i64 %n, 16\n  %o = call ptr @malloc(i64 %obytes)\n"
+        + "  %onone = icmp eq ptr %o, null\n  br i1 %onone, label %refused, label %owned\n"
+        + "owned:\n  store ptr %chunks, ptr %o\n  %osp = getelementptr i8, ptr %o, i64 8\n"
+        + "  %odd = or i64 %obytes, 1\n  store i64 %odd, ptr %osp\n  store ptr %o, ptr %chunksp\n"
+        + "  %obytes2 = add i64 %bytes, %obytes\n  store i64 %obytes2, ptr %bytesp\n"
+        + "  %ob = getelementptr i8, ptr %o, i64 16\n  ret ptr %ob\n"
+        + "chunked:\n" + take
+        + "ask:\n  %new = call ptr @malloc(i64 %size)\n  %nnone = icmp eq ptr %new, null\n"
+        + "  br i1 %nnone, label %refused, label %have\n"
+        + "have:\n" + have
+        + "  store ptr %chunks, ptr %chunk\n  %csp = getelementptr i8, ptr %chunk, i64 8\n  store i64 %size, ptr %csp\n"
+        + "  store ptr %chunk, ptr %chunksp\n  %bytes2 = add i64 %bytes, %size\n  store i64 %bytes2, ptr %bytesp\n"
+        + "  %end = getelementptr i8, ptr %chunk, i64 %size\n  %endp = getelementptr i8, ptr %r, i64 8\n  store ptr %end, ptr %endp\n"
+        + "  %b = getelementptr i8, ptr %chunk, i64 16\n  %next = getelementptr i8, ptr %b, i64 %n\n  store ptr %next, ptr %r\n"
+        + "  ret ptr %b\n"
+        + "refused:\n  ret ptr null\n}\n\n")
+    // Every chunk given back, the boxes counted reclaimed, and the header emptied.
+    let keep = if small {
+        "keep:\n  %odd = and i64 %size, 1\n  %isown = icmp ne i64 %odd, 0\n  br i1 %isown, label %give, label %room\n"
+            + "room:\n  %kept = load i64, ptr @nz.region_spared\n  %kept1 = add i64 %kept, %size\n"
+            + "  %full = icmp ugt i64 %kept1, " + int_to_str(rb_region_kept(single)) + "\n  br i1 %full, label %give, label %spare\n"
+            + "spare:\n  store i64 %kept1, ptr @nz.region_spared\n"
+            + "  %lz = call i64 @llvm.ctlz.i64(i64 %size, i1 true)\n  %class = sub i64 55, %lz\n"
+            + "  %slot = getelementptr [13 x ptr], ptr @nz.region_spare, i64 0, i64 %class\n"
+            + "  %head = load ptr, ptr %slot\n  store ptr %head, ptr %c\n  store ptr %c, ptr %slot\n  br label %on\n"
+    } else { "keep:\n  br label %give\n" }
+    let count = if single {
+        "  %rc = load i64, ptr @nz.seq_reclaimed\n  %rc1 = add i64 %rc, %boxes\n  store i64 %rc1, ptr @nz.seq_reclaimed\n"
+    } else { "  %rc = atomicrmw add ptr @nz.seq_reclaimed, i64 %boxes monotonic\n" }
+    strs_push(out, "define hidden void @nz.region_free(ptr %r)" + attr + " {\nentry:\n"
+        + "  %chunksp = getelementptr i8, ptr %r, i64 16\n  %chunks = load ptr, ptr %chunksp\n"
+        + "  %none = icmp eq ptr %chunks, null\n  br i1 %none, label %done, label %some\n"
+        + "some:\n  %boxesp = getelementptr i8, ptr %r, i64 24\n  %boxes = load i64, ptr %boxesp\n" + count
+        + "  br label %walk\n"
+        + "walk:\n  %c = phi ptr [ %chunks, %some ], [ %before, %on ]\n  %before = load ptr, ptr %c\n"
+        + "  %sp = getelementptr i8, ptr %c, i64 8\n  %size = load i64, ptr %sp\n  br label %keep\n" + keep
+        + "give:\n  call void @free(ptr %c)\n  br label %on\n"
+        + "on:\n  %last = icmp eq ptr %before, null\n  br i1 %last, label %empty, label %walk\n"
+        + "empty:\n  store ptr null, ptr %r\n  %endp = getelementptr i8, ptr %r, i64 8\n  store ptr null, ptr %endp\n"
+        + "  store ptr null, ptr %chunksp\n  store i64 0, ptr %boxesp\n"
+        + "  %bytesp = getelementptr i8, ptr %r, i64 32\n  store i64 0, ptr %bytesp\n  br label %done\n"
+        + "done:\n  ret void\n}\n")
+    str_join(out, "")
+}
+
+/// A hosted unit's text with a copy of `nz.region_box` in place of its declaration, which the optimiser may
+/// inline and discards after (`available_externally`, as `llpost.nz` does for the reference counting): the
+/// bump is then in the clone that makes the boxes at every level and target, not only where the link
+/// optimises the whole program.
+pub fn rb_inline_region_box(unit: Str, single: Bool) -> Str ! {} {
+    let decl = "declare ptr @nz.region_box(ptr, i64)"
+    if !text_contains(unit, decl) { return unit }
+    let out = strs_new()
+    let mut counter = false
+    for line in text_split(unit, "\n") {
+        if text_starts_with(line, "@nz.seq_allocated = ") { counter = true }
+        if !text_starts_with(line, decl) { strs_push(out, line) }
+    }
+    str_join(out, "\n") + (if counter { "" } else { "@nz.seq_allocated = external global i64\n" })
+        + "declare ptr @nz.region_grow(ptr, i64)\n" + rb_region_box("available_externally ", single)
 }
 
 // --- supervision (0.12.0, `docs/internal/architecture.md` §7.122) --------------------------------------

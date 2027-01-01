@@ -401,6 +401,7 @@ fn note_needs(lo: Lo, name: Str) {
     if need != "" && need != "base" && need != "libc" && need != "heap" { hashmap_set(lo.needs, need, true); }
     // A box is freed through the sequences' release queue (`rtbox.nz`).
     if need == "boxes" { hashmap_set(lo.needs, "sequences", true); }
+    if need == "regions" { hashmap_set(lo.needs, "boxes", true); hashmap_set(lo.needs, "sequences", true); }
     hashmap_set(lo.needs, "shims", true)
     if name == "nz.stack_check" || name == "nz.stack_check_frame" { hashmap_set(lo.needs, "stack", true); }
     if name == "nz.strs_release" { hashmap_set(lo.needs, "strings", true); }
@@ -427,7 +428,7 @@ fn runtime_sym(lo: Lo, name: Str) -> Int {
 /// Whether a value of `t` lives in memory: a `Str`, a record, an enum, an array.
 fn in_memory(t: Str) -> Bool {
     let k = class(t)
-    k == "str" || k == "record" || k == "enum" || k == "array"
+    k == "str" || k == "record" || k == "enum" || k == "array" || k == "region"
 }
 
 /// The machine class of a scalar of `t`.
@@ -1166,6 +1167,9 @@ fn release_at(fx: Fx, a: Int, t: Str) {
     if k == "str" {
         let o = load(fx, "ptr", a, 16)
         rt(fx, "nz.str_release", ints_of(o))
+    } else if k == "region" {
+        // Every chunk given back, and the header emptied: freeing it again does nothing.
+        rt(fx, "nz.region_free", ints_of(a))
     } else if k == "record" || k == "enum" || k == "array" {
         let h = helper(fx.lo, "rel", t)
         let q = release_queue(fx)
@@ -1243,6 +1247,17 @@ fn box_bytes(fx: Fx, t: Str) -> Int { rb_value_offset() + size_of(fx, t) }
 fn box_fresh(fx: Fx, dst: Int, t: Str) {
     let n = iconst(fx, box_bytes(fx, t))
     let h = rt_v(fx, "nz.box_new", ints_of(n), "ptr")
+    let none = is_null(fx, h)
+    guard(fx, none, "N0406", "out of memory");
+    set(fx, dst, h);
+}
+
+/// `box_fresh_in`: a box of the region at the address `args` names (`regions.nz`): a bump in its chunk, a
+/// count no release brings to 0, and one sequence counted (`nz.region_box`).
+fn box_fresh_in(fx: Fx, dst: Int, args: Vec[Operand], t: Str) {
+    let r = arg_place(fx, args, 0)
+    let n = iconst(fx, round(box_bytes(fx, t), 8))
+    let h = rt_v(fx, "nz.region_box", ints_of2(r, n), "ptr")
     let none = is_null(fx, h)
     guard(fx, none, "N0406", "out of memory");
     set(fx, dst, h);
@@ -1404,6 +1419,19 @@ fn box_fill(fx: Fx, dst: Int, args: Vec[Operand], t: Str) {
     set(fx, dst, one);
 }
 
+/// `box_put`: `box_fill` that takes the value's own reference, its local emptied.
+fn box_put(fx: Fx, dst: Int, args: Vec[Operand], t: Str) {
+    let slot = ptr_off(fx, arg_value(fx, args, 0), rb_value_offset())
+    match vec_get(args, 1) {
+        Operand.Local(l: l) => {
+            move_into(fx, slot, l);
+        },
+        Operand.Const(c: _) => { store_element(fx, slot, args, 1, t, false); },
+    }
+    let one = iconst(fx, 1)
+    set(fx, dst, one);
+}
+
 fn primitive(fx: Fx, dst: Int, op: Str, elem: Str, args: Vec[Operand]) {
     primitive_of(fx, dst, op, elem, args)
     // In a program that supervises, a wait may observe a cancellation (SV2): the runtime has recorded
@@ -1431,6 +1459,17 @@ fn primitive_of(fx: Fx, dst: Int, op: Str, elem: Str, args: Vec[Operand]) {
     let seed_box = fx.lo.p.seed_boxes
     if op == "box_fresh" { if seed_box { seed_box_fresh(fx, dst, element(op, elem)) } else { box_fresh(fx, dst, element(op, elem)) }; return }
     if op == "box_fill" { if seed_box { seed_box_fill(fx, dst, args, element(op, elem)) } else { box_fill(fx, dst, args, element(op, elem)) }; return }
+    if op == op_box_fresh_in() {
+        // The pass never runs under `--seed-boxes` or `--layout soa`.
+        if fx.lo.p.seed_boxes || strs_len(soa_elem_fields(fx.lo, element(op, elem))) > 0 { defect(fx.lo, "a region's box that is not one block") } else { box_fresh_in(fx, dst, args, element(op, elem)) }
+        return
+    }
+    if op == op_box_put() {
+        box_put(fx, dst, args, element(op, elem))
+        return
+    }
+    // The header is zero from the function's start and after each free, which is an empty region.
+    if op == op_region_open() { return }
     if op == "box_get" && !soa_box && !seed_box { box_get(fx, dst, args, element(op, elem)); return }
     if op == op_box_get_borrow() {
         // The pass never runs under `--seed-boxes`, and a box laid out field by field owns nothing.
@@ -4577,7 +4616,8 @@ fn statement(fx: Fx, s: Stmt) {
                 if in_memory(t) {
                     let a = addr(fx, l)
                     release_at(fx, a, t);
-                    zero(fx, a, size_of(fx, t));
+                    // A region's header is emptied by its free.
+                    if class(t) != "region" { zero(fx, a, size_of(fx, t)); }
                 } else {
                     let x = get(fx, l)
                     release_value(fx, x, t);

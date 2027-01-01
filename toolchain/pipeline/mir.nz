@@ -68,6 +68,25 @@ pub enum Rvalue {
 /// writes it.
 pub fn op_box_get_borrow() -> Str ! {} { "box_get_borrow" }
 
+/// A region (`regions.nz`): the boxes of one value, made by a bump in chunks and freed all at once. Its
+/// type is `Region`: a header in the frame of the function that opens it, or, as a clone's last
+/// parameter, the address of its caller's. A `drop` of it frees every box at once.
+pub fn region_ty() -> Str ! {} { "Region" }
+
+/// `region_open()` gives a `Region` local an empty region.
+pub fn op_region_open() -> Str ! {} { "region_open" }
+
+/// `box_fresh` from the region it is handed, which is a `Region` parameter.
+pub fn op_box_fresh_in() -> Str ! {} { "box_fresh_in" }
+
+/// `box_fill` with the value moved in: its local is empty after, and no count is touched.
+pub fn op_box_put() -> Str ! {} { "box_put" }
+
+/// Whether `f` is a clone that makes its result in its caller's region: its last parameter is one.
+pub fn region_clone(f: MirFn) -> Bool ! {} {
+    f.params > 0 && f.params <= vec_len(f.locals) && vec_get(f.locals, f.params - 1).ty == region_ty()
+}
+
 /// A statement. An `unwind` of -1 is none: the operation cannot fail.
 pub enum Stmt {
     Assign(dst: Int, value: Rvalue, unwind: Int),
@@ -108,7 +127,7 @@ pub struct Block {
     term_at: Strs,
 }
 
-/// A local's type is a spelling, or `Tasks` for a scope's task list.
+/// A local's type is a spelling, `Tasks` for a scope's task list, or `Region`.
 pub struct LocalDecl {
     ty: Str,
     name: Str,
