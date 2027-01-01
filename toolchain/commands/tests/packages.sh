@@ -7,12 +7,12 @@
 # Each refusal stands beside the same command accepted, so that neither passes for the wrong reason. Keys are made here and
 # thrown away. Nothing outside OUT is written.
 set -u
-[ $# -ge 2 ] || { echo "usage: packages.sh NAZM OUT [workspace|audit|signed|scripts]..." >&2; exit 5; }
+[ $# -ge 2 ] || { echo "usage: packages.sh NAZM OUT [workspace|audit|signed|online|scripts]..." >&2; exit 5; }
 case $(uname -s) in Darwin | Linux) ;; *) echo "skipped: macOS and Linux only so far"; exit 0 ;; esac
 # Cargo's settings here ask for `main`'s result as a line of its own.
 unset NAZM_RESULT_REPORT
 nazm=$1; mkdir -p "$2"; out=$(cd "$2" && pwd -P); shift 2
-[ $# -gt 0 ] || set -- workspace audit signed scripts
+[ $# -gt 0 ] || set -- workspace audit signed online scripts
 ran=0; bad=0
 
 # `want STATUS TEXT COMMAND...`: the command ends with STATUS and what it writes holds TEXT.
@@ -363,6 +363,159 @@ signed() {
     printf 'schema = "nazm.advisory-db/1"\nupdated = "%s"\ncount = 0\n' "$(date -u +%Y-%m-%d)" > none.toml
     want 0 'no finding' "$nazm" audit . --db none.toml
     back second; want 1 'N0517' "$nazm" check --locked app
+}
+
+# A registry from a web server, which is this machine alone.
+online() {
+    if ! command -v curl > /dev/null || ! command -v python3 > /dev/null; then
+        echo "skipped: online needs \`curl\` and \`python3\`"
+        [ -z "${CI:-}" ] || bad=$((bad + 1))
+        return
+    fi
+    part online
+    for k in root pub1 stranger; do ssh-keygen -q -t ed25519 -N '' -C '' -f $k; done
+    # `/moved/` sends on to `/site/`, `/huge/` never ends; every request is written down.
+    cat > serve.py <<'PY'
+import http.server, sys
+class H(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        with open("asked", "a") as f: f.write(self.path + "\n")
+        if self.path.startswith("/moved/"):
+            self.send_response(302); self.send_header("Location", "/site/" + self.path[7:]); self.end_headers()
+        elif self.path.startswith("/huge/"):
+            self.send_response(200); self.send_header("Content-Length", "99999999"); self.end_headers()
+            self.wfile.write(b"x" * 100000)
+        else: super().do_GET()
+    def log_message(self, *a): pass
+s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+with open("port.tmp", "w") as f: f.write(str(s.server_address[1]))
+import os; os.rename("port.tmp", "port")
+s.serve_forever()
+PY
+    python3 serve.py & server=$!
+    trap 'kill "$server" 2> /dev/null' EXIT
+    for _ in $(seq 100); do [ -s port ] && break; sleep 0.1; done
+    base=http://127.0.0.1:$(cat port)
+    names() { { printf 'schema = "nazm.trust/1"\nname = "demo"\nroots = ["%s"]\n' "$(cut -d' ' -f1,2 root.pub)"; [ -z "$1" ] || printf 'url = "%s"\n' "$1"; } > app/nazm-trust.toml; }
+    fresh() { rm -rf site; cp -R "$1" site; }
+
+    for v in 1.0.0 1.1.0 2.0.0; do package shapes-$v shapes $v '' '[dependencies]' 'units = { version = "^1.0.0" }'; printf 'use "units:one.nz"\n\npub fn sides() -> Int { %s * one() }\n' "${v%%.*}" > shapes-$v/src/poly.nz; done
+    package units units 1.0.0; mkdir units/src/deep; printf 'pub fn one() -> Int { 1 }\n' > units/src/one.nz; printf 'pub fn two() -> Int { 2 }\n' > units/src/deep/two.nz
+    package other other 1.0.0; printf 'pub fn zero() -> Int { 0 }\n' > other/src/zero.nz
+    mkdir reg app
+    package app app 0.1.0 'main = "main.nz"' '' '[dependencies]' 'shapes = { version = "^1.0.0" }' '' '[registry]' 'path = "../copy"'
+    printf 'use "shapes:poly.nz"\n\nfn main() { println(sides()) }\n' > app/src/main.nz
+    names "$base/site"; cp app/nazm-trust.toml demo.trust
+    want 0 'version 1' "$nazm" registry keys reg --root-key root --name demo --add pub1.pub
+    want 0 'signed' "$nazm" registry sign reg --key pub1 --trust demo.trust --adopt
+    for p in units other shapes-1.0.0 shapes-1.1.0; do want 0 'published' "$nazm" publish $p --registry reg --key pub1 --trust demo.trust; done
+    want 0 'wrote `demo`, sequence 5' "$nazm" registry export reg --to site --trust demo.trust
+    cp -R site first
+
+    want 0 'fetched 2 index files and 3 packages' "$nazm" registry fetch app
+    want 1 '' test -e copy/index/other.toml
+    same copy/packages/units/1.0.0/src/deep/two.nz units/src/deep/two.nz
+    want 0 'fetched 0 index files and 0 packages' "$nazm" registry fetch app
+    # Everything else is done without the network.
+    rm asked
+    want 0 'wrote' "$nazm" lock app
+    want 0 'ok' "$nazm" check --locked app
+    want 0 '1' "$nazm" run --locked app
+    want 0 '' "$nazm" build --locked app -o a
+    want 1 '' test -e asked
+    cp app/nazm.lock first.lock; cp -R copy copied
+
+    # A later state brings what is new; an older one is refused, by the copy and by the lockfile alone.
+    sed 's/^version = .*/version = "1.2.0"/' shapes-1.1.0/nazm.toml > t; mv t shapes-1.1.0/nazm.toml
+    want 0 'published' "$nazm" publish shapes-1.1.0 --registry reg --key pub1 --trust demo.trust
+    want 0 'published' "$nazm" publish shapes-2.0.0 --registry reg --key pub1 --trust demo.trust
+    want 0 'sequence 7' "$nazm" registry export reg --to site --trust demo.trust
+    want 0 'fetched 1 index file and 1 package' "$nazm" registry fetch app
+    want 1 '' test -e copy/packages/shapes/2.0.0
+    want 0 '1.2.0' "$nazm" update app
+    cp -R site second; fresh first
+    want 1 'N0517' "$nazm" registry fetch app
+    rm app/nazm.lock; want 1 'is older than the copy' "$nazm" registry fetch app
+    want 0 'wrote' "$nazm" lock app; rm -r copy; want 1 'N0517' "$nazm" registry fetch app
+    fresh second; want 0 'fetched 2 index files and 4 packages' "$nazm" registry fetch app; want 0 'ok' "$nazm" check --locked app
+
+    # What the server hands out changed: nothing of it is kept, and the copy still stands.
+    hex() { sed -n 's/^digest = "blake3:\(.*\)"/\1/p' "$1" | sed -n "$2p"; }
+    units=$(hex reg/index/units.toml 1)
+    tampered() { rm -rf copy; want "${2:-1}" "$1" "$nazm" registry fetch app; want 1 '' "$nazm" check --locked app; fresh second; }
+    printf 'x' >> site/objects/$units; tampered 'N0516'
+    printf '\n' >> site/objects/$(sed -n '/"shapes"/,$s/^digest = "blake3:\(.*\)"/\1/p' site/registry.toml | head -1); tampered 'N0516'
+    printf '\n' >> site/registry.toml; tampered 'not signed by a key'
+    printf '\n' >> site/keys.toml; tampered 'not signed by a root key'
+    rm site/registry.toml.sig; tampered '404' 4
+    rm site/objects/$units; tampered '404' 4
+    rm site/registry.toml.sig; ssh-keygen -q -Y sign -n nazm-registry -f stranger site/registry.toml 2> /dev/null; tampered 'not signed by a key'
+    want 0 'fetched 2 index files and 4 packages' "$nazm" registry fetch app
+    # A copy somebody changed is mended; one that `fetch` did not make is left alone.
+    printf 'x' >> copy/packages/units/1.0.0/src/one.nz; want 1 'N0507' "$nazm" check --locked app
+    want 0 'and 1 package' "$nazm" registry fetch app; want 0 'ok' "$nazm" check --locked app
+    mv copy kept; cp -R reg copy; want 1 'was not made by' "$nazm" registry fetch app; same copy/registry.toml reg/registry.toml
+    rm -r copy; mv kept copy
+
+    # Signed by the registry and still not taken: each package is rebuilt by hand with one thing wrong.
+    cat > forge.py <<'PY'
+import os, struct, sys
+def n(b): return struct.pack("<Q", len(b)) + b
+m = open("units/nazm.toml", "rb").read(); one = b"pub fn one() -> Int { 1 }\n"
+files = {"up": [(b"../../../../out.nz", one)], "root": [(os.getcwd().encode() + b"/out.nz", one)], "dot": [(b"a/./b.nz", one)], "drive": [(b"C:x.nz", one)], "back": [(b"a\\b.nz", one)], "twice": [(b"one.nz", one), (b"one.nz", one)],
+         "order": [(b"two.nz", one), (b"one.nz", one)], "kind": [(b"run.sh", one)], "long": [(b"d" * 250 + b".nz", one)], "good": [(b"one.nz", one)], "cut": [(b"one.nz", one)], "count": [(b"one.nz", one)]}[sys.argv[1]]
+out = b"nazm.package-digest/1\0" + n(m) + b"".join(p + b"\0" + n(b) for p, b in files)
+if sys.argv[1] == "cut": out = out[:-3]
+if sys.argv[1] == "count": out = out[:-len(one) - 8] + b"\xff" * 8 + one
+open(sys.argv[2], "wb").write(out)
+# BLAKE3 of at most one chunk, which each of these is.
+assert len(out) <= 1024
+IV = [0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A, 0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19]
+def compress(cv, block, flags):
+    w = list(struct.unpack("<16I", block.ljust(64, b"\0"))); v = cv + IV[:4] + [0, 0, len(block), flags]
+    def g(a, b, c, d, x, y):
+        for m, r, t in ((x, 16, 12), (y, 8, 7)):
+            v[a] = (v[a] + v[b] + m) & 0xFFFFFFFF; e = v[d] ^ v[a]; v[d] = (e >> r | e << (32 - r)) & 0xFFFFFFFF
+            v[c] = (v[c] + v[d]) & 0xFFFFFFFF; e = v[b] ^ v[c]; v[b] = (e >> t | e << (32 - t)) & 0xFFFFFFFF
+    for _ in range(7):
+        for i, q in enumerate(((0, 4, 8, 12), (1, 5, 9, 13), (2, 6, 10, 14), (3, 7, 11, 15), (0, 5, 10, 15), (1, 6, 11, 12), (2, 7, 8, 13), (3, 4, 9, 14))): g(*q, w[2 * i], w[2 * i + 1])
+        w = [w[i] for i in (2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8)]
+    return [v[i] ^ v[i + 8] for i in range(8)]
+cv = IV; blocks = [out[i:i + 64] for i in range(0, len(out), 64)]
+for i, b in enumerate(blocks): cv = compress(cv, b, (1 if i == 0 else 0) | (10 if i == len(blocks) - 1 else 0))
+print(struct.pack("<8I", *cv).hex())
+PY
+    fresh second; cp -R reg forged; cp -R copy held
+    for kind in up root dot drive back twice order kind long cut count good; do
+        digest=$(python3 forge.py $kind object)
+        [ ${#digest} = 64 ] || want 0 'a digest' echo "forge.py $kind: $digest"
+        sed "s/$units/$digest/" reg/index/units.toml > forged/index/units.toml
+        "$nazm" registry sign forged --key pub1 --trust demo.trust --adopt > /dev/null 2>&1
+        cp forged/keys.toml* forged/registry.toml* site/; mv object site/objects/$digest
+        cp forged/index/units.toml site/objects/$(sed -n '/"units"/,$s/^digest = "blake3:\(.*\)"/\1/p' site/registry.toml | head -1)
+        rm -rf copy; rm -f app/nazm.lock
+        if [ $kind = good ]; then want 0 'and 4 packages' "$nazm" registry fetch app; want 0 'wrote' "$nazm" lock app; else want 1 'N0514' "$nazm" registry fetch app; fi
+    done
+    want 1 '' test -e out.nz
+    [ -z "$(find . -name out.nz)" ] || want 0 'no file outside the package' find . -name out.nz
+    fresh second; rm -rf copy app/nazm.lock; want 0 'and 4 packages' "$nazm" registry fetch app; want 0 'wrote' "$nazm" lock app
+
+    # The address: no redirection, no unending answer, and nothing but https beyond this machine.
+    names "$base/moved"; want 4 'the server answered 302' "$nazm" registry fetch app
+    names "$base/huge"; want 4 '/huge/keys.toml' "$nazm" registry fetch app
+    for url in http://example.invalid/r ftp://127.0.0.1/r file:///tmp/r http://127.0.0.1.example.invalid/r http://127.0.0.1@example.invalid/r https:///r 'https://example.invalid/r?x' https://example.invalid/r/ '-K x'; do
+        names "$url"; want 1 '`url` is not' "$nazm" registry fetch app; want 1 '`url` is not' "$nazm" check --locked app
+    done
+    names ''; want 1 'has no `url`' "$nazm" registry fetch app
+    want 0 'ok' "$nazm" check --locked app
+    rm app/nazm-trust.toml; want 1 'N0516' "$nazm" registry fetch app
+    names "$base/site"
+    # A workspace's copy is the root's.
+    printf 'schema = "nazm.workspace/1"\nmembers = ["app"]\n\n[registry]\npath = "ours"\n' > nazm-workspace.toml; mv app/nazm-trust.toml .
+    want 0 'and 4 packages' "$nazm" registry fetch app; want 0 'wrote' "$nazm" lock .; want 0 '1' "$nazm" run --locked .
+    kill "$server"; wait "$server" 2> /dev/null; trap - EXIT
+    want 4 'nazm: `http' "$nazm" registry fetch .
+    want 0 '1' "$nazm" run --locked .
 }
 
 # What other tools run when a package is built, each set to leave a mark.

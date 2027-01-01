@@ -4083,7 +4083,7 @@ Fifteen N31 mutations, and seven in its closure (area 30).
 
 **Limitation** · A package is built from its `nazm.toml` and `nazm.lock` (N46), resolved by a
 backtracking resolver that explains a refusal (N90) against a **local** registry (N56): no remote
-registry or network source. A registry may be signed and several packages may share a workspace and its
+public registry. A registry may be signed and fetched from a web server, and several packages may share a workspace and its
 lockfile, in the Nazm toolchain only (2027-01-01, `xtask/tests/nazm_tools.rs`). A declared root — a `nazm.root`
 marker, `--source-root` or a package directory — fixes where a module's durable identity is
 relative to; without one, the source root is derived from the file named (N3). The compiler
@@ -4096,7 +4096,7 @@ once here. N3 settled what that means for identity rather than closing it: a mod
 under two names gets **no** durable key, in either implementation, so the two cannot
 disagree about one (`spec.md`, *Durable identity*).
 
-**Next dependency** · A remote registry source (`openspec/changes/packages`, D); the
+**Next dependency** · A public registry (`openspec/changes/packages`, D.3); the
 compiler written in Nazm reading manifests.
 
 **Accepted when** · A project builds from a manifest and the two resolvers agree on

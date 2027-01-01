@@ -757,8 +757,8 @@ pub fn pkg_sources(io: IoCap, root: Str, rels: Strs, paths: Strs) -> Int {
     0
 }
 
-// A package's BLAKE3 over its manifest and its sources: `blake3:` and the hex.
-pub fn pkg_digest(io: IoCap, manifest: Str, source_root: Str) -> Str {
+// What a package's digest is taken over, which is also the form it is fetched in: its manifest, then each source's path, length and bytes.
+pub fn pkg_archive(io: IoCap, manifest: Str, source_root: Str) -> Str {
     let rels = strs_new()
     let paths = strs_new()
     pkg_sources(io, source_root, rels, paths)
@@ -768,8 +768,11 @@ pub fn pkg_digest(io: IoCap, manifest: Str, source_root: Str) -> Str {
         let bytes = if ut_read_error(io, strs_get(paths, i), false) == "" { read_file(strs_get(paths, i)) } else { "" }
         strs_push(parts, strs_get(rels, i) + str_from_byte(0) + le64(str_len(bytes)) + bytes)
     }
-    "blake3:" + blake3_hex(bytes_from_str(str_join(parts, "")))
+    str_join(parts, "")
 }
+
+// A package's BLAKE3 over its manifest and its sources: `blake3:` and the hex.
+pub fn pkg_digest(io: IoCap, manifest: Str, source_root: Str) -> Str { pkg_bytes_digest(pkg_archive(io, manifest, source_root)) }
 
 // --- the resolver -----------------------------------------------------------------------------------------------------
 

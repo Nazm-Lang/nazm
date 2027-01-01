@@ -112,7 +112,14 @@ BASE/objects/HEX                                                    an index fil
    and bytes. The file's BLAKE3 is the package's digest, and the format has no links, modes or compression to abuse.
 3. An online registry is always signed: no `nazm-trust.toml`, no use. Plain HTTP only to this machine.
 4. `[registry] path` cannot name it without a new manifest key, which released toolchains refuse. It goes in `nazm-trust.toml` as
-   `url`. Fetched files go to a directory with the local registry's layout, and the checks of C read that.
+   `url`.
+5. **One command fetches:** `nazm registry fetch` fills the directory `[registry]` names, in a local registry's layout, and the checks
+   of C read that. `lock`, `update` and builds stay offline. It fetches each index the project can reach and every version a requirement
+   allows, which is more than one answer needs and enough for any. The four signed files are checked first and put in place
+   last, so a fetch cut short leaves a copy that is refused and then mended.
+6. **The copy does not go back** to an older state than it holds, lockfile or none. `fetch` writes only in a directory it made.
+7. **`curl`** carries the bytes: no redirection, no settings of the user's, limits on size and time.
+8. `nazm registry export` writes the files. Objects are written before the state that names them.
 
 ## Compared
 - **Cargo:** an index of one file a package, with checksums, `yanked` the only thing that changes

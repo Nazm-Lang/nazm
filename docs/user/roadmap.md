@@ -469,7 +469,7 @@ repository, or a deliberate non-goal; none is promised, and none blocks the rele
 | A verified optimizer, more proof systems | blocked / research | no proof assistant here; formal evidence is bounded model checking (area 19) |
 | New architectures and platform ports | post-release track | each needs a machine or emulator to run on; x86_64 Linux first (`support.md`) |
 | Database and HTTP frameworks, networking | post-release track | the standard library has no network authority yet (area 16) |
-| A public package registry | post-release track | the registry is local and may be signed; a remote source comes first (`openspec/changes/packages`, D) |
+| A public package registry | post-release track | the registry may be signed and fetched from a web server; no public one exists (`openspec/changes/packages`, D.3) |
 | Multi-agent semantic collaboration, deterministic replay | research | the semantic tooling (snapshots, deltas, patches) is the substrate; neither is designed |
 | A second GPU provider | blocked | no Metal or SPIR-V toolchain here (area 21) |
 | sBPF / Solana execution | blocked | no sBPF toolchain or validator (area 34) |

@@ -19,8 +19,8 @@
 - [x] C.5 Tests and mutation entries; documents
 
 ## D. The registry online
-- [ ] D.1 `nazm registry export`: `objects/`
-- [ ] D.2 The client, tested against this machine only
+- [x] D.1 `nazm registry export`: `objects/`
+- [x] D.2 The client, tested against this machine only
 - [ ] D.3 The public registry and database: the project owner's decision
 
 ## E. No code at build or install

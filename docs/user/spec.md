@@ -82,7 +82,7 @@ historical wording: where a section's own sentence was superseded, the class nam
 | `http` | EXPERIMENTAL | track C of the 1.0 domains (`openspec/changes/v1-every-domain`): `@std/http`, HTTP/1.1 over TCP; stable at track C's gate |
 | `tls` | EXPERIMENTAL | track C of the 1.0 domains (`openspec/changes/v1-every-domain`): `@std/tls` and the runtime's `tls` part; the API and its defaults stable at track C's gate, the engine per platform never promised |
 | `workspaces` | EXPERIMENTAL | `openspec/changes/packages`, A: the file, `--member` and the one lockfile |
-| `signed-registry` | EXPERIMENTAL | `openspec/changes/packages`, C: its files and `nazm.lock/3`; stable no sooner than a registry online has used them |
+| `signed-registry` | EXPERIMENTAL | `openspec/changes/packages`, C and D: its files, `nazm.lock/3` and what a web server holds; stable no sooner than a public registry has used them |
 | `audit` | EXPERIMENTAL | `openspec/changes/packages`, B: the database's format and `nazm.audit/1` |
 | `no-build-scripts` | STABLE 1.0 | a package runs no code when it is locked, checked, built or published |
 | `calendar-time` | EXPERIMENTAL | track C, C4: `@std/time`'s calendar, RFC 3339 and durations as text; stable at track C's gate |
@@ -4303,7 +4303,9 @@ roots = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleExampleExampleExampleExamp
 | **Limits** | 1 MiB an index, 10,000 files and 64 MiB a package, 240 bytes a path; no `\`, `:` or control character in one |
 | **The registry's side** | `nazm registry keys DIR --root-key KEY --name NAME --add PUB` makes the list (`--revoke PUB` later, `--old-root PUB` for a new root key); `nazm registry sign DIR --key KEY --trust FILE` signs the state (`--adopt` for what no signature covers yet, printing it; `--expires-days`, 90); `nazm publish` and `nazm yank` need `--key` and `--trust`, and check the registry before they sign |
 | **Names** | A signed registry takes no new name that differs from one it holds only by `-` or `_`, `0` for `o` or `1` for `l` (`N0512`) |
-| **Not claimed** | That a package is good: the registry signs, its authors do not |
+| **From a web server** | `url = "https://HOST/PATH"` in `nazm-trust.toml`, and `nazm registry fetch DIR`, which fills the directory `[registry]` names with the index files and packages the project can need. The signatures are checked before what they cover is asked for, and every object against its BLAKE3. No other command uses the network for a registry: `nazm lock` and a build read the copy. `curl` fetches; no redirection is followed, and `http` is for this machine only. It writes over no directory that it did not make |
+| **To a web server** | `nazm registry export DIR --to OUT --trust FILE` writes plain files: the signed four, and `objects/HEX`, each named by its BLAKE3 |
+| **Not claimed** | That a package is good: the registry signs, its authors do not. That a public registry exists: `nazm` names none |
 
 ### Security advisories: `nazm audit`
 <!-- id: audit -->

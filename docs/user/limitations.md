@@ -398,11 +398,12 @@ can, since R1.5 D11, from the system's libraries); one Nazm library per C progra
   open: a Nazm program cannot ask for its own path, so on macOS and Windows a `nazm` started by a full path from
   something other than a shell (another program's `exec`, an IDE) with its `bin/` not on `PATH` still needs
   `NAZM_LIBEXEC`; the archive's `INSTALL.txt` keeps saying to put `bin/` on `PATH`.
-- A local registry and four requirement forms (N56); no remote registry or network source, no
-  features or pre-releases, one version per package. A registry may be signed by whoever runs it, not by a package's
+- A local registry and four requirement forms (N56); no public registry, and a remote one
+  (`nazm registry fetch`) only if it is signed, no features or pre-releases, one version per package. A registry may be signed by whoever runs it, not by a package's
   author; one signature is enough, no public log shows that everybody is given the same state, and the first `nazm lock`
   has nothing to compare it with. A project without `nazm-trust.toml` checks digests only. Only `check`, `build` and `run`
-  take a registry's packages. Signatures need `ssh-keygen`
+  take a registry's packages. Signatures need `ssh-keygen`, and fetching `curl`; neither is tested on Windows. A server
+  that asks for a password is not supported
   (area 26). *Narrowed in N56:* until then, path dependencies only. *Narrowed in N90:* resolution
   backtracks, bounded at 10,000 candidates — past the bound it refuses saying it stopped, which is
   not a proof that no answer exists — and `nazm update` exists.

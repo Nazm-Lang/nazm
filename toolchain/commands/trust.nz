@@ -20,11 +20,13 @@ pub fn state_file() -> Str { "registry.toml" }
 fn keys_space() -> Str { "nazm-registry-keys" }
 fn state_space() -> Str { "nazm-registry" }
 
-// The project's word: the registry's name and the root keys it takes. `ok` 1 where it was read.
+// The project's word: the registry's name, the root keys it takes, and where its copy is fetched from ("" where that is not said). `ok` 1
+// where it was read.
 pub struct Trust {
     ok: Ints,
     name: Strs,
     roots: Strs,
+    url: Strs,
 }
 
 // The registry's keys: its name, the list's version, and each signing key with whether it is revoked.
@@ -100,15 +102,33 @@ fn toml_bad(t: Toml) -> Str {
     if tm_ok(t) { "" } else if tm_message(t) != "" { tm_message(t) } else { "TOML this `nazm` does not read: " + tm_why(t) }
 }
 
+// Whether `url` names a host by itself, in the clear: `http` only to this machine (`loopback`).
+pub fn loopback(url: Str) -> Bool {
+    for host in ["http://127.0.0.1", "http://localhost", "http://[::1]"] {
+        if ut_starts(url, host) && (str_len(url) == str_len(host) || str_byte(url, str_len(host)) == 47 || str_byte(url, str_len(host)) == 58) { return true }
+    }
+    false
+}
+
+fn url_ok(url: Str) -> Bool {
+    if !loopback(url) && (!ut_starts(url, "https://") || str_len(url) < 9 || str_byte(url, 8) == 47) { return false }
+    for i in 0..str_len(url) {
+        let b = str_byte(url, i)
+        let plain = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 || b == 46 || b == 95 || b == 126 || b == 47 || b == 58 || b == 37
+        if !plain && b != 91 && b != 93 { return false }
+    }
+    str_len(url) <= 1000 && !ut_ends(url, "/")
+}
+
 pub fn trust_read(io: IoCap, path: Str, d: Dgs) -> Trust {
-    let r = Trust(ok: ints_new(), name: strs_new(), roots: strs_new())
+    let r = Trust(ok: ints_new(), name: strs_new(), roots: strs_new(), url: strs_new())
     ints_push(r.ok, 0)
     let why = strs_new()
     let t = tm_parse(bounded(io, path, 65536, why))
     let o = ints_new()
     if strs_len(why) == 0 && toml_bad(t) != "" { strs_push(why, toml_bad(t)) }
     if strs_len(why) == 0 {
-        let e = read_struct(t, 0, fields("schema", "name", "roots", "", "", ""), "ssa", flags("111"), o)
+        let e = read_struct(t, 0, fields("schema", "name", "roots", "url", "", ""), "ssas", flags("1110"), o)
         if e != "" { strs_push(why, e) }
     }
     if strs_len(why) == 0 && schema_bad(t, o, "nazm.trust/1") != "" { strs_push(why, schema_bad(t, o, "nazm.trust/1")) }
@@ -122,6 +142,8 @@ pub fn trust_read(io: IoCap, path: Str, d: Dgs) -> Trust {
             k = tm_next(t, k)
         }
         if strs_len(r.roots) == 0 { strs_push(why, "`roots` names no key") }
+        strs_push(r.url, if ints_get(o, 3) >= 0 { tm_text(t, ints_get(o, 3)) } else { "" })
+        if ints_get(o, 3) >= 0 && !url_ok(strs_get(r.url, 0)) { strs_push(why, "`url` is not `https://HOST/PATH`, without a user, a query or a last `/`") }
     }
     if strs_len(why) > 0 {
         signed_bad(d, "`" + path + "`: " + strs_get(why, 0))

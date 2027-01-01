@@ -9,14 +9,30 @@ use "workspace.nz"
 
 // Whether any package of the path packages from `roots` asks the registry for one. What is wrong with them is said by the resolution.
 fn hd_asks(io: IoCap, roots: Strs) -> Bool {
+    let names = strs_new()
+    hd_asked(io, roots, names, strs_new(), dgs_new())
+    strs_len(names) > 0
+}
+
+// What they ask it for: each name with its requirement.
+pub fn hd_asked(io: IoCap, roots: Strs, names: Strs, reqs: Strs, d: Dgs) -> Int {
     let f = found_new()
-    let d = dgs_new()
     for i in 0..strs_len(roots) { visit(io, f, d, strs_get(roots, i), "", "", "") }
     for i in 0..vec_len(f.mf) {
         let m = vec_get(f.mf, i)
-        for k in 0..ints_len(m.d_kind) { if ints_get(m.d_kind, k) == 1 { return true } }
+        for k in 0..ints_len(m.d_kind) {
+            if ints_get(m.d_kind, k) != 1 { continue }
+            strs_push(names, strs_get(m.d_name, k))
+            strs_push(reqs, strs_get(m.d_ver, k))
+        }
     }
-    false
+    0
+}
+
+// The registry the package in `own` names for itself, or "".
+pub fn hd_registry(io: IoCap, own: Str) -> Str {
+    let m = mf_parse(read_file(ut_join(own, "nazm.toml")), "", dgs_new())
+    if ints_get(m.has_registry, 0) == 1 { pkg_join(own, strs_get(m.registry, 0)) } else { "" }
 }
 
 // `graph_resolve_roots` of the package, member or workspace in `dir`. `today` is the day versions are chosen on (days since 1970), or -1
@@ -42,10 +58,7 @@ pub fn hd_resolve(io: IoCap, proc: ProcessCap, sp: SpawnCap, dir: Str, today: In
     if dgs_len(d) > 0 { return graph_resolve_roots(io, strs_new(), 0 - 1, at, true, "", tr_none(), dropping, names, d) }
     let mut tr = tr_none()
     if own != "" && hd_asks(io, roots) {
-        if !ws_ok(w) {
-            let m = mf_parse(read_file(ut_join(own, "nazm.toml")), "", dgs_new())
-            if ints_get(m.has_registry, 0) == 1 { registry = pkg_join(own, strs_get(m.registry, 0)) }
-        }
+        if !ws_ok(w) { registry = hd_registry(io, own) }
         if registry != "" { tr = trust_check(io, proc, sp, at, registry, today, d) }
     }
     let before = dgs_len(d)

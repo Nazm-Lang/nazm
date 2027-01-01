@@ -3,6 +3,7 @@
 
 use "@std/time"
 use "cli.nz"
+use "fetch.nz"
 use "group.nz"
 use "pkg.nz"
 use "trust.nz"
@@ -29,6 +30,15 @@ pub fn registry_group() -> Group {
     cli_numeric(s, e)
     cli_flag(s, "", "adopt", "Sign what the registry holds though no signature vouches for it, or it differs from what was signed; each such package is printed", "")
     grp_add(g, s)
+    let f = cli_command("registry fetch", "Bring the project's copy of its registry up to date from the `url` in `nazm-trust.toml`: the index and the packages it can need. "
+            + "No other command of `nazm` that reads a registry uses the network", "")
+    cli_positional(f, "DIR", false, false, true, "The package, member or workspace; the current directory unless given", "")
+    grp_add(g, f)
+    let x = cli_command("registry export", "Write a signed registry as the files a web server hands to `nazm registry fetch`", "")
+    cli_positional(x, "DIR", true, false, true, "The registry's directory", "")
+    cli_required_option(x, "to", "OUT", true, "The directory to write; what it holds already is kept")
+    cli_required_option(x, "trust", "FILE", true, "A `nazm-trust.toml` that names this registry and its root keys")
+    grp_add(g, x)
     g
 }
 
@@ -150,7 +160,16 @@ pub fn registry_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, 
     let i = grp_route(io, g, 1)
     let c = grp_kid(g, i)
     cli_from(c, 2)
-    if i == 0 { rg_keys(io, proc, sp, c) } else { rg_sign(io, proc, sp, tm, c) }
+    if i == 0 { return rg_keys(io, proc, sp, c) }
+    if i == 1 { return rg_sign(io, proc, sp, tm, c) }
+    cli_parse(io, c)
+    let d = dgs_new()
+    let why = strs_new()
+    let said = if i == 2 { ft_fetch(io, proc, sp, if cli_present(c, 0) { cli_value(c, 0) } else { "." }, rg_today(tm), d, why) } else { ft_export(io, proc, sp, cli_value(c, 0), cli_value(c, 1), cli_value(c, 2), d, why) }
+    if dgs_len(d) > 0 { return rg_report(io, d) }
+    if strs_len(why) > 0 { return rg_fail(io, strs_get(why, 0), 4) }
+    eprint("nazm: " + said + nl())
+    0
 }
 
 // What a command that changes a registry has to sign with: nothing (`keys.ok` 0) where the registry is not signed.
