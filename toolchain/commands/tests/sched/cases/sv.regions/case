@@ -1,0 +1,4 @@
+# region-allocation R1: regions open in a task that fails, is killed or ends: every frame's region is freed as it unwinds, one of them with a tree half made; nothing is live at the end
+main prog.nz
+builds llvm0 llvm2 nazm0 nazm2 interp
+run matrix - exact expect.1 NAZM_MEMORY_REPORT=1

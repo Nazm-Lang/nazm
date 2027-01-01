@@ -1,0 +1,311 @@
+// Regions (region-allocation, `toolchain/pipeline/regions.nz`): calls whose whole result is made in a
+// region and freed at once, and beside them the calls and the makers the pass must leave as they are. The
+// memory report counts what it counted without the pass. `toolchain/pipeline/tests/expected.txt` holds
+// what is decided for each function and call here, and why.
+
+enum Tree { Leaf, Node(left: Box[Tree], right: Box[Tree]) }
+
+enum List { Nil, Cons(head: Int, tail: Box[List]) }
+
+enum Named { Nil, Cons(name: Str, tail: Box[Named]) }
+
+enum Wide { Nil, Cons(row: Row, tail: Box[Wide]) }
+
+enum Rope[T] { End, Link(value: T, next: Box[Rope[T]]) }
+
+struct Row { at: Int, cells: [Int; 40] }
+
+struct Pair { first: Tree, second: Tree, size: Int }
+
+enum Expr { Num(value: Int), Sum(terms: Terms), Neg(of: Box[Expr]) }
+
+enum Terms { End, Term(head: Box[Expr], rest: Box[Terms]) }
+
+// --- makers ---------------------------------------------------------------------------------------
+
+fn make(depth: Int) -> Tree {
+    if depth > 0 {
+        Tree.Node(left: box_new(make(depth - 1)), right: box_new(make(depth - 1)))
+    } else {
+        Tree.Leaf
+    }
+}
+
+// Built in a loop, each turn's list put into the next one's box.
+fn upto(n: Int) -> List {
+    let mut l = List.Nil
+    for i in 0..n { l = List.Cons(head: i, tail: box_new(l)) }
+    l
+}
+
+// A record of two trees, made by calls.
+fn pair(depth: Int) -> Pair { Pair(first: make(depth), second: make(depth + 1), size: depth) }
+
+// Of any type: a maker where it is of numbers, and none where it is of strings.
+fn rope[T](x: T, n: Int) -> Rope[T] { if n == 0 { Rope.End } else { Rope.Link(value: x, next: box_new(rope(x, n - 1))) } }
+
+// Two functions that make each other's boxes.
+fn expr(n: Int) -> Expr {
+    if n <= 0 { Expr.Num(value: 1) } else if n % 3 == 0 { Expr.Neg(of: box_new(expr(n - 1))) } else { Expr.Sum(terms: terms(n - 1, 2)) }
+}
+
+fn terms(n: Int, k: Int) -> Terms {
+    if k == 0 { Terms.End } else { Terms.Term(head: box_new(expr(n)), rest: box_new(terms(n, k - 1))) }
+}
+
+// Boxes larger than the first chunks, and than a quarter of any near them.
+fn rows(n: Int) -> Wide {
+    if n == 0 { return Wide.Nil }
+    let mut r = Row(at: n, cells: [0; 40])
+    r.cells[n % 40] = n
+    Wide.Cons(row: r, tail: box_new(rows(n - 1)))
+}
+
+// One box is not worth a region.
+fn single(n: Int) -> Tree { Tree.Node(left: box_new(Tree.Leaf), right: box_new(Tree.Leaf)) }
+
+// Looks at the tree it has made before it gives it on.
+fn measured(depth: Int) -> Tree {
+    let l = make(depth)
+    let n = check(l)
+    if n > 20 { Tree.Node(left: box_new(l), right: box_new(Tree.Leaf)) } else { Tree.Node(left: box_new(l), right: box_new(make(n % 3))) }
+}
+
+// Reads one tree, in a region of its own, to choose the one it makes.
+fn chosen(depth: Int) -> Tree { if check(make(depth)) % 4 == 3 { make(depth + 1) } else { Tree.Leaf } }
+
+// No makers: one drops a tree it made, one may, one gives a box twice, one has strings, one returns what
+// it is given, one puts a box of its parameter's in, one reads its tree back out of a box.
+fn wasteful(depth: Int) -> Tree {
+    let mut t = make(depth)
+    t = make(depth - 1)
+    t
+}
+
+fn either(depth: Int) -> Tree {
+    let a = make(depth)
+    let b = make(depth + 1)
+    if depth % 2 == 0 { a } else { b }
+}
+
+fn twice(depth: Int) -> Tree {
+    let b = box_new(make(depth))
+    Tree.Node(left: b, right: b)
+}
+
+fn names(n: Int) -> Named { if n == 0 { Named.Nil } else { Named.Cons(name: "n" + int_to_str(n), tail: box_new(names(n - 1))) } }
+
+fn id(t: Tree) -> Tree { t }
+
+fn above(t: Tree, n: Int) -> Tree { if n == 0 { t } else { Tree.Node(left: box_new(above(t, n - 1)), right: box_new(Tree.Leaf)) } }
+
+fn inside(depth: Int) -> Tree {
+    let b = box_new(make(depth))
+    box_get(b)
+}
+
+fn kept(depth: Int, into: Vec[Tree]) -> Tree {
+    let t = make(depth)
+    vec_push(into, t)
+    t
+}
+
+// --- readers --------------------------------------------------------------------------------------
+
+fn check(t: Tree) -> Int {
+    match t {
+        Tree.Leaf => 1,
+        Tree.Node(left: l, right: r) => 1 + check(box_get(l)) + check(box_get(r)),
+    }
+}
+
+fn total(l: List) -> Int {
+    match l {
+        List.Nil => 0,
+        List.Cons(head: h, tail: t) => h + total(box_get(t)),
+    }
+}
+
+fn value(e: Expr) -> Int {
+    match e {
+        Expr.Num(value: n) => n,
+        Expr.Sum(terms: ts) => sum(ts),
+        Expr.Neg(of: x) => 0 - value(box_get(x)),
+    }
+}
+
+fn sum(ts: Terms) -> Int {
+    match ts {
+        Terms.End => 0,
+        Terms.Term(head: h, rest: r) => value(box_get(h)) + sum(box_get(r)),
+    }
+}
+
+fn cells(w: Wide) -> Int {
+    match w {
+        Wide.Nil => 0,
+        Wide.Cons(row: r, tail: t) => r.cells[r.at % 40] + cells(box_get(t)),
+    }
+}
+
+fn length(l: Named) -> Int {
+    match l {
+        Named.Nil => 0,
+        Named.Cons(name: n, tail: t) => str_len(n) + length(box_get(t)),
+    }
+}
+
+fn knots[T](r: Rope[T]) -> Int {
+    match r {
+        Rope.End => 0,
+        Rope.Link(value: _, next: x) => 1 + knots(box_get(x)),
+    }
+}
+
+fn left_box(t: Tree) -> Box[Tree] {
+    match t {
+        Tree.Leaf => box_new(Tree.Leaf),
+        Tree.Node(left: l, right: _) => l,
+    }
+}
+
+// --- calls given a region -------------------------------------------------------------------------
+
+// A tree read and dropped, in a loop and beside one that lives through it.
+fn rounds(n: Int) -> Int {
+    let keep = make(4)
+    let mut total = 0
+    for i in 0..n { total += check(make(i % 5)) }
+    total * 1000 + check(keep)
+}
+
+// Dropped on each way out, by `return`, `continue` and `break` too.
+fn ways(n: Int) -> Int {
+    let mut out = 0
+    for i in 0..n {
+        let t = make(i % 4)
+        if i == 2 { continue }
+        if i == 6 { return out * 10 + check(t) }
+        if i == 9 { break }
+        out += check(t)
+    }
+    out
+}
+
+// Two names for one tree, and a part of it read through a name of its own.
+fn names_of(depth: Int) -> Int {
+    let a = make(depth)
+    let b = a
+    let n = match b {
+        Tree.Leaf => 0,
+        Tree.Node(left: l, right: _) => check(box_get(l)),
+    }
+    n * 100 + check(a)
+}
+
+// A region opened while another is, in a function that makes trees itself.
+fn nested(depth: Int) -> Int {
+    let outer = make(depth)
+    let mut total = check(outer)
+    if depth > 0 { total += nested(depth - 1) * 2 }
+    total
+}
+
+// Two trees at once, compared.
+fn same(a: Int, b: Int) -> Bool { make(a) == make(b) }
+
+// A failure on the way, by `?`.
+fn tried(s: Str) -> Result[Int, Str] {
+    let t = make(3)
+    let n = text_parse_int(s)?
+    Result.Ok(value: n + check(t))
+}
+
+// --- calls left as they are -----------------------------------------------------------------------
+
+fn given_back(depth: Int) -> Int { check(id(make(depth))) }
+
+fn part_out(depth: Int) -> Int { check(box_get(left_box(make(depth)))) }
+
+fn in_vector(depth: Int) -> Int {
+    let all: Vec[Tree] = vec_new()
+    vec_push(all, make(depth))
+    let again = make(depth + 1)
+    vec_push(all, again)
+    check(vec_get(all, 0)) * 100 + check(vec_get(all, 1))
+}
+
+fn in_record(depth: Int) -> Int {
+    let t = make(depth)
+    let p = Pair(first: t, second: t, size: 1)
+    check(p.first) + check(p.second) + p.size
+}
+
+fn captured(depth: Int) -> Int {
+    let t = make(depth)
+    let f = fn() -> Int { check(t) }
+    f()
+}
+
+// A part that lives on when the tree it is of has gone.
+fn part_lives(depth: Int) -> Int {
+    let mut t = make(depth)
+    let l = left_box(t)
+    t = Tree.Leaf
+    check(t) + check(box_get(l))
+}
+
+fn part_kept(depth: Int) -> Int {
+    let mut rest = make(depth)
+    let mut n = 0
+    for i in 0..depth {
+        rest = match rest {
+            Tree.Leaf => Tree.Leaf,
+            Tree.Node(left: l, right: _) => box_get(l),
+        }
+        n = n * 10 + check(rest) % 10
+    }
+    n
+}
+
+// Sometimes another tree.
+fn sometimes(depth: Int) -> Int {
+    let mut t = Tree.Leaf
+    if depth % 2 == 0 { t = make(depth) }
+    check(t)
+}
+
+fn deferred(out: OutCap, depth: Int) -> Int ! {io} {
+    defer { println("done") }
+    check(make(depth))
+}
+
+fn main(out: OutCap) -> Int ! {io} {
+    println(f"rounds {rounds(25)}")
+    println(f"ways {ways(3)} {ways(6)} {ways(20)}")
+    println(f"list {total(upto(1000))} {total(upto(0))}")
+    let p = pair(3)
+    println(f"pair {check(p.first) + check(p.second) + p.size}")
+    println(f"expr {value(expr(11))} {value(expr(0))}")
+    println(f"rows {cells(rows(300))}")
+    println(f"rope {knots(rope(3, 10))} {knots(rope(Row(at: 1, cells: [1; 40]), 7))} {knots(rope("s", 2))}")
+    println(f"single {check(single(1))}")
+    println(f"measured {check(measured(2))} {check(measured(5))}")
+    println(f"chosen {check(chosen(1))} {check(chosen(0))}")
+    println(f"wasteful {check(wasteful(4))} either {check(either(2))} {check(either(3))} twice {check(twice(3))}")
+    println(f"names {length(names(12))} {names_of(5)}")
+    println(f"nested {nested(6)} same {same(5, 5)} {same(4, 5)}")
+    println(f"above {check(above(make(2), 3))} inside {check(inside(3))}")
+    let all: Vec[Tree] = vec_new()
+    println(f"kept {check(kept(3, all))} {vec_len(all)}")
+    for s in ["4", "x"] {
+        match tried(s) {
+            Result.Ok(value: n) => { println(f"tried {n}") },
+            Result.Err(error: e) => { println("tried: failed") },
+        }
+    }
+    println(f"left {given_back(3)} {part_out(3)} {in_vector(2)} {in_record(2)} {captured(3)}")
+    println(f"parts {part_lives(4)} {part_kept(4)} {sometimes(2)} {sometimes(3)}")
+    println(deferred(out, 3))
+    0
+}

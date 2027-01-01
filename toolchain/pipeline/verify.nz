@@ -2,8 +2,12 @@
 //
 // Two passes per function: structure and typing over every statement and terminator, then a
 // forward dataflow over the locals that own something — no read of an empty local, no overwrite
-// of an owned one, nothing still owned at a `return` or an `unwind`. It reads MIR and the type
-// table and nothing else, and never changes either.
+// of an owned one, nothing still owned at a `return` or an `unwind`. A borrow (a field borrow, a
+// borrowed payload or `box_get`) is followed in the same dataflow: it stands from its read until what
+// it was borrowed from is dropped, moved, assigned or written into, and is not read after that. This
+// is worked out here forwards from the reads, where `borrows.nz` works backwards from the uses, and
+// asks that pass nothing. The boxes of a region are followed by a third pass (`region_uses`), which asks
+// `regions.nz` nothing. It reads MIR and the type table and nothing else, and never changes either.
 //
 // Not yet checked, for want of facts `nazm.core-ir/2` does not carry: a primitive's argument and
 // result types (the built-ins' signature table is the checker's), and the signatures of function
@@ -174,16 +178,19 @@ fn rvalue(v: Vx, value: Rvalue, want: Str, arm: Str) -> Str {
         },
         Rvalue.Field(base: b, f: f) => field_read(v, b, f, want),
         Rvalue.FieldBorrow(base: b, f: f) => field_read(v, b, f, want),
-        Rvalue.Payload(base: b, ty: t, variant: vi, vname: _, field: fi, fname: _) => {
-            if value_ty(v, b) != t { return "a payload read from something that is not its enum" }
-            if arm != int_to_str(b) + "." + int_to_str(vi) {
-                return "a payload of variant " + int_to_str(vi) + " read outside the arm that matched it"
-            }
-            let ft = field_ty(v.tt, t, int_to_str(vi) + "." + int_to_str(fi))
-            if ft != "" && !eq_ty(ft, want) { "a payload read into a local of another type" } else { "" }
-        },
+        Rvalue.Payload(base: b, ty: t, variant: vi, vname: _, field: fi, fname: _) => payload_read(v, b, t, vi, fi, want, arm),
+        Rvalue.PayloadBorrow(base: b, ty: t, variant: vi, vname: _, field: fi, fname: _) => payload_read(v, b, t, vi, fi, want, arm),
         _ => "",
     }
+}
+
+fn payload_read(v: Vx, b: Int, t: Str, vi: Int, fi: Int, want: Str, arm: Str) -> Str {
+    if value_ty(v, b) != t { return "a payload read from something that is not its enum" }
+    if arm != int_to_str(b) + "." + int_to_str(vi) {
+        return "a payload of variant " + int_to_str(vi) + " read outside the arm that matched it"
+    }
+    let ft = field_ty(v.tt, t, int_to_str(vi) + "." + int_to_str(fi))
+    if ft != "" && !eq_ty(ft, want) { "a payload read into a local of another type" } else { "" }
 }
 
 fn field_read(v: Vx, b: Operand, f: FieldRef, want: Str) -> Str {
@@ -319,8 +326,9 @@ fn structure(v: Vx) {
 // --- ownership -----------------------------------------------------------------------------------
 
 /// The state of one tracked local: 0 empty, 1 owned, 2 either (two paths disagreed), 3 empty because
-/// a `move` took its value (on every path; a `drop` of it then is a defect, design *M*). A block's
-/// entry state is a `Bytes` of them, or none yet.
+/// a `move` took its value (on every path; a `drop` of it then is a defect, design *M*). A borrow's
+/// 1 is standing, and 4 is that what it was borrowed from is gone. A block's entry state is a `Bytes`
+/// of them, or none yet.
 fn st_join(into: Bytes, from: Bytes) -> Bool {
     let mut changed = false
     for i in 0..bytes_len(into) {
@@ -335,8 +343,8 @@ fn st_join(into: Bytes, from: Bytes) -> Bool {
     changed
 }
 
-/// Whether a state is empty: never filled or dropped (0), or moved out (3).
-fn empty(s: Int) -> Bool { s == 0 || s == 3 }
+/// Whether a state is empty: never filled or dropped (0), moved out (3), or a borrow of what is gone (4).
+fn empty(s: Int) -> Bool { s == 0 || s == 3 || s == 4 }
 
 fn st_copy(s: Bytes) -> Bytes {
     let out = bytes_new(bytes_len(s))
@@ -349,6 +357,8 @@ struct Ox {
     /// A local's tracked index, or -1.
     index: Ints,
     borrowed: Ints,
+    /// The tracked borrows taken from each local, directly or through other borrows.
+    lent: Vec[Ints],
     bi: Int,
 }
 
@@ -362,7 +372,14 @@ fn read(o: Ox, st: Bytes, l: Int, what: Str) {
     let s = Int(bytes_get(st, i))
     if s == 0 { report(o.v, "bb" + int_to_str(o.bi) + ": " + what + " _" + int_to_str(l) + " when it is empty"); }
     if s == 3 { report(o.v, "bb" + int_to_str(o.bi) + ": " + what + " _" + int_to_str(l) + " after a move took its value"); }
-    if s == 2 { report(o.v, "bb" + int_to_str(o.bi) + ": " + what + " _" + int_to_str(l) + " when it may be empty"); }
+    if s == 2 { report(o.v, "bb" + int_to_str(o.bi) + ": " + what + " _" + int_to_str(l) + (if is_borrowed(o, l) { " when what it is borrowed from may be gone" } else { " when it may be empty" })); }
+    if s == 4 { report(o.v, "bb" + int_to_str(o.bi) + ": " + what + " _" + int_to_str(l) + " after what it is borrowed from is gone"); }
+}
+
+/// What `l` holds is dropped, moved, replaced or written into: no borrow taken from it stands.
+fn gone(o: Ox, st: Bytes, l: Int) {
+    if l < 0 || l >= vec_len(o.lent) { return }
+    for y in vec_get(o.lent, l) { if Int(bytes_get(st, tracked(o, y))) != 0 { set(o, st, y, 4) } }
 }
 
 fn set(o: Ox, st: Bytes, l: Int, s: Int) {
@@ -425,9 +442,154 @@ fn rvalue_reads(value: Rvalue) -> Ints {
         Rvalue.Field(base: b, f: _) => { one(b, out); },
         Rvalue.FieldBorrow(base: b, f: _) => { one(b, out); },
         Rvalue.Payload(base: b, ty: _, variant: _, vname: _, field: _, fname: _) => ints_push(out, b),
+        Rvalue.PayloadBorrow(base: b, ty: _, variant: _, vname: _, field: _, fname: _) => ints_push(out, b),
         _ => {},
     }
     out
+}
+
+/// The local a borrow reads from, -1 for a constant, or -2 when `value` is no borrow.
+fn lender(value: Rvalue) -> Int {
+    let from = ints_new()
+    match value {
+        Rvalue.FieldBorrow(base: b, f: _) => { one(b, from); },
+        Rvalue.PayloadBorrow(base: b, ty: _, variant: _, vname: _, field: _, fname: _) => { ints_push(from, b); },
+        Rvalue.Primitive(op: op, elem: _, args: args) => {
+            if op != op_box_get_borrow() { return 0 - 2 }
+            operand_reads(args, from);
+        },
+        _ => { return 0 - 2 },
+    }
+    if ints_len(from) == 1 { ints_get(from, 0) } else { 0 - 1 }
+}
+
+/// For each local, the borrows in `index` taken from it, directly or through other borrows.
+fn lent_of(f: MirFn, index: Ints) -> Vec[Ints] {
+    let n = vec_len(f.locals)
+    let out: Vec[Ints] = vec_new()
+    let from: Vec[Ints] = vec_new()
+    for i in 0..n {
+        vec_push(out, ints_new())
+        vec_push(from, ints_new())
+    }
+    for b in f.blocks {
+        for s in b.stmts {
+            match s {
+                Stmt.Assign(dst: d, value: value, unwind: _) => {
+                    let l = lender(value)
+                    if l >= 0 && l < n { ints_push(vec_get(from, d), l) }
+                },
+                _ => {},
+            }
+        }
+    }
+    for y in 0..n {
+        if ints_get(index, y) >= 0 && ints_len(vec_get(from, y)) > 0 {
+            let seen = ints_new()
+            let work = ints_new()
+            for x in vec_get(from, y) { ints_push(work, x) }
+            while ints_len(work) > 0 {
+                let x = ints_pop(work)
+                let mut have = false
+                for z in seen { if z == x { have = true } }
+                if !have {
+                    ints_push(seen, x)
+                    if x != y { ints_push(vec_get(out, x), y) }
+                    for z in vec_get(from, x) { ints_push(work, z) }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// What a borrowed payload or `box_get` may be used for (region-allocation, design *P1*): nothing that
+/// keeps it, moves it or gives it up. It is no parameter and no capture, and only borrows assign it.
+fn borrow_uses(v: Vx) {
+    let f = v.f
+    let is = ints_new()
+    for i in 0..vec_len(f.locals) { ints_push(is, 0) }
+    let mut any = false
+    for b in f.blocks {
+        for s in b.stmts {
+            match s {
+                Stmt.Assign(dst: d, value: Rvalue.PayloadBorrow(base: _, ty: _, variant: _, vname: _, field: _, fname: _), unwind: _) => {
+                    ints_set(is, d, 1)
+                    any = true
+                },
+                Stmt.Assign(dst: d, value: Rvalue.Primitive(op: op, elem: _, args: args), unwind: _) => {
+                    if op == op_box_get_borrow() {
+                        if lender(Rvalue.Primitive(op: op, elem: "", args: args)) < 0 { report(v, "borrows from a box that is not a local"); }
+                        ints_set(is, d, 1)
+                        any = true
+                    }
+                },
+                _ => {},
+            }
+        }
+    }
+    if !any { return }
+    for i in 0..f.params { if ints_get(is, i) == 1 { report(v, "borrows into parameter _" + int_to_str(i)); } }
+    for c in f.captures { if c >= 0 && c < ints_len(is) && ints_get(is, c) == 1 { report(v, "borrows into capture _" + int_to_str(c)); } }
+    for bi in 0..vec_len(f.blocks) {
+        let b = vec_get(f.blocks, bi)
+        for s in b.stmts {
+            match s {
+                Stmt.Assign(dst: d, value: value, unwind: _) => {
+                    if ints_get(is, d) == 1 && lender(value) == 0 - 2 { report(v, "bb" + int_to_str(bi) + ": assigns borrowed _" + int_to_str(d) + " a value of its own"); }
+                    match value {
+                        Rvalue.Call(callee: _, args: _) => {},
+                        Rvalue.Field(base: _, f: _) => {},
+                        Rvalue.FieldBorrow(base: _, f: _) => {},
+                        Rvalue.Payload(base: _, ty: _, variant: _, vname: _, field: _, fname: _) => {},
+                        Rvalue.PayloadBorrow(base: _, ty: _, variant: _, vname: _, field: _, fname: _) => {},
+                        Rvalue.Compare(op: _, law: _, operand: _, a: _, b: _) => {},
+                        Rvalue.Hash(operand: _, value: _) => {},
+                        // A copy takes a reference of its own.
+                        Rvalue.Copy(l: _) => {},
+                        // `ownership` says it: a borrow is never moved.
+                        Rvalue.Move(l: _) => {},
+                        Rvalue.Record(ty: _, fields: _, names: _, locals: ls) => { for l in ls { keeps(v, is, bi, l, "stores") } },
+                        Rvalue.Variant(ty: _, variant: _, vname: _, fields: _, names: _, locals: ls) => { for l in ls { keeps(v, is, bi, l, "stores") } },
+                        Rvalue.Primitive(op: op, elem: _, args: args) => {
+                            if op != "box_get" && op != op_box_get_borrow() {
+                                let ls = ints_new()
+                                operand_reads(args, ls);
+                                for l in ls { keeps(v, is, bi, l, "hands `" + op + "`") }
+                            }
+                        },
+                        _ => { for l in rvalue_reads(value) { keeps(v, is, bi, l, "keeps") } },
+                    }
+                },
+                Stmt.SetField(base: base, path: _, value: value) => {
+                    keeps(v, is, bi, base, "writes into");
+                    keeps(v, is, bi, value, "stores");
+                },
+                Stmt.SetElement(base: base, path: _, value: value, unwind: _) => {
+                    keeps(v, is, bi, base, "writes into");
+                    keeps(v, is, bi, value, "stores");
+                },
+                Stmt.Spawn(list: _, callee: _, args: args, unwind: _) => {
+                    let ls = ints_new()
+                    operand_reads(args, ls);
+                    for l in ls { keeps(v, is, bi, l, "gives a task") }
+                },
+                _ => {},
+            }
+        }
+        match term_of(b) {
+            Term.Return(l: l) => { keeps(v, is, bi, l, "returns"); },
+            Term.Exit(o: Operand.Local(l: l)) => { keeps(v, is, bi, l, "exits with"); },
+            Term.Branch(cond: Operand.Local(l: l), then: _, other: _) => { keeps(v, is, bi, l, "branches on"); },
+            _ => {},
+        }
+    }
+}
+
+fn keeps(v: Vx, is: Ints, bi: Int, l: Int, what: Str) {
+    if l >= 0 && l < ints_len(is) && ints_get(is, l) == 1 {
+        report(v, "bb" + int_to_str(bi) + ": " + what + " borrowed _" + int_to_str(l));
+    }
 }
 
 fn is_borrowed(o: Ox, l: Int) -> Bool {
@@ -468,6 +630,11 @@ fn next_block(f: MirFn, work: Ints) -> Int {
     b
 }
 
+/// What is wrong with leaving while `l` is not empty.
+fn still(v: Vx, l: Int) -> Str {
+    if local_ty(v, l) == region_ty() { "region _" + int_to_str(l) + " may still be open" } else { "_" + int_to_str(l) + " may still own a value (a leak)" }
+}
+
 fn ownership(v: Vx) {
     let f = v.f
     let borrowed = ints_new()
@@ -475,7 +642,7 @@ fn ownership(v: Vx) {
     for b in f.blocks {
         for s in b.stmts {
             match s {
-                Stmt.Assign(dst: d, value: Rvalue.FieldBorrow(base: _, f: _), unwind: _) => ints_set(borrowed, d, 1),
+                Stmt.Assign(dst: d, value: value, unwind: _) => { if lender(value) != 0 - 2 { ints_set(borrowed, d, 1) } },
                 _ => {},
             }
         }
@@ -484,13 +651,14 @@ fn ownership(v: Vx) {
     let of_index = ints_new()
     for i in 0..vec_len(f.locals) {
         let t = vec_get(f.locals, i).ty
-        if i >= f.params && ints_get(borrowed, i) == 0 && (t == "Tasks" || managed(v.tt, t)) {
+        if i >= f.params && (t == "Tasks" || managed(v.tt, t)) {
             ints_push(index, ints_len(of_index))
             ints_push(of_index, i)
         } else {
             ints_push(index, 0 - 1)
         }
     }
+    let lent = lent_of(f, index)
     let n = vec_len(f.blocks)
     let entry: Vec[Bytes] = vec_new()
     let have = ints_new()
@@ -512,7 +680,7 @@ fn ownership(v: Vx) {
         let bi = next_block(f, work)
         let b = vec_get(f.blocks, bi)
         let st = st_copy(vec_get(entry, bi))
-        let o = Ox(v: v, index: index, borrowed: borrowed, bi: bi)
+        let o = Ox(v: v, index: index, borrowed: borrowed, lent: lent, bi: bi)
         for s in b.stmts {
             let u = stmt_unwind(s)
             if u >= 0 { flow(entry, have, work, u, st) }
@@ -525,25 +693,41 @@ fn ownership(v: Vx) {
                             if is_borrowed(o, l) { report(v, "bb" + int_to_str(bi) + ": moves borrowed _" + int_to_str(l)); }
                             read(o, st, l, "moves");
                             set(o, st, l, 3);
+                            gone(o, st, l);
                         },
                         Rvalue.Copy(l: l) => { read(o, st, l, "copies"); },
+                        Rvalue.Primitive(op: op, elem: _, args: args) => {
+                            // A `box_put` takes its value as a move does.
+                            if op == op_box_put() && vec_len(args) == 2 {
+                                let l = last_local(args)
+                                if l >= 0 && l < f.params { report(v, "bb" + int_to_str(bi) + ": moves parameter _" + int_to_str(l)); }
+                                if is_borrowed(o, l) { report(v, "bb" + int_to_str(bi) + ": moves borrowed _" + int_to_str(l)); }
+                                set(o, st, l, 3);
+                                gone(o, st, l);
+                            }
+                        },
                         Rvalue.Record(ty: _, fields: _, names: _, locals: ls) => {
                             for l in ls {
                                 read(o, st, l, "moves");
                                 set(o, st, l, 0);
+                                gone(o, st, l);
                             }
                         },
                         Rvalue.Variant(ty: _, variant: _, vname: _, fields: _, names: _, locals: ls) => {
                             for l in ls {
                                 read(o, st, l, "moves");
                                 set(o, st, l, 0);
+                                gone(o, st, l);
                             }
                         },
                         _ => {},
                     }
+                    gone(o, st, d);
                     let i = tracked(o, d)
                     if i >= 0 {
-                        if !empty(Int(bytes_get(st, i))) { report(v, "bb" + int_to_str(bi) + ": overwrites _" + int_to_str(d) + " while it may still own a value"); }
+                        if !is_borrowed(o, d) && !empty(Int(bytes_get(st, i))) {
+                            if local_ty(v, d) == region_ty() { report(v, "bb" + int_to_str(bi) + ": opens region _" + int_to_str(d) + ", which may still be open"); } else { report(v, "bb" + int_to_str(bi) + ": overwrites _" + int_to_str(d) + " while it may still own a value"); }
+                        }
                         bytes_set(st, i, UInt8(1))
                     }
                 },
@@ -551,11 +735,15 @@ fn ownership(v: Vx) {
                     read(o, st, base, "writes a field of");
                     read(o, st, value, "moves");
                     set(o, st, value, 0);
+                    gone(o, st, base);
+                    gone(o, st, value);
                 },
                 Stmt.SetElement(base: base, path: _, value: value, unwind: _) => {
                     read(o, st, base, "writes an element of");
                     read(o, st, value, "moves");
                     set(o, st, value, 0);
+                    gone(o, st, base);
+                    gone(o, st, value);
                 },
                 Stmt.Drop(l: l) => {
                     if is_borrowed(o, l) { report(v, "bb" + int_to_str(bi) + ": drops borrowed _" + int_to_str(l)); }
@@ -566,6 +754,7 @@ fn ownership(v: Vx) {
                         report(v, "bb" + int_to_str(bi) + ": drops _" + int_to_str(l) + " after a move took its value");
                     }
                     set(o, st, l, 0);
+                    gone(o, st, l);
                 },
                 Stmt.ScopeOpen(list: l, unwind: _) => {
                     let i = tracked(o, l)
@@ -593,15 +782,15 @@ fn ownership(v: Vx) {
                 read(o, st, l, "returns");
                 let returned = tracked(o, l)
                 for i in 0..bytes_len(st) {
-                    if i != returned && !empty(Int(bytes_get(st, i))) {
-                        report(v, "bb" + int_to_str(bi) + ": returns while _" + int_to_str(ints_get(of_index, i)) + " may still own a value (a leak)");
+                    if i != returned && !is_borrowed(o, ints_get(of_index, i)) && !empty(Int(bytes_get(st, i))) {
+                        report(v, "bb" + int_to_str(bi) + ": returns while " + still(v, ints_get(of_index, i)));
                     }
                 }
             },
             Term.Unwind => {
                 for i in 0..bytes_len(st) {
-                    if !empty(Int(bytes_get(st, i))) {
-                        report(v, "bb" + int_to_str(bi) + ": unwinds while _" + int_to_str(ints_get(of_index, i)) + " may still own a value (a leak)");
+                    if !is_borrowed(o, ints_get(of_index, i)) && !empty(Int(bytes_get(st, i))) {
+                        report(v, "bb" + int_to_str(bi) + ": unwinds while " + still(v, ints_get(of_index, i)));
                     }
                 }
             },
@@ -609,6 +798,519 @@ fn ownership(v: Vx) {
         }
         for x in successors(t) { flow(entry, have, work, x, st) }
     }
+}
+
+// --- regions ---------------------------------------------------------------------------------------
+
+/// What a function does with regions (region-allocation, design *R1*): where the boxes each local can
+/// hold were made, as a set in an `Int`. Bit 0 is anywhere but a region, bit 1 a region freed since, and
+/// each `Region` local has one from bit 2 on. `whole` is the same for the locals that are a call's whole
+/// result, by a move or a copy.
+struct Gx {
+    v: Vx,
+    /// Each `Region` local's bit, else 0; the last parameter's among them in a clone.
+    bit: Ints,
+    /// The `Region` parameter, or -1.
+    from: Int,
+    /// Each type's `within`.
+    types: HashMap[Str, HashMap[Str, Bool]],
+    lent: Ints,
+    bi: Int,
+    /// Whether what is wrong is said: once the sets have settled.
+    say: Bool,
+}
+
+/// Every type a value of `t` is made of, itself among them; `?` where that is not known.
+fn within(g: Gx, t: Str) -> HashMap[Str, Bool] {
+    match hashmap_get(g.types, t) {
+        Some(s) => { return s },
+        None => {},
+    }
+    let out: HashMap[Str, Bool] = hashmap_new()
+    hashmap_set(out, t, true)
+    let todo = strs_new()
+    strs_push(todo, t)
+    while strs_len(todo) > 0 {
+        let x = strs_pop(todo)
+        let s = spell(x)
+        let parts = if s.kind == "record" || s.kind == "enum" { fields_of(g.v.tt, x) } else { s.args }
+        if s.kind == "unknown" || s.kind == "param" || x == "TaskStart" || x == "TaskHandle" || text_starts_with(x, "Select") { hashmap_set(out, "?", true) }
+        for y in parts {
+            if !hashmap_has(out, y) {
+                hashmap_set(out, y, true)
+                strs_push(todo, y)
+            }
+        }
+    }
+    hashmap_set(g.types, t, out)
+    out
+}
+
+fn a_box(t: Str) -> Bool {
+    let s = spell(t)
+    s.kind == "vec" && s.head == "Box"
+}
+
+/// Whether a value of `t` can come to hold a box of a value of `of`.
+fn can_keep(g: Gx, t: Str, of: Str) -> Bool {
+    let a = within(g, t)
+    if hashmap_has(a, "?") { return true }
+    let b = within(g, of)
+    for x in hashmap_keys(b) { if a_box(x) && hashmap_has(a, x) { return true } }
+    hashmap_has(b, "?") && managed(g.v.tt, t)
+}
+
+/// Whether boxes are all that a value of `t` owns, so that nothing is lost when none of it is released.
+fn owns_boxes_only(g: Gx, t: Str) -> Bool {
+    for x in hashmap_keys(within(g, t)) {
+        let k = spell(x).kind
+        if x == "?" || k != "record" && k != "enum" && k != "array" && !a_box(x) && managed(g.v.tt, x) { return false }
+    }
+    true
+}
+
+fn wrong(g: Gx, what: Str) { if g.say { report(g.v, "bb" + int_to_str(g.bi) + ": " + what); } }
+
+fn named(g: Gx, set: Int) -> Str {
+    for l in 0..ints_len(g.bit) { if ints_get(g.bit, l) != 0 && set & ints_get(g.bit, l) != 0 { return "region _" + int_to_str(l) } }
+    "a region"
+}
+
+/// The regions of a set, a freed one among them.
+fn in_regions(set: Int) -> Int { set - (set & 1) }
+
+fn holds_of(at: Ints, l: Int) -> Int { if l >= 0 && l < ints_len(at) { ints_get(at, l) } else { 0 } }
+
+/// The locals an rvalue reads, moves and copies.
+fn all_reads(value: Rvalue) -> Ints {
+    let out = rvalue_reads(value)
+    match value {
+        Rvalue.Copy(l: l) => { ints_push(out, l); },
+        Rvalue.Move(l: l) => { ints_push(out, l); },
+        Rvalue.Record(ty: _, fields: _, names: _, locals: ls) => { for l in ls { ints_push(out, l) } },
+        Rvalue.Variant(ty: _, variant: _, vname: _, fields: _, names: _, locals: ls) => { for l in ls { ints_push(out, l) } },
+        _ => {},
+    }
+    out
+}
+
+/// A use that keeps what it is given: refused for a value of a region.
+fn keeps_region(g: Gx, at: Ints, ls: Ints, what: Str) {
+    for l in ls { if in_regions(holds_of(at, l)) != 0 { wrong(g, what + " _" + int_to_str(l) + ", which is in " + named(g, holds_of(at, l))); } }
+}
+
+/// A call: what it is given of a region it must not be able to keep, by its types. A clone's boxes are in
+/// the region it is handed, a call's else in none.
+fn called(g: Gx, at: Ints, callee: Int, args: Vec[Operand]) -> Int {
+    let h = vec_get(g.v.p.fns, callee)
+    let ls = ints_new()
+    for a in args { ints_push(ls, match a {
+        Operand.Local(l: l) => l,
+        Operand.Const(c: _) => 0 - 1,
+    }) }
+    for k in 0..ints_len(ls) {
+        let l = ints_get(ls, k)
+        if in_regions(holds_of(at, l)) != 0 {
+            let t = local_ty(g.v, l)
+            let name = "_" + int_to_str(l) + ", which is in " + named(g, holds_of(at, l))
+            if h.foreign != "" { wrong(g, "gives a foreign function " + name); }
+            if can_keep(g, h.ret, t) { wrong(g, "gives `" + h.name + "`, whose result can keep it, " + name); }
+            for j in 0..h.params { if j != k && can_keep(g, vec_get(h.locals, j).ty, t) { wrong(g, "gives `" + h.name + "`, where another argument can keep it, " + name); } }
+        }
+    }
+    if region_clone(h) { holds_of(g.bit, last_local(args)) } else { 1 }
+}
+
+/// The local a call's last argument is, which for a clone is the region; -1 for none.
+fn last_local(args: Vec[Operand]) -> Int {
+    if vec_len(args) == 0 { return 0 - 1 }
+    match vec_get(args, vec_len(args) - 1) {
+        Operand.Local(l: l) => l,
+        Operand.Const(c: _) => 0 - 1,
+    }
+}
+
+/// Where the boxes of what `value` gives are, having checked what it does with the ones it is given.
+fn made_where(g: Gx, at: Ints, d: Int, value: Rvalue) -> Int {
+    let mut of = 0
+    for l in all_reads(value) { of = of | holds_of(at, l) }
+    match value {
+        Rvalue.Call(callee: c, args: args) => called(g, at, c, args),
+        Rvalue.Primitive(op: op, elem: e, args: args) => {
+            let ls = ints_new()
+            operand_reads(args, ls);
+            if op == op_region_open() {
+                if vec_len(args) != 0 || holds_of(g.bit, d) == 0 || d < g.v.f.params { wrong(g, "opens _" + int_to_str(d) + ", which is no region of its own"); }
+                return 0
+            }
+            if op == op_box_fresh_in() {
+                if ints_len(ls) != 1 || ints_get(ls, 0) != g.from { wrong(g, "makes a box in a region that is not its caller's"); }
+                if !a_box(local_ty(g.v, d)) || !eq_ty(strs_get(spell(local_ty(g.v, d)).args, 0), e) { wrong(g, "makes a region's box of `" + e + "` in _" + int_to_str(d) + ", which is another type"); }
+                if !owns_boxes_only(g, e) || !owns_boxes_only(g, local_ty(g.v, d)) { wrong(g, "makes a region's box whose value owns more than boxes"); }
+                return if g.from >= 0 { ints_get(g.bit, g.from) } else { 0 }
+            }
+            if op == "box_get" || op == op_box_get_borrow() { return of }
+            if (op == "box_fill" || op == op_box_put()) && ints_len(ls) >= 1 {
+                // What is never released may hold nothing that has to be.
+                let box = holds_of(at, ints_get(ls, 0))
+                let x = if ints_len(ls) == 2 { holds_of(at, ints_get(ls, 1)) } else { 0 }
+                if x != 0 && x != box { wrong(g, "fills _" + int_to_str(ints_get(ls, 0)) + (if in_regions(box) != 0 { ", a box of a region, with a value that is not all of " + named(g, box) } else { " with a value of " + named(g, x) })); }
+                if in_regions(box) != 0 && box & 1 != 0 { wrong(g, "fills _" + int_to_str(ints_get(ls, 0)) + ", which may be a box of " + named(g, box) + " or of none"); }
+                return 0
+            }
+            keeps_region(g, at, ls, "hands `" + op + "`");
+            1
+        },
+        Rvalue.CallIndirect(callee: _, args: _) => {
+            keeps_region(g, at, rvalue_reads(value), "gives a function value");
+            1
+        },
+        Rvalue.Closure(func: c, captures: _) => {
+            keeps_region(g, at, rvalue_reads(value), "captures");
+            if c >= 0 && c < vec_len(g.v.p.fns) && region_clone(vec_get(g.v.p.fns, c)) { wrong(g, "makes a function value of `" + vec_get(g.v.p.fns, c).name + "`, which takes a region"); }
+            1
+        },
+        Rvalue.Capture(env: _, index: _) => 1,
+        Rvalue.Copy(l: _) => of,
+        Rvalue.Move(l: _) => of,
+        Rvalue.Record(ty: _, fields: _, names: _, locals: _) => of,
+        Rvalue.Variant(ty: _, variant: _, vname: _, fields: _, names: _, locals: _) => of,
+        Rvalue.Array(elems: _) => of,
+        Rvalue.ArrayRepeat(value: _, count: _) => of,
+        Rvalue.Index(base: _, index: _) => of,
+        Rvalue.Field(base: _, f: _) => of,
+        Rvalue.FieldBorrow(base: _, f: _) => of,
+        Rvalue.Payload(base: _, ty: _, variant: _, vname: _, field: _, fname: _) => of,
+        Rvalue.PayloadBorrow(base: _, ty: _, variant: _, vname: _, field: _, fname: _) => of,
+        // A comparison, a hash, arithmetic, a constant: no box of anyone's.
+        _ => 1,
+    }
+}
+
+/// `l` read or dropped: not after its region.
+fn alive(g: Gx, at: Ints, l: Int, what: Str) {
+    if holds_of(at, l) & 2 != 0 { wrong(g, what + " _" + int_to_str(l) + " after its region is freed"); }
+}
+
+/// One statement: `at` and `whole` become what they are after it.
+fn region_step(g: Gx, at: Ints, whole: Ints, s: Stmt) {
+    match s {
+        Stmt.Assign(dst: d, value: value, unwind: _) => {
+            for l in all_reads(value) { alive(g, at, l, "reads"); }
+            let to = made_where(g, at, d, value)
+            let mut all = 0
+            match value {
+                Rvalue.Call(callee: c, args: _) => { if region_clone(vec_get(g.v.p.fns, c)) { all = to } },
+                Rvalue.Copy(l: l) => { all = holds_of(whole, l) },
+                Rvalue.Move(l: l) => {
+                    all = holds_of(whole, l)
+                    region_empty(at, whole, l);
+                },
+                Rvalue.Record(ty: _, fields: _, names: _, locals: ls) => { for l in ls { region_empty(at, whole, l) } },
+                Rvalue.Variant(ty: _, variant: _, vname: _, fields: _, names: _, locals: ls) => { for l in ls { region_empty(at, whole, l) } },
+                Rvalue.Primitive(op: op, elem: _, args: args) => { if op == op_box_put() && last_local(args) >= 0 { region_empty(at, whole, last_local(args)); } },
+                _ => {},
+            }
+            ints_set(at, d, if managed(g.v.tt, local_ty(g.v, d)) && ints_get(g.bit, d) == 0 { to } else { 0 })
+            ints_set(whole, d, all)
+        },
+        Stmt.SetField(base: b, path: _, value: x) => {
+            alive(g, at, b, "writes into");
+            alive(g, at, x, "reads");
+            keeps_region(g, at, two(b, x), "writes");
+            region_empty(at, whole, x);
+        },
+        Stmt.SetElement(base: b, path: _, value: x, unwind: _) => {
+            alive(g, at, b, "writes into");
+            alive(g, at, x, "reads");
+            keeps_region(g, at, two(b, x), "writes");
+            region_empty(at, whole, x);
+        },
+        Stmt.Spawn(list: _, callee: c, args: args, unwind: _) => {
+            let ls = ints_new()
+            operand_reads(args, ls);
+            keeps_region(g, at, ls, "gives a task");
+            if c >= 0 && c < vec_len(g.v.p.fns) && region_clone(vec_get(g.v.p.fns, c)) { wrong(g, "starts a task with a region"); }
+        },
+        Stmt.Drop(l: l) => {
+            let r = holds_of(g.bit, l)
+            if r == 0 {
+                alive(g, at, l, "drops");
+                region_empty(at, whole, l);
+            } else {
+                if l < g.v.f.params { wrong(g, "frees region _" + int_to_str(l) + ", which is its caller's"); }
+                for x in 0..ints_len(at) {
+                    if ints_get(at, x) & r != 0 { ints_set(at, x, ints_get(at, x) - r | 2) }
+                    if ints_get(whole, x) & r != 0 { ints_set(whole, x, ints_get(whole, x) - r) }
+                }
+            }
+        },
+        _ => {},
+    }
+}
+
+fn two(a: Int, b: Int) -> Ints {
+    let out = ints_new()
+    ints_push(out, a)
+    ints_push(out, b)
+    out
+}
+
+fn region_empty(at: Ints, whole: Ints, l: Int) {
+    ints_set(at, l, 0)
+    ints_set(whole, l, 0)
+}
+
+/// Flow one state into another; whether it grew.
+fn region_join(into: Ints, from: Ints) -> Bool {
+    if ints_len(into) == 0 {
+        for x in from { ints_push(into, x) }
+        return true
+    }
+    let mut more = false
+    for i in 0..ints_len(from) {
+        let x = ints_get(into, i) | ints_get(from, i)
+        if x != ints_get(into, i) {
+            ints_set(into, i, x)
+            more = true
+        }
+    }
+    more
+}
+
+/// The regions of a function (region-allocation, design *R1*): a value of one is not used after it is
+/// freed, does not leave the function but into what its caller's region is for, and is not given to
+/// anything that can keep it; a region's box is filled with nothing that has to be released; a region is
+/// freed right after the drop of its value, and every box a clone makes in its caller's reaches its
+/// result, so a region holds no more than the value.
+fn region_uses(v: Vx) {
+    let f = v.f
+    let n = vec_len(f.locals)
+    let bit = ints_new()
+    let lent = ints_new()
+    let mut many = 0
+    for l in f.locals {
+        if l.ty == region_ty() { many += 1 }
+        if many > 60 {
+            report(v, "has more than 60 regions");
+            return
+        }
+        ints_push(bit, if l.ty == region_ty() { 1 << (many + 1) } else { 0 })
+        ints_push(lent, 0)
+    }
+    let from = if region_clone(f) { f.params - 1 } else { 0 - 1 }
+    let mut any = many > 0
+    for b in f.blocks {
+        for s in b.stmts {
+            match s {
+                Stmt.Assign(dst: d, value: value, unwind: _) => {
+                    if lender(value) != 0 - 2 { ints_set(lent, d, 1) }
+                    match value {
+                        Rvalue.Primitive(op: op, elem: _, args: _) => { if op == op_region_open() || op == op_box_fresh_in() { any = true } },
+                        _ => {},
+                    }
+                },
+                _ => {},
+            }
+        }
+    }
+    if !any { return }
+    let g0 = Gx(v: v, bit: bit, from: from, types: hashmap_new(), lent: lent, bi: 0, say: true)
+    let said = strs_len(v.out)
+    region_places(g0);
+    if strs_len(v.out) > said { return }
+    let at: Vec[Ints] = vec_new()
+    let whole: Vec[Ints] = vec_new()
+    for b in f.blocks {
+        vec_push(at, ints_new())
+        vec_push(whole, ints_new())
+    }
+    for l in 0..n {
+        // A parameter's boxes are its caller's.
+        ints_push(vec_get(at, 0), if l < f.params && ints_get(bit, l) == 0 && managed(v.tt, vec_get(f.locals, l).ty) { 1 } else { 0 })
+        ints_push(vec_get(whole, 0), 0)
+    }
+    let work = ints_new()
+    ints_push(work, 0)
+    while ints_len(work) > 0 {
+        let bi = ints_pop(work)
+        let b = vec_get(f.blocks, bi)
+        let g = Gx(v: v, bit: bit, from: from, types: g0.types, lent: lent, bi: bi, say: false)
+        let a = region_copy(vec_get(at, bi))
+        let w = region_copy(vec_get(whole, bi))
+        for s in b.stmts {
+            let u = stmt_unwind(s)
+            if u >= 0 { region_flow(at, whole, work, u, a, w); }
+            region_step(g, a, w, s);
+        }
+        for x in successors(term_of(b)) { region_flow(at, whole, work, x, a, w); }
+    }
+    for bi in 0..vec_len(f.blocks) {
+        if ints_len(vec_get(at, bi)) > 0 { region_block(Gx(v: v, bit: bit, from: from, types: g0.types, lent: lent, bi: bi, say: true), region_copy(vec_get(at, bi)), region_copy(vec_get(whole, bi))); }
+    }
+    if from >= 0 { region_result(g0); }
+}
+
+fn region_copy(x: Ints) -> Ints {
+    let out = ints_new()
+    for y in x { ints_push(out, y) }
+    out
+}
+
+fn region_flow(at: Vec[Ints], whole: Vec[Ints], work: Ints, to: Int, a: Ints, w: Ints) {
+    let x = region_join(vec_get(at, to), a)
+    let y = region_join(vec_get(whole, to), w)
+    if x || y { ints_push(work, to) }
+}
+
+/// One block, with what reaches it settled: say what is wrong.
+fn region_block(g: Gx, a: Ints, w: Ints) {
+    let b = vec_get(g.v.f.blocks, g.bi)
+    for i in 0..vec_len(b.stmts) {
+        let s = vec_get(b.stmts, i)
+        let mut gone = 0
+        match s {
+            Stmt.Drop(l: l) => { gone = holds_of(w, l) },
+            _ => {},
+        }
+        region_step(g, a, w, s);
+        // The value's last name dropped: the region goes now, as every box of it did.
+        if gone != 0 && b.origin == origin_source() {
+            for x in w { gone = gone - (gone & x) }
+            if g.from >= 0 { gone = gone - (gone & ints_get(g.bit, g.from)) }
+            if i + 1 < vec_len(b.stmts) {
+                match vec_get(b.stmts, i + 1) {
+                    Stmt.Drop(l: r) => { gone = gone - (gone & holds_of(g.bit, r)) },
+                    _ => {},
+                }
+            }
+            if gone != 0 { wrong(g, "keeps " + named(g, gone) + " after its value is dropped"); }
+        }
+    }
+    match term_of(b) {
+        Term.Return(l: l) => {
+            alive(g, a, l, "returns");
+            let x = holds_of(a, l)
+            if g.from >= 0 {
+                if x != 0 && x != ints_get(g.bit, g.from) { wrong(g, "returns _" + int_to_str(l) + ", which is not all of " + named(g, ints_get(g.bit, g.from))); }
+            } else if in_regions(x) != 0 { wrong(g, "returns _" + int_to_str(l) + ", which is in " + named(g, x)); }
+        },
+        Term.Switch(scrutinee: l, ty: _, variants: _, names: _, blocks: _) => { alive(g, a, l, "switches on"); },
+        _ => {},
+    }
+}
+
+/// Where a `Region` local may stand at all: opened, handed to a clone as its last argument or to the
+/// making of a box, and dropped; as a parameter, only the last, of a function nothing outside calls.
+fn region_places(g: Gx) {
+    let f = g.v.f
+    for l in 0..f.params { if ints_get(g.bit, l) != 0 && l != f.params - 1 { report(g.v, "takes a region that is not its last parameter"); } }
+    if g.from >= 0 {
+        if f.export != "" || ints_len(f.captures) > 0 || g.v.p.entry >= 0 && g.v.p.entry < vec_len(g.v.p.fns) && vec_get(g.v.p.fns, g.v.p.entry).identity == f.identity { report(g.v, "takes a region and is called from outside"); }
+        if !owns_boxes_only(g, f.ret) { report(g.v, "makes in its caller's region a result that owns more than boxes"); }
+    }
+    for bi in 0..vec_len(f.blocks) {
+        let h = Gx(v: g.v, bit: g.bit, from: g.from, types: g.types, lent: g.lent, bi: bi, say: true)
+        let b = vec_get(f.blocks, bi)
+        for s in b.stmts {
+            match s {
+                Stmt.Assign(dst: d, value: value, unwind: _) => {
+                    let used = all_reads(value)
+                    let mut may = 0 - 1
+                    let mut opens = false
+                    match value {
+                        Rvalue.Primitive(op: op, elem: _, args: _) => {
+                            opens = op == op_region_open()
+                            if op == op_box_fresh_in() && ints_len(used) == 1 { may = ints_get(used, 0) }
+                        },
+                        Rvalue.Call(callee: c, args: args) => { if region_clone(vec_get(g.v.p.fns, c)) { may = last_local(args) } },
+                        _ => {},
+                    }
+                    if ints_get(g.bit, d) != 0 && !opens { wrong(h, "assigns region _" + int_to_str(d)); }
+                    for l in used { if holds_of(g.bit, l) != 0 && l != may { wrong(h, "uses region _" + int_to_str(l) + " as a value"); } }
+                },
+                Stmt.SetField(base: b, path: _, value: x) => { if holds_of(g.bit, b) + holds_of(g.bit, x) != 0 { wrong(h, "uses a region as a value"); } },
+                Stmt.SetElement(base: b, path: _, value: x, unwind: _) => { if holds_of(g.bit, b) + holds_of(g.bit, x) != 0 { wrong(h, "uses a region as a value"); } },
+                Stmt.Spawn(list: _, callee: _, args: args, unwind: _) => {
+                    let ls = ints_new()
+                    operand_reads(args, ls);
+                    for l in ls { if holds_of(g.bit, l) != 0 { wrong(h, "gives a task region _" + int_to_str(l)); } }
+                },
+                _ => {},
+            }
+        }
+        match term_of(b) {
+            Term.Return(l: l) => { if holds_of(g.bit, l) != 0 { wrong(h, "returns region _" + int_to_str(l)); } },
+            _ => {},
+        }
+    }
+}
+
+/// In a clone, whether every box made in the caller's region ends in the result: worked out backwards, the
+/// locals whose value is in the result on every path to a `return` (1 each); a path that fails frees the
+/// region, and is not followed.
+fn region_result(g: Gx) {
+    let f = g.v.f
+    let n = vec_len(f.blocks)
+    // A block's entry: all at first, as on a path that never returns.
+    let entry: Vec[Ints] = vec_new()
+    for i in 0..n {
+        let e = ints_new()
+        for l in f.locals { ints_push(e, 1) }
+        vec_push(entry, e)
+    }
+    let mut more = true
+    while more {
+        more = false
+        for k in 0..n {
+            let bi = n - 1 - k
+            if vec_get(f.blocks, bi).origin == origin_source() {
+                let now = reaches(Gx(v: g.v, bit: g.bit, from: g.from, types: g.types, lent: g.lent, bi: bi, say: false), entry)
+                for l in 0..ints_len(now) { if ints_get(now, l) != ints_get(vec_get(entry, bi), l) { more = true } }
+                vec_set(entry, bi, now)
+            }
+        }
+    }
+    for bi in 0..n { if vec_get(f.blocks, bi).origin == origin_source() { reaches(Gx(v: g.v, bit: g.bit, from: g.from, types: g.types, lent: g.lent, bi: bi, say: true), entry) } }
+}
+
+fn reaches(g: Gx, entry: Vec[Ints]) -> Ints {
+    let b = vec_get(g.v.f.blocks, g.bi)
+    let t = term_of(b)
+    let now = ints_new()
+    for l in g.v.f.locals { ints_push(now, 1) }
+    for x in successors(t) { for l in 0..ints_len(now) { if ints_get(vec_get(entry, x), l) == 0 { ints_set(now, l, 0) } } }
+    match t {
+        Term.Return(l: l) => { for x in 0..ints_len(now) { ints_set(now, x, if x == l { 1 } else { 0 }) } },
+        _ => {},
+    }
+    for k in 0..vec_len(b.stmts) {
+        match vec_get(b.stmts, vec_len(b.stmts) - 1 - k) {
+            Stmt.Drop(l: l) => { ints_set(now, l, 0) },
+            Stmt.Assign(dst: d, value: value, unwind: _) => {
+                let was = ints_get(now, d)
+                ints_set(now, d, 0)
+                match value {
+                    Rvalue.Call(callee: c, args: args) => { if was == 0 && region_clone(vec_get(g.v.p.fns, c)) && last_local(args) == g.from { wrong(g, "makes boxes in its caller's region, in _" + int_to_str(d) + ", that may not reach its result"); } },
+                    Rvalue.Primitive(op: op, elem: _, args: args) => {
+                        if op == op_box_fresh_in() && was == 0 { wrong(g, "makes a box in its caller's region, _" + int_to_str(d) + ", that may not reach its result"); }
+                        if op == "box_fill" || op == op_box_put() {
+                            let ls = ints_new()
+                            operand_reads(args, ls);
+                            if ints_len(ls) == 2 && ints_get(now, ints_get(ls, 0)) == 1 { ints_set(now, ints_get(ls, 1), 1) }
+                        }
+                    },
+                    Rvalue.Copy(l: l) => { if was == 1 { ints_set(now, l, 1) } },
+                    Rvalue.Move(l: l) => { ints_set(now, l, was) },
+                    Rvalue.Record(ty: _, fields: _, names: _, locals: ls) => { for l in ls { ints_set(now, l, was) } },
+                    Rvalue.Variant(ty: _, variant: _, vname: _, fields: _, names: _, locals: ls) => { for l in ls { ints_set(now, l, was) } },
+                    _ => {},
+                }
+            },
+            _ => {},
+        }
+    }
+    now
 }
 
 /// Every broken invariant of `p`, each a sentence naming the function and the place. Empty when
@@ -629,7 +1331,11 @@ pub fn verify_fn(p: MirProgram, tt: TypeTable, f: MirFn) -> Strs ! {} {
         if vec_len(f.blocks) > 0 || vec_len(f.locals) != f.params { report(v, "a foreign function with a body"); }
     } else {
         structure(v)
-        if strs_len(v.out) == 0 { ownership(v) }
+        if strs_len(v.out) == 0 {
+            ownership(v)
+            borrow_uses(v)
+            region_uses(v)
+        }
     }
     let errors = strs_new()
     for e in v.out { strs_push(errors, "`" + f.name + "`: " + e) }

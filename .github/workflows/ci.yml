@@ -319,3 +319,110 @@ jobs:
         env:
           NAZM_REQUIRE_HOST_TOOLS: "1"
         run: "cargo test -p nazm-cli --locked --test cli_s_z -- tls:: http:: service_ops::a_drain"
+
+  # One command builds for every system (`openspec/changes/cross-build`): the kits, made once; every test program
+  # built on each system for the others; and each of those run on its own system, x86_64 Linux on a real x86_64
+  # machine. The Windows kit's files are llvm-mingw's, whose SHA-256 `scripts/windows-cc/FILES.txt` pins.
+  cross-kits:
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.platforms == 'true'
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld
+      - name: the kits, twice the same
+        run: |
+          curl -fsSL --proto '=https' --retry 3 -o "$RUNNER_TEMP/cc.zip" "$(sed -n 's/^url //p' scripts/windows-cc/FILES.txt)"
+          python3 -I scripts/windows-cc/copy.py "$RUNNER_TEMP/cc.zip" "$RUNNER_TEMP/cc"
+          for out in kits again; do python3 -I scripts/cross-kits/make.py clang "$(command -v ld.lld)" "$RUNNER_TEMP/$out" --windows "$RUNNER_TEMP/cc"; done
+          diff -r "$RUNNER_TEMP/kits" "$RUNNER_TEMP/again"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cross-kits
+          path: ${{ runner.temp }}/kits
+          retention-days: 3
+
+  cross-build:
+    needs: cross-kits
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04-arm, targets: "aarch64-apple-darwin x86_64-apple-darwin x86_64-pc-windows-gnu" }
+          - { os: macos-latest, targets: "aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu x86_64-pc-windows-gnu" }
+          - { os: windows-latest, targets: "aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu aarch64-apple-darwin x86_64-apple-darwin" }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.98.1"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: platforms-${{ matrix.os }}
+          save-if: false
+      - name: LLD, and the host's clang
+        run: |
+          case "$RUNNER_OS" in
+            Linux) sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld ;;
+            macOS) brew install lld && echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH" ;;
+            Windows)
+              /c/msys64/usr/bin/pacman.exe -S --noconfirm --needed mingw-w64-x86_64-gcc mingw-w64-x86_64-clang mingw-w64-x86_64-lld
+              echo 'C:\msys64\mingw64\bin' >> "$GITHUB_PATH" ;;
+          esac
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-kits
+          path: kits
+      - name: build for the others
+        run: |
+          lld -flavor gnu --version
+          cargo build --locked -p nazm-cli
+          x=; [ "$RUNNER_OS" != Windows ] || x=.exe
+          here=$(pwd -W 2> /dev/null || pwd); export NAZM_LIBRARY="$here/library"
+          . toolchain/selfbuild/stack.sh
+          while read -r _ name source; do
+            case $name in nazm | pl | cg) "target/debug/nazm$x" build --heap-limit 2G --stack-size "$TOOL_STACK" "$source" -o "$here/made-$name$x" ;; esac
+          done < <(grep -v '^ *#' toolchain/selfbuild/programs.txt | tr -d '\r')
+          export NAZM_PIPELINE="$here/made-pl$x" NAZM_NZCG="$here/made-cg$x"
+          bash toolchain/commands/tests/cross-build.sh build "$here/made-nazm$x" "$here/kits" "$here/crossed" ${{ matrix.targets }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crossed-${{ matrix.os }}
+          path: crossed
+          retention-days: 3
+
+  cross-run:
+    needs: cross-build
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu, from: "macos-latest windows-latest" }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, from: "macos-latest windows-latest" }
+          - { os: macos-latest, target: aarch64-apple-darwin, from: "ubuntu-24.04-arm windows-latest" }
+          - { os: macos-15-intel, target: x86_64-apple-darwin, from: "ubuntu-24.04-arm windows-latest" }
+          - { os: windows-latest, target: x86_64-pc-windows-gnu, from: "ubuntu-24.04-arm macos-latest" }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: crossed-*
+          path: from
+      - name: run what the others built
+        shell: bash
+        run: |
+          bad=0
+          for host in ${{ matrix.from }}; do
+            echo "built on $host:"
+            bash toolchain/commands/tests/cross-build.sh run "from/crossed-$host" "${{ matrix.target }}" || bad=1
+          done
+          exit "$bad"

@@ -71,8 +71,8 @@ operating system, and this Cranelift is built without a WebAssembly backend.
 
 **Restrictions by target.** The hosted targets run the whole language and the M:N task pool. A
 program that calls C runs a thread per task unless `NAZM_SCHEDULER=pool`. A target whose linker
-this host lacks is built to objects (`--objects`) for its own toolchain; there is no bundled
-sysroot. The boards are freestanding: no heap, `@std`, tasks, channels, closures or C library,
+this host lacks is linked with LLD and a kit (`NAZM_KITS`, since 0.14: macOS, Linux and Windows), or built
+to objects (`--objects`) for its own toolchain; the archives carry no kit yet. The boards are freestanding: no heap, `@std`, tasks, channels, closures or C library,
 objects and a `link.ld` linked by `ld.lld`, and RISC-V needs a `clang` with a RISC-V code generator
 (not Apple's). The microcontrollers (M1) run from flash: `Float64` is refused on the Cortex-M33
 and every float on RV32IMC (`N0854`), and an image that does not fit is `N0850`. WebAssembly is the freestanding subset: no heap, so no strings built at run time,

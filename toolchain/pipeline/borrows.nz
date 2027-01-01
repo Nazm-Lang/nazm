@@ -1,0 +1,408 @@
+// Borrowed reads in MIR (region-allocation, design *P1*; `docs/internal/architecture.md` §7.42).
+//
+// A `payload` of a variant and a `box_get` copy a value out and take a reference for the copy, which
+// its drop gives back. Where the value read from outlives every use of the copy, neither is needed:
+// this pass makes the read a borrow (`PayloadBorrow`, `box_get_borrow`) and deletes the copy's drops.
+//
+// `_d = payload _b ...` and `_d = box_get(_b)` become borrows when:
+//
+//   - `_d` owns something, is not a parameter or a capture, and this read is all that assigns it;
+//   - every use of `_d` only borrows it: an argument of a direct call, the base of a field, a payload
+//     or a `box_get`, the scrutinee of a switch, an operand of a comparison or a hash, or a copy into
+//     a local that itself is only used so;
+//   - what `_d` is borrowed from stays as it is while `_d`, or anything borrowed from it, is still
+//     used. That is `_b`; what `_b` is borrowed from, if it is a borrow (a field borrow too); and so
+//     on to the root, a parameter or an owning local. None of them is dropped, moved, assigned or
+//     written into on any path between the read and a use, a failure's path and a loop's way back
+//     among them.
+//
+// Any other read keeps its reference. What a box holds is written once, before the box is shared, and
+// a payload is read from a local of this function, so no other handle reaches the bits a borrow
+// copies. The pass runs after `moves.nz`, whose moves it sees as the end of what they move. The
+// validator (`verify.nz`) checks the result by an analysis of its own, and `mutants.nz` holds it to that.
+
+use "mir.nz"
+use "types.nz"
+use "ops.nz"
+use "@std/hashmap"
+use "@std/text"
+
+/// Every function of `p` with its reads made borrows where the rule above allows; `p` itself is not
+/// changed.
+pub fn borrows(p: MirProgram, tt: TypeTable) -> MirProgram ! {} {
+    let fns: Vec[MirFn] = vec_new()
+    for f in p.fns { vec_push(fns, if f.foreign == "" { borrows_fn(f, tt) } else { f }) }
+    MirProgram(fns: fns, entry: p.entry, seed_boxes: p.seed_boxes, index_seed: p.index_seed, pointer: p.pointer)
+}
+
+/// What the pass knows of a function.
+struct Bw {
+    f: MirFn,
+    /// A local that is a borrow: 1 a read this pass may make one, 2 a field borrow, else 0.
+    kind: Ints,
+    /// The locals a borrow is read from, one for each statement that assigns it.
+    bases: Vec[Ints],
+    /// Each borrow's uses, and each block's ways in: block and statement pairs, a terminator as the
+    /// statement after the last.
+    uses: Vec[Ints],
+    preds: Vec[Ints],
+    /// The walk of `outlived`: the last walk that reached a block, and up to which statement.
+    mark: Ints,
+    upto: Ints,
+}
+
+/// The local a read this pass takes reads from, or -1.
+fn read_base(v: Rvalue) -> Int {
+    match v {
+        Rvalue.Payload(base: b, ty: _, variant: _, vname: _, field: _, fname: _) => b,
+        Rvalue.Primitive(op: op, elem: _, args: args) => {
+            if op != "box_get" || vec_len(args) != 1 { return 0 - 1 }
+            match vec_get(args, 0) {
+                Operand.Local(l: l) => l,
+                Operand.Const(c: _) => 0 - 1,
+            }
+        },
+        _ => 0 - 1,
+    }
+}
+
+fn borrows_fn(f: MirFn, tt: TypeTable) -> MirFn {
+    let n = vec_len(f.locals)
+    let kind = ints_new()
+    let defs = ints_new()
+    let bases: Vec[Ints] = vec_new()
+    for i in 0..n {
+        ints_push(kind, 0)
+        ints_push(defs, 0)
+        vec_push(bases, ints_new())
+    }
+    let mut any = false
+    for b in f.blocks {
+        for s in b.stmts {
+            match s {
+                Stmt.Assign(dst: d, value: v, unwind: _) => {
+                    ints_set(defs, d, ints_get(defs, d) + 1)
+                    let from = read_base(v)
+                    if from >= 0 && d >= f.params && managed(tt, vec_get(f.locals, d).ty) {
+                        ints_set(kind, d, 1)
+                        ints_push(vec_get(bases, d), from)
+                        any = true
+                    }
+                    match v {
+                        // A field that owns nothing is a copy: what it was read from may go.
+                        Rvalue.FieldBorrow(base: Operand.Local(l: x), f: _) => {
+                            if managed(tt, vec_get(f.locals, d).ty) {
+                                ints_set(kind, d, 2)
+                                ints_push(vec_get(bases, d), x)
+                            }
+                        },
+                        _ => {},
+                    }
+                },
+                _ => {},
+            }
+        }
+    }
+    if !any { return f }
+    let owns = owned_uses(f)
+    any = false
+    for d in 0..n {
+        if ints_get(kind, d) == 1 {
+            if ints_get(defs, d) != 1 || ints_get(owns, d) == 1 { ints_set(kind, d, 0) } else { any = true }
+        }
+    }
+    if !any { return f }
+    let w = Bw(f: f, kind: kind, bases: bases, uses: uses_of(f, kind), preds: ways_in(f), mark: ints_new(), upto: ints_new())
+    for b in f.blocks {
+        ints_push(w.mark, 0 - 1)
+        ints_push(w.upto, 0)
+    }
+    // A read that must keep its reference is one more local whose drop ends what is borrowed from it,
+    // so the rest are asked again until none changes.
+    let mut walk = 0
+    let mut more = true
+    while more {
+        more = false
+        for d in 0..n {
+            if ints_get(kind, d) != 0 {
+                let mine = nearest(w, d)
+                if ints_len(mine) > 0 {
+                    walk += 1
+                    if !outlived(w, tt, d, walk) {
+                        for x in mine { ints_set(kind, x, 0) }
+                        more = true
+                    }
+                }
+            }
+        }
+    }
+    rewrite(f, kind)
+}
+
+/// `f` with each read of kind 1 a borrow, and the drops of its local gone.
+fn rewrite(f: MirFn, kind: Ints) -> MirFn {
+    let out: Vec[Block] = vec_new()
+    for b in f.blocks {
+        let stmts: Vec[Stmt] = vec_new()
+        let ats = strs_new()
+        for si in 0..vec_len(b.stmts) {
+            let s = vec_get(b.stmts, si)
+            let mut keep = true
+            let mut now = s
+            match s {
+                Stmt.Drop(l: l) => { keep = ints_get(kind, l) != 1 },
+                Stmt.Assign(dst: d, value: v, unwind: u) => {
+                    if ints_get(kind, d) == 1 { now = Stmt.Assign(dst: d, value: borrowed_read(v), unwind: u) }
+                },
+                _ => {},
+            }
+            if keep {
+                vec_push(stmts, now)
+                strs_push(ats, if si < strs_len(b.ats) { strs_get(b.ats, si) } else { "" })
+            }
+        }
+        vec_push(out, Block(stmts: stmts, term: b.term, origin: b.origin, ats: ats, term_at: b.term_at))
+    }
+    MirFn(identity: f.identity, name: f.name, effects: f.effects, params: f.params, ret: f.ret, type_args: f.type_args,
+        foreign: f.foreign, export: f.export, module: f.module, def: f.def, node: f.node, captures: f.captures,
+        locals: f.locals, blocks: out)
+}
+
+fn borrowed_read(v: Rvalue) -> Rvalue {
+    match v {
+        Rvalue.Payload(base: b, ty: t, variant: vi, vname: vn, field: fi, fname: fnm) => Rvalue.PayloadBorrow(base: b, ty: t, variant: vi, vname: vn, field: fi, fname: fnm),
+        Rvalue.Primitive(op: _, elem: e, args: args) => Rvalue.Primitive(op: op_box_get_borrow(), elem: e, args: args),
+        _ => v,
+    }
+}
+
+// --- what a use asks for ------------------------------------------------------------------------------
+
+/// The locals with a use that is not known to borrow only (1 each): parameters and captures, what a
+/// use outside the rule's list names, and what is copied into such a local.
+fn owned_uses(f: MirFn) -> Ints {
+    let owns = ints_new()
+    for i in 0..vec_len(f.locals) { ints_push(owns, if i < f.params { 1 } else { 0 }) }
+    for c in f.captures { if c >= 0 && c < ints_len(owns) { ints_set(owns, c, 1) } }
+    // Copies, as source and target pairs.
+    let copies = ints_new()
+    let named = ints_new()
+    for b in f.blocks {
+        for s in b.stmts {
+            match s {
+                Stmt.Assign(dst: d, value: Rvalue.Copy(l: l), unwind: _) => {
+                    ints_push(copies, l)
+                    ints_push(copies, d)
+                },
+                Stmt.Assign(dst: _, value: v, unwind: _) => { if !only_borrows(v) { for l in mentions(s) { ints_push(named, l) } } },
+                Stmt.Drop(l: _) => {},
+                _ => { for l in mentions(s) { ints_push(named, l) } },
+            }
+        }
+        for t in b.term {
+            match t {
+                Term.Switch(scrutinee: _, ty: _, variants: _, names: _, blocks: _) => {},
+                _ => { for l in term_reads(t) { ints_push(named, l) } },
+            }
+        }
+    }
+    for l in named { ints_set(owns, l, 1) }
+    let mut more = true
+    while more {
+        more = false
+        let mut k = 0
+        while k < ints_len(copies) {
+            if ints_get(owns, ints_get(copies, k + 1)) == 1 && ints_get(owns, ints_get(copies, k)) == 0 {
+                ints_set(owns, ints_get(copies, k), 1)
+                more = true
+            }
+            k += 2
+        }
+    }
+    owns
+}
+
+/// Whether an rvalue only borrows the locals it names: the rule's list, and nothing else.
+fn only_borrows(v: Rvalue) -> Bool {
+    match v {
+        Rvalue.Call(callee: _, args: _) => true,
+        Rvalue.Field(base: _, f: _) => true,
+        Rvalue.FieldBorrow(base: _, f: _) => true,
+        Rvalue.Payload(base: _, ty: _, variant: _, vname: _, field: _, fname: _) => true,
+        Rvalue.PayloadBorrow(base: _, ty: _, variant: _, vname: _, field: _, fname: _) => true,
+        Rvalue.Compare(op: _, law: _, operand: _, a: _, b: _) => true,
+        Rvalue.Hash(operand: _, value: _) => true,
+        Rvalue.Primitive(op: op, elem: _, args: _) => op == "box_get" || op == op_box_get_borrow(),
+        _ => false,
+    }
+}
+
+// --- where a borrow is needed --------------------------------------------------------------------------
+
+/// Each borrow's uses, drops apart.
+fn uses_of(f: MirFn, kind: Ints) -> Vec[Ints] {
+    let out: Vec[Ints] = vec_new()
+    for i in 0..ints_len(kind) { vec_push(out, ints_new()) }
+    for bi in 0..vec_len(f.blocks) {
+        let b = vec_get(f.blocks, bi)
+        for si in 0..vec_len(b.stmts) {
+            match vec_get(b.stmts, si) {
+                Stmt.Drop(l: _) => {},
+                _ => { for l in mentions(vec_get(b.stmts, si)) { used(out, kind, l, bi, si) } },
+            }
+        }
+        for t in b.term { for l in term_reads(t) { used(out, kind, l, bi, vec_len(b.stmts)) } }
+    }
+    out
+}
+
+fn used(out: Vec[Ints], kind: Ints, l: Int, bi: Int, si: Int) {
+    if ints_get(kind, l) != 0 {
+        ints_push(vec_get(out, l), bi)
+        ints_push(vec_get(out, l), si)
+    }
+}
+
+/// Each block's ways in: the terminators that go to it and the statements that fail to it.
+fn ways_in(f: MirFn) -> Vec[Ints] {
+    let n = vec_len(f.blocks)
+    let out: Vec[Ints] = vec_new()
+    for i in 0..n { vec_push(out, ints_new()) }
+    for bi in 0..n {
+        let b = vec_get(f.blocks, bi)
+        for si in 0..vec_len(b.stmts) {
+            let u = stmt_unwind(vec_get(b.stmts, si))
+            if u >= 0 && u < n {
+                ints_push(vec_get(out, u), bi)
+                ints_push(vec_get(out, u), si)
+            }
+        }
+        for t in b.term {
+            for x in successors(t) {
+                if x >= 0 && x < n {
+                    ints_push(vec_get(out, x), bi)
+                    ints_push(vec_get(out, x), vec_len(b.stmts))
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The reads that must keep their references for borrow `d` to stand without what is above it: `d`
+/// itself, or for a field borrow the reads it borrows from.
+fn nearest(w: Bw, d: Int) -> Ints {
+    let out = ints_new()
+    let seen = ints_new()
+    let work = ints_new()
+    ints_push(work, d)
+    while ints_len(work) > 0 {
+        let x = ints_pop(work)
+        if !in_ints(seen, x) {
+            ints_push(seen, x)
+            if ints_get(w.kind, x) == 1 { ints_push(out, x) }
+            if ints_get(w.kind, x) == 2 { for y in vec_get(w.bases, x) { ints_push(work, y) } }
+        }
+    }
+    out
+}
+
+/// What borrow `d` is borrowed from, to the roots.
+fn above(w: Bw, d: Int) -> Ints {
+    let out = ints_new()
+    let work = ints_new()
+    for y in vec_get(w.bases, d) { ints_push(work, y) }
+    while ints_len(work) > 0 {
+        let x = ints_pop(work)
+        if !in_ints(out, x) {
+            ints_push(out, x)
+            if ints_get(w.kind, x) != 0 { for y in vec_get(w.bases, x) { ints_push(work, y) } }
+        }
+    }
+    out
+}
+
+fn in_ints(xs: Ints, x: Int) -> Bool {
+    for y in xs { if y == x { return true } }
+    false
+}
+
+/// Whether everything borrow `d` is borrowed from stays as it is wherever `d` is still needed: a walk
+/// back from each use, along every way in, to the statement that assigns `d`. `id` names the walk.
+fn outlived(w: Bw, tt: TypeTable, d: Int, id: Int) -> Bool {
+    let from = above(w, d)
+    for x in from {
+        // `d` from itself, or a root that owns nothing: not a shape this pass takes.
+        if x == d { return false }
+        if ints_get(w.kind, x) == 0 && x >= w.f.params && !managed(tt, vec_get(w.f.locals, x).ty) { return false }
+    }
+    let work = ints_new()
+    let us = vec_get(w.uses, d)
+    for x in us { ints_push(work, x) }
+    while ints_len(work) > 0 {
+        let si = ints_pop(work)
+        let bi = ints_pop(work)
+        let b = vec_get(w.f.blocks, bi)
+        // Statements below `low` were walked already, and what is before them.
+        let again = ints_get(w.mark, bi) == id
+        let low = if again { ints_get(w.upto, bi) } else { 0 }
+        let top = if si < vec_len(b.stmts) { si + 1 } else { vec_len(b.stmts) }
+        if again && top <= low { continue }
+        ints_set(w.mark, bi, id)
+        ints_set(w.upto, bi, top)
+        let mut j = top - 1
+        let mut made = false
+        while j >= low && !made {
+            let s = vec_get(b.stmts, j)
+            for x in from { if ends(w, s, x) { return false } }
+            match s {
+                Stmt.Assign(dst: x, value: _, unwind: _) => { made = x == d },
+                _ => {},
+            }
+            j -= 1
+        }
+        if !made && !again {
+            // The function's start: a path on which nothing assigned `d`.
+            if bi == 0 { return false }
+            let ps = vec_get(w.preds, bi)
+            let mut k = 0
+            while k < ints_len(ps) {
+                let pb = ints_get(ps, k)
+                let pi = ints_get(ps, k + 1)
+                let p = vec_get(w.f.blocks, pb)
+                if pi < vec_len(p.stmts) {
+                    // The read itself failed, and `d` is used on that path.
+                    match vec_get(p.stmts, pi) {
+                        Stmt.Assign(dst: x, value: _, unwind: _) => { if x == d { return false } },
+                        _ => {},
+                    }
+                }
+                ints_push(work, pb)
+                ints_push(work, pi)
+                k += 2
+            }
+        }
+    }
+    true
+}
+
+/// Whether statement `s` ends what is borrowed from `l`: drops it, moves it, assigns it or writes into
+/// it. A drop of a read that is to be a borrow is one the pass deletes.
+fn ends(w: Bw, s: Stmt, l: Int) -> Bool {
+    match s {
+        Stmt.Assign(dst: d, value: v, unwind: _) => d == l || moves_out(v, l),
+        Stmt.SetField(base: b, path: _, value: x) => b == l || x == l,
+        Stmt.SetElement(base: b, path: _, value: x, unwind: _) => b == l || x == l,
+        Stmt.Drop(l: x) => x == l && ints_get(w.kind, l) != 1,
+        _ => false,
+    }
+}
+
+fn moves_out(v: Rvalue, l: Int) -> Bool {
+    match v {
+        Rvalue.Move(l: x) => x == l,
+        Rvalue.Record(ty: _, fields: _, names: _, locals: ls) => in_ints(ls, l),
+        Rvalue.Variant(ty: _, variant: _, vname: _, fields: _, names: _, locals: ls) => in_ints(ls, l),
+        _ => false,
+    }
+}

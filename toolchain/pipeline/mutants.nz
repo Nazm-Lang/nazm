@@ -5,19 +5,41 @@ use "mir.nz"
 use "types.nz"
 use "verify.nz"
 use "moves.nz"
+use "@std/text"
 
 /// The kinds of breakage, by number: a drop removed (a leak), a failure edge removed, a jump to a
-/// block that does not exist, a return of the wrong local, a move of a parameter, and the two a wrong
+/// block that does not exist, a return of the wrong local, a move of a parameter, the two a wrong
 /// move makes (small-object-allocator, design *M*): a drop after a move, and a move of a local that
-/// is read later.
-fn kinds() -> Int { 7 }
+/// is read later; and the four a wrong borrow makes (region-allocation, design *P1*): a borrow
+/// returned, its root dropped before a use of it, a borrow stored in a variant, and a borrow dropped;
+/// and the thirteen a wrong region makes (design *R1*), from 11 on, named in `region_kind`.
+fn kinds() -> Int { 24 }
 
 fn kind_name(k: Int) -> Str {
-    if k == 0 { "a drop removed" } else if k == 1 { "a failure edge removed" } else if k == 2 { "a jump past the last block" } else if k == 3 { "a return of a local of another type" } else if k == 4 { "a parameter moved" } else if k == 5 { "a drop after a move" } else { "a move of a local read later" }
+    if k == 0 { "a drop removed" } else if k == 1 { "a failure edge removed" } else if k == 2 { "a jump past the last block" } else if k == 3 { "a return of a local of another type" } else if k == 4 { "a parameter moved" } else if k == 5 { "a drop after a move" } else if k == 6 { "a move of a local read later" } else if k == 7 { "a borrow returned" } else if k == 8 { "a root dropped before its borrow's use" } else if k == 9 { "a borrow stored in a variant" } else if k == 10 { "a borrow dropped" } else { region_kind(k) }
+}
+
+/// What the validator must say of a mutant of kind `k`, so that the check it is made for is the one that
+/// catches it; `""` where any defect will do.
+fn must_say(k: Int) -> Str {
+    if k == 7 { "returns borrowed" } else if k == 8 { "borrowed from" } else if k == 9 { "stores borrowed" } else if k == 10 { "drops borrowed" } else if k > 10 { region_says(k) } else { "" }
+}
+
+fn region_kind(k: Int) -> Str {
+    if k == 11 { "a region freed before its value's last use" } else if k == 12 { "a region not freed" } else if k == 13 { "a region's value returned" } else if k == 14 { "a region's value given to a task" } else if k == 15 { "a region's value given to a function that can keep it" } else if k == 16 { "another function's boxes in a region's" } else if k == 17 { "a region opened twice" } else if k == 18 { "a region freed later than its value" } else if k == 19 { "a region's box thrown away" } else if k == 20 { "a region's box of a string" } else if k == 21 { "a box of no region in a clone's result" } else if k == 22 { "a region not freed on failure" } else { "a value dropped after its box took it" }
+}
+
+fn region_says(k: Int) -> Str {
+    if k == 11 { "after its region is freed" } else if k == 12 { "may still be open" } else if k == 13 { "which is in region" } else if k == 14 { "gives a task" } else if k == 15 { "can keep it" } else if k == 16 { "not all of region" } else if k == 17 { "opens region" } else if k == 18 { "after its value is dropped" } else if k == 19 { "may not reach its result" } else if k == 20 { "owns more than boxes" } else if k == 21 { "of region" } else if k == 22 { "unwinds while region" } else { "after a move took its value" }
+}
+
+fn caught_by(errors: Strs, k: Int) -> Bool {
+    for e in errors { if text_contains(e, must_say(k)) { return true } }
+    false
 }
 
 /// The locals the validator tracks as owning: not parameters, of a type with a release, not
-/// written by a field borrow.
+/// written by a borrow.
 fn owning(f: MirFn, tt: TypeTable) -> Ints {
     let ok = ints_new()
     for i in 0..vec_len(f.locals) {
@@ -28,11 +50,321 @@ fn owning(f: MirFn, tt: TypeTable) -> Ints {
         for s in b.stmts {
             match s {
                 Stmt.Assign(dst: d, value: Rvalue.FieldBorrow(base: _, f: _), unwind: _) => ints_set(ok, d, 0),
+                Stmt.Assign(dst: d, value: v, unwind: _) => { if borrow_of(v) >= 0 { ints_set(ok, d, 0) } },
                 _ => {},
             }
         }
     }
     ok
+}
+
+/// The local a borrowed payload or `box_get` reads from, or -1.
+fn borrow_of(v: Rvalue) -> Int {
+    match v {
+        Rvalue.PayloadBorrow(base: b, ty: _, variant: _, vname: _, field: _, fname: _) => b,
+        Rvalue.Primitive(op: op, elem: _, args: args) => {
+            if op != op_box_get_borrow() || vec_len(args) != 1 { return 0 - 1 }
+            match vec_get(args, 0) {
+                Operand.Local(l: l) => l,
+                Operand.Const(c: _) => 0 - 1,
+            }
+        },
+        _ => 0 - 1,
+    }
+}
+
+/// Block `bi` of `f` made the statements `stmts` and terminator `term`, the original kept in `undo`.
+fn replace(f: MirFn, bi: Int, stmts: Vec[Stmt], term: Vec[Term], undo: Vec[Block], at: Ints) {
+    let b = vec_get(f.blocks, bi)
+    vec_push(undo, b)
+    ints_push(at, bi)
+    vec_set(f.blocks, bi, Block(stmts: stmts, term: term, origin: b.origin, ats: b.ats, term_at: b.term_at))
+}
+
+/// `b`'s statements with `s` before statement `si`.
+fn with_before(b: Block, si: Int, s: Stmt) -> Vec[Stmt] {
+    let out: Vec[Stmt] = vec_new()
+    for j in 0..vec_len(b.stmts) {
+        if j == si { vec_push(out, s) }
+        vec_push(out, vec_get(b.stmts, j))
+    }
+    if si == vec_len(b.stmts) { vec_push(out, s) }
+    out
+}
+
+/// Mutants 7 to 10, at the first borrowed payload or `box_get` they fit: a `return` of a local of the
+/// borrow's type made one of the borrow; a drop of the owning local the borrow is taken from put just
+/// before a use of the borrow (the root's own drop is left where it was: dropping an empty local is no
+/// fault, so the use is the only one); a field of a variant made the borrow; a drop of the borrow put
+/// after the read.
+fn apply_borrows(f: MirFn, tt: TypeTable, kind: Int, undo: Vec[Block], at: Ints) -> Bool {
+    let ok = owning(f, tt)
+    // Each borrow and what it reads from, as pairs.
+    let pairs = ints_new()
+    for b in f.blocks {
+        for s in b.stmts {
+            match s {
+                Stmt.Assign(dst: d, value: v, unwind: _) => {
+                    if borrow_of(v) >= 0 {
+                        ints_push(pairs, d)
+                        ints_push(pairs, borrow_of(v))
+                    }
+                },
+                _ => {},
+            }
+        }
+    }
+    let mut k = 0
+    while k < ints_len(pairs) {
+        let d = ints_get(pairs, k)
+        let t = vec_get(f.locals, d).ty
+        // The owning local at the head of the chain of borrows, or a parameter.
+        let mut root = ints_get(pairs, k + 1)
+        let mut j = 0
+        while j < ints_len(pairs) {
+            if ints_get(pairs, j) == root {
+                root = ints_get(pairs, j + 1)
+                j = 0
+            } else { j += 2 }
+        }
+        for bi in 0..vec_len(f.blocks) {
+            let b = vec_get(f.blocks, bi)
+            if kind == 7 && t == f.ret && vec_len(b.term) == 1 {
+                match vec_get(b.term, 0) {
+                    Term.Return(l: _) => {
+                        let nt: Vec[Term] = vec_new()
+                        vec_push(nt, Term.Return(l: d))
+                        replace(f, bi, b.stmts, nt, undo, at)
+                        return true
+                    },
+                    _ => {},
+                }
+            }
+            for si in 0..vec_len(b.stmts) {
+                let s = vec_get(b.stmts, si)
+                if kind == 8 && ints_get(ok, root) == 1 && reads(s, d) {
+                    replace(f, bi, with_before(b, si, Stmt.Drop(l: root)), b.term, undo, at)
+                    return true
+                }
+                match s {
+                    Stmt.Assign(dst: x, value: Rvalue.Variant(ty: vt, variant: vi, vname: vn, fields: fs, names: ns, locals: ls), unwind: u) => {
+                        if kind == 9 {
+                            let now = ints_new()
+                            let mut put = false
+                            for l in ls {
+                                let here = !put && vec_get(f.locals, l).ty == t
+                                ints_push(now, if here { d } else { l })
+                                put = put || here
+                            }
+                            if put {
+                                let stmts: Vec[Stmt] = vec_new()
+                                for i in 0..vec_len(b.stmts) { vec_push(stmts, if i == si { Stmt.Assign(dst: x, value: Rvalue.Variant(ty: vt, variant: vi, vname: vn, fields: fs, names: ns, locals: now), unwind: u) } else { vec_get(b.stmts, i) }) }
+                                replace(f, bi, stmts, b.term, undo, at)
+                                return true
+                            }
+                        }
+                    },
+                    Stmt.Assign(dst: x, value: v, unwind: _) => {
+                        if kind == 10 && x == d && borrow_of(v) >= 0 {
+                            replace(f, bi, with_before(b, si + 1, Stmt.Drop(l: d)), b.term, undo, at)
+                            return true
+                        }
+                    },
+                    _ => {},
+                }
+            }
+        }
+        k += 2
+    }
+    false
+}
+
+/// `b`'s statements with `s` in the place of statement `si`.
+fn with_instead(b: Block, si: Int, s: Stmt) -> Vec[Stmt] {
+    let out: Vec[Stmt] = vec_new()
+    for j in 0..vec_len(b.stmts) { vec_push(out, if j == si { s } else { vec_get(b.stmts, j) }) }
+    out
+}
+
+/// `b`'s statements without statement `si`.
+fn without(b: Block, si: Int) -> Vec[Stmt] {
+    let out: Vec[Stmt] = vec_new()
+    for j in 0..vec_len(b.stmts) { if j != si { vec_push(out, vec_get(b.stmts, j)) } }
+    out
+}
+
+fn is_drop_of(s: Stmt, l: Int) -> Bool {
+    match s {
+        Stmt.Drop(l: x) => x == l,
+        _ => false,
+    }
+}
+
+/// A call's arguments without the last, a clone's region.
+fn but_last(args: Vec[Operand]) -> Vec[Operand] {
+    let out: Vec[Operand] = vec_new()
+    for i in 0..(vec_len(args) - 1) { vec_push(out, vec_get(args, i)) }
+    out
+}
+
+fn one_local(l: Int) -> Vec[Operand] {
+    let out: Vec[Operand] = vec_new()
+    vec_push(out, Operand.Local(l: l))
+    out
+}
+
+/// A function that takes one value of type `t` and no region, and gives one of `t` or of anything: its
+/// index, or -1.
+fn taker(p: MirProgram, t: Str, same: Bool) -> Int {
+    for i in 0..vec_len(p.fns) {
+        let h = vec_get(p.fns, i)
+        if h.foreign == "" && h.params == 1 && ints_len(h.captures) == 0 && vec_get(h.locals, 0).ty == t && (!same || h.ret == t) { return i }
+    }
+    0 - 1
+}
+
+/// Mutants 11 to 23, at the first place they fit. At a call that opens a region: the region freed before
+/// a statement that reads the value; its free deleted on a path that returns; a `return` of the
+/// value in the place of its drop, where the function returns its type; a `spawn` made one of a function that takes the value; a call
+/// put in of a function that takes the value and gives one of its type; the region opened again; its free
+/// moved past the next statement; its free on a failing path deleted. In a clone: a call of a clone made
+/// one of the function it was made from; a box made in the region and dropped; a region's box made a
+/// string's; a region's box made one of its own; a drop of the value a `box_put` took.
+fn apply_regions(p: MirProgram, f: MirFn, kind: Int, undo: Vec[Block], at: Ints) -> Bool {
+    let mine = if region_clone(f) { f.params - 1 } else { 0 - 1 }
+    // Each region opened here and the value it is for.
+    let pairs = ints_new()
+    for b in f.blocks {
+        for s in b.stmts {
+            match s {
+                Stmt.Assign(dst: v, value: Rvalue.Call(callee: c, args: args), unwind: _) => {
+                    if region_clone(vec_get(p.fns, c)) {
+                        match vec_get(args, vec_len(args) - 1) {
+                            Operand.Local(l: r) => {
+                                if r >= f.params {
+                                    ints_push(pairs, r)
+                                    ints_push(pairs, v)
+                                }
+                            },
+                            Operand.Const(c: _) => {},
+                        }
+                    }
+                },
+                _ => {},
+            }
+        }
+    }
+    for bi in 0..vec_len(f.blocks) {
+        let b = vec_get(f.blocks, bi)
+        let source = b.origin == origin_source()
+        for si in 0..vec_len(b.stmts) {
+            let s = vec_get(b.stmts, si)
+            let mut k = 0
+            while k < ints_len(pairs) {
+                let r = ints_get(pairs, k)
+                let v = ints_get(pairs, k + 1)
+                let t = vec_get(f.locals, v).ty
+                k += 2
+                let now = if kind == 11 && source && reads(s, v) {
+                    with_before(b, si, Stmt.Drop(l: r))
+                } else if kind == 12 && source && is_drop_of(s, r) && returns_from(f, bi) {
+                    without(b, si)
+                } else if kind == 22 && !source && is_drop_of(s, r) {
+                    without(b, si)
+                } else if kind == 13 && mine < 0 && source && is_drop_of(s, v) && t == f.ret {
+                    let stmts: Vec[Stmt] = vec_new()
+                    for j in 0..si { vec_push(stmts, vec_get(b.stmts, j)) }
+                    let nt: Vec[Term] = vec_new()
+                    vec_push(nt, Term.Return(l: v))
+                    replace(f, bi, stmts, nt, undo, at)
+                    return true
+                } else if kind == 17 && source && opened(s) == r {
+                    with_before(b, si + 1, s)
+                } else if kind == 18 && source && is_drop_of(s, r) && si + 1 < vec_len(b.stmts) {
+                    with_before(Block(stmts: without(b, si), term: b.term, origin: b.origin, ats: b.ats, term_at: b.term_at), si + 1, s)
+                } else if kind == 15 && source && reads(s, v) && taker(p, t, true) >= 0 {
+                    let mut to = 0 - 1
+                    for x in f.params..vec_len(f.locals) { if x != v && vec_get(f.locals, x).ty == t { to = x } }
+                    if to < 0 { continue }
+                    with_before(b, si, Stmt.Assign(dst: to, value: Rvalue.Call(callee: taker(p, t, true), args: one_local(v)), unwind: failure_of(f)))
+                } else {
+                    let out: Vec[Stmt] = vec_new()
+                    match s {
+                        Stmt.Spawn(list: list, callee: _, args: _, unwind: u) => {
+                            if kind == 14 && taker(p, t, false) >= 0 { for x in with_instead(b, si, Stmt.Spawn(list: list, callee: taker(p, t, false), args: one_local(v), unwind: u)) { vec_push(out, x) } }
+                        },
+                        _ => {},
+                    }
+                    out
+                }
+                if vec_len(now) > 0 {
+                    replace(f, bi, now, b.term, undo, at)
+                    return true
+                }
+            }
+            if mine >= 0 && source {
+                match s {
+                    Stmt.Assign(dst: d, value: Rvalue.Call(callee: c, args: args), unwind: u) => {
+                        if kind == 16 && region_clone(vec_get(p.fns, c)) && reads_last(args, mine) {
+                            let name = vec_get(p.fns, c).identity
+                            for i in 0..vec_len(p.fns) {
+                                if vec_get(p.fns, i).identity + "@r" == name {
+                                    replace(f, bi, with_instead(b, si, Stmt.Assign(dst: d, value: Rvalue.Call(callee: i, args: but_last(args)), unwind: u)), b.term, undo, at)
+                                    return true
+                                }
+                            }
+                        }
+                    },
+                    Stmt.Assign(dst: d, value: Rvalue.Primitive(op: op, elem: e, args: args), unwind: u) => {
+                        if kind == 23 && op == op_box_put() {
+                            match vec_get(args, 1) {
+                                Operand.Local(l: l) => {
+                                    replace(f, bi, with_before(b, si + 1, Stmt.Drop(l: l)), b.term, undo, at)
+                                    return true
+                                },
+                                Operand.Const(c: _) => {},
+                            }
+                        }
+                        if op == op_box_fresh_in() {
+                            if kind == 19 {
+                                let twice = with_before(b, si, Stmt.Drop(l: d))
+                                replace(f, bi, with_before(Block(stmts: twice, term: b.term, origin: b.origin, ats: b.ats, term_at: b.term_at), si, s), b.term, undo, at)
+                                return true
+                            }
+                            if kind == 20 || kind == 21 {
+                                let other = if kind == 20 { Rvalue.Primitive(op: op, elem: "Str", args: args) } else { Rvalue.Primitive(op: "box_fresh", elem: e, args: vec_new()) }
+                                replace(f, bi, with_instead(b, si, Stmt.Assign(dst: d, value: other, unwind: u)), b.term, undo, at)
+                                return true
+                            }
+                        }
+                    },
+                    _ => {},
+                }
+            }
+        }
+    }
+    false
+}
+
+/// The region a statement opens, or -1.
+fn opened(s: Stmt) -> Int {
+    match s {
+        Stmt.Assign(dst: d, value: Rvalue.Primitive(op: op, elem: _, args: _), unwind: _) => if op == op_region_open() { d } else { 0 - 1 },
+        _ => 0 - 1,
+    }
+}
+
+fn reads_last(args: Vec[Operand], l: Int) -> Bool {
+    match vec_get(args, vec_len(args) - 1) {
+        Operand.Local(l: x) => x == l,
+        Operand.Const(c: _) => false,
+    }
+}
+
+/// A failure block a statement of `f` already has, or -1.
+fn failure_of(f: MirFn) -> Int {
+    for b in f.blocks { for s in b.stmts { if stmt_unwind(s) >= 0 { return stmt_unwind(s) } } }
+    0 - 1
 }
 
 /// Whether statement `s` reads `l` (names it other than as the destination it overwrites).
@@ -196,25 +528,37 @@ fn mutate_stmt(f: MirFn, s: Stmt, kind: Int) -> Vec[Stmt] {
     out
 }
 
-/// Run every mutant over every function of `p`; one line per mutant the validator missed, then a
-/// summary: how many were made and how many caught.
+/// Run every mutant over every function of `p`; one line per mutant the validator missed, a line for
+/// each kind with the functions it was made in, then a summary: how many were made and how many caught.
 pub fn mutants(p: MirProgram, tt: TypeTable) -> Strs ! {} {
     let out = strs_new()
     let mut made = 0
     let mut caught = 0
+    let sites = ints_new()
+    let found = ints_new()
+    for k in 0..kinds() {
+        ints_push(sites, 0)
+        ints_push(found, 0)
+    }
     for f in p.fns {
         if f.foreign == "" {
             for k in 0..kinds() {
                 let undo: Vec[Block] = vec_new()
                 let at = ints_new()
-                if (k < 5 && apply(f, k, undo, at)) || (k >= 5 && apply_moves(f, tt, k, undo, at)) {
+                if (k < 5 && apply(f, k, undo, at)) || ((k == 5 || k == 6) && apply_moves(f, tt, k, undo, at)) || (k >= 7 && k < 11 && apply_borrows(f, tt, k, undo, at)) || (k >= 11 && apply_regions(p, f, k, undo, at)) {
                     made += 1
-                    if strs_len(verify_fn(p, tt, f)) > 0 { caught += 1 } else { strs_push(out, "missed: " + kind_name(k) + " in `" + f.identity + "`") }
+                    ints_set(sites, k, ints_get(sites, k) + 1)
+                    let said = verify_fn(p, tt, f)
+                    if caught_by(said, k) {
+                        caught += 1
+                        ints_set(found, k, ints_get(found, k) + 1)
+                    } else { strs_push(out, "missed: " + kind_name(k) + " in `" + f.identity + "`" + if strs_len(said) > 0 { ", which it says of: " + strs_get(said, 0) } else { "" }) }
                     vec_set(f.blocks, ints_get(at, 0), vec_get(undo, 0))
                 }
             }
         }
     }
+    for k in 0..kinds() { strs_push(out, "kind " + int_to_str(k) + ": " + int_to_str(ints_get(sites, k)) + " made, " + int_to_str(ints_get(found, k)) + " caught: " + kind_name(k)) }
     strs_push(out, int_to_str(made) + " mutants, " + int_to_str(caught) + " caught")
     out
 }

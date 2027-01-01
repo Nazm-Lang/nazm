@@ -76,6 +76,52 @@ about a dozen count steps and four helper calls per inner node. This is an estim
 removed fewer pairs and measured 0.7–2.2%. No runtime change and no ABI bump. The seed comparison
 is taken with `--no-borrows`.
 
+**As built (tasks 1.1–1.5, `toolchain/pipeline/borrows.nz`).** Where the code differs from the rule
+above, and what the rule left out:
+
+- **One assignment.** The rule does not say that the read must be all that assigns `d`. It must be: a
+  local read from a box on one arm of an `if` and built on the other owns the built value, and with
+  its drops deleted that value leaks. The pass takes a local with exactly one assignment, and the
+  validator refuses a borrowed local that anything but a borrow assigns.
+- **Every link, not only the root.** A borrow is refused when *anything* it was read through is
+  dropped, moved, assigned or written into while it is live, field borrows included. So
+  `box_get(p.first)` is borrowed from `p`, and `p.first = ...` ends it: a write into a field is a write
+  of the root. A read refused for this becomes an owner itself, whose drop then ends what is borrowed
+  from it, so the rest are checked again until nothing changes.
+- **Every edge.** Liveness follows failure edges and loops' back edges. On a failure edge the
+  statement's own write or move is taken to have happened, which refuses a little more than needed.
+  A `defer` that reads through a borrow on the way out of a failing task is covered this way
+  (`sched/cases/sv.borrowed_reads`).
+- **Payloads have their own reason.** "Written once by `box_fill`" is about boxes. A payload is sound
+  for another reason: it is read from a local of this frame, which no other handle can reach, and
+  which the pass has checked nothing writes. A `Vec` or a `Cell` read through a borrowed handle is
+  still read by its own primitive, which takes a reference, so what another handle writes into
+  it is never borrowed.
+- **Strings do cross tasks**, by their atomic count, so "no other thread touches the root" is not
+  quite the reason. The reference the root holds is this frame's, and no other task can give it back.
+- **Append in place** is the one operation that reads a count (`str_append`, count 1). It is only ever
+  `s = str_append(s, ...)` on a local that holds a reference of its own, and a borrow's root holds
+  another, so the count it sees is above 1 with the borrow as without it. The choice, and the
+  strings the memory report counts, are the same. P2's reuse test needs the same argument.
+- **Condition 3 against condition 2.** The base of a `FieldBorrow` is a borrow use in condition 2 and
+  excluded in condition 3. It is accepted: the exclusion is the move pass's, where a move clears the
+  base. Here nothing clears it, and the field borrow is one more link that is checked.
+- **Copies.** A copy of `d` into a local that does not itself meet the rule keeps `d` owned, as the
+  rule says. Soundness does not need this, since the copy takes a reference of its own.
+- **A read that owns nothing** (an `Int` payload) is left as it is.
+- **The scrutinee's own copy stays.** `match t` on a parameter first copies `t` (`_s = copy _t`), and
+  the payloads are borrowed from that copy. In `check` this is the one retain and release that is left
+  per node. The pass rewrites two kinds of read, and a copy is neither.
+- **The validator works forwards**, not backwards as written above: a borrow stands from its read
+  until something it was read through is gone, and a read after that is refused. It shares no code
+  and no direction with the pass, so a mistake in one is not repeated in the other. It follows field
+  borrows too, which nothing checked before.
+- **Mutant 8** puts a drop of the root before the use and leaves the root's own drop where it was: a
+  drop of an empty local is no fault, so the borrow check alone can catch it. Kinds 7 to 10 count as
+  caught only when the validator says the sentence of the check they are for, and `pipeline mutants`
+  says for each kind how many were made.
+- `--seed-boxes` turns the pass off, since the seed's box has another layout.
+
 ## R1: regions for values that die together
 
 ### The idea
@@ -256,6 +302,60 @@ The validator must reject every one. The mutation campaign maps each kind to the
 The same consumer and producer analyses in `crates/nazm-mir`, the `Region` lowering and
 `box_fresh_in` in `crates/nazm-lir`, and the `region` unit and `nz.region_*` symbols in
 `crates/nazm-runtime`. None of this is done (frozen). Seed comparisons use `--no-regions`.
+
+**As built (tasks 2.1–2.9, `toolchain/pipeline/regions.nz`).** Where the code differs from the text
+above, and what the text left out:
+
+- **When a region is freed.** "Where no local in `A` is live" and "where the result is dropped" are two
+  places. The code frees right after the drop that gives up the last name of the *whole* value, which is
+  where its boxes were freed before. Not earlier, though that would save memory, and not later.
+- **A part that outlives the whole.** The text bounds a region by its tree but says nothing of
+  `let l = left(t); t = Leaf; ...`: the one part would keep every box of the tree, which the old code had
+  freed. The conservative rule was taken: a site is refused when any part still has an owner where the
+  whole has none. Borrowed parts own nothing, so `match` on a tree is not refused. So a region never holds a
+  box the old code would have freed, but for the room at the end of its chunks.
+- **On some paths only.** A site is refused when at a drop it cannot be said whether the local holds the
+  value (`let mut t = Leaf; if c { t = make(d) }`), or when one of its locals also holds something else. A
+  path that leaves the function without a drop refuses it too.
+- **A producer's loop.** "A producer with a loop that overwrites a result-bound local" is refused only when
+  the value overwritten may be lost. `l = Cons(i, box_new(l))` puts each turn's list in the next one's box,
+  so every box reaches the result, and it is accepted.
+- **Only makers of many boxes.** A region costs a chunk. A producer that can make only a few boxes (it
+  neither calls itself for its result nor makes boxes in a loop, nor calls one that does) is left alone.
+- **Chunks start at 256 bytes, not 16 KiB.** A recursive function with a site has a region open in every
+  frame, so 16 KiB each would take far more than the boxes did. A chunk is the largest power of two that is
+  no more than all before it, from 256 bytes to 1 MiB; the header has a fifth word for their sum (40 bytes).
+  What a region holds beyond its boxes is at most about what they take. `N0406` may come early by that much
+  (decision (a)).
+- **The cache is 8 MiB only in a program of one thread.** What a thread keeps is lost when it ends, and a
+  program may start many, so with more than one thread each keeps at most 256 KiB.
+- **MIR.** The hidden parameter is the *last*, so an argument's place is the same in `f` and `f@r`.
+  `region_open` takes nothing and its destination is the region; it emits no code, since the header is zero
+  at a function's start and after each free. There is no `region_free`: a region is freed by `drop _r`, and
+  the value's own drop stays before it, so the ownership check of the other locals needs no exception. In a
+  failure block the region's drop is the last, after every drop that may reach into it.
+- **`box_put`.** In a clone, a `box_fill` followed by the drop of its value is made one `box_put`, which
+  moves the value in. Region boxes are never counted to zero, so the reference taken and given back for
+  each child was work for nothing. The validator treats it as a move.
+- **Deferred blocks.** A function whose failure blocks do anything but drop and join (a `defer` that runs on
+  the way out) is neither a producer nor has a site: the block could end the program between a failure and
+  the free, where the memory report would differ.
+- **The bump** is `nz.region_box`, a runtime function. An LLVM unit gets a copy of it to inline
+  (`available_externally`), as the counting functions are (`rb_inline_region_box`); with `--backend nazm` it
+  is called.
+- **Off** under `--seed-boxes` and `--layout soa`, where a box is not one block.
+- **The validator** follows, forwards and through every failure edge, the set of places each local's boxes
+  may have been made in: outside, in each region, or in one freed since. `regions.nz` works from types and
+  owners instead. Beyond the four checks above it refuses a region freed later than its value, and, backwards
+  from the `return`, a clone's box that may not reach the result.
+- **Mutants** 18 to 23 were added: a free moved past the next statement, a region's box thrown away, a
+  region's box of a string, a box of no region in a clone's result, a region not freed on failure, and a
+  value dropped after `box_put` took it. Kind 14 cannot be made from a real `spawn`, since no task takes a
+  box: the mutant starts a function that takes the tree.
+- **What is left per node.** `match t` on a parameter still copies the scrutinee first (*P1*, as built), so
+  `check` takes and gives back a reference to each child. That is the largest remaining cost in `check`.
+- The runtime ABI is 72 (65 to 71 were taken), and the law is `architecture.md` §7.124 (§7.123 is the range
+  analysis's).
 
 ## H: smaller nodes
 
