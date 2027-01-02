@@ -457,8 +457,8 @@ can, since R1.5 D11, from the system's libraries); one Nazm library per C progra
 - Project tooling (N74): six templates, a library check, `nazm doc` from semantic definitions, a
   publish dry run; no hosted documentation, no template beyond the six (area 26).
   `nazm bindgen` translates the subset §7.86 lists and reads declarations, not the C preprocessor
-  (area 17). The editor client (`editors/vscode`) is not exercised inside an editor here or
-  published. An exported rename (N89) needs a declared workspace and is never of a library package's
+  (area 17). The VS Code extension (`editors/vscode`) is in no marketplace; its session in
+  an editor is run by hand, and Helix has a setup that was not run. An exported rename (N89) needs a declared workspace and is never of a library package's
   API, whose importers are other packages; the language server offers its edit only when every file
   it touches is open, and MCP neither plans it nor applies a plan (area 25). *Narrowed in N89:* until
   then, every exported rename was refused.

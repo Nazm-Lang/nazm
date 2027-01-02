@@ -23666,3 +23666,50 @@ find = '''range(text, line_starts(text), line, str_len(text) - from_end)'''
 replace = '''range(text, line_starts(text), line, str_len(text))'''
 no_killer = "observed by `toolchain/commands/tests/lsp-editing.py`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
 judged_by = "toolchain/commands/tests/lsp-editing.py NAZM OUT shown"
+
+[[mutation]]
+name = "upgrade-second-name-uses"
+why = "uses before the second name's statement ends are renamed with it, so the program reads a name not bound yet"
+file = "toolchain/commands/upgrade.nz"
+find = '''if a > from { add('''
+replace = '''if a > base { add('''
+no_killer = "observed by `toolchain/commands/tests/upgrade.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/upgrade.sh NAZM OUT"
+
+[[mutation]]
+name = "upgrade-uses-unknown"
+why = "a name the checker did not read is left to the first binding without a word, and the program means something else"
+file = "toolchain/commands/upgrade.nz"
+find = '''rn_entity_at(f, base + s, base + e) < 0 { return false }'''
+replace = '''false { return false }'''
+no_killer = "observed by `toolchain/commands/tests/upgrade.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/upgrade.sh NAZM OUT"
+
+[[mutation]]
+name = "upgrade-own-list"
+why = "the program's own type `List` is renamed as the library's"
+file = "toolchain/commands/upgrade.nz"
+find = '''vec_get(all, m), "List") { return 0 }'''
+replace = '''vec_get(all, m), "List") { break }'''
+no_killer = "observed by `toolchain/commands/tests/upgrade.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/upgrade.sh NAZM OUT"
+
+[[mutation]]
+name = "upgrade-array-elements"
+why = "an array of arrays is given the type of one of lists"
+file = "toolchain/commands/upgrade.nz"
+find = '''(if inner == "" { one } else { inner })'''
+replace = '''one'''
+no_killer = "observed by `toolchain/commands/tests/upgrade.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/upgrade.sh NAZM OUT"
+
+[[mutation]]
+name = "upgrade-taken-one-file"
+why = "a type taken by the library is renamed only where it is declared"
+file = "toolchain/commands/upgrade.nz"
+find = '''if declares(fx_module_text(f, m), vec_get(all, m), name) { declared = true } }
+'''
+replace = '''if declares(fx_module_text(f, m), vec_get(all, m), name) { declared = m == 0 } }
+'''
+no_killer = "observed by `toolchain/commands/tests/upgrade.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/upgrade.sh NAZM OUT"

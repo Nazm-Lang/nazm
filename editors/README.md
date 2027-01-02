@@ -11,4 +11,8 @@ names beside the text, laying out as `nazm fmt` does, and colouring by what a na
 | Helix | [`helix/languages.toml`](helix/languages.toml), added to your own |
 | Any other | a client that runs `nazm lsp` for files ending in `.nz` |
 
+[`devcontainer/`](devcontainer) is a machine to write Nazm on, for VS Code's *Dev Containers*, GitHub Codespaces or `docker build`: the released
+`nazm`, checked against the release's sums, with what it builds and debugs with. Copy the folder to your repository as `.devcontainer/`;
+`NAZM_VERSION` in its `Dockerfile` names the release.
+
 A server that meets something it cannot answer says so on standard error, which editors keep in a log, and goes on.

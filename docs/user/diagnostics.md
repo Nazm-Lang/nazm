@@ -750,6 +750,24 @@ Every reason an edit is not applied is reported in `skipped`, and there are exac
 | `applying it produced a file that does not parse` | the file's edits together left it unparsable; nothing in it is written |
 | `the file could not be written` | writing failed; the edit is not reported applied |
 
+### A program written for an earlier Nazm
+
+`nazm fix --from 0.10 --apply main.nz` brings the program's own files, all that `main.nz` uses, to this Nazm (0.14). It asks for the version
+because the text does not say what was meant: `List[Int]` and `[1, 2, 3]` are right today and mean something else than they did. Run it
+once, on sources under version control, and read what it says; without `--apply` it writes nothing and shows the first round alone.
+
+| Since | What changed | What is done |
+| --- | --- | --- |
+| 0.10 | a line that begins with `(` or `[` begins a statement | it is joined to the line it went on with; over a comment, for review |
+| 0.11 | the immutable sequence `List[T]` is `Chain[T]`, `list_len` and its kin `chain_len` … | renamed, but for a `List` of the program's own |
+| 0.11 | `[1, 2, 3]` of a type nothing says is a list that grows, not an array | a `let` of one is given the array's type, `let a: [Int; 3] = …` |
+| 0.11 | a pattern `let` binds in the block it is in | a name bound a second time is renamed with its uses (`a_2`); for review where one of them could not be read |
+| 0.12 | `TaskHandle` and `TaskStart` are built-in types | the program's own is called `OwnTaskHandle` |
+| 0.12 | a pure call whose result is thrown away is warned of | `let _ = `, for review |
+
+An edit's `code` is `since 0.11` and the like, where a repair of an error has the error's. What no edit settles — what `main` returns is the
+exit status (0.10), what `nazm run` takes (0.11), a hang that is an error now (0.13), `fs_read`'s `Err` (0.13.2) — is a `note:` on standard error.
+
 ### In an editor
 
 `nazm lsp` offers the same fixes as quick fixes (`textDocument/codeAction`), from the

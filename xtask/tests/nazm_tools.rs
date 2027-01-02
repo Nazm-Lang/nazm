@@ -1009,6 +1009,28 @@ fn a_debugger_shows_every_kind_of_variable() {
     );
 }
 
+/// `nazm fix --from`: programs of earlier releases brought to this one, which runs them as those did
+/// (`toolchain/commands/tests/upgrade.sh`).
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn a_program_of_an_earlier_nazm_is_brought_here() {
+    let work = tempfile::tempdir().unwrap();
+    let nazm = shipped(work.path(), "nazm");
+    let ran = Command::new("bash")
+        .arg(root().join("toolchain/commands/tests/upgrade.sh"))
+        .arg(&nazm)
+        .arg(work.path().join("out"))
+        .env("NAZM_LIBRARY", root().join("library"))
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
+}
+
 /// An editor at work with `nazm lsp`: inlay hints, laying out, and no edit or question that ends the
 /// server (`toolchain/commands/tests/lsp-editing.py`).
 #[cfg(any(target_os = "macos", target_os = "linux"))]

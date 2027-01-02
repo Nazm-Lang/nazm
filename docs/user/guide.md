@@ -51,6 +51,12 @@ defines it to the linker. Only `Int` (`int64_t`) and `Bool` (`bool`) cross; ever
 system's libraries (since R1.5, D11); `nazm run --interpret` refuses such a program rather than
 pretend to run C. See `docs/user/spec.md`, *Foreign functions*.
 
+### In an editor
+
+`nazm lsp` is a language server: errors and quick fixes as you type, definition, references, hover, completion, rename and the rest. Since 0.14
+it also shows the types and parameter names you did not write, lays a file out as `nazm fmt` does and marks a name's other places. The
+repository's `editors/` has an extension for VS Code (built there, in no marketplace yet), setups for Neovim and Helix, and a dev container.
+
 ### Writing a program the way v1 prefers
 
 Declare what each function does and hand it the authority it needs, rather than relying on a

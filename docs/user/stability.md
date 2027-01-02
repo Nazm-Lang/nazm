@@ -348,6 +348,8 @@ reference host for a subset. A target is promoted by evidence, in a minor releas
 
 ## History: the pre-1.0 policy
 
+`nazm fix --from VERSION` (0.14) makes the edits that the changes below ask of a program (`diagnostics.md`, *A program written for an earlier Nazm*).
+
 *0.13.2 (2026-12-31).* Fixes, and one function added (`json_parse_within`). One change can alter a 0.13.1 program:
 `fs_read` and `fs_write` give an `Err` where they stopped the program.
 

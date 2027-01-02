@@ -1,0 +1,398 @@
+// What `nazm fix --from VERSION` adds (`openspec/changes/editors-and-upgrades`, D): a program written for an earlier Nazm, its sources
+// brought to this one. A rule is here for each change that `docs/user/stability.md` and the release records name as able to break a program.
+//
+// The version is asked for because the text alone does not say what was meant: `List[Int]` and `[1, 2, 3]` are as good now as they were in
+// 0.10, and are something else. So the edits are right for a program of that version, once, and not for one already brought here.
+
+use "../../compiler/syntax.nz"
+use "../../compiler/lex.nz"
+use "../../compiler/diag.nz"
+use "../../compiler/sema.nz"
+use "../../compiler/facts.nz"
+use "rename.nz"
+
+// The edits, each in a module of its own (`start` and `end` within its text), and what no edit settles.
+pub struct Upgrades {
+    module: Ints,
+    start: Ints,
+    end: Ints,
+    replacement: Strs,
+    code: Strs,
+    description: Strs,
+    // "automatic" or "needs_review", and when it is right.
+    kind: Strs,
+    precondition: Strs,
+    notes: Strs,
+}
+
+pub fn up_count(u: Upgrades) -> Int { ints_len(u.module) }
+pub fn up_module(u: Upgrades, i: Int) -> Int { ints_get(u.module, i) }
+pub fn up_start(u: Upgrades, i: Int) -> Int { ints_get(u.start, i) }
+pub fn up_end(u: Upgrades, i: Int) -> Int { ints_get(u.end, i) }
+pub fn up_replacement(u: Upgrades, i: Int) -> Str { strs_get(u.replacement, i) }
+pub fn up_code(u: Upgrades, i: Int) -> Str { strs_get(u.code, i) }
+pub fn up_description(u: Upgrades, i: Int) -> Str { strs_get(u.description, i) }
+pub fn up_kind(u: Upgrades, i: Int) -> Str { strs_get(u.kind, i) }
+pub fn up_precondition(u: Upgrades, i: Int) -> Str { strs_get(u.precondition, i) }
+pub fn up_notes(u: Upgrades) -> Strs { u.notes }
+
+// `0.11` of `0.11` or `0.11.2`, as 11; -1 for what is not a version of Nazm before this one's successor.
+pub fn up_version(s: Str) -> Int {
+    let parts = text_split(s, ".")
+    let n = strs_len(parts)
+    if n < 2 || n > 3 || strs_get(parts, 0) != "0" { return 0 - 1 }
+    for i in 0..n {
+        let p = strs_get(parts, i)
+        if str_len(p) == 0 || str_len(p) > 3 { return 0 - 1 }
+        for k in 0..str_len(p) { if str_byte(p, k) < 48 || str_byte(p, k) > 57 { return 0 - 1 } }
+    }
+    let p = strs_get(parts, 1)
+    let mut v = 0
+    for k in 0..str_len(p) { v = v * 10 + str_byte(p, k) - 48 }
+    v
+}
+
+// One module's tokens.
+struct Toks {
+    kind: Ints,
+    start: Ints,
+    end: Ints,
+}
+
+fn toks(text: Str) -> Toks {
+    let t = Toks(kind: ints_new(), start: ints_new(), end: ints_new())
+    lex_all(text, t.kind, t.start, t.end, strs_new(), dg_new())
+    t
+}
+fn word(text: Str, t: Toks, i: Int) -> Str { if i >= 0 && i < ints_len(t.kind) && ints_get(t.kind, i) == k_ident() { str_slice(text, ints_get(t.start, i), ints_get(t.end, i)) } else { "" } }
+fn kind_at(t: Toks, i: Int) -> Int { if i < 0 || i >= ints_len(t.kind) { 0 - 1 } else { ints_get(t.kind, i) } }
+
+fn add(u: Upgrades, m: Int, s: Int, e: Int, new: Str, since: Str, what: Str, kind: Str, when: Str) -> Int {
+    ints_push(u.module, m)
+    ints_push(u.start, s)
+    ints_push(u.end, e)
+    strs_push(u.replacement, new)
+    strs_push(u.code, "since " + since)
+    strs_push(u.description, what)
+    strs_push(u.kind, kind)
+    strs_push(u.precondition, when)
+    0
+}
+
+// A file of the program's own: not the library's, nor a package's it depends on.
+fn own(f: Facts, m: Int) -> Bool { fx_module_own(f, m) && !text_contains(fx_module_name(f, m), ":") }
+
+// Whether module `m` declares a type `name`.
+fn declares(text: Str, t: Toks, name: Str) -> Bool {
+    for i in 1..ints_len(t.kind) {
+        let k = kind_at(t, i - 1)
+        if (k == k_struct() || k == k_enum() || k == k_trait()) && word(text, t, i) == name { return true }
+    }
+    false
+}
+
+fn used(f: Facts, name: Str) -> Bool {
+    for m in 0..fx_modules(f) { if own(f, m) && text_contains(fx_module_text(f, m), name) { return true } }
+    false
+}
+
+// `name_2`, or the first after it that no file of the program holds.
+fn fresh(f: Facts, name: Str) -> Str {
+    let mut k = 2
+    while used(f, name + "_" + int_to_str(k)) { k += 1 }
+    name + "_" + int_to_str(k)
+}
+
+// Every edit that brings a program written for `0.from` to this Nazm, as far as it can be read now: an edit here can be what lets the
+// checker read on, so a caller that applies them asks again until there are none.
+pub fn up_collect(f: Facts, from: Int) -> Upgrades {
+    let u = Upgrades(module: ints_new(), start: ints_new(), end: ints_new(), replacement: strs_new(), code: strs_new(), description: strs_new(),
+            kind: strs_new(), precondition: strs_new(), notes: strs_new())
+    notes(f, from, u)
+    let all: Vec[Toks] = vec_new[Toks]()
+    for m in 0..fx_modules(f) { vec_push(all, if own(f, m) { toks(fx_module_text(f, m)) } else { Toks(kind: ints_new(), start: ints_new(), end: ints_new()) }) }
+    if from < 10 { for m in 0..fx_modules(f) { joined_lines(fx_module_text(f, m), vec_get(all, m), m, u) } }
+    if from < 12 { taken_types(f, all, u) }
+    if from < 11 {
+        // 0.9 had no `List` of its own.
+        if from == 10 { sequence_type(f, all, u) }
+        by_diagnostic(f, all, u)
+        // What a list in brackets holds is known once the names above are.
+        if up_count(u) == 0 { for m in 0..fx_modules(f) { arrays(f, vec_get(all, m), m, u) } }
+    }
+    if from < 12 { thrown_away(f, u) }
+    u
+}
+
+// 0.10: a line that begins with `(` or `[` begins a statement. Before, it went on with the line above.
+fn joined_lines(text: Str, t: Toks, m: Int, u: Upgrades) -> Int {
+    for i in 1..ints_len(t.kind) {
+        let k = kind_at(t, i)
+        let p = kind_at(t, i - 1)
+        if (k != k_lparen() && k != k_lbracket()) || (p != k_ident() && p != k_rparen() && p != k_rbracket()) { continue }
+        let a = ints_get(t.end, i - 1)
+        let b = ints_get(t.start, i)
+        let gap = str_slice(text, a, b)
+        if !text_contains(gap, str_from_byte(10)) { continue }
+        // A comment between them cannot be joined over.
+        if text_trim(gap) != "" {
+            add(u, m, b, b, "", "0.10", "this line begins a statement of its own now, and went on with the one above", "needs_review", "the comment between them is moved by hand")
+            continue
+        }
+        add(u, m, a, b, "", "0.10", "join a line that went on with the one above", "automatic", "the program is of 0.9, where a statement ended only at its `;`")
+    }
+    0
+}
+
+// 0.12: `TaskHandle` and `TaskStart` are built-in types, so a program's own of either name is called something else.
+fn taken_types(f: Facts, all: Vec[Toks], u: Upgrades) -> Int {
+    for name in ["TaskHandle", "TaskStart"] {
+        let mut declared = false
+        for m in 0..fx_modules(f) { if declares(fx_module_text(f, m), vec_get(all, m), name) { declared = true } }
+        if !declared { continue }
+        let new = if used(f, "Own" + name) { fresh(f, "Own" + name) } else { "Own" + name }
+        for m in 0..fx_modules(f) {
+            let t = vec_get(all, m)
+            let text = fx_module_text(f, m)
+            for i in 0..ints_len(t.kind) {
+                if word(text, t, i) == name && kind_at(t, i - 1) != k_dot() {
+                    add(u, m, ints_get(t.start, i), ints_get(t.end, i), new, "0.12", "`" + name + "` is a built-in type now: call the program's own `" + new + "`", "automatic",
+                            "the program is of 0.11 or before, where the name was its own alone")
+                }
+            }
+        }
+    }
+    0
+}
+
+// 0.11: the immutable sequence `List[T]` is `Chain[T]`.
+fn sequence_type(f: Facts, all: Vec[Toks], u: Upgrades) -> Int {
+    for m in 0..fx_modules(f) { if declares(fx_module_text(f, m), vec_get(all, m), "List") { return 0 } }
+    for m in 0..fx_modules(f) {
+        let t = vec_get(all, m)
+        let text = fx_module_text(f, m)
+        for i in 0..ints_len(t.kind) {
+            if word(text, t, i) == "List" && kind_at(t, i + 1) == k_lbracket() && kind_at(t, i - 1) != k_dot() {
+                add(u, m, ints_get(t.start, i), ints_get(t.end, i), "Chain", "0.11", "the immutable sequence `List[T]` is `Chain[T]`", "automatic",
+                        "the program is of 0.10, where `List[T]` was the immutable sequence")
+            }
+        }
+    }
+    0
+}
+
+// 0.11, where the checker says it: the sequence's built-ins renamed, and a name that a pattern `let` binds a second time in one block.
+fn by_diagnostic(f: Facts, all: Vec[Toks], u: Upgrades) -> Int {
+    let d = fx_diags(f)
+    for i in 0..dg_len(d) {
+        let code = dg_code(d, i)
+        if code != "N0637" && code != "N0202" { continue }
+        let s = ints_get(d.start, i)
+        let e = ints_get(d.end, i)
+        let m = fx_module_at(f, s)
+        if m < 0 || !own(f, m) { continue }
+        let base = fx_module_base(f, m)
+        let name = str_slice(fx_module_text(f, m), s - base, e - base)
+        if code == "N0637" {
+            if text_starts_with(name, "list_") {
+                add(u, m, s - base, e - base, "chain_" + str_slice(name, 5, str_len(name)), "0.11", "`" + name + "` is `chain_" + str_slice(name, 5, str_len(name)) + "`", "automatic",
+                        "the built-in went with its type, and nothing else has the name")
+            }
+            continue
+        }
+        let t = vec_get(all, m)
+        let new = fresh(f, name)
+        // A second plain `let` is bound all the same, and what follows is its own. A pattern's second name is not: what follows is found with
+        // the first, and was the second's from the statement's end on.
+        let mut r = rn_entity_at(f, s, e)
+        let mut from = s
+        let mut sure = true
+        if r < 0 || fx_ref_decl_start(f, r) != s {
+            let at = token_at(t, s - base)
+            r = first_of_block(f, t, base, at, name)
+            let stop = statement_end(fx_module_text(f, m), t, at)
+            if r < 0 || stop < 0 { continue }
+            from = base + ints_get(t.end, stop)
+            sure = all_known(f, fx_module_text(f, m), t, base, stop + 1, name)
+        }
+        let what = "`" + name + "` is bound twice in one block: call the second `" + new + "`"
+        let when = "the program is of 0.10 or before, where what followed a pattern `let` was a scope of its own"
+        let kind = if sure { "automatic" } else { "needs_review" }
+        let right = if sure { when } else { when + "; and every `" + name + "` after it in the block that is the second is renamed too" }
+        add(u, m, s - base, e - base, new, "0.11", what, kind, right)
+        if !sure { continue }
+        for k in 0..fx_ref_use_count(f, r) {
+            let a = fx_ref_use_start(f, r, k)
+            if a > from { add(u, m, a - base, fx_ref_use_end(f, r, k) - base, new, "0.11", what, kind, right) }
+        }
+        // One name at a time: two seconds of one name would be given the same new one.
+        return 0
+    }
+    0
+}
+
+fn token_at(t: Toks, at: Int) -> Int {
+    for i in 0..ints_len(t.kind) { if ints_get(t.start, i) == at { return i } }
+    0 - 1
+}
+
+// The entity that the `let` before the token `i` in its own block gives `name` to, or -1.
+fn first_of_block(f: Facts, t: Toks, base: Int, i: Int, name: Str) -> Int {
+    let mut depth = 0
+    let mut q = i - 1
+    while q >= 0 {
+        let k = kind_at(t, q)
+        if k == k_rbrace() { depth += 1 }
+        if k == k_lbrace() {
+            if depth == 0 { return 0 - 1 }
+            depth -= 1
+        }
+        if depth == 0 && k == k_ident() && by_let(t, q) {
+            let r = rn_entity_at(f, base + ints_get(t.start, q), base + ints_get(t.end, q))
+            if r >= 0 && fx_ref_decl_start(f, r) == base + ints_get(t.start, q) && ints_get(t.end, q) - ints_get(t.start, q) == str_len(name)
+                && str_slice(fx_module_text(f, fx_module_at(f, base)), ints_get(t.start, q), ints_get(t.end, q)) == name { return r }
+        }
+        q -= 1
+    }
+    0 - 1
+}
+
+// Whether the name at token `i` stands between a `let` and its `=`.
+fn by_let(t: Toks, i: Int) -> Bool {
+    let mut q = i - 1
+    while q >= 0 {
+        let k = kind_at(t, q)
+        if k == k_let() { return true }
+        if k != k_ident() && k != k_lparen() && k != k_comma() && k != k_mut() && k != k_dot() && k != k_rparen() { return false }
+        q -= 1
+    }
+    false
+}
+
+// The last token of the `let` whose pattern holds the token `i`, or -1.
+fn statement_end(text: Str, t: Toks, i: Int) -> Int {
+    let mut q = i
+    while q >= 0 && q < ints_len(t.kind) && kind_at(t, q) != k_eq() { q += 1 }
+    q += 1
+    while q > 0 && q < ints_len(t.kind) {
+        let k = kind_at(t, q)
+        if k == k_lparen() || k == k_lbracket() || k == k_lbrace() { q = closing(t, q) }
+        if q < 0 { return q }
+        if kind_at(t, q + 1) == k_semi() { return q + 1 }
+        if ends(text, t, q) { return q }
+        q += 1
+    }
+    0 - 1
+}
+
+// Whether the checker says what every `name` from token `i` to its block's end is: one it does not is one it did not read.
+fn all_known(f: Facts, text: Str, t: Toks, base: Int, i: Int, name: Str) -> Bool {
+    let mut depth = 0
+    let mut q = i
+    while q < ints_len(t.kind) {
+        let k = kind_at(t, q)
+        let s = ints_get(t.start, q)
+        let e = ints_get(t.end, q)
+        if k == k_lbrace() { depth += 1 }
+        if k == k_rbrace() {
+            if depth == 0 { return true }
+            depth -= 1
+        }
+        // A field's name, or an argument's, is no variable.
+        if word(text, t, q) == name && kind_at(t, q - 1) != k_dot() && kind_at(t, q + 1) != k_colon() && rn_entity_at(f, base + s, base + e) < 0 { return false }
+        if k == k_fstr() {
+            for a in s..e - str_len(name) + 1 {
+                if str_slice(text, a, a + str_len(name)) == name && rn_entity_at(f, base + a, base + a + str_len(name)) < 0 { return false }
+            }
+        }
+        q += 1
+    }
+    true
+}
+
+// 0.11: `[1, 2, 3]` whose type nothing says is a list that grows. It was an array.
+fn arrays(f: Facts, t: Toks, m: Int, u: Upgrades) -> Int {
+    let text = fx_module_text(f, m)
+    let c = fx_checker(f)
+    for i in 0..ints_len(t.kind) {
+        if kind_at(t, i) != k_let() { continue }
+        let n = if kind_at(t, i + 1) == k_mut() { i + 2 } else { i + 1 }
+        if kind_at(t, n) != k_ident() || kind_at(t, n + 1) != k_eq() || kind_at(t, n + 2) != k_lbracket() { continue }
+        let close = closing(t, n + 2)
+        if close < 0 || !ends(text, t, close) { continue }
+        let b = ck_binding_at(c, fx_module_base(f, m) + ints_get(t.start, n), fx_module_base(f, m) + ints_get(t.end, n))
+        if b < 0 || ck_binding_fn(c, b) < 0 { continue }
+        let ty = array_type(t, n + 2, fx_show(f, ck_binding_ty(c, b)))
+        if ty == "" { continue }
+        let at = ints_get(t.end, n)
+        add(u, m, at, at, ": " + ty, "0.11", "say that this is an array of fixed length, `" + ty + "`", "automatic",
+                "the program is of 0.10 or before, where elements in brackets were an array")
+    }
+    0
+}
+
+fn closing(t: Toks, open: Int) -> Int {
+    let mut depth = 0
+    for i in open..ints_len(t.kind) {
+        let k = kind_at(t, i)
+        if k == k_lparen() || k == k_lbracket() || k == k_lbrace() { depth += 1 }
+        if k == k_rparen() || k == k_rbracket() || k == k_rbrace() {
+            depth -= 1
+            if depth == 0 { return i }
+        }
+    }
+    0 - 1
+}
+
+// Whether the value of a `let` ends with the token `i`: a `;` or a `}` after it, or a line that does not go on with it.
+fn ends(text: Str, t: Toks, i: Int) -> Bool {
+    let k = kind_at(t, i + 1)
+    if k == k_semi() || k == k_rbrace() { return true }
+    if i + 1 >= ints_len(t.kind) || !text_contains(str_slice(text, ints_get(t.end, i), ints_get(t.start, i + 1)), str_from_byte(10)) { return false }
+    k == k_ident() || k == k_let() || k == k_if() || k == k_while() || k == k_return() || k == k_match() || k == k_scope() || k == k_spawn() || k == k_break() || k == k_continue()
+}
+
+// What an array of the elements written in the brackets at `open` is called, where the checker shows the list of them as `shown`; "" where
+// it is no such list (`[0; 8]` is an array still).
+fn array_type(t: Toks, open: Int, shown: Str) -> Str {
+    let one = if shown == "Ints" { "Int" } else if shown == "Strs" { "Str" } else if text_starts_with(shown, "Vec[") { str_slice(shown, 4, str_len(shown) - 1) } else { "" }
+    if one == "" || text_contains(one, "?") { return "" }
+    let close = closing(t, open)
+    let mut n = 0
+    let mut i = open + 1
+    while i < close {
+        n += 1
+        while i < close && kind_at(t, i) != k_comma() {
+            let k = kind_at(t, i)
+            if k == k_lparen() || k == k_lbracket() || k == k_lbrace() { i = closing(t, i) }
+            i += 1
+        }
+        i += 1
+    }
+    if n == 0 { return "" }
+    let inner = if kind_at(t, open + 1) == k_lbracket() { array_type(t, open + 1, one) } else { "" }
+    "[" + (if inner == "" { one } else { inner }) + "; " + int_to_str(n) + "]"
+}
+
+// 0.12: a pure call whose result goes nowhere is warned of, which `--deny-warnings` refuses.
+fn thrown_away(f: Facts, u: Upgrades) -> Int {
+    let d = fx_diags(f)
+    for i in 0..dg_len(d) {
+        if dg_code(d, i) != "N0639" { continue }
+        let s = ints_get(d.start, i)
+        let m = fx_module_at(f, s)
+        if m < 0 || !own(f, m) { continue }
+        let at = s - fx_module_base(f, m)
+        add(u, m, at, at, "let _ = ", "0.12", "say that the result is thrown away on purpose", "needs_review", "the call is meant, and not left from something its result was for")
+    }
+    0
+}
+
+// What changed in how a program of this kind runs, which no edit of its text settles.
+fn notes(f: Facts, from: Int, u: Upgrades) -> Int {
+    if from < 10 { strs_push(u.notes, "0.10: what `main` returns is the exit status and is not printed; print it where it is wanted") }
+    if from < 11 { strs_push(u.notes, "0.11: `nazm run` compiles; `--max-iterations` and `--max-depth` are the interpreter's, `nazm run --interpret`") }
+    if from < 13 && used(f, "spawn") { strs_push(u.notes, "0.13: a program in which every task waits with nothing to wake them fails with `N0417`, and hung before") }
+    if from < 14 && (used(f, "fs_read") || used(f, "fs_write")) { strs_push(u.notes, "0.13.2: `fs_read` and `fs_write` give an `Err` for every failure; some ended the program before") }
+    0
+}
