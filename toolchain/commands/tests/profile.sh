@@ -92,7 +92,7 @@ sys.exit(0 if "shares.nz::three" in t and not any(w in t for w in ("<script", "h
     echo '#include <stdint.h>
 int64_t burn(int64_t n) { volatile int64_t x = 1; for (int64_t i = 0; i < n; i++) x = x * 31 + i; return x; }' > burn.c
     printf 'extern "C" fn burn(n: Int) -> Int = "burn";\nfn call(c: ForeignCap, n: Int) -> Int ! { foreign } { burn(n) + 1 }\nfn main(c: ForeignCap) -> Int { if call(c, 400000000) == 7 { 1 } else { 0 } }\n' > burn.nz
-    clang -O1 -c burn.c -o burn.o
+    clang -O1 -fno-omit-frame-pointer -c burn.c -o burn.o
     "$nazm" profile burn.nz --opt-level 0 --sample --link burn.o > burn.json 2> burn.err || fail "a program with C: $(head -3 burn.err)"
     holds burn.json 'f("burn")[0] > 0.9 and f("burn.nz::call")[1] > 0.9' "a C function and who called it"
 }
