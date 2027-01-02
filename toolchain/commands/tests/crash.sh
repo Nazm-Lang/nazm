@@ -12,7 +12,12 @@ cd "$out" || exit 1
 ran=0; bad=0
 fail() { bad=$((bad + 1)); echo "FAILED: $*"; }
 # A program that does not end is stopped after twenty seconds, and has ended wrongly.
-run() { python3 -I -c 'import os, signal, sys; signal.alarm(20); os.execv(sys.argv[1], sys.argv[1:])' "$@"; }
+run() { python3 -I -c '
+import subprocess, sys
+# Killed from outside: the abort of macOS blocks every signal, and an alarm with them.
+try: r = subprocess.run(sys.argv[1:], timeout=20).returncode
+except subprocess.TimeoutExpired: r = -9
+sys.exit(r if r >= 0 else 128 - r)' "$@"; }
 
 cat > ends.c <<'C'
 #include <stdlib.h>

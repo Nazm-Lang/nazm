@@ -3,6 +3,7 @@
 #
 #   upgrade.sh NAZM OUT [REPO]     REPO: a clone with the release tags, whose own old programs are brought here too
 set -u
+unset NAZM_RESULT_REPORT
 nazm=$1; mkdir -p "$2"; out=$(cd "$2" && pwd); repo=${3:-}
 ran=0; bad=0
 fail() { bad=$((bad + 1)); echo "FAILED: $*"; }
