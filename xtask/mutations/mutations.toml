@@ -23321,3 +23321,36 @@ find = '''if str_len(key) > 1 && str_byte(key, 0) == 35 {'''
 replace = '''if false && str_byte(key, 0) == 35 {'''
 no_killer = "observed by `toolchain/commands/tests/coverage.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (openspec/changes/testing/tasks.md)"
 judged_by = "toolchain/commands/tests/coverage.sh NAZM"
+
+[[mutation]]
+name = "reactor-start-unchecked"
+why = "a system with no thread left leaves every wait for a descriptor waiting for ever"
+file = "toolchain/pipeline/rtext.nz"
+find = '''  %noc = icmp ne i32 %c, 0
+'''
+replace = '''  %noc = icmp ne i32 0, 0
+'''
+no_killer = "observed by `toolchain/commands/tests/sanitize.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/sanitize.sh NAZM OUT starved"
+
+[[mutation]]
+name = "sanitize-fence-kept"
+why = "the thread sanitizer reports every last release of something shared"
+file = "toolchain/pipeline/llpost.nz"
+find = '''if line == "  fence acquire" && count != "" {'''
+replace = '''if false && count != "" {'''
+no_killer = "observed by `toolchain/commands/tests/sanitize.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/sanitize.sh NAZM OUT runtime"
+
+[[mutation]]
+name = "contained-index-text-kept"
+why = "a contained failure of an index leaves its message allocated"
+file = "toolchain/pipeline/rtbox.nz"
+find = '''  %it = icmp eq i32 %e, 0
+  br i1 %it, label %yes, label %on
+'''
+replace = '''  %it = icmp eq i32 %e, 0
+  br i1 %it, label %no, label %on
+'''
+no_killer = "observed by `toolchain/commands/tests/sanitize.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/sanitize.sh NAZM OUT runtime"

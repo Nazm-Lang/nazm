@@ -9,12 +9,12 @@
 # `runtime` is every program of the compatibility and the scheduler suites under `address` and `thread`: minutes, so it is not among
 # the parts run by default. Nothing outside OUT is written.
 set -u
-[ $# -ge 2 ] || { echo "usage: sanitize.sh NAZM OUT [faults|quiet|seen|refused|runtime]..." >&2; exit 5; }
+[ $# -ge 2 ] || { echo "usage: sanitize.sh NAZM OUT [faults|quiet|seen|refused|starved|runtime]..." >&2; exit 5; }
 case $(uname -s) in Darwin | Linux) ;; *) echo "skipped: macOS and Linux only"; exit 0 ;; esac
 unset NAZM_RESULT_REPORT
 root=$(cd "$(dirname "$0")/../../.." && pwd -P)
 nazm=$1; mkdir -p "$2"; out=$(cd "$2" && pwd -P); shift 2
-[ $# -gt 0 ] || set -- faults quiet seen refused
+[ $# -gt 0 ] || set -- faults quiet seen refused starved
 cd "$out" || exit 1
 echo 'int main(void) { return 0; }' > probe.c
 for k in address thread undefined; do
@@ -103,15 +103,69 @@ machine --sanitize address --target x86_64-pc-windows-gnu
 L
 }
 
-# One program of a suite: built, run for at most 40 s, and what a sanitizer said of it.
+# A system with no thread left when the runtime starts the one that waits for other programs' output: the program goes on once there is one, and
+# ends and says why if there never is. Before 2027-01-02 it waited for ever.
+starved() {
+    local n want said
+    mkdir -p starved
+    cat > starved/starve.c <<'C'
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <pthread.h>
+#include <stdlib.h>
+/* The runtime's waiting thread alone is made without attributes: the first STARVE of its starts are refused, as by a system with no thread left. */
+int pthread_create(pthread_t *t, const pthread_attr_t *a, void *(*f)(void *), void *x) {
+    static int (*real)(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
+    static int refused;
+    if (!real) real = (int (*)(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *))dlsym(RTLD_NEXT, "pthread_create");
+    if (!a && refused < atoi(getenv("STARVE"))) { refused++; return EAGAIN; }
+    return real(t, a, f, x);
+}
+long c_zero(long x) { return x * 0; }
+C
+    cat > starved/s.nz <<'N'
+use "@std/process"
+extern "C" fn c_zero(x: Int) -> Int = "c_zero";
+fn main(io: IoCap, sp: SpawnCap, f: ForeignCap, p: ProcessCap) -> Int {
+    let args = strs_new();
+    strs_push(args, "said");
+    match process_run(p, sp, "/bin/echo", args, bytes_from_str("")) {
+        Ok(r) => print(r.stdout),
+        Err(e) => print("no answer\n"),
+    }
+    c_zero(1)
+}
+N
+    clang -O1 -c starved/starve.c -o starved/starve.o && "$nazm" build starved/s.nz --backend llvm --link starved/starve.o --no-cache -o starved/s > starved/b.log 2>&1 || { ran=$((ran + 1)); fail "starved: not built: $(tail -2 starved/b.log)"; return; }
+    while read -r n want; do
+        ran=$((ran + 1)); said=$(STARVE=$n perl -e 'alarm 20; exec @ARGV' starved/s < /dev/null 2>&1; echo "$?")
+        [[ "${said//$'\n'/ }" == $want ]] || fail "starved of its thread $n times: $said"
+    done <<'W'
+0 said 0
+3 said 0
+100000 nazm: error*N0404*the thread that waits*could not be started 2
+W
+}
+
+# One program of a suite, built. All are before any runs: a sanitized program has a system thread for each task, hundreds in some, and a
+# compiler beside it can find none left for its own.
+made() {
+    local kind=$1 f=$2 dir
+    dir="$out/p.$kind.$(echo "${f#"$root/"}" | tr '/' '_')"; rm -rf "$dir"; mkdir "$dir"
+    (cd "$(dirname "$f")" && perl -e 'alarm 120; exec @ARGV' "$nazm" build "$f" --no-cache --sanitize "$kind" -o "$dir/x") > "$dir/build" 2>&1 || touch "$dir/not"
+}
+# Run for at most 40 s, and what a sanitizer said of it.
 program() {
     local kind=$1 f=$2 dir name said
-    name=$(echo "${f#"$root/"}" | tr '/' '_'); dir=$(mktemp -d "$out/p.XXXXXX")
-    if ! (cd "$(dirname "$f")" && "$nazm" build "$f" --no-cache --sanitize "$kind" -o "$dir/x") > "$dir/build" 2>&1; then
+    name=$(echo "${f#"$root/"}" | tr '/' '_'); dir="$out/p.$kind.$name"
+    if [ -e "$dir/not" ]; then
         # A program the checker refuses is a case of its own; any other failure is this option's.
         if grep -q '^error\[' "$dir/build"; then echo "refused $kind $name"; else echo "FAILED $kind $name: $(grep -m1 '^nazm:' "$dir/build")"; fi
     else
         (cd "$dir" && perl -e 'alarm 40; exec @ARGV' ./x < /dev/null > said 2>&1)
+        # Its own tasks found no thread, beside the programs run with it: it is run again by itself, and judged then.
+        if [ "${3:-}" != alone ] && grep -a -q 'error\[N0404\]' "$dir/said"; then echo "$kind $f" >> "$out/again"; return; fi
         said=$(grep -a -m1 'SUMMARY: ' "$dir/said")
         if [ -n "$said" ]; then echo "FAILED $kind $name: $said"; else echo "quiet $kind $name"; fi
     fi
@@ -123,14 +177,17 @@ runtime() {
         m=$(awk '$1 == "main" { print $2 }' "$d/case"); [ -f "$d$m" ] && echo "$d$m"
     done > programs
     ls "$root"/tests/compat/v1/run/*.nz >> programs
-    export -f program; export out root nazm
+    export -f made program; export out root nazm
     local share=${SANITIZE_SHARE:-1/1}
     for kind in address thread; do sed "s#^#$kind #" programs; done | awk -v k="${share%/*}" -v n="${share#*/}" 'NR % n == k % n' > runs
     [ -s runs ] || { fail "no such share: $share"; return; }
+    xargs -P "${SANITIZE_JOBS:-3}" -I{} bash -c "made {}" < runs > /dev/null 2>&1
+    : > again
     xargs -P "${SANITIZE_JOBS:-3}" -I{} bash -c "program {}" < runs > runtime.log 2> /dev/null
+    while read -r kind f; do program "$kind" "$f" alone; done < again >> runtime.log 2> /dev/null
     grep '^FAILED' runtime.log
     ran=$((ran + $(wc -l < runtime.log))); bad=$((bad + $(grep -c '^FAILED' runtime.log)))
-    echo "runtime: $(grep -c '^quiet' runtime.log) quiet, $(grep -c '^refused' runtime.log) refused by the checker, $(grep -c '^FAILED' runtime.log) reported, of $(wc -l < runs | tr -d ' ') runs, a program under one of two sanitizers each (share $share)"
+    echo "runtime: $(grep -c '^quiet' runtime.log) quiet, $(grep -c '^refused' runtime.log) refused by the checker, $(grep -c '^FAILED' runtime.log) reported, of $(wc -l < runs | tr -d ' ') runs, a program under one of two sanitizers each (share $share), $(wc -l < again | tr -d ' ') of them run again alone"
     [ "$(wc -l < runtime.log)" -eq "$(wc -l < runs)" ] || fail "not every program was run"
 }
 
