@@ -153,6 +153,14 @@ object: memory per process and per job, 64 processes, every descendant killed, a
 is `openspec/changes/r8-cut-over/design.md`, S17.3, and the slice 17 runs under it (508 answers, no refusal,
 withdrawal or anomaly) are the evidence.
 
+*Without a PC (copyright holder, 2027-01-02):* where no Windows PC answers, the same self-build runs on GitHub's Windows:
+`gh workflow run windows-selfbuild.yml --ref BRANCH -f source=COMMIT` (`.github/workflows/windows-selfbuild.yml`). Its
+`bundle` artifact is the same programs and steps, which a PC runs too: unpack `bundle.tgz` at `C:\Users\nazmci\nazm-w17`,
+run `win-part.ps1` there, give its `got.tgz` and the run's `compare.tgz` to `windows-compare.sh`, and hold the two
+`agreements.txt` to each other with `windows-match.sh`. A release whose Windows checks ran on GitHub alone says so in its
+notes, and is run on a PC when one is back; a difference found then is a defect of the release. GitHub's is Windows Server:
+it does not stand for a terminal, Smart App Control or an installation on Windows 10 or 11.
+
 ### What the runner must enforce
 
 - **Memory and swap set equal.** A cap that can be swapped past is not a cap.
