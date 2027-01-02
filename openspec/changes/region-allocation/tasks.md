@@ -109,8 +109,20 @@
       Held by `toolchain/commands/tests/region-memory.sh BIN WORK` (macOS, run by hand) and by
       `regions.nz runtime` in `toolchain/pipeline/tests/expected.txt`. A Linux build of `bintrees` is the same
       file as before. The runtime's contract is as it was, so the revision stays 72; its digest moves
-- [ ] 2.10d The same for a program of more than one thread and under a heap limit, on macOS (design.md, "Still
-      so on macOS"), and peak memory on Windows
+- [x] 2.10d The same with more than one thread and under a heap limit, aarch64 macOS, 2027-01-02, `--opt-level 2`, peak resident
+      MiB (median of 7 runs) and instructions. Under a limit regions take less, with and without threads. Without one, four
+      tasks that each make and drop whole structures peak 10 to 18% higher, for 60 to 75% fewer instructions: kept.
+
+      | program | no regions | regions | limit 1G, no regions | limit 1G, regions |
+      | --- | --- | --- | --- | --- |
+      | `bintrees` 18, one thread | 33.6, 12.21 G | 27.0, 5.92 G | 49.8, 30.20 G | 27.1, 6.47 G |
+      | `bintrees` 16 in each of four tasks | 32.5, 16.72 G | 38.4, 6.66 G | 61.4, 27.44 G | 38.8, 7.11 G |
+      | lists of up to 1,000,000 boxes, one thread | 32.0, 2.55 G | 24.7, 1.05 G | 47.4, 8.40 G | 24.8, 1.05 G |
+      | the same lists, ten in each of four tasks | 75.8, 4.20 G | 84.4, 1.02 G | 287.3, 8.58 G | 88.2, 1.02 G |
+
+- [x] 2.10e Peak memory on Windows (a Windows 11 PC, 2027-01-02, the same programs, 5 runs): the working set is the same with regions as
+      without, 27 to 29 MiB for one thread and for the trees in tasks, 60 to 73 for the lists in tasks. Committed memory is at
+      most 2 MiB more for one thread and 15% more for trees in four tasks (41.4 to 47.4)
 - [x] 2.11 `docs/internal/architecture.md` §7.124 (the law: what a region is, the two analyses, the
       sentinel, the configurations, tasks and FFI)
 
