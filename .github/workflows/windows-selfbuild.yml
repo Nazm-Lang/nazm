@@ -12,8 +12,6 @@ on:
       source:
         description: "the commit to build (default: the one the workflow is started on)"
         default: ""
-  push:
-    branches: [windows-selfbuild-ci]
 
 permissions:
   contents: read
@@ -23,7 +21,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  SOURCE: ${{ inputs.source || (github.event_name == 'push' && '4aaa10293fb845125de842ec093f7d703f2c79f9') || github.sha }}
+  SOURCE: ${{ inputs.source || github.sha }}
 
 jobs:
   make:
