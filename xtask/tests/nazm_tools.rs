@@ -934,14 +934,11 @@ fn a_float_result_is_not_taken_for_a_failure() {
     let (mut first, mut late) = (0, 0);
     for object in std::fs::read_dir(&objects).unwrap() {
         let code = std::fs::read(object.unwrap().path()).unwrap();
-        for at in 0..code.len() {
-            let near = |from: usize, what: &[u8]| {
-                code[from..code.len().min(from + 12)]
-                    .windows(what.len())
-                    .any(|w| w == what)
-            };
-            first += usize::from(code[at..].starts_with(bit) && near(at, float));
-            late += usize::from(code[at..].starts_with(float) && near(at, bit));
+        // Twelve bytes: the one within three instructions of the other.
+        for window in code.windows(12) {
+            let near = |what: &[u8]| window.windows(what.len()).any(|w| w == what);
+            first += usize::from(window.starts_with(bit) && near(float));
+            late += usize::from(window.starts_with(float) && near(bit));
         }
     }
     assert!(first > 5 && late == 0, "{first} in order, {late} not");

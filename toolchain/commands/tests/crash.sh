@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # `nazm build --crash-reports` and `nazm crash` (`openspec/changes/finding-problems`, E): each way a program ends badly has its report, with the
-# calls that led there; the program ends as it does without; and nothing it computed is in the file. macOS and Linux.
+# calls that led there; the program ends as it does without; and nothing it computed is in the file.
 #
 #   crash.sh NAZM OUT [PART]...      NAZM_PIPELINE, NAZM_NZCG and NAZM_LIBRARY as for any checkout build
 set -u
@@ -10,14 +10,17 @@ nazm=$1; mkdir -p "$2"; out=$(cd "$2" && pwd -P); shift 2
 [ $# -gt 0 ] || set -- failures faults private off release many refused
 cd "$out" || exit 1
 ran=0; bad=0
+# Windows names a program `NAME.exe`.
+x=; [ "${OS:-}" = Windows_NT ] && x=.exe
 fail() { bad=$((bad + 1)); echo "FAILED: $*"; }
 # A program that does not end is stopped after twenty seconds, and has ended wrongly.
 run() { python3 -I -c '
 import subprocess, sys
 # Killed from outside: the abort of macOS blocks every signal, and an alarm with them.
-try: r = subprocess.run(sys.argv[1:], timeout=20).returncode
+try: r = subprocess.run([sys.argv[1] + sys.argv[2], *sys.argv[3:]], timeout=20).returncode
 except subprocess.TimeoutExpired: r = -9
-sys.exit(r if r >= 0 else 128 - r)' "$@"; }
+# Windows ends one by a fault with its number, of which the last byte alone would be seen.
+sys.exit(128 + r % 64 if r >= 1 << 31 else r if r >= 0 else 128 - r)' "$1" "$x" "${@:2}"; }
 
 cat > ends.c <<'C'
 #include <stdlib.h>
@@ -52,7 +55,7 @@ N
 cc=$(command -v clang || command -v cc)
 "$cc" -O1 -fno-omit-frame-pointer -Wno-everything -c ends.c -o ends.o || exit 1
 built() { "$nazm" build "$1.nz" --backend llvm --link ends.o "${@:2}" > "$1.log" 2>&1 || { fail "$1 is not built: $(head -3 "$1.log")"; exit 1; }; }
-need() { [ -x "$1" ] || { if [ "$1" = ends ]; then built ends --crash-reports -o ends; else built ends -o plain; fi; }; }
+need() { [ -x "$1$x" ] || { if [ "$1" = ends ]; then built ends --crash-reports -o ends; else built ends -o plain; fi; }; }
 
 # `reported SCHEDULER CASE WHERE STATUS FIRST [CALL]...`: the one report there is says FIRST, its calls begin with the CALLs in order, and
 # the program ended as the plain build does.
@@ -65,7 +68,7 @@ reported() {
     [ $got = $want ] || { [ "$case" = deep ] && [ $got -gt 128 ] && [ $want -gt 128 ]; } || { fail "$how $case $where: ended $got, and $want without"; return; }
     [ "$(grep '^nazm:' said)" = "$(grep '^nazm:' plainly)" ] || { fail "$how $case $where: the error is another: $(cat said)"; return; }
     set -- "$first" "$@"
-    "$nazm" crash reports/ends-*.json ends > read.txt 2>&1 || { fail "$how $case $where: not read: $(ls reports) $(cat read.txt)"; return; }
+    "$nazm" crash reports/ends*.json ends$x > read.txt 2>&1 || { fail "$how $case $where: not read: $(ls reports) $(cat read.txt)"; return; }
     python3 -I - "$@" <<'P' || fail "$how $case $where: $(head -12 read.txt | tr '\n' '|')"
 import sys
 lines = open("read.txt").read().splitlines()
@@ -95,40 +98,46 @@ faults() {
         reported $how abort task "SIGABRT: C code ended the program" c_abort ends.nz::foreign ends.nz::one "[task]"
         # No stack is left: the report is written on another.
         reported $how deep main "SIG" c_deep c_deep c_deep
-        reported $how deep task "SIG" c_deep c_deep c_deep
+        # A task of the pool has a stack of the runtime's own, on which Windows can do nothing once it is full.
+        [ -n "$x" ] && [ $how = pool ] || reported $how deep task "SIG" c_deep c_deep c_deep
     done
 }
 
 # Nothing of the program's: not what it was given, what it computed, where it is or who runs it.
 private() {
     need ends
-    mkdir -p somebody reports; rm -f reports/*; cp ends somebody/ends
+    mkdir -p somebody reports; rm -f reports/*; cp ends$x somebody/ends$x
     ran=$((ran + 1))
     SECRET=hunter2 NAZM_CRASH_REPORT=$out/reports "$out/somebody/ends" index main password1234 > said 2>&1
-    python3 -I - <<'P' || fail "the report has more than it may: $(cat reports/*.json)"
+    python3 -I - "$x" <<'P' || fail "the report has more than it may: $(cat reports/*.json)"
 import glob, json, os, re, stat, sys
 [f] = glob.glob("reports/*.json")
 t = open(f).read(); d = json.loads(t)
 keys = ["schema", "kind", "code", "place", "signal", "near_null", "program", "build", "system", "calls"]
-ok = list(d) == keys and d["program"] == "ends" and d["place"] == "ends.nz:5:33"
-ok &= not any(x in t for x in ["470011", "hunter2", "password", "somebody", os.getcwd(), os.environ.get("USER", "no one") + "/", "index", "0x"])
+ok = list(d) == keys and d["program"] == "ends" + sys.argv[1] and d["place"] == "ends.nz:5:33"
+ok &= not any(x in t for x in ["470011", "hunter2", "password", "somebody", os.getcwd(), os.environ.get("USER") or os.environ.get("USERNAME") or "no one", "index", "0x"])
 # Distances within the program, and nothing for what is outside it: an address would say where the system put things.
-ok &= all(c is None or 0 < c < os.path.getsize("ends") * 4 for c in d["calls"]) and None in d["calls"]
-ok &= re.fullmatch(r"[0-9a-f]{32}|[0-9a-f]{40}", d["build"]) is not None and stat.S_IMODE(os.stat(f).st_mode) == 0o600
+ok &= all(c is None or 0 < c < os.path.getsize("ends" + sys.argv[1]) * 4 for c in d["calls"]) and None in d["calls"]
+ok &= re.fullmatch(r"[0-9a-f]{32}|[0-9a-f]{40}", d["build"]) is not None and (os.name == "nt" or stat.S_IMODE(os.stat(f).st_mode) == 0o600)
 sys.exit(not ok)
 P
     # A name that is not plain text is not copied as it is, and one file is never written over another.
-    ran=$((ran + 1)); rm -f reports/*; cp ends 'somebody/a"b
+    ran=$((ran + 1)); rm -f reports/*
+    if [ -n "$x" ]; then
+        cp ends$x "somebody/a'b c$x"; (cd somebody && NAZM_CRASH_REPORT=$out/reports "./a'b c" index main > ../said 2>&1)
+    else
+        cp ends 'somebody/a"b
 c'; (cd somebody && NAZM_CRASH_REPORT=$out/reports './a"b
 c' index main > ../said 2>&1)
-    python3 -I -c 'import glob,json,sys; [f]=glob.glob("reports/*"); sys.exit(json.load(open(f))["program"]!="a_b_c")' || fail "a strange name is not made plain: $(cat reports/*)"
+    fi
+    python3 -I -c 'import glob,json,sys; [f]=glob.glob("reports/*"); sys.exit(json.load(open(f))["program"]!="a_b_c"+sys.argv[1])' "$x" || fail "a strange name is not made plain: $(cat reports/*)"
 }
 
 off() {
     need ends; need plain
     ran=$((ran + 1)); rm -rf reports; mkdir reports; (cd reports && ../ends index main > ../said 2>&1; ../plain index main > /dev/null 2>&1); [ -z "$(ls reports)" ] || fail "a report without being asked"
     ran=$((ran + 1)); NAZM_CRASH_REPORT=$out/reports ./plain index main > said 2>&1; [ -z "$(ls reports)" ] || fail "a plain build wrote a report"
-    ran=$((ran + 1)); if strings plain | grep -q NAZM_CRASH_REPORT; then fail "a plain build has the reports in it"; fi
+    ran=$((ran + 1)); if grep -aq NAZM_CRASH_REPORT plain$x; then fail "a plain build has the reports in it"; fi
     # A folder that is not there, or may not be written: the program ends as always.
     ran=$((ran + 1)); NAZM_CRASH_REPORT=$out/no/such ./ends index main > said 2>&1; [ $? = 2 ] && grep -q N0405 said || fail "no folder for the report: $(cat said)"
     ran=$((ran + 1)); NAZM_CRASH_REPORT='' ./ends index main > said 2>&1; [ $? = 2 ] || fail "an empty name for the folder"
@@ -136,6 +145,8 @@ off() {
 
 # A release build keeps no names: the file beside it has them, and is the same build.
 release() {
+    # No release build is made for Windows yet.
+    [ -z "$x" ] || return 0
     rm -rf reports; mkdir reports; built ends --crash-reports --release -o shipped
     ran=$((ran + 1)); NAZM_CRASH_REPORT=$out/reports ./shipped index main > said 2>&1; [ $? = 2 ] || fail "a release build ended otherwise: $(cat said)"
     ran=$((ran + 1)); "$nazm" crash reports/shipped-*.json shipped.symbols > read.txt 2>&1 && grep -q '^  ends.nz::main$' read.txt || fail "the symbols do not name it: $(cat read.txt)"
@@ -169,7 +180,7 @@ refused() {
     done <<'L'
 5 llvm build right.nz --crash-reports --backend cranelift -o no
 5 cannot build right.nz --crash-reports --lib -o no
-5 macOS build right.nz --crash-reports --target x86_64-pc-windows-gnu -o no
+5 macOS build right.nz --crash-reports --target aarch64-unknown-none -o no
 1 schema crash other.json empty
 1 JSON crash not.json empty
 3 read crash none.json empty

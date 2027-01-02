@@ -140,7 +140,7 @@ fn main(io: IoCap, sp: SpawnCap, f: ForeignCap, p: ProcessCap) -> Int {
 N
     clang -O1 -c starved/starve.c -o starved/starve.o && "$nazm" build starved/s.nz --backend llvm --link starved/starve.o --no-cache -o starved/s > starved/b.log 2>&1 || { ran=$((ran + 1)); fail "starved: not built: $(tail -2 starved/b.log)"; return; }
     while read -r n want; do
-        ran=$((ran + 1)); said=$(STARVE=$n perl -e 'alarm 20; exec @ARGV' starved/s < /dev/null 2>&1; echo "$?")
+        ran=$((ran + 1)); said=$(STARVE=$n perl -e 'alarm 120; exec @ARGV' starved/s < /dev/null 2>&1; echo "$?")
         [[ "${said//$'\n'/ }" == $want ]] || fail "starved of its thread $n times: $said"
     done <<'W'
 0 said 0

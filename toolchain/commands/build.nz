@@ -58,6 +58,7 @@ use "archive.nz"
 use "buildrt.nz"
 use "buildprov.nz"
 use "harness.nz"
+use "../pipeline/sampler.nz"
 use "profile.nz"
 use "doctor.nz"
 use "runexe.nz"
@@ -337,11 +338,11 @@ fn bd_preflight(io: IoCap, proc: ProcessCap, sp: SpawnCap, o: Opts) -> Str {
         }
         if why != "" { bd_early(io, o, "nazm: `--sanitize` is " + why, 5) }
     }
-    if o.listed && (o.backend != "llvm" || (bd_os(t) != "macos" && !ut_ends(t, "-unknown-linux-gnu"))) {
-        bd_early(io, o, "nazm: `--tasks-on-signal` is `--backend llvm`'s, for macOS and Linux", 5)
+    if o.listed && (o.backend != "llvm" || !sampler_target(t)) {
+        bd_early(io, o, "nazm: `--tasks-on-signal` is `--backend llvm`'s, for macOS, Linux and Windows", 5)
     }
-    if o.crash && (o.backend != "llvm" || (bd_os(t) != "macos" && !ut_ends(t, "-unknown-linux-gnu"))) {
-        bd_early(io, o, "nazm: `--crash-reports` is `--backend llvm`'s, for macOS and Linux", 5)
+    if o.crash && (o.backend != "llvm" || !sampler_target(t)) {
+        bd_early(io, o, "nazm: `--crash-reports` is `--backend llvm`'s, for macOS, Linux and Windows", 5)
     }
     // A sandbox is the running system's: macOS's, Linux's and Windows' (`enforced-capabilities`).
     if o.sandbox && bd_os(t) != "macos" && !ut_ends(t, "-unknown-linux-gnu") && t != "x86_64-pc-windows-gnu" {
@@ -2698,6 +2699,7 @@ fn bd_link(io: IoCap, proc: ProcessCap, sp: SpawnCap, cc: Str, target: Str, cros
     if release { strs_push(a, "-Wl,-pie") }
     // Which build a crash report is from: macOS' linker always says.
     if crash && bd_os(target) == "linux" { strs_push(a, "-Wl,--build-id=sha1") }
+    if crash && bd_os(target) == "windows" { strs_push(a, "-Wl,--build-id") }
     // On Linux the release finish is the link's: full RELRO, a stack that is not executable, no symbols.
     if release && bd_os(target) == "linux" {
         strs_push(a, "-Wl,-z,relro")
@@ -2714,6 +2716,7 @@ fn bd_link(io: IoCap, proc: ProcessCap, sp: SpawnCap, cc: Str, target: Str, cros
 // A kit's link that says which build a crash report is from: macOS' linker always does.
 fn bd_identified(o: Opts, target: Str, a: Strs) -> Strs {
     if o.crash && bd_os(target) == "linux" { strs_push(a, "--build-id=sha1") }
+    if o.crash && bd_os(target) == "windows" { strs_push(a, "--build-id") }
     a
 }
 

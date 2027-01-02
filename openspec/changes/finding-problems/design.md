@@ -48,7 +48,9 @@ that has fields (`s.Circle.r`), and one without a tag has its one full variant, 
 **As built** (`toolchain/pipeline/crash.nz`, `toolchain/commands/crashes.nz`). An option of the build, `--crash-reports`, as the other tools of this change are: a program
 without it is as it was, and who ships one decides that it may write a file. The report has places and no names, since a shipped program has none; `nazm crash` names them from the same build,
 known by the linker's identity. A failure's calls are noted when it is recorded, because reporting comes after they are unwound, often on another thread. The task is not
-named apart: the outermost call is its function. Windows needs a machine to try on.
+named apart: the outermost call is its function. On Windows a fault is an
+exception: the last handler the system asks reports it, and for a task of the pool, whose stack does not lead there, the first one does if no function on the way out has a
+handler. Calls are found by the tables every function has (`RtlVirtualUnwind`), for samples on a copy of the stopped thread's stack.
 
 ## Order
 A, B, C, E, then D, which needs no runtime.

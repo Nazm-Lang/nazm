@@ -111,6 +111,8 @@ pub fn crash_command(io: IoCap, c: Cli) -> Int ! { io, spawn } {
         // The runtime's own steps of recording a failure; and a caller said both by a register and by its frame.
         if (kind != "fault" && i < 2 && (name == "[runtime] fail" || name == "[runtime] cr_note")) || (i == 2 && name == before && kind == "fault") { continue }
         if i == 1 && kind == "fault" && name == before { continue }
+        // What touches the pages of a large frame on Windows, where C runs out of stack: who called it is the place.
+        if i == 0 && kind == "fault" && many > 1 && text_ends_with(name, "chkstk_ms") { continue }
         strs_push(out, "  " + name)
         before = name
     }

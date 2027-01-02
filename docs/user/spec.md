@@ -3888,12 +3888,12 @@ at the moment most was, and all that was allocated; the word says which of them 
 - **Each block is C's own.** A plain build hands out small blocks from Nazm's pool, so it may hold a little more than is shown.
 - **A long run** is noted to its end: as the room fills, samples come to be further apart.
 
-Samples are taken on macOS and Linux, from the LLVM backend's builds. They are estimates: a function with 100 samples of 1,000 had
+Samples are taken on macOS, Linux and Windows, from the LLVM backend's builds. They are estimates: a function with 100 samples of 1,000 had
 ten per cent of the time, give or take two. A program built by `nazm build` has none of this in it.
 
 ### What is left of a crash
 
-A program built with `nazm build --crash-reports` (0.14, unstable; macOS and Linux, `--release` too) writes one small file when it ends by an
+A program built with `nazm build --crash-reports` (0.14, unstable; macOS, Linux and Windows, `--release` too) writes one small file when it ends by an
 error or a fault, if the variable `NAZM_CRASH_REPORT` names a folder when it starts: `FOLDER/PROGRAM-PID.json`, one `nazm.crash/1`. It then ends as it would have,
 with the same message and status. Without the variable it writes nothing, and a program built without the option has none of this in it.
 
@@ -3913,14 +3913,17 @@ program shop, aarch64-apple-darwin
 
 - **PROGRAM is the same build.** Another is refused, since its names would be wrong. A `--release` build has no names in it: keep `OUTPUT.symbols`, which is made beside it.
 - **Faults are C's**, or come of `unsafe` code: memory that is not the program's, a stack C has used up, `abort`. C's own calls are followed as far as it keeps frame pointers.
+- **On Windows** a fault has the name its signal has elsewhere (`SIGSEGV` for an access violation or a stack C has used up). One that C code has a handler for is left to it. C that
+  uses up the stack of a pooled task ends the program without a report, as the system has no room to ask for one; under `NAZM_SCHEDULER=threads` there is one. The folder's name
+  is read in the system's code page.
 - **A failure in a task** has the task's calls. Where every task waits (`N0417`) there are none.
 - What `--opt-level` inlined counts as its caller's. A program that runs out of memory, or is killed, leaves no report.
 - It is the person who runs the program that asks, so no authority of `main`'s is needed. Under `--sandbox` the folder must be one the program may write.
 
 ### What a running program's tasks do
 
-A program built with `nazm build --tasks-on-signal` (0.14, unstable; macOS and Linux) lists its tasks on standard error when it is sent
-`SIGQUIT` — `Ctrl-\` in a terminal, `kill -QUIT PID` from elsewhere — and goes on:
+A program built with `nazm build --tasks-on-signal` (0.14, unstable; macOS, Linux and Windows) lists its tasks on standard error when it is sent
+`SIGQUIT` — `Ctrl-\` in a terminal, `kill -QUIT PID` from elsewhere — or, on Windows, `Ctrl-Break`, and goes on:
 
 ```text
 nazm: 8 tasks have started and not ended
@@ -3931,7 +3934,7 @@ nazm: 8 tasks have started and not ended
 ```
 
 Tasks of one function that wait at one place are one line, those that wait longest first, 128 lines at most. `a closure` is a task started from a closure. Under
-`NAZM_SCHEDULER=threads` a task that sleeps is shown as one in a call to the system. Without the option `SIGQUIT` ends the program, and nothing of this is in it.
+`NAZM_SCHEDULER=threads` a task that sleeps is shown as one in a call to the system. Without the option `SIGQUIT` or `Ctrl-Break` ends the program, and nothing of this is in it.
 
 ### Checks while a program runs
 
