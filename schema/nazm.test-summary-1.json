@@ -35,7 +35,8 @@
           "name": { "type": "string", "description": "As `nazm.test/1` names the case: the file's stem, which two directories may share." },
           "file": { "type": "string", "description": "As `nazm.test/1` gives it: the path as named on the command line or found in a directory. The case's identity." },
           "interpreted": { "$ref": "#/$defs/leg" },
-          "native": { "$ref": "#/$defs/leg" }
+          "native": { "$ref": "#/$defs/leg" },
+          "order": { "type": "integer", "minimum": 1, "description": "Only for a case that failed in another order of its tasks (`--schedules`): the order's seed, which `--schedule` runs again." }
         }
       },
       "description": "Every case that did not pass, in the order the cases ran — the order named and, within a directory, sorted — never completion order. Not truncated."

@@ -217,13 +217,40 @@ pub fn lp_stack_protected(text: Str) -> Str ! {} { lp_with(text, "sspstrong") }
 // `text` with every function it defines checked by the sanitizer `kind`, `address` or `thread`: LLVM's passes look at no other.
 // Of the undefined-behaviour one there is nothing to add: its checks are put in from C's own text.
 pub fn lp_sanitized(text: Str, kind: Str) -> Str ! {} {
-    if kind == "address" || kind == "thread" { lp_with(text, "sanitize_" + kind) } else { text }
+    if kind == "thread" { return lp_with(lp_unfenced(text), "sanitize_thread") }
+    if kind == "address" { lp_with(text, "sanitize_address") } else { text }
 }
 
 // `text` with a frame pointer kept in every function it defines, so that its callers can be found from outside.
 pub fn lp_framed(text: Str) -> Str ! {} { lp_with(text, "\"frame-pointer\"=\"all\"") }
 
-fn lp_with(text: Str, attr: Str) -> Str ! {} {
+// Who gives up the last reference to something sees what its other owners did by `fence acquire` after the count's release. The thread
+// sanitizer does not follow fences and would report every such `free` as a race, so for it the count is read again with that order, which says
+// the same. A count without its fence is left as it is, and is reported.
+fn lp_unfenced(text: Str) -> Str ! {} {
+    let out = strs_new()
+    let mut count = ""
+    let mut n = 0
+    for line in text_split(text, lp_nl()) {
+        if text_starts_with(line, "define ") { count = "" }
+        match text_find(line, " = atomicrmw sub ptr ") {
+            Some(at) => {
+                if text_ends_with(line, ", i64 1 release") { count = str_slice(line, at + 21, str_len(line) - 15) }
+            },
+            None => {},
+        }
+        if line == "  fence acquire" && count != "" {
+            strs_push(out, "  %nz.seen." + int_to_str(n) + " = load atomic i64, ptr " + count + " acquire, align 8")
+            n += 1
+        } else {
+            strs_push(out, line)
+        }
+    }
+    str_join(out, lp_nl())
+}
+
+// `text` with every function it defines given the attribute `attr`.
+pub fn lp_with(text: Str, attr: Str) -> Str ! {} {
     let out = strs_new()
     for line in text_split(text, lp_nl()) {
         let p = lp_attributed(line, attr)

@@ -1,0 +1,6 @@
+extern "C" fn labs(n: Int) -> Int = "labs"
+
+fn size_of(c: ForeignCap, n: Int) -> Int { labs(n) }
+
+@test
+fn native(c: ForeignCap) -> Result[Int, Str] { Ok(size_of(c, 0 - 3)) }

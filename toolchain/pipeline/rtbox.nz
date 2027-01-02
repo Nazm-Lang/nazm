@@ -588,7 +588,8 @@ pub fn rb_sv_unit(single: Bool) -> Str ! {} {
         + "@nz.cur_task = external thread_local global ptr\n"
         + "@nz.sv_ids = hidden global i64 0\n@nz.sv_blk = hidden thread_local global ptr null\n@nz.sv_sync = hidden global ptr null\n"
         + "@nz.sv_main = hidden global [11 x i64] zeroinitializer, align 8\n"
-        + "@.sv.n0418 = private unnamed_addr constant [18 x i8] c\"nazm: error[N0418]\"\n\n"
+        + "@.sv.n0418 = private unnamed_addr constant [18 x i8] c\"nazm: error[N0418]\"\n"
+        + "@.sv.index = private unnamed_addr constant [8 x i8] c\" (index \"\n\n"
         + "declare ptr @malloc(i64)\ndeclare void @free(ptr)\ndeclare ptr @memcpy(ptr, ptr, i64)\ndeclare i32 @memcmp(ptr, ptr, i64)\n"
         + "declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)\n"
         + "declare i32 @pthread_mutex_init(ptr, ptr)\ndeclare i32 @pthread_cond_init(ptr, ptr)\ndeclare i32 @pthread_mutex_destroy(ptr)\n"
@@ -981,8 +982,38 @@ out:
   ret void
 }
 
-; A start's task has ended: how, into its exit block — a failure's text copied, and `fail_with`'s own
-; buffer (whose text alone begins `nazm: error[N0418]`) freed — then its waiters woken. The failure is
+; Whether a failure's text was made as it failed, in memory that is its own: `fail_with`'s, which alone begins
+; `nazm: error[N0418]`, and one with the numbers of an index in it (`nz.h.fail.index`), which alone has ` (index `. Every other
+; is a constant.
+define hidden i1 @nz.sv_made(ptr %m, i64 %n) noinline {
+entry:
+  %long = icmp sge i64 %n, 18
+  br i1 %long, label %code, label %no
+code:
+  %d = call i32 @memcmp(ptr %m, ptr @.sv.n0418, i64 18)
+  %mine = icmp eq i32 %d, 0
+  br i1 %mine, label %yes, label %scan
+scan:
+  %i = phi i64 [ 18, %code ], [ %i1, %on ]
+  %i1 = add i64 %i, 1
+  %end = add i64 %i, 8
+  %room = icmp sle i64 %end, %n
+  br i1 %room, label %look, label %no
+look:
+  %p = getelementptr i8, ptr %m, i64 %i
+  %e = call i32 @memcmp(ptr %p, ptr @.sv.index, i64 8)
+  %it = icmp eq i32 %e, 0
+  br i1 %it, label %yes, label %on
+on:
+  br label %scan
+yes:
+  ret i1 true
+no:
+  ret i1 false
+}
+
+; A start's task has ended: how, into its exit block — a failure's text copied, and one that was made for it
+; (`nz.sv_made`) freed — then its waiters woken. The failure is
 ; not published to the block: the task's scope reads the exit block instead (`nz.sv_scope_join_to`).
 ;
 ; Its failure is a kill's when it is the cancellation's text or the failure a link's kill carried (the
@@ -1026,13 +1057,9 @@ fill:
   store ptr %buf, ptr %mp
   %lp = getelementptr i8, ptr %x, i64 32
   store i64 %el, ptr %lp
-  %long = icmp sge i64 %el, 18
-  %notroot = xor i1 %isroot, true
-  %ownable = and i1 %long, %notroot
-  br i1 %ownable, label %own, label %publish
+  br i1 %isroot, label %publish, label %own
 own:
-  %d = call i32 @memcmp(ptr %em, ptr @.sv.n0418, i64 18)
-  %mine = icmp eq i32 %d, 0
+  %mine = call i1 @nz.sv_made(ptr %em, i64 %el)
   br i1 %mine, label %drop, label %publish
 drop:
   call void @free(ptr %em)

@@ -1,0 +1,47 @@
+// The order of tasks from a seed (`openspec/changes/testing/design.md`, E): `nazm test --schedules`.
+//
+// Without a seed the scheduler goes round the tasks in turn (`sched.nz`). With one, a task gives way just before every operation
+// another task can see (`OP_TURN`, put in when the program is loaded), and the seed says who goes on. Everything between two such
+// operations is the task's own, so no order that differs only there is worth a run.
+
+use "names.nz"
+use "types.nz"
+use "@std/random"
+
+/// What decides the order.
+pub struct Order {
+    rng: Rng,
+    // How seldom the running task is left: 1 for at every chance.
+    seldom: Int,
+    // The tasks that have not ended, and how many were started.
+    live: Ints,
+    known: Ints,
+    // Those still to be tried since one last went on, where `listed` is 1: those that wait on a socket, and the one just left, apart.
+    ready: Ints,
+    outside: Ints,
+    last: Ints,
+    listed: Ints,
+    // By task: how its run ended, where that is still to be told (`exec`'s answer, or 0), and whether it has come to its first
+    // operation another can see.
+    late: Ints,
+    begun: Ints,
+}
+
+/// The order `seed` gives. Some runs change tasks at every chance and some rarely: a mistake may need many changes, or one task
+/// to run to its end first, and neither kind of run finds the other's.
+pub fn order_new(seed: Int) -> Order {
+    let rng = random_new(wrap_convert[UInt64](seed))
+    let seldom = [1, 1, 2, 4, 8][random_int(rng, 0, 5)]
+    Order(rng: rng, seldom: seldom, live: ints_new(), known: [0], ready: ints_new(), outside: ints_new(), last: ints_new(), listed: [0],
+            late: ints_new(), begun: ints_new())
+}
+
+/// Whether a task gives way before built-in `id`: one on a channel, an atomic or another task, or a call to the outside.
+pub fn is_shared(id: Int) -> Bool {
+    (id >= B_CHAN_SEND && id <= B_CHAN_CLOSE) || (id >= B_CHAN_SEND_OF && id <= B_CHAN_SELECT_UNTIL) || id == B_TIME_SLEEP_MS ||
+            id == B_SEL_WAIT || id == B_SEL_WAIT_UNTIL || (id > B_ATOMIC_NEW && id <= B_ATOMIC_COMPARE_SWAP) ||
+            (id >= B_TASK_WAIT && id <= B_TASK_MONITOR) || (id >= B_TASK_CANCELLED && id <= B_TASK_EXIT_BY) ||
+            (id >= B_READ_FILE && id <= B_EXIT_WITH) ||
+            (id >= B_OS_OPEN_READ && id <= B_OS_RANDOM_BYTES && id != B_OS_STDIN && id != B_OS_STDOUT && id != B_OS_STDERR &&
+            id != B_OS_STATUS && id != B_OS_FAMILY && id != B_OS_ERROR_TEXT && id != B_OS_PID)
+}

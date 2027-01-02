@@ -1,0 +1,106 @@
+// What the tests of `shapes_test.nz` reach of this file is counted by hand in `coverage.sh`.
+
+pub enum Shape {
+    Square(side: Int),
+    Line(from: Int, to: Int),
+    Dot,
+}
+
+pub fn size(s: Shape) -> Int {
+    match s {
+        Shape.Square(side: n) if n > 100 => 0 - 1,
+        Shape.Square(side: n) => n * n,
+        Shape.Line(from: a, to: b) => b - a,
+        Shape.Dot => 0,
+    }
+}
+
+pub fn sign(n: Int) -> Int {
+    if n < 0 {
+        return 0 - 1
+    }
+    if n == 0 { 0 } else { 1 }
+}
+
+pub fn first_even(xs: Ints) -> Int {
+    for x in xs {
+        if x % 2 == 0 {
+            return x
+        }
+    }
+    0 - 1
+}
+
+pub fn count_down(n: Int) -> Int {
+    let mut k = n
+    let mut turns = 0
+    while k > 0 && turns < 100 {
+        k -= 1
+        turns += 1
+    }
+    turns
+}
+
+pub fn same[T: Equality](a: T, b: T) -> Int {
+    if a == b { 1 } else { 0 }
+}
+
+pub fn unused[T](x: T) -> T {
+    x
+}
+
+pub fn half(n: Int) -> Result[Int, Str] {
+    if n % 2 != 0 { return Err("odd") }
+    Ok(n / 2)
+}
+
+pub fn quarter(n: Int) -> Result[Int, Str] {
+    let h = half(n)?
+    half(h)
+}
+
+pub fn or_zero(x: Option[Int]) -> Int {
+    let Some(n) = x else { return 0 }
+    n
+}
+
+pub fn named(n: Int) -> Str {
+    match n {
+        1 => "one",
+        2 => "two",
+        _ => {
+            "many"
+        },
+    }
+}
+
+pub fn twice_all(xs: Vec[Int]) -> Int {
+    let sum = [0]
+    defer {
+        ints_push(sum, 1)
+    }
+    let twice = | x: Int | {
+        x * 2
+    }
+    for x in xs { ints_set(sum, 0, ints_get(sum, 0) + twice(x)) }
+    if let Some(x) = first(xs) { return x }
+    ints_get(sum, 0)
+}
+
+pub fn never(n: Int) -> Int {
+    if n > 1 { 2 } else { 3 }
+}
+
+// Neither `?` here is a branch.
+pub fn next_first(xs: Vec[Int]) -> Option[Int] {
+    Some(first(xs)? + 1)
+}
+
+pub fn through(xs: Vec[Int]) -> Option[Int] {
+    let x = next_first(xs)?
+    Some(x)
+}
+
+fn first(xs: Vec[Int]) -> Option[Int] {
+    if vec_len(xs) == 0 { None } else { Some(xs[0]) }
+}

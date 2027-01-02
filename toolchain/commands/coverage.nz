@@ -1,0 +1,304 @@
+// Coverage (`openspec/changes/testing/design.md`, D): what the cases of `nazm test` reached, all together, and how it is said.
+//
+// Each interpreted case leaves a file of counts (`toolchain/interp/cover.nz`): a line for each place of the program, its file, its
+// function and how often it was reached. They are added up here, and read against the text of the files.
+
+use "@std/hash"
+use "@std/hashmap"
+use "@std/sort"
+use "util.nz"
+use "test.nz"
+
+/// The places the cases have: each as its line has it, how often it was reached, and whether any case's program ran at all.
+pub struct Coverage {
+    known: HashMap[Str, Int],
+    place: Strs,
+    count: Ints,
+    ran: Ints,
+}
+
+pub fn cv_new() -> Coverage { Coverage(known: hashmap_new(), place: strs_new(), count: ints_new(), ran: ints_new()) }
+
+fn split(s: Str, by: Int) -> Strs {
+    let out = strs_new()
+    let mut from = 0
+    for i in 0..str_len(s) {
+        if str_byte(s, i) == by {
+            strs_push(out, str_slice(s, from, i))
+            from = i + 1
+        }
+    }
+    strs_push(out, str_slice(s, from, str_len(s)))
+    out
+}
+
+fn to_int(s: Str) -> Int { match text_parse_int(s) { Ok(n) => n, Err(_) => 0 } }
+
+/// `a/x/../b` is `a/b`, so that a file two tests import by two ways is one file.
+fn plain(path: Str) -> Str {
+    let out = strs_new()
+    for part in split(path, 47) {
+        let n = strs_len(out)
+        if part == ".." && n > 0 && strs_get(out, n - 1) != ".." && strs_get(out, n - 1) != "" {
+            strs_pop(out);
+        } else if part != "." {
+            strs_push(out, part)
+        }
+    }
+    str_join(out, "/")
+}
+
+/// Add what one case left in `notes`; nothing where it left none, its program refused before it was loaded.
+pub fn cv_add(io: IoCap, c: Coverage, notes: Str) {
+    if ut_kind(io, notes) != 0 { return }
+    let lines = split(read_file(notes), 10)
+    let ran = if strs_get(lines, 0) == "ran" { 1 } else { 0 }
+    for i in 1..strs_len(lines) {
+        let line = strs_get(lines, i)
+        let parts = split(line, 9)
+        let n = strs_len(parts)
+        if n < 7 { continue }
+        let count = to_int(strs_get(parts, n - 1))
+        strs_set(parts, 0, plain(strs_get(parts, 0)))
+        strs_pop(parts);
+        let place = str_join(parts, str_from_byte(9))
+        match hashmap_get(c.known, place) {
+            Some(k) => {
+                ints_set(c.count, k, ints_get(c.count, k) + count)
+                if ran == 1 { ints_set(c.ran, k, 1) }
+            },
+            None => {
+                hashmap_set(c.known, place, strs_len(c.place));
+                strs_push(c.place, place)
+                ints_push(c.count, count)
+                ints_push(c.ran, ran)
+            },
+        }
+    }
+}
+
+/// A file's coverage. A function no case's program could run in the interpreter is in `unmeasured` and nowhere else.
+struct FileCoverage {
+    path: Str,
+    // The functions: line and name, and how often each was called.
+    fns: Vec[(Int, Str, Int)],
+    unmeasured: Vec[(Int, Str)],
+    // By line, from 1: how often it was reached, or -1 where there is nothing to count.
+    lines: Ints,
+    // The branches: line, and how often each way was taken.
+    branches: Vec[(Int, Ints)],
+}
+
+/// The line of byte `at`, from 1, `starts` being where each line starts.
+fn line_of(starts: Ints, at: Int) -> Int {
+    let mut lo = 0
+    let mut hi = ints_len(starts)
+    while hi - lo > 1 {
+        let mid = (lo + hi) / 2
+        if ints_get(starts, mid) <= at { lo = mid } else { hi = mid }
+    }
+    lo + 1
+}
+
+fn file_coverage(io: IoCap, c: Coverage, path: Str, places: Ints) -> FileCoverage {
+    let text = ut_read_text(io, path, [1])
+    let starts = [0]
+    for i in 0..str_len(text) { if str_byte(text, i) == 10 { ints_push(starts, i + 1) } }
+    let lines = [0 - 1]
+    for _ in 0..ints_len(starts) { ints_push(lines, 0 - 1) }
+    // The tests are not what is tested.
+    let tests = strs_new()
+    tc_marked(io, text, tests, strs_new(), ints_new());
+    let fns: Vec[(Int, Str, Int)] = []
+    let unmeasured: Vec[(Int, Str)] = []
+    // The ways by branch: where it starts, and each way with where it leads, in the order of the source.
+    let at_of = hashmap_new[Int, Int]()
+    let found: Vec[(Int, Vec[(Int, Int)])] = []
+    for k in places {
+        let f = split(strs_get(c.place, k), 9)
+        let count = ints_get(c.count, k)
+        let name = strs_get(f, 1)
+        let from = to_int(strs_get(f, 2))
+        let what = strs_get(f, 5)
+        // What the harness adds is past the end of the file.
+        if from >= str_len(text) || among(tests, strs_get(split(name, 35), 0)) { continue }
+        if what == "function" {
+            let line = line_of(starts, from)
+            if strs_get(f, 4) == "1" { continue }
+            if ints_get(c.ran, k) == 1 { vec_push(fns, (line, name, count)) } else { vec_push(unmeasured, (line, name)) }
+            continue
+        }
+        if ints_get(c.ran, k) == 0 { continue }
+        let at = to_int(strs_get(f, 6))
+        if what == "line" {
+            let n = line_of(starts, at)
+            if count > ints_get(lines, n) { ints_set(lines, n, count) }
+            continue
+        }
+        // The way `a && b` takes past `b` is a choice of the author's; the other ways without text of their own are not.
+        let word = str_slice(text, at, if at + 2 < str_len(text) { at + 2 } else { str_len(text) })
+        if strs_get(f, 9) == "1" && word != "&&" && word != "||" { continue }
+        let b = match hashmap_get(at_of, at) {
+            Some(b) => b,
+            None => {
+                hashmap_set(at_of, at, vec_len(found));
+                vec_push(found, (at, vec_new()))
+                vec_len(found) - 1
+            },
+        }
+        let (_, ways) = vec_get(found, b)
+        vec_push(ways, (to_int(strs_get(f, 8)), count))
+    }
+    let branches: Vec[(Int, Ints)] = []
+    for (at, ways) in vec_sort_by(found, | a, b | { let (x, _) = a; let (y, _) = b; x < y }) {
+        // Where only one way is left there was nothing to choose.
+        if vec_len(ways) < 2 { continue }
+        let counts = ints_new()
+        for (_, n) in ways { ints_push(counts, n) }
+        vec_push(branches, (line_of(starts, at), counts))
+    }
+    FileCoverage(path: path, fns: vec_sort_by(fns, | a, b | { let (x, _, _) = a; let (y, _, _) = b; x < y }),
+            unmeasured: vec_sort_by(unmeasured, | a, b | { let (x, _) = a; let (y, _) = b; x < y }), lines: lines, branches: branches)
+}
+
+/// Each file's coverage, by name; a file with nothing but tests is left out.
+fn files(io: IoCap, c: Coverage) -> Vec[FileCoverage] {
+    let by = hashmap_new[Str, Ints]()
+    for k in 0..strs_len(c.place) {
+        let path = strs_get(split(strs_get(c.place, k), 9), 0)
+        match hashmap_get(by, path) {
+            Some(places) => ints_push(places, k),
+            None => { hashmap_set(by, path, [k]); },
+        }
+    }
+    let paths = strs_new()
+    for p in hashmap_keys(by) { strs_push(paths, p) }
+    let out: Vec[FileCoverage] = []
+    for path in strs_sort(paths) {
+        let f = file_coverage(io, c, path, hashmap_at(by, path))
+        if vec_len(f.fns) + vec_len(f.unmeasured) > 0 { vec_push(out, f) }
+    }
+    out
+}
+
+/// How many of a list were reached, and of how many: the numbers of one kind in a report's line.
+struct Tally { reached: Int, all: Int }
+
+fn said(t: Tally, what: Str) -> Str { f"{t.reached} of {t.all} {what}" }
+
+fn add(a: Tally, b: Tally) -> Tally { Tally(reached: a.reached + b.reached, all: a.all + b.all) }
+
+fn fns_of(f: FileCoverage) -> Tally {
+    let mut n = 0
+    for (_, _, count) in f.fns { if count > 0 { n += 1 } }
+    Tally(reached: n, all: vec_len(f.fns))
+}
+
+fn lines_of(f: FileCoverage) -> Tally {
+    let mut n = 0
+    let mut all = 0
+    for count in f.lines {
+        if count >= 0 { all += 1 }
+        if count > 0 { n += 1 }
+    }
+    Tally(reached: n, all: all)
+}
+
+fn ways_of(f: FileCoverage) -> Tally {
+    let mut n = 0
+    let mut all = 0
+    for (_, ways) in f.branches {
+        for count in ways { if count > 0 { n += 1 } }
+        all += ints_len(ways)
+    }
+    Tally(reached: n, all: all)
+}
+
+/// The lines never reached: `line 3`, or `lines 3, 7-9`. Lines with nothing to count do not end a range.
+fn ranges(lines: Ints) -> Str {
+    let out = strs_new()
+    let mut from = 0
+    let mut to = 0
+    for n in 1..ints_len(lines) + 1 {
+        let count = if n < ints_len(lines) { ints_get(lines, n) } else { 1 }
+        if count == 0 {
+            if from == 0 { from = n }
+            to = n
+        } else if count > 0 && from > 0 {
+            strs_push(out, if from == to { int_to_str(from) } else { f"{from}-{to}" })
+            from = 0
+        }
+    }
+    let text = str_join(out, ", ")
+    if text == "" { "" } else if strs_len(out) == 1 && !ut_contains(text, "-") { f"line {text}" } else { f"lines {text}" }
+}
+
+/// The report a person reads.
+pub fn cv_report(io: IoCap, c: Coverage) -> Str {
+    let out = ["coverage:"]
+    let mut fns = Tally(reached: 0, all: 0)
+    let mut lines = Tally(reached: 0, all: 0)
+    let mut ways = Tally(reached: 0, all: 0)
+    let all = files(io, c)
+    for f in all {
+        fns = add(fns, fns_of(f))
+        lines = add(lines, lines_of(f))
+        ways = add(ways, ways_of(f))
+        strs_push(out, if vec_len(f.fns) == 0 { f"{f.path}:" } else {
+            f"{f.path}: {said(fns_of(f), "functions")}, {said(lines_of(f), "lines")}, {said(ways_of(f), "ways of a branch")}"
+        })
+        for (line, name, count) in f.fns { if count == 0 { strs_push(out, f"      never called: {name}, line {line}") } }
+        let missed = ranges(f.lines)
+        if missed != "" { strs_push(out, f"      never reached: {missed}") }
+        for (line, counts) in f.branches {
+            let mut taken = 0
+            for n in counts { if n > 0 { taken += 1 } }
+            if taken > 0 && taken < ints_len(counts) {
+                strs_push(out, f"      line {line}: {taken} of {ints_len(counts)} ways taken")
+            }
+        }
+        for (line, name) in f.unmeasured {
+            strs_push(out, f"      not measured: {name}, line {line}: its program needs a native build")
+        }
+    }
+    strs_push(out, f"all: {said(fns, "functions")}, {said(lines, "lines")}, {said(ways, "ways of a branch")}")
+    str_join(out, ut_nl()) + ut_nl()
+}
+
+/// The same as LCOV. What was not measured is not in it, since LCOV has no word for that.
+pub fn cv_lcov(io: IoCap, c: Coverage) -> Str {
+    let out = strs_new()
+    for f in files(io, c) {
+        if vec_len(f.fns) == 0 { continue }
+        strs_push(out, "TN:")
+        strs_push(out, f"SF:{f.path}")
+        for (line, name, _) in f.fns { strs_push(out, f"FN:{line},{name}") }
+        for (_, name, count) in f.fns { strs_push(out, f"FNDA:{count},{name}") }
+        let fns = fns_of(f)
+        strs_push(out, f"FNF:{fns.all}")
+        strs_push(out, f"FNH:{fns.reached}")
+        for i in 0..vec_len(f.branches) {
+            let (line, counts) = vec_get(f.branches, i)
+            let mut all = 0
+            for n in counts { all += n }
+            for w in 0..ints_len(counts) {
+                strs_push(out, f"BRDA:{line},{i},{w},{if all == 0 { "-" } else { int_to_str(ints_get(counts, w)) }}")
+            }
+        }
+        let ways = ways_of(f)
+        strs_push(out, f"BRF:{ways.all}")
+        strs_push(out, f"BRH:{ways.reached}")
+        for n in 1..ints_len(f.lines) { if ints_get(f.lines, n) >= 0 { strs_push(out, f"DA:{n},{ints_get(f.lines, n)}") } }
+        let lines = lines_of(f)
+        strs_push(out, f"LF:{lines.all}")
+        strs_push(out, f"LH:{lines.reached}")
+        strs_push(out, "end_of_record")
+    }
+    strs_push(out, "")
+    str_join(out, ut_nl())
+}
+
+fn among(list: Strs, s: Str) -> Bool {
+    for x in list { if x == s { return true } }
+    false
+}

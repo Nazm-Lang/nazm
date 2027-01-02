@@ -94,7 +94,7 @@ pub fn channel_builtin(p: Prog, vm: Vm, pc: Int, op: Int, n: Int, time: TimeCap)
             ints_set(h.sched, SC_SELECTS, ints_get(h.sched, SC_SELECTS) + 1)
             if op == B_CHAN_SELECT_UNTIL {
                 let ms = int_arg(argc(vm, n, 2))
-                ints_set(vm.st, ST_DEADLINE, time_now_ms() + (if ms > 0 { ms } else { 0 }) + 1)
+                ints_set(vm.st, ST_DEADLINE, now_ms(h, time) + (if ms > 0 { ms } else { 0 }) + 1)
             }
         }
         for i in 0..vec_len(chans) {
@@ -112,7 +112,7 @@ pub fn channel_builtin(p: Prog, vm: Vm, pc: Int, op: Int, n: Int, time: TimeCap)
             }
         }
         let deadline = ints_get(vm.st, ST_DEADLINE)
-        if op == B_CHAN_SELECT_UNTIL && time_now_ms() >= deadline - 1 {
+        if op == B_CHAN_SELECT_UNTIL && now_ms(h, time) >= deadline - 1 {
             ints_set(h.sched, SC_TIMEOUTS, ints_get(h.sched, SC_TIMEOUTS) + 1)
             done_waiting(vm)
             // A task polling with a select that timed out gives way at its next loop turn: on the
@@ -151,7 +151,7 @@ pub fn channel_builtin(p: Prog, vm: Vm, pc: Int, op: Int, n: Int, time: TimeCap)
             ints_set(h.sched, SC_SELECTS, ints_get(h.sched, SC_SELECTS) + 1)
             if op == B_SEL_WAIT_UNTIL {
                 let ms = int_arg(argc(vm, n, 1))
-                ints_set(vm.st, ST_DEADLINE, time_now_ms() + (if ms > 0 { ms } else { 0 }) + 1)
+                ints_set(vm.st, ST_DEADLINE, now_ms(h, time) + (if ms > 0 { ms } else { 0 }) + 1)
             }
         }
         for i in 0..count {
@@ -185,7 +185,7 @@ pub fn channel_builtin(p: Prog, vm: Vm, pc: Int, op: Int, n: Int, time: TimeCap)
             }
         }
         let deadline = ints_get(vm.st, ST_DEADLINE)
-        if op == B_SEL_WAIT_UNTIL && time_now_ms() >= deadline - 1 {
+        if op == B_SEL_WAIT_UNTIL && now_ms(h, time) >= deadline - 1 {
             ints_set(h.sched, SC_TIMEOUTS, ints_get(h.sched, SC_TIMEOUTS) + 1)
             done_waiting(vm)
             ints_set(vm.st, ST_TURNS, 999)
@@ -198,17 +198,17 @@ pub fn channel_builtin(p: Prog, vm: Vm, pc: Int, op: Int, n: Int, time: TimeCap)
         if ms <= 0 { return V.Int(v: 0) }
         if ints_get(vm.st, ST_PENDING) == 0 {
             ints_set(vm.st, ST_PENDING, 1)
-            ints_set(vm.st, ST_DEADLINE, time_now_ms() + ms + 1)
+            ints_set(vm.st, ST_DEADLINE, now_ms(h, time) + ms + 1)
             return wait(vm)
         }
-        if time_now_ms() >= ints_get(vm.st, ST_DEADLINE) - 1 {
+        if now_ms(h, time) >= ints_get(vm.st, ST_DEADLINE) - 1 {
             done_waiting(vm)
             return V.Int(v: 0)
         }
         return wait(vm)
     }
-    if op == B_TIME_NOW_MS { return V.Int(v: clock_ms(vm.heap, time)) }
-    if op == B_TIME_NOW_NS { return V.Int(v: clock_ns(vm.heap, time)) }
+    if op == B_TIME_NOW_MS { return V.Int(v: clock_ms(h, time)) }
+    if op == B_TIME_NOW_NS { return V.Int(v: clock_ns(h, time)) }
     if op == B_TIME_WALL_NS { return V.Int(v: time_wall_ns()) }
     fail(p, vm, pc, "N0900", "a channel built-in this interpreter does not know", "")
 }

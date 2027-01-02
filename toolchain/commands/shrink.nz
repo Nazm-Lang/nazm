@@ -117,8 +117,7 @@ pub fn sh_replay(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, program
     (t.found, t.how == "")
 }
 
-/// The input a failing case failed on, and the smallest found from it that fails the same way; `None` where the failure does not
-/// happen again.
+/// The input a failing case failed on, made as small as `sh_smaller` makes it; `None` where the failure does not happen again.
 pub fn sh_smallest(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, program: Str, a: Again) -> Option[Found] ! { io, spawn } {
     let (out, _) = run_with(io, proc, sp, tm, program, a, "NAZM_FUZZ_TELL", "1")
     let mut input = ""
@@ -130,10 +129,16 @@ pub fn sh_smallest(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, progr
         }
     }
     if !any { return None }
+    sh_smaller(io, proc, sp, tm, program, a, input)
+}
+
+/// The smallest input found from `input` that fails the same way; `None` where `input` itself does not fail.
+pub fn sh_smaller(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, program: Str, a: Again, input: Str) -> Option[Found] ! { io, spawn } {
     let first = one(io, proc, sp, tm, program, a, input)
     if first.how == "" { return None }
     let mut best = first.found
-    let mut left = a.tries
+    // Each try of one that does not end takes 20 s.
+    let mut left = if first.found.status < 0 && a.tries > 10 { 10 } else { a.tries }
     // Once per input: trying one again says nothing new.
     let tried: HashMap[Str, Bool] = hashmap_new()
     let mut better = true

@@ -1,0 +1,95 @@
+// Each test passes in the interpreter's own order of tasks. `schedules.sh` says which pass in every order.
+
+use "@std/test"
+
+fn put(c: Chan[Int], v: Int) -> Int {
+    chan_send_of(c, v)
+    0
+}
+
+// Wrong: the first task started need not send first.
+@test
+fn first(sp: SpawnCap) -> Result[Int, Str] {
+    let c = chan_new_of[Int](2)
+    let got: Vec[Int] = []
+    scope {
+        spawn put(c, 1)
+        spawn put(c, 2)
+        chan_recv_of(c, got);
+        chan_recv_of(c, got);
+    }
+    assert_eq_int("first", got[0], 1)
+}
+
+fn add(a: Atomic) -> Int {
+    let v = atomic_load(a)
+    atomic_store(a, v + 1)
+    0
+}
+
+// Wrong: one addition can be lost under the other.
+@test
+fn lost(sp: SpawnCap) -> Result[Int, Str] {
+    let a = atomic_new(0)
+    scope {
+        spawn add(a)
+        spawn add(a)
+    }
+    assert_eq_int("sum", atomic_load(a), 2)
+}
+
+fn take_both(a: Chan[Int], b: Chan[Int]) -> Int {
+    let held: Vec[Int] = []
+    chan_recv_of(a, held)
+    chan_recv_of(b, held)
+    chan_send_of(b, 0)
+    chan_send_of(a, 0)
+    0
+}
+
+// Wrong: two locks, taken in two orders.
+@test
+fn locks(sp: SpawnCap) -> Result[Int, Str] {
+    let a = chan_new_of[Int](1)
+    let b = chan_new_of[Int](1)
+    chan_send_of(a, 0)
+    chan_send_of(b, 0)
+    scope {
+        spawn take_both(a, b)
+        spawn take_both(b, a)
+    }
+    Ok(0)
+}
+
+fn answer(c: Chan[Int]) { chan_send_of(c, 1); }
+
+// Wrong: a task that has sent its answer need not have ended.
+@test
+fn ended(sp: SpawnCap) -> Result[Int, Str] {
+    let c = chan_new_of[Int](1)
+    let got: Vec[Int] = []
+    let mut kind = 0
+    scope {
+        let t = task_spawn(sp, task_start(answer, c))
+        chan_recv_of(c, got);
+        kind = task_exit_kind(t)
+    }
+    assert_eq_int("ended", kind, 1)
+}
+
+// Right: each value comes once, in whichever order.
+@test
+fn right(sp: SpawnCap) -> Result[Int, Str] {
+    let c = chan_new_of[Int](1)
+    let got: Vec[Int] = []
+    let mut sum = 0
+    scope {
+        for i in 0..5 { spawn put(c, i) }
+        for _ in 0..5 { chan_recv_of(c, got); }
+    }
+    for x in got { sum += x }
+    assert_eq_int("sum", sum, 10)
+}
+
+@test
+fn alone() -> Result[Int, Str] { Ok(1) }

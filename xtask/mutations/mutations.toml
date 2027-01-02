@@ -22999,6 +22999,51 @@ no_killer = "observed by `toolchain/commands/tests/fuzzing.sh`, which `xtask/tes
 judged_by = "toolchain/commands/tests/fuzzing.sh NAZM OUT saved"
 
 [[mutation]]
+name = "guide-nothing-kept"
+why = "no input is kept, so each is made from nothing"
+file = "toolchain/commands/fuzzgen.nz"
+find = '''if nz_harness_end() == 1 {'''
+replace = '''if nz_harness_end() == 2 {'''
+no_killer = "observed by `toolchain/commands/tests/fuzzing.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/fuzzing.sh NAZM OUT longer"
+
+[[mutation]]
+name = "guide-no-numbers"
+why = "the numbers a program compares with are not noted"
+file = "toolchain/pipeline/guide.nz"
+find = '''  %skip = or i1 %early, %small
+'''
+replace = '''  %skip = or i1 %early, true
+'''
+no_killer = "observed by `toolchain/commands/tests/fuzzing.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/fuzzing.sh NAZM OUT longer"
+
+[[mutation]]
+name = "guide-failure-passes"
+why = "a longer run that fails is said and the case passes"
+file = "toolchain/commands/test.nz"
+find = '''                Some(f) => {
+                    saved_ok = false
+                    input = f.input
+                    // It'''
+replace = '''                Some(f) => {
+                    input = f.input
+                    // It'''
+no_killer = "observed by `toolchain/commands/tests/fuzzing.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/fuzzing.sh NAZM OUT longer"
+
+[[mutation]]
+name = "guide-not-done-passes"
+why = "a longer run that could not be built counts as done"
+file = "toolchain/commands/test.nz"
+find = '''        return Some(not_fuzzed(ut_trim(ut_lossy(b.err))))
+'''
+replace = '''        return None
+'''
+no_killer = "observed by `toolchain/commands/tests/fuzzing.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/fuzzing.sh NAZM OUT longer"
+
+[[mutation]]
 name = "fuzz-saved-not-tried"
 why = "an input that was kept is not tried again"
 file = "toolchain/commands/test.nz"
@@ -23082,8 +23127,8 @@ judged_by = "tests/language/run.sh NAZM trait-private"
 name = "sanitize-runtime-unchecked"
 why = "the runtime's functions are not checked, so a race in it is not seen"
 file = "toolchain/pipeline/main.nz"
-find = '''text = lp_sanitized(text, fl.sanitize)'''
-replace = '''text = lp_sanitized(text, "")'''
+find = '''} else { lp_sanitized(text, fl.sanitize) }'''
+replace = '''} else { lp_sanitized(text, "") }'''
 no_killer = "observed by `toolchain/commands/tests/sanitize.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
 judged_by = "toolchain/commands/tests/sanitize.sh NAZM OUT seen"
 
@@ -23362,3 +23407,207 @@ replace = '''ld_size(m, strs_get(w, 3)), 0))
             ld_struct'''
 no_killer = "observed by `toolchain/commands/tests/debugger.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
 judged_by = "toolchain/commands/tests/debugger.sh NAZM OUT values"
+
+name = "schedule-atomics-not-shared"
+why = "a seeded run never changes tasks at an atomic, so a lost update is not found"
+file = "toolchain/interp/orders.nz"
+find = '''(id > B_ATOMIC_NEW && id <= B_ATOMIC_COMPARE_SWAP) ||'''
+replace = '''false ||'''
+no_killer = "observed by `toolchain/commands/tests/schedules.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (openspec/changes/testing/tasks.md)"
+judged_by = "toolchain/commands/tests/schedules.sh NAZM"
+
+[[mutation]]
+name = "schedule-an-end-is-told-at-once"
+why = "a task that has sent its answer has always ended too, in every order"
+file = "toolchain/interp/sched.nz"
+find = '''if seeded && t > 0 && (x == X_DONE'''
+replace = '''if false && t > 0 && (x == X_DONE'''
+no_killer = "observed by `toolchain/commands/tests/schedules.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (openspec/changes/testing/tasks.md)"
+judged_by = "toolchain/commands/tests/schedules.sh NAZM"
+
+[[mutation]]
+name = "schedule-one-order"
+why = "every seed gives the same order"
+file = "toolchain/interp/orders.nz"
+find = '''random_new(wrap_convert[UInt64](seed))'''
+replace = '''random_new(UInt64(1))'''
+no_killer = "observed by `toolchain/commands/tests/schedules.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (openspec/changes/testing/tasks.md)"
+judged_by = "toolchain/commands/tests/schedules.sh NAZM"
+
+[[mutation]]
+name = "schedule-the-clock-is-the-machines"
+why = "a seeded run waits for the real clock, so a sleep takes its time and the order depends on the machine"
+file = "toolchain/interp/heap.nz"
+find = '''{ ints_get(h.sched, SC_CLOCK) / 1000000 }'''
+replace = '''{ time_now_ms() }'''
+no_killer = "observed by `toolchain/commands/tests/schedules.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (openspec/changes/testing/tasks.md)"
+judged_by = "toolchain/commands/tests/schedules.sh NAZM"
+
+[[mutation]]
+name = "schedule-the-clock-stands-still"
+why = "a loop that waits by reading the clock never ends in a seeded run"
+file = "toolchain/interp/heap.nz"
+find = '''ints_get(h.sched, SC_CLOCK) + 10000)'''
+replace = '''ints_get(h.sched, SC_CLOCK))'''
+no_killer = "observed by `toolchain/commands/tests/schedules.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (openspec/changes/testing/tasks.md)"
+judged_by = "toolchain/commands/tests/schedules.sh NAZM"
+
+[[mutation]]
+name = "schedule-giving-way-is-a-deadlock"
+why = "a task that only gave way before a socket operation is taken to wait for ever"
+file = "toolchain/interp/sched.nz"
+find = '''idle = if idle == 0 { 1 } else { vec_len(tasks) + 1 }'''
+replace = '''idle = vec_len(tasks) + 1'''
+no_killer = "observed by `toolchain/commands/tests/schedules.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (openspec/changes/testing/tasks.md)"
+judged_by = "toolchain/commands/tests/schedules.sh NAZM"
+
+[[mutation]]
+name = "schedule-no-tasks-not-said"
+why = "a test without tasks is run again for every seed"
+file = "toolchain/interp/entry.nz"
+find = '''if w.say_alone && alone(r.sched)'''
+replace = '''if false && alone(r.sched)'''
+no_killer = "observed by `toolchain/commands/tests/schedules.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (openspec/changes/testing/tasks.md)"
+judged_by = "toolchain/commands/tests/schedules.sh NAZM"
+
+[[mutation]]
+name = "schedule-a-failure-is-not-counted"
+why = "a case that fails in one order only passes"
+file = "toolchain/commands/test.nz"
+find = '''if matched && native_ok && saved_ok && in_order {'''
+replace = '''if matched && native_ok && saved_ok {'''
+no_killer = "observed by `toolchain/commands/tests/schedules.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (openspec/changes/testing/tasks.md)"
+judged_by = "toolchain/commands/tests/schedules.sh NAZM"
+
+[[mutation]]
+name = "coverage-the-way-past-an-if"
+why = "an `if` without `else` has one way only, so a test that never skips it is not told"
+file = "toolchain/interp/load.nz"
+find = '''                count_way(l, 0 - 1, at)
+                patch(l, j, pc(l))'''
+replace = '''                patch(l, j, pc(l))'''
+no_killer = "observed by `toolchain/commands/tests/coverage.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (openspec/changes/testing/tasks.md)"
+judged_by = "toolchain/commands/tests/coverage.sh NAZM"
+
+[[mutation]]
+name = "coverage-exit-with-leaves-nothing"
+why = "a case that ends with `exit_with` counts for nothing"
+file = "toolchain/interp/builtins.nz"
+find = '''if strs_get(h.ctx, 5) != ""'''
+replace = '''if false && strs_get(h.ctx, 5) != ""'''
+no_killer = "observed by `toolchain/commands/tests/coverage.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (openspec/changes/testing/tasks.md)"
+judged_by = "toolchain/commands/tests/coverage.sh NAZM"
+
+[[mutation]]
+name = "coverage-refused-is-uncovered"
+why = "a program the interpreter refuses is reported as never reached"
+file = "toolchain/interp/entry.nz"
+find = '''write_counts(io, p, root, w.cover, false)'''
+replace = '''write_counts(io, p, root, w.cover, true)'''
+no_killer = "observed by `toolchain/commands/tests/coverage.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (openspec/changes/testing/tasks.md)"
+judged_by = "toolchain/commands/tests/coverage.sh NAZM"
+
+[[mutation]]
+name = "coverage-a-generic-nobody-calls"
+why = "a generic function that would be copied and is never called is not in the report"
+file = "toolchain/interp/load.nz"
+find = '''if covered { len(l, written) }'''
+replace = '''if false { len(l, written) }'''
+no_killer = "observed by `toolchain/commands/tests/coverage.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (openspec/changes/testing/tasks.md)"
+judged_by = "toolchain/commands/tests/coverage.sh NAZM"
+
+[[mutation]]
+name = "coverage-a-question-mark-is-a-branch"
+why = "every `?` is a branch with a way never taken"
+file = "toolchain/commands/coverage.nz"
+find = '''if strs_get(f, 9) == "1" && word'''
+replace = '''if false && word'''
+no_killer = "observed by `toolchain/commands/tests/coverage.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (openspec/changes/testing/tasks.md)"
+judged_by = "toolchain/commands/tests/coverage.sh NAZM"
+
+[[mutation]]
+name = "coverage-cases-are-not-added"
+why = "the last case says what all of them reached"
+file = "toolchain/commands/coverage.nz"
+find = '''ints_get(c.count, k) + count'''
+replace = '''count'''
+no_killer = "observed by `toolchain/commands/tests/coverage.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (openspec/changes/testing/tasks.md)"
+judged_by = "toolchain/commands/tests/coverage.sh NAZM"
+
+[[mutation]]
+name = "coverage-tests-are-counted"
+why = "the tests are in the report of what they test"
+file = "toolchain/commands/coverage.nz"
+find = '''among(tests, '''
+replace = '''false && among(tests, '''
+no_killer = "observed by `toolchain/commands/tests/coverage.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (openspec/changes/testing/tasks.md)"
+judged_by = "toolchain/commands/tests/coverage.sh NAZM"
+
+[[mutation]]
+name = "coverage-one-file-two-names"
+why = "a file imported by two ways is two files, each half covered"
+file = "toolchain/commands/coverage.nz"
+find = '''strs_set(parts, 0, plain(strs_get(parts, 0)))'''
+replace = '''strs_set(parts, 0, strs_get(parts, 0))'''
+no_killer = "observed by `toolchain/commands/tests/coverage.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (openspec/changes/testing/tasks.md)"
+judged_by = "toolchain/commands/tests/coverage.sh NAZM"
+
+[[mutation]]
+name = "coverage-a-branch-never-reached"
+why = "a branch never come to is said to be come to and not taken"
+file = "toolchain/commands/coverage.nz"
+find = '''if all == 0 { "-" }'''
+replace = '''if false { "-" }'''
+no_killer = "observed by `toolchain/commands/tests/coverage.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (openspec/changes/testing/tasks.md)"
+judged_by = "toolchain/commands/tests/coverage.sh NAZM"
+
+[[mutation]]
+name = "coverage-a-module-outside-is-a-closure"
+why = "the interpreter takes a function of a module outside the program's directory for a closure, and calls it wrongly when it is given as a value"
+file = "toolchain/interp/load.nz"
+find = '''let closure = is_closure(key)'''
+replace = '''let closure = str_contains_byte(key, 35)'''
+no_killer = "observed by `toolchain/commands/tests/coverage.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (openspec/changes/testing/tasks.md)"
+judged_by = "toolchain/commands/tests/coverage.sh NAZM"
+
+[[mutation]]
+name = "coverage-a-file-outside-has-no-name"
+why = "a file outside the program's directory is left out of the report without a word"
+file = "toolchain/interp/cover.nz"
+find = '''if str_len(key) > 1 && str_byte(key, 0) == 35 {'''
+replace = '''if false && str_byte(key, 0) == 35 {'''
+no_killer = "observed by `toolchain/commands/tests/coverage.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (openspec/changes/testing/tasks.md)"
+judged_by = "toolchain/commands/tests/coverage.sh NAZM"
+
+[[mutation]]
+name = "reactor-start-unchecked"
+why = "a system with no thread left leaves every wait for a descriptor waiting for ever"
+file = "toolchain/pipeline/rtext.nz"
+find = '''  %noc = icmp ne i32 %c, 0
+'''
+replace = '''  %noc = icmp ne i32 0, 0
+'''
+no_killer = "observed by `toolchain/commands/tests/sanitize.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/sanitize.sh NAZM OUT starved"
+
+[[mutation]]
+name = "sanitize-fence-kept"
+why = "the thread sanitizer reports every last release of something shared"
+file = "toolchain/pipeline/llpost.nz"
+find = '''if line == "  fence acquire" && count != "" {'''
+replace = '''if false && count != "" {'''
+no_killer = "observed by `toolchain/commands/tests/sanitize.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/sanitize.sh NAZM OUT runtime"
+
+[[mutation]]
+name = "contained-index-text-kept"
+why = "a contained failure of an index leaves its message allocated"
+file = "toolchain/pipeline/rtbox.nz"
+find = '''  %it = icmp eq i32 %e, 0
+  br i1 %it, label %yes, label %on
+'''
+replace = '''  %it = icmp eq i32 %e, 0
+  br i1 %it, label %no, label %on
+'''
+no_killer = "observed by `toolchain/commands/tests/sanitize.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/sanitize.sh NAZM OUT runtime"

@@ -1485,10 +1485,13 @@ fn bd_precompiled_root(io: IoCap, proc: ProcessCap, sp: SpawnCap) -> Str ! { io,
     ""
 }
 
+// What clang is asked for by `--sanitize KIND`; `guide` is `nazm test --fuzz-time`'s own, whose unit answers the calls.
+fn bd_sanitizer(kind: Str) -> Str { if kind == "guide" { "-fsanitize-coverage=inline-8bit-counters,trace-cmp" } else { "-fsanitize=" + kind } }
+
 // The arguments that turn one LLVM file into one object (`compile_args`), without the file names.
 fn bd_compile_args(opt: Int, target: Str, cross: Str, whole: Bool, sanitize: Str) -> Strs {
     let a = strs_new()
-    if sanitize != "" { strs_push(a, "-fsanitize=" + sanitize) }
+    if sanitize != "" { strs_push(a, bd_sanitizer(sanitize)) }
     strs_push(a, "-O" + int_to_str(opt))
     strs_push(a, "-Wno-override-module")
     strs_push(a, "-c")
@@ -2007,13 +2010,15 @@ fn bd_endless(io: IoCap, o: Opts, target: Str, said: Str) -> Int {
 // and the build says nothing — no path, no authority line, no report, no checker warnings.
 pub fn bd_build(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, v: VouchCap, o0: Opts) -> Int {
     let mut o = o0
+    // `nazm test --fuzz-time`'s program says what it reaches, however it was asked for.
+    if o.has_harness && ut_starts(o.harness, "guide:") { o.sanitize = "guide" }
     let clock = bd_clock(tm)
     let entry = strs_new()
     let packages = bd_prepare(io, proc, sp, o, entry)
     if strs_len(entry) > 0 { o.file = strs_get(entry, 0) }
     // The hidden `--harness` argument is `run`'s and `test`'s (slice 7): a malformed one is a usage error.
     if o.has_harness {
-        if !bd_harness_ok(o.harness) {
+        if strs_len(hs_parse(o.harness)) == 0 {
             eprint("nazm: `--harness " + o.harness + "` is not `test:NAME`, `fuzz:NAME:CASES` or `bench:NAME:ITERATIONS`" + nl())
             exit_with(5)
         }
@@ -2658,34 +2663,6 @@ fn bd_c_header(output: Str, exports: Strs) -> Str {
     str_join(out, "")
 }
 
-// `Harness::parse`: `test:NAME`, `fuzz:NAME:CASES` or `bench:NAME:ITERATIONS`.
-fn bd_harness_ok(spec: Str) -> Bool {
-    let parts = text_split(spec, ":")
-    if strs_len(parts) < 2 { return false }
-    let kind = strs_get(parts, 0)
-    let name = strs_get(parts, 1)
-    if str_len(name) == 0 { return false }
-    for i in 0..str_len(name) {
-        let b = str_byte(name, i)
-        if !((b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95) { return false }
-    }
-    if kind == "test" { return strs_len(parts) == 2 }
-    if kind == "fuzz" || kind == "bench" {
-        if strs_len(parts) < 3 { return false }
-        // `splitn(3, ':')`: the count is everything after the second colon, a `u32`.
-        let count = str_slice(spec, str_len(kind) + 1 + str_len(name) + 1, str_len(spec))
-        if str_len(count) == 0 || str_len(count) > 10 { return false }
-        let mut v = 0
-        for i in 0..str_len(count) {
-            let b = str_byte(count, i)
-            if b < 48 || b > 57 { return false }
-            v = v * 10 + (b - 48)
-        }
-        return v <= 4294967295
-    }
-    false
-}
-
 fn text_parse_count(s: Str) -> Int {
     let mut v = 0
     for i in 0..str_len(s) { v = v * 10 + (str_byte(s, i) - 48) }
@@ -2697,7 +2674,7 @@ fn text_parse_count(s: Str) -> Int {
 // (TLS's, on the second attempt).
 fn bd_link(io: IoCap, proc: ProcessCap, sp: SpawnCap, cc: Str, target: Str, cross: Str, exe: Str, objects: Strs, links: Strs, extra: Strs, opt: Int, whole: Bool, lto: Str, release: Bool, crash: Bool, sanitize: Str) -> Ran ! { io, spawn } {
     let a = strs_new()
-    if sanitize != "" { strs_push(a, "-fsanitize=" + sanitize) }
+    if sanitize != "" && sanitize != "guide" { strs_push(a, bd_sanitizer(sanitize)) }
     strs_push(a, "-O" + int_to_str(opt))
     strs_push(a, "-Wno-override-module")
     bd_target_args(cross, a)
@@ -2765,7 +2742,7 @@ fn bd_link_shared(io: IoCap, proc: ProcessCap, sp: SpawnCap, cc: Str, target: St
 // triple in the unit, a section per function and datum on ELF, and bitcode for a whole-program link.
 fn bd_compile(io: IoCap, proc: ProcessCap, sp: SpawnCap, cc: Str, opt: Int, target: Str, cross: Str, whole: Bool, sanitize: Str, ll: Str, obj: Str, env: Strs) -> Ran ! { io, spawn } {
     let a = strs_new()
-    if sanitize != "" { strs_push(a, "-fsanitize=" + sanitize) }
+    if sanitize != "" { strs_push(a, bd_sanitizer(sanitize)) }
     strs_push(a, "-O" + int_to_str(opt))
     strs_push(a, "-Wno-override-module")
     strs_push(a, "-c")

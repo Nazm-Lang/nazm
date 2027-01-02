@@ -26,7 +26,27 @@
         "matched": { "type": "boolean" }
       }
     },
-    "passed": { "type": "boolean", "description": "Every leg that ran matched." }
+    "input": {
+      "description": "Only where there is more to say of a marked function: a `@fuzz` function's failing input, made small, and what `--fuzz-time` and `--save` came to; or what differs in a test's snapshot.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bytes", "said"],
+      "properties": {
+        "bytes": { "type": "string", "description": "The input in hexadecimal, as `--input` takes it; empty where there is none." },
+        "said": { "type": "string", "description": "Lines for a person; their wording is not promised." }
+      }
+    },
+    "order": {
+      "description": "Only for a case that failed in another order of its tasks (`--schedules`): the order's seed, which `--schedule` runs again, and what the program wrote.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seed", "output"],
+      "properties": {
+        "seed": { "type": "integer", "minimum": 1 },
+        "output": { "type": "string" }
+      }
+    },
+    "passed": { "type": "boolean", "description": "Every leg that ran matched, in every order of tasks tried." }
   },
   "$defs": {
     "outcome": {

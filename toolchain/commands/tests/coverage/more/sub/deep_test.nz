@@ -1,0 +1,13 @@
+// Names `shared.nz` by another way than `more_test.nz` does.
+
+use "@std/test"
+use "../shared.nz"
+
+@test
+fn deep() -> Result[Int, Str] { assert_eq_int("one", plus_one(0), 1) }
+
+fn apply(f: fn(Int) -> Int ! {}, n: Int) -> Int { f(n) }
+
+// A function given as a value, from a module outside this file's directory: the interpreter took it for a closure.
+@test
+fn by_name() -> Result[Int, Str] { assert_eq_int("two", apply(plus_one, 1), 2) }

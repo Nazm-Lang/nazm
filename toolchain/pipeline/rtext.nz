@@ -2592,7 +2592,9 @@ monitor:
   %mas = call i32 @pthread_attr_setstacksize(ptr %attr, i64 1048576)
   %mrc = call i32 @pthread_create(ptr @nz.pool_mon, ptr %attr, ptr @nz.pool_monitor, ptr null)
   %mad = call i32 @pthread_attr_destroy(ptr %attr)
-  br label %done
+  ; Without it a task that computes would keep its worker from every other.
+  %mbad = icmp ne i32 %mrc, 0
+  br i1 %mbad, label %fail, label %done
 done:
   ret i1 true
 }
@@ -9101,7 +9103,10 @@ entry:
   ret i64 %t
 }
 
-; Start the reactor once: the first caller makes the poller and the thread, the rest wait for it.
+@.net.start = private unnamed_addr constant [102 x i8] c"nazm: error[N0404]: the thread that waits for sockets and other programs' output could not be started\0A"
+
+; Start the reactor once: the first caller makes the poller and the thread, the rest wait for it. Without them every task that waits for
+; a descriptor would wait for ever, so a system that is out of threads or descriptors is asked again for five seconds, and then the program ends.
 define hidden void @nz.net_start() noinline {
 entry:
   %st = load atomic i64, ptr @nz.net_state acquire, align 8
@@ -9112,13 +9117,42 @@ race:
   %won = extractvalue { i64, i1 } %pair, 1
   br i1 %won, label %make, label %spin
 make:
+  %tries = phi i64 [ 0, %race ], [ %tries1, %later ]
+  %tries1 = add i64 %tries, 1
+  %over = icmp sgt i64 %tries, 500
+  br i1 %over, label %never, label %poller
+poller:
   %q = call i32 @nz_net_poller()
+  %noq = icmp slt i32 %q, 0
+  br i1 %noq, label %later, label %thread
+later:
+  call void @nz_os_nap(i64 10)
+  br label %make
+thread:
   %qw = sext i32 %q to i64
   store i64 %qw, ptr @nz.net_poller
+  br label %start
+start:
+  %more = phi i64 [ %tries1, %thread ], [ %more1, %later2 ]
   %c = call i32 @pthread_create(ptr @nz.net_thread, ptr null, ptr @nz.net_reactor, ptr null)
+  %noc = icmp ne i32 %c, 0
+  br i1 %noc, label %again_thread, label %started
+again_thread:
+  %more1 = add i64 %more, 1
+  %gone = icmp sgt i64 %more1, 500
+  br i1 %gone, label %never, label %later2
+later2:
+  call void @nz_os_nap(i64 10)
+  br label %start
+never:
+  %w = call i64 @write(i32 2, ptr @.net.start, i64 102)
+  call void @exit(i32 2)
+  unreachable
+started:
   store atomic i64 2, ptr @nz.net_state release, align 8
   br label %done
 spin:
+  call void @nz_os_nap(i64 1)
   %again = load atomic i64, ptr @nz.net_state acquire, align 8
   %up = icmp eq i64 %again, 2
   br i1 %up, label %done, label %spin

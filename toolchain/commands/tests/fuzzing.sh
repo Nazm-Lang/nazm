@@ -6,11 +6,11 @@
 #
 # Nothing outside OUT is written.
 set -u
-[ $# -ge 2 ] || { echo "usage: fuzzing.sh NAZM OUT [smallest|types|saved|refused|snapshots]..." >&2; exit 5; }
+[ $# -ge 2 ] || { echo "usage: fuzzing.sh NAZM OUT [smallest|types|saved|longer|refused|snapshots]..." >&2; exit 5; }
 case $(uname -s) in Darwin | Linux) ;; *) echo "skipped: macOS and Linux only so far"; exit 0 ;; esac
 unset NAZM_RESULT_REPORT
 nazm=$1; mkdir -p "$2"; out=$(cd "$2" && pwd -P); shift 2
-[ $# -gt 0 ] || set -- smallest types saved refused snapshots
+[ $# -gt 0 ] || set -- smallest types saved longer refused snapshots
 ran=0; bad=0
 
 # `want STATUS TEXT COMMAND...`: the command ends with STATUS and what it writes holds TEXT; `wont`, holds no TEXT.
@@ -111,6 +111,32 @@ saved() {
     want 0 'ok    v::f' "$nazm" test v.nz
     printf 'not hexadecimal\n' > fuzz/v/f/other.hex
     want 0 'ok    v::f' "$nazm" test v.nz
+}
+
+# `--fuzz-time`: failures the ordinary inputs do not find, one that needs what an earlier input reached, a trap, and what it cannot do.
+longer() {
+    part longer
+    cat > l.nz <<'N'
+fn named(b: Bytes) -> Bool {
+    for i in 0..4 { if i >= bytes_len(b) || Int(bytes_get(b, i)) != str_byte("NAZM", i) { return false } }
+    true
+}
+@fuzz fn number(a: Int, b: UInt32) -> Result[Int, Str] { if a == 123456789012 { if b == 3735928559 { return Err("both") } } Ok(0) }
+@fuzz fn steps(b: Bytes) -> Result[Int, Str] { if named(b) { Err("the name") } else { Ok(0) } }
+@fuzz fn trap(a: Int) -> Result[Int, Str] { Ok(if a == 987654321 { 1 / (a - a) } else { 0 }) }
+@fuzz fn fine(s: Str) -> Result[Int, Str] { Ok(str_len(s)) }
+N
+    want 0 '4 of 4 passed' "$nazm" test l.nz
+    want 1 'b = 3735928559' "$nazm" test l.nz --fuzz-time 30 --filter l::number; also 'a = 123456789012'; also 'for up to 30 s'
+    want 1 '= 4e415a4d (bytes' "$nazm" test l.nz --fuzz-time 30 --filter l::steps --save; also 'saved: fuzz/l/steps/'
+    want 1 'fails again on fuzz/l/steps/' "$nazm" test l.nz --filter l::steps
+    want 1 'N0401' "$nazm" test l.nz --fuzz-time 30 --filter l::trap; also 'a = 987654321'
+    want 0 'ok    l::fine' "$nazm" test l.nz --fuzz-time 1 --filter l::fine; also 'for 1 s: '
+    want 1 '"bytes":"4e415a4d"' "$nazm" test l.nz --fuzz-time 30 --filter l::steps --json
+    want 5 'cannot be used with' "$nazm" test l.nz --fuzz-time 1 --interpret-only
+    # What was asked for and not done is no pass.
+    printf '#!/bin/sh\ncase "$*" in *guide:*) echo no >&2; exit 1 ;; esac\nexec "%s" "$@"\n' "$nazm" > driver; chmod +x driver
+    want 1 'not fuzzed for longer: ' env NAZM_TEST_DRIVER="$out/longer/driver" "$nazm" test l.nz --fuzz-time 1 --filter l::fine
 }
 
 # What no value can be made for, and `--input` where it means nothing.

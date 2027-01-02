@@ -596,6 +596,117 @@ predictable:
 pass and one allocation. That is now a performance note rather than the memory warning it
 used to be.
 
+## Finding a mistake that needs another order of tasks
+
+A test of a program with tasks usually sees one order: the one its tasks happen to run in. This one
+passes, and is wrong:
+
+```nazm
+use "@std/test"
+
+fn add(a: Atomic) -> Int {
+    let v = atomic_load(a)
+    atomic_store(a, v + 1)
+    0
+}
+
+@test
+fn adds(sp: SpawnCap) -> Result[Int, Str] {
+    let a = atomic_new(0)
+    scope {
+        spawn add(a)
+        spawn add(a)
+    }
+    assert_eq_int("sum", atomic_load(a), 2)
+}
+```
+
+`nazm test --schedules 50` runs it in up to 50 other orders and stops at the first that fails:
+
+```text
+FAIL  adds::adds  (adds.nz)
+      expected: passes
+      order 6: sum: expected 2, found 1
+      again:    nazm test --schedule 6 --filter adds::adds adds.nz
+```
+
+Both tasks read 0 before either wrote. `atomic_add(a, 1)` puts it right. The last line runs that
+order again, as often as you need it.
+
+## Finding inputs you did not think of
+
+A test holds the cases you thought of. A `@fuzz` function says what must be so for every input, and
+`nazm test` makes the inputs:
+
+```nazm
+/// What a payment costs, in cents: 1% and a quarter, or half a percent of a large one.
+fn fee(cents: Int) -> Int {
+    if cents >= 250000 { cents / 200 } else { cents / 100 + 25 }
+}
+
+@fuzz
+fn more_never_costs_less(cents: UInt32) -> Result[Int, Str] {
+    if fee(Int(cents) + 1) >= fee(Int(cents)) { Ok(0) } else { Err("a cent more costs less") }
+}
+```
+
+`nazm test` tries 100 inputs, the same ones every time, and this passes: none is the one amount that
+matters. `nazm test --fuzz-time 60` goes on for up to a minute, and learns from what each input reaches
+and from the numbers the program compares with. A failing input is made as small as it can be:
+
+```text
+FAIL  fees::more_never_costs_less  (fees.nz)
+      expected: passes
+      native:   a cent more costs less
+      for up to 60 s: 119 inputs, 10 kept, 38 places reached
+      the smallest input found that fails so:
+          cents = 249999
+      it says: a cent more costs less
+      again: nazm test fees.nz --filter fees::more_never_costs_less --input e0000000000003d08f
+```
+
+The last line runs that input again.
+
+`--save` keeps a failing input in `fuzz/`, beside the file. Commit it: what is there is tried first
+on every run, so a mistake you have mended stays mended.
+
+## Holding a text to the one you accepted
+
+A test of a long text need not have it written in the test. `snapshot` of `@std/snapshot` prints it,
+and `nazm test` holds it to a file beside the test:
+
+```nazm
+use "@std/snapshot"
+
+fn menu() -> Str { "tea    2.50\ncoffee 3.00\n" }
+
+@test
+fn the_menu(out: OutCap) -> Result[Int, Str] {
+    snapshot(out, "menu", menu());
+    Ok(0)
+}
+```
+
+The first run fails, since nothing is accepted yet. Read what it shows, then `nazm test --accept`
+writes it to `snapshots/`, which you commit. From then on a run fails where the text differs, and
+names the first line that does.
+
+## Finding out what the tests reach
+
+`nazm test --coverage tests` ends with what the tests ran and what they did not:
+
+```text
+coverage:
+shapes.nz: 3 of 4 functions, 9 of 12 lines, 5 of 8 ways of a branch
+      never called: never, line 30
+      never reached: lines 14, 31-32
+      line 22: 1 of 2 ways taken
+all: 3 of 4 functions, 9 of 12 lines, 5 of 8 ways of a branch
+```
+
+`--coverage-out FILE` writes it as LCOV, which editors and CI services read. A line that was reached
+is not a line that was checked: coverage shows what no test can have noticed, not that the rest is right.
+
 ## Finding out what a build supports
 
 ```

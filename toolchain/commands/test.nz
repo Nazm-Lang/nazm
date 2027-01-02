@@ -23,9 +23,11 @@ use "util.nz"
 use "front.nz"
 use "stagerun.nz"
 use "harness.nz"
+use "guided.nz"
 use "shrink.nz"
 use "snapshots.nz"
 use "workspace.nz"
+use "coverage.nz"
 
 fn nl() -> Str { str_from_byte(10) }
 
@@ -38,7 +40,7 @@ pub fn test_cli() -> Cli {
     cli_positional(c, "PATHS", true, true, true, "Files or directories. A directory is scanned for `.nz` files, and any without a "
             + "`.expected` beside them are reported rather than ignored", "")
     let json = cli_flag(c, "", "json", "One JSON object per case, on stdout. See `docs/user/diagnostics.md`", "")
-    cli_flag(c, "", "interpret-only", "Skip the native leg. For a machine with no `clang`", "")
+    let only = cli_flag(c, "", "interpret-only", "Skip the native leg. For a machine with no `clang`", "")
     let summary = cli_flag(c, "", "summary-json", "One `nazm.test-summary/1` object on stdout, and nothing else on either stream: "
             + "counts, and every case that did not pass — no passed names, no output. The exit status is unchanged. `--json` still "
             + "gives every case in full", "")
@@ -55,9 +57,26 @@ pub fn test_cli() -> Cli {
     cli_list(c, "", "member", "NAME", ",", ws_member_help(), "")
     cli_flag(c, "", "save", "Keep the smallest input a `@fuzz` function fails on in `fuzz/STEM/FUNCTION/`, beside its file. What is there is tried "
             + "first on every run", "")
-    cli_option(c, "", "input", "HEX", false, "", false, "Run the one `@fuzz` function `--filter` leaves on this input alone, as a failure prints it", "")
+    let input = cli_option(c, "", "input", "HEX", false, "", false, "Run the one `@fuzz` function `--filter` leaves on this input alone, as a failure prints it", "")
     cli_flag(c, "", "accept", "Write each snapshot a `@test` function makes (`@std/snapshot`) that is new or differs, in `snapshots/STEM/FUNCTION/`, "
             + "beside its file. Without this such a test fails", "")
+    let orders = cli_option(c, "", "schedules", "N", false, "", false, "Run each case that starts tasks N more times in the interpreter, its "
+            + "tasks in another order each time: the orders of seeds 1 to N, the same ones every run. A failure names its seed", "")
+    cli_numeric(c, orders)
+    let order = cli_option(c, "", "schedule", "SEED", false, "", false, "Run each case once, in the interpreter, its tasks in the order of this "
+            + "seed: the same run as the one that named it", "")
+    cli_numeric(c, order)
+    cli_conflicts(c, order, orders)
+    let coverage = cli_flag(c, "", "coverage", "Say which functions, lines and ways of each branch the cases reached, all together, in the interpreter. "
+            + "The standard library and the test functions themselves are left out", "")
+    cli_conflicts(c, coverage, summary)
+    let lcov = cli_option(c, "", "coverage-out", "FILE", false, "", false, "Write the coverage to this file as LCOV, which editors and CI services read", "")
+    // One input is one run.
+    for other in [orders, order, coverage, lcov] { cli_conflicts(c, input, other) }
+    let longer = cli_option(c, "", "fuzz-time", "SECONDS", false, "", false, "Then give each `@fuzz` function that passes new inputs for this long, "
+            + "each made from one that reached a place in the program no other had. They differ from run to run", "")
+    cli_numeric(c, longer)
+    for other in [only, input, order] { cli_conflicts(c, longer, other) }
     c
 }
 
@@ -276,9 +295,15 @@ struct Results {
     // What a failing `@fuzz` function's input was, a line each, and its bytes; "" for none.
     note: Strs,
     input: Strs,
+    // The seed of the order of tasks it failed in, 0 for none, and what it wrote there (`--schedules`).
+    order: Ints,
+    order_out: Strs,
+    // What the cases reached (`--coverage`), all together.
+    reached: Coverage,
 }
 
-/// What `--save`, `--accept` and `--input` ask for, and what measures a run's time.
+/// What `--save`, `--accept` and `--input` ask for, and what measures a run's time; and what is asked of the interpreted leg besides its
+/// answer: how many other orders (`--schedules`), for how many seconds a `@fuzz` function is given new inputs (`--fuzz-time`), whether its coverage is counted, and whether it is said (`--coverage`).
 struct Asked {
     tm: TimeCap,
     v: VouchCap,
@@ -286,6 +311,10 @@ struct Asked {
     accept: Bool,
     has_input: Bool,
     input: Str,
+    orders: Int,
+    longer: Int,
+    counted: Bool,
+    said: Bool,
 }
 
 fn run_case(proc: ProcessCap, sp: SpawnCap, io: IoCap, driver: Str, dir: Str, index: Int, p: Plan, i: Int, interpret_only: Bool, r: Results, z: Asked) -> Int ! { io, spawn } {
@@ -305,7 +334,17 @@ fn run_case(proc: ProcessCap, sp: SpawnCap, io: IoCap, driver: Str, dir: Str, in
     for i in 0..strs_len(p.limits) { strs_push(a, strs_get(p.limits, i)) }
     for k in 0..strs_len(harness) { strs_push(a, strs_get(harness, k)) }
     strs_push(a, file)
-    let ran = tc_run_program(io, proc, sp, driver, a, true)
+    let ran = if z.counted {
+        let notes = dir + "/reached"
+        let b = ["run", "--coverage-to", notes]
+        for k in 1..strs_len(a) { strs_push(b, strs_get(a, k)) }
+        let counted = tc_run_program(io, proc, sp, driver, b, true)
+        cv_add(io, r.reached, notes)
+        os_unlink(notes)
+        counted
+    } else {
+        tc_run_program(io, proc, sp, driver, a, true)
+    }
     // A test's snapshots are no part of its output.
     let note = strs_new()
     let shots = if ints_get(p.kind, i) == 1 { snapshot_folder(z, file, spec) } else { "" }
@@ -384,9 +423,20 @@ fn run_case(proc: ProcessCap, sp: SpawnCap, io: IoCap, driver: Str, dir: Str, in
                 Some(f) => {
                     input = f.input
                     say(note, f, "the smallest input found that fails so", p, i);
-                    if z.save {
-                        strs_push(note, match sh_save(io, folder, f.input) { Ok(path) => "saved: " + path, Err(why) => "not saved: " + why })
-                    }
+                    keep(io, z, note, folder, f);
+                },
+                None => {},
+            }
+        } else if saved_ok && z.longer > 0 && built {
+            match guided(io, proc, sp, z.tm, driver, dir, index, p, i, z, note, folder) {
+                Some(f) => {
+                    saved_ok = false
+                    input = f.input
+                    // It is the built program that failed.
+                    let last = ints_len(r.leg_n) - 1
+                    ints_set(r.leg_n, last, 1)
+                    ints_set(r.native_ok, last, 0)
+                    strs_set(r.native_out, last, f.out)
                 },
                 None => {},
             }
@@ -394,8 +444,48 @@ fn run_case(proc: ProcessCap, sp: SpawnCap, io: IoCap, driver: Str, dir: Str, in
     }
     strs_push(r.note, str_join(note, nl()))
     strs_push(r.input, input)
-    ints_push(r.passed, if matched && native_ok && saved_ok { 1 } else { 0 })
+    let in_order = !matched || run_orders(proc, sp, io, driver, a, p, i, z.orders, r)
+    if ints_len(r.order) <= i {
+        ints_push(r.order, 0)
+        strs_push(r.order_out, "")
+    }
+    ints_push(r.passed, if matched && native_ok && saved_ok && in_order { 1 } else { 0 })
     0
+}
+
+/// The input saved where `--save` asks for it, and said where.
+fn keep(io: IoCap, z: Asked, note: Strs, folder: Str, f: Found) {
+    if z.save { strs_push(note, match sh_save(io, folder, f.input) { Ok(path) => "saved: " + path, Err(why) => "not saved: " + why }) }
+}
+
+/// What was asked for and not done is no pass.
+fn not_fuzzed(why: Str) -> Found { Found(input: "", values: strs_new(), out: "not fuzzed for longer: " + why, status: 2, padded: false) }
+
+/// `--fuzz-time`: case `i`, a `@fuzz` function that passed, given new inputs until the time is up; the smallest input of a failure.
+fn guided(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, driver: Str, dir: Str, index: Int, p: Plan, i: Int, z: Asked, note: Strs, folder: Str) -> Option[Found] ! { io, spawn } {
+    let file = strs_get(p.file, i)
+    let name = function_of(z.v, strs_get(p.harness, i))
+    let exe = dir + "/guided" + int_to_str(index)
+    // Another beginning each time: what was tried last night need not be tried again.
+    let spec = "guide:" + name + ":" + int_to_str(time_now_ms() % 4294967296)
+    let b = tc_run_program(io, proc, sp, driver, ["build", "--opt-level", "1", "--harness", spec, file, "-o", exe], false)
+    if !b.started || b.status != 0 {
+        return Some(not_fuzzed(ut_trim(ut_lossy(b.err))))
+    }
+    let g = gd_run(io, proc, sp, z.tm, exe, z.longer, exe + ".notes")
+    os_unlink(exe)
+    if g.why != "" { return Some(not_fuzzed(g.why)) }
+    strs_push(note, "for " + (if g.failed { "up to " } else { "" }) + int_to_str(z.longer) + " s: " + int_to_str(g.runs) + " inputs, "
+            + int_to_str(g.kept) + " kept, " + int_to_str(g.reached) + " places reached")
+    if !g.failed { return None }
+    let found = match sh_smaller(io, proc, sp, z.tm, dir + "/case" + int_to_str(index), Again(args: strs_new(), tries: 1000), g.input) {
+        Some(f) => f,
+        // The ordinary build passes it, which is worth knowing too: `--opt-level 1` or what an earlier input left behind.
+        None => Found(input: g.input, values: strs_new(), out: "it failed after the inputs before it, and passes by itself", status: 2, padded: false),
+    }
+    say(note, found, "the smallest input found that fails so", p, i);
+    keep(io, z, note, folder, found)
+    Some(found)
 }
 
 /// The function a `--harness` spec names, which becomes a folder's name: `hs_parse` takes letters, digits and `_` alone.
@@ -455,7 +545,27 @@ fn run_given(proc: ProcessCap, sp: SpawnCap, io: IoCap, driver: Str, dir: Str, i
     ints_push(r.passed, if ok && native_ok { 1 } else { 0 })
     strs_push(r.input, z.input)
     strs_push(r.note, if strs_len(f.values) == 0 { "" } else { "the input:" + nl() + "    " + str_join(f.values, nl() + "    ") })
+    ints_push(r.order, 0)
+    strs_push(r.order_out, "")
     0
+}
+
+// `--schedules`: case `i`, run as `a` runs it, in the order of each seed from 1 to `orders` until one fails, which `r` is told.
+fn run_orders(proc: ProcessCap, sp: SpawnCap, io: IoCap, driver: Str, a: Strs, p: Plan, i: Int, orders: Int, r: Results) -> Bool ! { io, spawn } {
+    for seed in 1..orders + 1 {
+        let b = ["run", "--say-no-tasks", "--schedule", int_to_str(seed)]
+        for k in 1..strs_len(a) { strs_push(b, strs_get(a, k)) }
+        let ran = tc_run_program(io, proc, sp, driver, b, true)
+        // It started no task, so there is no other order.
+        if ut_ends(ran.err, "nazm: no tasks" + nl()) { return true }
+        let got = tc_output_of(ran)
+        if !met(ints_get(p.expect, i), strs_get(p.want, i), got, ran.status, ran.started) {
+            ints_push(r.order, seed)
+            strs_push(r.order_out, got)
+            return false
+        }
+    }
+    true
 }
 
 // --- the report -----------------------------------------------------------------------------------
@@ -485,7 +595,9 @@ fn summary_line(status: Str, code: Int, native: Bool, p: Plan, r: Results, witho
         if !first { strs_push(out, ",") }
         first = false
         strs_push(out, "{\"name\":" + json_str(strs_get(p.name, i)) + ",\"file\":" + json_str(strs_get(p.file, i)))
-        strs_push(out, ",\"interpreted\":" + json_str(leg_name(ints_get(r.leg_i, i))) + ",\"native\":" + json_str(leg_name(ints_get(r.leg_n, i))) + "}")
+        strs_push(out, ",\"interpreted\":" + json_str(leg_name(ints_get(r.leg_i, i))) + ",\"native\":" + json_str(leg_name(ints_get(r.leg_n, i))))
+        let seed = ints_get(r.order, i)
+        strs_push(out, (if seed > 0 { ",\"order\":" + int_to_str(seed) } else { "" }) + "}")
     }
     strs_push(out, "]}")
     str_join(out, "")
@@ -499,7 +611,8 @@ fn summarized(io: IoCap, status: Str, code: Int, native: Bool, p: Plan, r: Resul
 
 fn empty_results() -> Results {
     Results(interp_out: strs_new(), interp_ok: ints_new(), native_run: ints_new(), native_out: strs_new(), native_ok: ints_new(),
-            passed: ints_new(), leg_i: ints_new(), leg_n: ints_new(), note: strs_new(), input: strs_new())
+            passed: ints_new(), leg_i: ints_new(), leg_n: ints_new(), note: strs_new(), input: strs_new(),
+            order: ints_new(), order_out: strs_new(), reached: cv_new())
 }
 
 fn report(io: IoCap, p: Plan, r: Results, failed: Int, json: Bool) -> Int {
@@ -520,6 +633,8 @@ fn report(io: IoCap, p: Plan, r: Results, failed: Int, json: Bool) -> Int {
             if strs_get(r.note, i) != "" {
                 strs_push(out, ",\"input\":{\"bytes\":" + json_str(strs_get(r.input, i)) + ",\"said\":" + json_str(strs_get(r.note, i)) + "}")
             }
+            let seed = ints_get(r.order, i)
+            if seed > 0 { strs_push(out, ",\"order\":{\"seed\":" + int_to_str(seed) + ",\"output\":" + json_str(strs_get(r.order_out, i)) + "}") }
             strs_push(out, ",\"passed\":" + ut_bool(ok) + "}" + nl())
             continue
         }
@@ -535,6 +650,11 @@ fn report(io: IoCap, p: Plan, r: Results, failed: Int, json: Bool) -> Int {
             strs_push(out, "      native:   " + strs_get(r.native_out, i) + nl())
         }
         if strs_get(r.note, i) != "" { strs_push(out, "      " + strs_get(r.note, i).replace(nl(), nl() + "      ") + nl()) }
+        let seed = ints_get(r.order, i)
+        if seed > 0 {
+            strs_push(out, "      order " + int_to_str(seed) + ": " + strs_get(r.order_out, i) + nl())
+            strs_push(out, "      again:    nazm test --schedule " + int_to_str(seed) + " --filter " + name + " " + strs_get(p.file, i) + nl())
+        }
     }
     print(str_join(out, ""))
     for i in 0..strs_len(p.without) {
@@ -585,14 +705,18 @@ fn tc_members(io: IoCap, paths: Strs, named: Strs) -> Strs {
 // `nazm test`, its arguments read into `c` (`test_cli`) from where `cli_from` says.
 pub fn test_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, tm: TimeCap, c: Cli) -> Int ! { io, spawn } {
     cli_parse(io, c)
-    let z = Asked(tm: tm, v: v, save: cli_present(c, 9), accept: cli_present(c, 11), has_input: cli_present(c, 10), input: cli_value(c, 10))
+    let z = Asked(tm: tm, v: v, save: cli_present(c, 9), accept: cli_present(c, 11), has_input: cli_present(c, 10), input: cli_value(c, 10),
+            orders: if cli_present(c, 12) { to_int(cli_value(c, 12)) } else { 0 }, longer: if cli_present(c, 16) { to_int(cli_value(c, 16)) } else { 0 }, counted: cli_present(c, 14) || cli_present(c, 15),
+            said: cli_present(c, 14))
+    let lcov = str_vouch(cli_value(c, 15))
     if z.has_input && !sh_is_input(z.input) {
         eprint("nazm: `--input` takes bytes in hexadecimal, as a failure prints them" + nl())
         exit_with(5)
     }
     let paths = tc_members(io, cli_values(c, 0), cli_values(c, 8))
     let json = cli_present(c, 1)
-    let interpret_only = cli_present(c, 2)
+    // One order of tasks is the interpreter's to run.
+    let interpret_only = cli_present(c, 2) || cli_present(c, 13)
     let summary = cli_present(c, 3)
     let has_filter = cli_present(c, 4)
     let filter = cli_value(c, 4)
@@ -601,6 +725,7 @@ pub fn test_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, tm: 
     let limits = strs_new()
     if cli_present(c, 6) { strs_push(limits, "--max-iterations"); strs_push(limits, cli_value(c, 6)) }
     if cli_present(c, 7) { strs_push(limits, "--max-depth"); strs_push(limits, cli_value(c, 7)) }
+    if cli_present(c, 13) { strs_push(limits, "--schedule"); strs_push(limits, cli_value(c, 13)) }
     // The driver is `NAZM_TEST_DRIVER` when it is set (the seam), else this executable.
     let mut driver = os_env_get("NAZM_TEST_DRIVER")
     if driver == "" && !tc_env_has(io, "NAZM_TEST_DRIVER") {
@@ -641,13 +766,13 @@ pub fn test_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, tm: 
                 ints_push(keep.kind, ints_get(p.kind, i))
             }
         }
-        return run_cases(io, proc, sp, driver, keep, json, interpret_only, summary, has_filter, filter, z)
+        return run_cases(io, proc, sp, driver, keep, json, interpret_only, summary, has_filter, filter, z, lcov)
     }
-    run_cases(io, proc, sp, driver, p, json, interpret_only, summary, has_filter, filter, z)
+    run_cases(io, proc, sp, driver, p, json, interpret_only, summary, has_filter, filter, z, lcov)
 }
 
 fn run_cases(io: IoCap, proc: ProcessCap, sp: SpawnCap, driver: Str, p: Plan, json: Bool, interpret_only: Bool, summary: Bool,
-        has_filter: Bool, filter: Str, z: Asked) -> Int ! { io, spawn } {
+        has_filter: Bool, filter: Str, z: Asked, lcov: Str) -> Int ! { io, spawn } {
     let r = empty_results()
     if strs_len(p.name) == 0 {
         if summary { return summarized(io, "no_cases", 3, !interpret_only, p, r, strs_len(p.without)) }
@@ -676,6 +801,15 @@ fn run_cases(io: IoCap, proc: ProcessCap, sp: SpawnCap, driver: Str, p: Plan, js
         return summarized(io, "failed", 1, !interpret_only, p, r, strs_len(p.without))
     }
     report(io, p, r, failed, json)
+    if z.said {
+        let said = cv_report(io, r.reached)
+        if json { eprint(said) } else { print(said) }
+    }
+    if lcov != "" && !ut_write_all(io, lcov, cv_lcov(io, r.reached)) {
+        eprint("nazm: " + lcov + " could not be written" + nl())
+        exit_with(3)
+        return 3
+    }
     if failed == 0 { 0 } else {
         exit_with(1)
         1
