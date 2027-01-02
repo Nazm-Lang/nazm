@@ -1009,6 +1009,41 @@ fn a_debugger_shows_every_kind_of_variable() {
     );
 }
 
+/// An editor at work with `nazm lsp`: inlay hints, laying out, and no edit or question that ends the
+/// server (`toolchain/commands/tests/lsp-editing.py`).
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn an_editor_keeps_its_language_server() {
+    let work = tempfile::tempdir().unwrap();
+    let nazm = shipped(work.path(), "nazm");
+    let tour = root().join("examples/tour");
+    let mut files: Vec<_> = std::fs::read_dir(tour)
+        .unwrap()
+        .map(|f| f.unwrap().path())
+        .filter(|f| f.extension().is_some_and(|e| e == "nz"))
+        .collect();
+    files.sort();
+    files.truncate(12);
+    for (what, files) in [("shown", &[][..]), ("edited", &files[..])] {
+        let ran = Command::new("python3")
+            .arg("-I")
+            .arg(root().join("toolchain/commands/tests/lsp-editing.py"))
+            .arg(&nazm)
+            .arg(work.path().join(what))
+            .arg(what)
+            .args(files)
+            .env("NAZM_LIBRARY", root().join("library"))
+            .output()
+            .unwrap();
+        assert!(
+            ran.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&ran.stdout),
+            String::from_utf8_lossy(&ran.stderr)
+        );
+    }
+}
+
 /// `--sandbox`: each attack gets through without it and is stopped with it, from Nazm, from C and from a
 /// child program (`toolchain/commands/tests/sandbox.sh`).
 #[cfg(any(target_os = "macos", target_os = "linux"))]

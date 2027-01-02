@@ -7,8 +7,7 @@
 //
 // Carried: the framing (`Content-Length`, a blank line, the JSON body), the handshake —
 // `initialize` answered with the reference's capabilities, then `initialized` — `shutdown` and
-// `exit`, the end of input, a method the reference does not implement (`MethodNotFound`, which is
-// `textDocument/formatting` too: the reference offers no formatting), the documents' lifecycle
+// `exit`, the end of input, a method the reference does not implement (`MethodNotFound`), the documents' lifecycle
 // (`didOpen`, `didChange` applied range by range in UTF-16 positions, `didClose`) with each
 // document's diagnostics published as the reference publishes them, its text standing for its file
 // whether saved or not (`fx_check_over`); `hover` of a local of any type (`fx_show`) and of a call
@@ -20,14 +19,10 @@
 // name, a built-in called, a function's own name where it is declared, a field or variant after
 // `.`, a declaration in the standard library).
 //
-// Not carried, refused with status 6 on standard error (design D5) before anything else is
-// written: more than one document open at once (the reference publishes them in a hash map's
-// order), a compilation that does not load or that the front end stops at; hover of a method, a
-// generic or foreign function or a call through a value, hover of a name the checker publishes no
-// binding for, definition of what the facts index no declaration for in a compilation with errors the
-// index is not promised for; completion, signature help, semantic tokens, code actions and call
-// hierarchy; a rename of an exported name in a declared workspace; and any message the reference's
-// parsers would read differently from this port's.
+// Since 0.14, beyond the seed's: inlay hints, `textDocument/formatting` and `documentHighlight`.
+//
+// What a request asks that this server does not know is answered with nothing and said on standard error; a stream it cannot read ends it with
+// status 6. With `NAZM_LSP_STRICT=1`, as the comparison with the seed's server runs it, the first ends it too.
 //
 // Standard output is the protocol: nothing else is ever written there.
 
@@ -42,6 +37,7 @@ use "front.nz"
 use "jsonin.nz"
 use "util.nz"
 use "rename.nz"
+use "fmt.nz"
 
 fn nl() -> Str { str_from_byte(10) }
 fn crlf() -> Str { str_from_byte(13) + str_from_byte(10) }
@@ -59,7 +55,16 @@ pub fn lsp_cli() -> Cli {
     c
 }
 
+// What this server does not answer: said on standard error, which an editor keeps in its log, and answered with nothing, since an editor whose
+// server ends loses all of it. The comparison with the seed's server (`tests/run.sh lsp`) wants to know instead: `NAZM_LSP_STRICT=1` ends it there.
 fn refuse(io: IoCap, why: Str) -> Int {
+    eprint("lsp: not carried: " + why + nl())
+    if os_env_get("NAZM_LSP_STRICT") == "1" { exit_with(6) }
+    0
+}
+
+// A stream that cannot be read on: where the next message begins is not known.
+fn broken(io: IoCap, why: Str) -> Int {
     eprint("lsp: not carried: " + why + nl())
     exit_with(6)
     0
@@ -85,6 +90,8 @@ struct Server {
     library: Strs,
     // `--source-root`, absolute, or "" to decide each document's root as `check` does.
     root: Strs,
+    // For each open document, 1 where its compilation can be asked anything.
+    usable: Ints,
     // What the client said it reads: versioned edits (`documentChanges`), nested symbols.
     flags: Ints,
 }
@@ -110,8 +117,11 @@ fn doc_named(io: IoCap, s: Server, path: Str) -> Int {
     let canon = fe_canonical(io, path)
     for i in 0..strs_len(s.paths) {
         let other = fe_canonical(io, strs_get(s.paths, i))
-        if canon != "" && other == canon { refuse(io, "a document named by another spelling of its path") }
-        if canon == "" && pk_normalise(path) == pk_normalise(strs_get(s.paths, i)) { refuse(io, "a document named by another spelling of its path") }
+        if (canon != "" && other == canon) || (canon == "" && pk_normalise(path) == pk_normalise(strs_get(s.paths, i))) {
+            refuse(io, "a document named by another spelling of its path")
+            ints_set(s.flags, 3, i)
+            return i
+        }
     }
     0 - 1
 }
@@ -296,7 +306,7 @@ fn respond_error(io: IoCap, id: Str, code: Int, message: Str) -> Int {
 fn capabilities() -> Str {
     "{\"capabilities\":{\"callHierarchyProvider\":true,\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\"],\"resolveProvider\":false},"
             + "\"completionProvider\":{\"resolveProvider\":false,\"triggerCharacters\":[\".\"]},\"definitionProvider\":true,"
-            + "\"documentSymbolProvider\":true,\"hoverProvider\":true,\"positionEncoding\":\"utf-16\",\"referencesProvider\":true,"
+            + "\"documentFormattingProvider\":true,\"documentHighlightProvider\":true,\"documentSymbolProvider\":true,\"hoverProvider\":true,\"inlayHintProvider\":true,\"positionEncoding\":\"utf-16\",\"referencesProvider\":true,"
             + "\"renameProvider\":{\"prepareProvider\":true},\"semanticTokensProvider\":{\"full\":true,\"legend\":{\"tokenModifiers\":"
             + "[\"declaration\",\"defaultLibrary\"],\"tokenTypes\":[\"type\",\"struct\",\"enum\",\"typeParameter\",\"parameter\","
             + "\"variable\",\"property\",\"enumMember\",\"function\",\"interface\",\"method\"]},\"range\":false},"
@@ -328,37 +338,37 @@ fn read_message(io: IoCap, h: OsHandle) -> Str {
         let line = read_line(io, h)
         if line == "" {
             if first { return "" }
-            refuse(io, "input that ends inside a message's header")
+            broken(io, "input that ends inside a message's header")
         }
         first = false
         if line == crlf() { break }
         // `Content-Type`, the protocol's other header, says what is read here in any case: UTF-8.
         if fe_starts(line, "Content-Type: ") { continue }
         if !fe_starts(line, "Content-Length: ") || str_len(line) < 19 || str_byte(line, str_len(line) - 2) != 13 {
-            refuse(io, "a header other than `Content-Length: N` and `Content-Type`")
+            broken(io, "a header other than `Content-Length: N` and `Content-Type`")
         }
         let digits = str_slice(line, 16, str_len(line) - 2)
-        if str_len(digits) == 0 || str_len(digits) > 9 { refuse(io, "a `Content-Length` this port does not read") }
+        if str_len(digits) == 0 || str_len(digits) > 9 { broken(io, "a `Content-Length` this port does not read") }
         let mut v = 0
         for i in 0..str_len(digits) {
             let b = str_byte(digits, i)
-            if b < 48 || b > 57 { refuse(io, "a `Content-Length` this port does not read") }
+            if b < 48 || b > 57 { broken(io, "a `Content-Length` this port does not read") }
             v = v * 10 + b - 48
         }
         length = v
     }
-    if length < 0 { refuse(io, "a message without `Content-Length`") }
+    if length < 0 { broken(io, "a message without `Content-Length`") }
     let out = strs_new()
     let mut got = 0
     while got < length {
         let buf = bytes_new(length - got)
         let n = os_read(h, buf)
-        if n <= 0 { refuse(io, "input that ends inside a message") }
+        if n <= 0 { broken(io, "input that ends inside a message") }
         strs_push(out, bytes_to_str(bytes_slice(buf, 0, n)))
         got += n
     }
     let body = str_join(out, "")
-    if !valid_utf8(body) { refuse(io, "a message that is not UTF-8") }
+    if !valid_utf8(body) { broken(io, "a message that is not UTF-8") }
     body
 }
 
@@ -366,13 +376,13 @@ fn read_message(io: IoCap, h: OsHandle) -> Str {
 // `method` string, and an integer or string `id` for a request; refused otherwise.
 fn message(io: IoCap, body: Str) -> J {
     let j = j_parse(body)
-    if !j_ok(j) || j_kind(j, 0) != 6 || j_twice(j, 0) { refuse(io, "a message this port does not parse as the reference does") }
+    if !j_ok(j) || j_kind(j, 0) != 6 || j_twice(j, 0) { broken(io, "a message this port does not parse as the reference does") }
     let v = j_get(j, 0, "jsonrpc")
-    if j_kind(j, v) != 4 || j_str(j, v) != "2.0" { refuse(io, "a message that is not JSON-RPC 2.0") }
+    if j_kind(j, v) != 4 || j_str(j, v) != "2.0" { broken(io, "a message that is not JSON-RPC 2.0") }
     let m = j_get(j, 0, "method")
-    if j_kind(j, m) != 4 { refuse(io, "a response, or a message without a method") }
+    if j_kind(j, m) != 4 { broken(io, "a response, or a message without a method") }
     let id = j_get(j, 0, "id")
-    if id >= 0 && j_kind(j, id) != 4 && !j_int_in(j, id, 0 - 2147483648, 2147483647) { refuse(io, "an `id` this port does not read") }
+    if id >= 0 && j_kind(j, id) != 4 && !j_int_in(j, id, 0 - 2147483648, 2147483647) { broken(io, "an `id` this port does not read") }
     j
 }
 
@@ -406,14 +416,15 @@ fn refresh(io: IoCap, s: Server) -> Int {
     // The service's generation: bumped by every refresh (`LanguageService::refresh`).
     ints_set(s.flags, 2, ints_get(s.flags, 2) + 1)
     while vec_len(s.facts) > 0 { vec_pop(s.facts) }
+    while ints_len(s.usable) > 0 { ints_pop(s.usable) }
     let n = strs_len(s.paths)
     // Every open document is analysed against the open buffers (`Overlaid`): each document's text stands for its file, saved or not
     // (`fx_check_over`); a compilation is checked as a module, so the program's missing `main` (`N0204`) is not among what is published.
     for k in 0..n {
         let f = fx_check_over(strs_get(s.paths, k), strs_get(s.root, 0), s.paths, s.texts, strs_get(s.library, 0), fe_host_os(), fe_host_arch(), io)
-        if fx_refusal(f) != "" { refuse(io, "a source root the reference refuses") }
-        if fe_load_failed(f) { refuse(io, "a compilation that does not load") }
-        if !fx_carried(f) { refuse(io, fx_why(f)) }
+        let why = if fx_refusal(f) != "" { "a source root the reference refuses" } else if fe_load_failed(f) { "a compilation that does not load" } else { fx_why(f) }
+        if why != "" { refuse(io, why) }
+        ints_push(s.usable, if why == "" { 1 } else { 0 })
         vec_push(s.facts, f)
     }
     // Published in the order of the documents' identity paths (the service keeps them in a `BTreeMap`).
@@ -436,6 +447,13 @@ fn refresh(io: IoCap, s: Server) -> Int {
         let f = vec_get(s.facts, k)
         let d = fx_diags(f)
         let bases = fe_bases(f)
+        if fx_modules(f) == 0 || ints_len(bases) == 0 {
+            // Nothing was read, the file itself included: why not, at its start.
+            let said = strs_new()
+            for i in 0..dg_len(d) { strs_push(said, diagnostic_json(d, i, "", line_starts(""))) }
+            publish(io, strs_get(s.paths, k), int_to_str(ints_get(s.versions, k)), said)
+            continue
+        }
         // Positions are in the text the compilation holds for the file: the loader ends it with a line
         // break where the file does not, and a diagnostic at its end is after that break.
         let held = fx_module_text(f, 0)
@@ -503,6 +521,9 @@ fn locate(io: IoCap, s: Server, j: J) -> Ints {
     let ch = j_get(j, pos, "character")
     if j_kind(j, uri) != 4 || !plain_uri(j_str(j, uri)) || !j_int_in(j, line, 0, 4294967295) || !j_int_in(j, ch, 0, 4294967295) {
         refuse(io, "a request's parameters this port does not read as the reference does")
+        ints_push(out, 0 - 1)
+        ints_push(out, 0 - 2)
+        return out
     }
     let path = path_of(j_str(j, uri))
     let k = if path == "" { 0 - 1 } else { doc_named(io, s, path) }
@@ -546,7 +567,7 @@ fn effect_set(mask: Int) -> Str {
 // effects its body requires (`fn_label`); refused for a built-in and a call through a value, which have none.
 fn call_label(io: IoCap, f: Facts, i: Int) -> Str {
     let c = fx_checker(f)
-    if i < 0 { refuse(io, "hover of a call to a built-in or through a value") }
+    if i < 0 { refuse(io, "hover of a call to a built-in or through a value"); return "" }
     let sig = fn_label(io, f, i)
     if ck_fn_foreign(c, i) != "" || ck_fn_declared(c, i) >= 0 { return sig }
     let required = ck_fn_required(c, i)
@@ -619,7 +640,7 @@ fn hover(io: IoCap, s: Server, j: J) -> Str {
     if b >= 0 && ck_binding_fn(c, b) < 0 { return "null" }
     // A built-in called, where no local is named: the reference shows nothing; nor does a trait's method.
     if b < 0 && site >= 0 && (ck_site_builtin(c, site) >= 0 || ck_site_trait_method(c, site) >= 0) { return "null" }
-    if b < 0 && site >= 0 { refuse(io, "hover of a call through a value") }
+    if b < 0 && site >= 0 { refuse(io, "hover of a call through a value"); return "null" }
     if b < 0 {
         // After a `.` and not called, a name is a field or a variant: no local, no callee.
         let mut after = en
@@ -634,7 +655,7 @@ fn hover(io: IoCap, s: Server, j: J) -> Str {
         if e >= 0 && fx_ref_kind(f, e) == "local" && fx_ref_decl_start(f, e) == st && fx_ref_decl_end(f, e) == en { return "null" }
         // A label has no type to show.
         if ck_label_at(c, st, en) { return "null" }
-        if e >= 0 && fx_ref_kind(f, e) == "local" { refuse(io, "hover of a local the facts publish no binding for") }
+        if e >= 0 && fx_ref_kind(f, e) == "local" { refuse(io, "hover of a local the facts publish no binding for"); return "null" }
         // A function named in an import list is a use of it, and the checker's record of what a name calls covers that use.
         if e >= 0 && fx_ref_kind(f, e) == "function" && fx_ref_decl_start(f, e) >= 0 && in_use_item(f, st) {
             for i in 0..ck_fn_count(c) {
@@ -677,7 +698,7 @@ fn module_file(f: Facts, m: Int) -> Bool { m >= 0 && !fe_starts(fx_module_name(f
 // A place in module `m` (local offsets) as a `Location`.
 fn loc_json(io: IoCap, f: Facts, m: Int, s: Int, e: Int) -> Str {
     let name = pk_normalise(fx_module_name(f, m))
-    if !fe_starts(name, "/") { refuse(io, "a location in a module this port does not name by its path") }
+    if !fe_starts(name, "/") { refuse(io, "a location in a module this port does not name by its path"); return "null" }
     let t = fx_module_text(f, m)
     "{\"range\":" + range(t, line_starts(t), s, e) + ",\"uri\":" + json_str(uri_of(name)) + "}"
 }
@@ -707,7 +728,7 @@ fn loc_less(f: Facts, m1: Int, s1: Int, e1: Int, m2: Int, s2: Int, e2: Int) -> B
 fn references(io: IoCap, s: Server, j: J) -> Str {
     let p = j_get(j, 0, "params")
     let inc = j_get(j, j_get(j, p, "context"), "includeDeclaration")
-    if j_kind(j, inc) != 1 && j_kind(j, inc) != 2 { refuse(io, "a `references` request whose context this port does not read as the reference does") }
+    if j_kind(j, inc) != 1 && j_kind(j, inc) != 2 { refuse(io, "a `references` request whose context this port does not read as the reference does"); return "null" }
     let span = locate(io, s, j)
     let st = ints_get(span, 0)
     if st < 0 { return "null" }
@@ -858,7 +879,7 @@ fn prepare_rename(io: IoCap, s: Server, j: J) -> Str {
     let st = ints_get(span, 0)
     if st < 0 { return "null" }
     let r = rn_renameable(io, docs_of(s), cur(s), st, ints_get(span, 1))
-    if rn_why(r) != "" { refuse(io, rn_why(r)) }
+    if rn_why(r) != "" { refuse(io, rn_why(r)); return "null" }
     if rn_code(r) != "" { return "null" }
     let text = strs_get(s.texts, cur(s))
     "{\"placeholder\":" + json_str(rn_old(r)) + ",\"range\":" + range(text, line_starts(text), st, ints_get(span, 1)) + "}"
@@ -868,13 +889,13 @@ fn prepare_rename(io: IoCap, s: Server, j: J) -> Str {
 fn rename(io: IoCap, s: Server, j: J, id: Str) -> Int {
     let p = j_get(j, 0, "params")
     let name = j_get(j, p, "newName")
-    if j_kind(j, name) != 4 { refuse(io, "a `rename` request without a `newName` string") }
+    if j_kind(j, name) != 4 { refuse(io, "a `rename` request without a `newName` string"); return respond_error(io, id, 0 - 32602, "invalid params") }
     let span = locate(io, s, j)
     let st = ints_get(span, 0)
     if st < 0 && ints_get(span, 1) == 0 - 2 { return respond_error(io, id, 0 - 32803, "the document is not open") }
     if st < 0 { return failure(io, id, "nothing a program declared is named here") }
     let r = rn_plan(io, docs_of(s), cur(s), st, ints_get(span, 1), j_str(j, name))
-    if rn_why(r) != "" { refuse(io, rn_why(r)) }
+    if rn_why(r) != "" { refuse(io, rn_why(r)); return failure(io, id, rn_why(r)) }
     if rn_code(r) != "" { return failure(io, id, rn_msg(r)) }
     // `plan_is_current`: every file the plan edits is, now, the text it was computed from: the open document's text, or the disk's. A file the loader ended with a line break
     // it did not have is not.
@@ -971,11 +992,11 @@ fn fn_label(io: IoCap, f: Facts, i: Int) -> Str {
     let shown = strs_new()
     // `main`'s `out` is written nowhere: the checker gives it first.
     let implicit = strs_len(tys) - ints_len(params)
-    if implicit < 0 || implicit > 1 { refuse(io, "a function whose parameters the facts do not name") }
+    if implicit < 0 || implicit > 1 { refuse(io, "a function whose parameters the facts do not name"); return "fn " + ck_fn_name(c, i) }
     if implicit == 1 { strs_push(shown, "out: " + strs_get(tys, 0)) }
     for k in 0..ints_len(params) {
         let p = sx_name(t, ints_get(params, k), "name")
-        if p == "" { refuse(io, "a function whose parameters the facts do not name") }
+        if p == "" { refuse(io, "a function whose parameters the facts do not name"); return "fn " + ck_fn_name(c, i) }
         strs_push(shown, p + ": " + strs_get(tys, k + implicit))
     }
     let mut sig = (if foreign != "" { "extern \"C\" fn " } else { "fn " }) + ck_fn_name(c, i)
@@ -1021,7 +1042,7 @@ fn symbols_of(io: IoCap, f: Facts, m: Int, details: Bool) -> Sy {
         let rt = fx_record_type(f, r)
         let fields = sx_items(t, sx_field(t, node, "fields"))
         // An opaque C handle (`extern "C" struct Box;`) has one hidden field the facts give and the text does not write: no symbol.
-        if rt < 0 || (ck_record_arity(c, rt) != ints_len(fields) && !(ints_len(fields) == 0 && ck_record_arity(c, rt) == 1)) { refuse(io, "a record whose fields the facts do not publish") }
+        if rt < 0 || (ck_record_arity(c, rt) != ints_len(fields) && !(ints_len(fields) == 0 && ck_record_arity(c, rt) == 1)) { refuse(io, "a record whose fields the facts do not publish"); continue }
         for k in 0..ints_len(fields) {
             let fd = ints_get(fields, k)
             let fs = sx_field(t, fd, "span")
@@ -1038,7 +1059,7 @@ fn symbols_of(io: IoCap, f: Facts, m: Int, details: Bool) -> Sy {
         let at = sy_add(y, 3, ck_enum_name(c, e), fx_start(f, span), fx_end(f, span), ck_enum_name_start(c, e) - base, ck_enum_name_end(c, e) - base, "", false, 0 - 1)
         let et = fx_enum_type(f, e)
         let variants = sx_items(t, sx_field(t, node, "variants"))
-        if et < 0 { refuse(io, "an enum whose variants the facts do not publish") }
+        if et < 0 { refuse(io, "an enum whose variants the facts do not publish"); continue }
         // A variant written twice is declared once, by the first: the facts' variants are found among the written ones by their names.
         for v in 0..ck_variant_count(c, et) {
             let mut vn = 0 - 1
@@ -1047,7 +1068,7 @@ fn symbols_of(io: IoCap, f: Facts, m: Int, details: Bool) -> Sy {
                     if vn < 0 && sx_name(t, ints_get(variants, q), "name") == ck_variant_name(c, et, v) { vn = ints_get(variants, q) }
                 }
             }
-            if vn < 0 { refuse(io, "an enum whose variants the facts do not publish") }
+            if vn < 0 { refuse(io, "an enum whose variants the facts do not publish"); continue }
             let vs = sx_field(t, vn, "span")
             let vns = sx_field(t, vn, "name_span")
             let written = sx_items(t, sx_field(t, vn, "fields"))
@@ -1058,8 +1079,7 @@ fn symbols_of(io: IoCap, f: Facts, m: Int, details: Bool) -> Sy {
                     for q in 0..ints_len(written) {
                         if pn < 0 && sx_name(t, ints_get(written, q), "name") == ck_payload_name(c, et, v, k) { pn = ints_get(written, q) }
                     }
-                    if pn < 0 { refuse(io, "a variant whose payload the facts do not publish") }
-                    ints_push(payload, pn)
+                    if pn < 0 { refuse(io, "a variant whose payload the facts do not publish") } else { ints_push(payload, pn) }
                 }
             }
             let listed = strs_new()
@@ -1119,7 +1139,7 @@ fn document_symbols(io: IoCap, s: Server, j: J) -> Str {
     let p = j_get(j, 0, "params")
     let td = j_get(j, p, "textDocument")
     let uri = j_get(j, td, "uri")
-    if j_kind(j, uri) != 4 || !plain_uri(j_str(j, uri)) { refuse(io, "a request's parameters this port does not read as the reference does") }
+    if j_kind(j, uri) != 4 || !plain_uri(j_str(j, uri)) { refuse(io, "a request's parameters this port does not read as the reference does"); return "null" }
     let path = path_of(j_str(j, uri))
     let k = if path == "" { 0 - 1 } else { doc_named(io, s, path) }
     if k < 0 || cur(s) >= vec_len(s.facts) { return "null" }
@@ -1142,7 +1162,7 @@ fn document_symbols(io: IoCap, s: Server, j: J) -> Str {
 fn workspace_symbols(io: IoCap, s: Server, j: J) -> Str {
     let p = j_get(j, 0, "params")
     let q = j_get(j, p, "query")
-    if j_kind(j, q) != 4 { refuse(io, "a `workspace/symbol` request without a query") }
+    if j_kind(j, q) != 4 { refuse(io, "a `workspace/symbol` request without a query"); return "null" }
     let query = j_str(j, q)
     // One row per symbol: a sortable key, then the response object. A declaration the documents' compilations share is listed once.
     let rows = strs_new()
@@ -1221,11 +1241,12 @@ fn did_open(io: IoCap, s: Server, j: J) -> Int {
     let version = j_get(j, td, "version")
     let text = j_get(j, td, "text")
     let lang = j_get(j, td, "languageId")
-    if j_twice(j, p) || j_twice(j, td) { refuse(io, "a duplicate field") }
+    if j_twice(j, p) || j_twice(j, td) { refuse(io, "a duplicate field"); return 0 }
     if j_kind(j, uri) != 4 || j_kind(j, text) != 4 || j_kind(j, lang) != 4 || !j_int_in(j, version, 0 - 2147483648, 2147483647) {
         refuse(io, "a `didOpen` this port does not read as the reference does")
+        return 0
     }
-    if !plain_uri(j_str(j, uri)) { refuse(io, "a URI this port does not read as the reference does") }
+    if !plain_uri(j_str(j, uri)) { refuse(io, "a URI this port does not read as the reference does"); return 0 }
     let path = path_of(j_str(j, uri))
     if path == "" { return 0 }
     let k = doc_named(io, s, path)
@@ -1248,6 +1269,7 @@ fn did_change(io: IoCap, s: Server, j: J) -> Int {
     let changes = j_get(j, p, "contentChanges")
     if j_kind(j, uri) != 4 || !j_int_in(j, version, 0 - 2147483648, 2147483647) || j_kind(j, changes) != 5 || !plain_uri(j_str(j, uri)) {
         refuse(io, "a `didChange` this port does not read as the reference does")
+        return 0
     }
     let path = path_of(j_str(j, uri))
     if path == "" { return 0 }
@@ -1258,7 +1280,7 @@ fn did_change(io: IoCap, s: Server, j: J) -> Int {
     while c >= 0 {
         let r = j_get(j, c, "range")
         let t = j_get(j, c, "text")
-        if j_kind(j, t) != 4 { refuse(io, "a change this port does not read") }
+        if j_kind(j, t) != 4 { refuse(io, "a change this port does not read"); return 0 }
         let mut a = 0
         let mut b = str_len(text)
         if r >= 0 && j_kind(j, r) != 0 {
@@ -1271,6 +1293,7 @@ fn did_change(io: IoCap, s: Server, j: J) -> Int {
             let c1 = j_get(j, re, "character")
             if !j_int_in(j, l0, 0, 4294967295) || !j_int_in(j, c0, 0, 4294967295) || !j_int_in(j, l1, 0, 4294967295) || !j_int_in(j, c1, 0, 4294967295) {
                 refuse(io, "a change's range this port does not read")
+                return 0
             }
             a = offset(text, starts, j_int(j, l0), j_int(j, c0))
             b = offset(text, starts, j_int(j, l1), j_int(j, c1))
@@ -1291,7 +1314,7 @@ fn did_close(io: IoCap, s: Server, j: J) -> Int {
     let p = j_get(j, 0, "params")
     let td = j_get(j, p, "textDocument")
     let uri = j_get(j, td, "uri")
-    if j_kind(j, uri) != 4 || !plain_uri(j_str(j, uri)) { refuse(io, "a `didClose` this port does not read as the reference does") }
+    if j_kind(j, uri) != 4 || !plain_uri(j_str(j, uri)) { refuse(io, "a `didClose` this port does not read as the reference does"); return 0 }
     let path = path_of(j_str(j, uri))
     if path == "" { return 0 }
     let k = doc_named(io, s, path)
@@ -1415,7 +1438,7 @@ fn semantic_tokens(io: IoCap, s: Server, j: J) -> Str {
     let p = j_get(j, 0, "params")
     let td = j_get(j, p, "textDocument")
     let uri = j_get(j, td, "uri")
-    if j_kind(j, uri) != 4 || !plain_uri(j_str(j, uri)) { refuse(io, "a request's parameters this port does not read as the reference does") }
+    if j_kind(j, uri) != 4 || !plain_uri(j_str(j, uri)) { refuse(io, "a request's parameters this port does not read as the reference does"); return "null" }
     let path = path_of(j_str(j, uri))
     let k = if path == "" { 0 - 1 } else { doc_named(io, s, path) }
     if k < 0 || cur(s) >= vec_len(s.facts) { return "null" }
@@ -1463,7 +1486,7 @@ fn touches(s: Int, e: Int, a: Int, b: Int) -> Bool {
 fn range_end_offset(io: IoCap, j: J, text: Str, starts: Ints, pos: Int) -> Int {
     let line = j_get(j, pos, "line")
     let ch = j_get(j, pos, "character")
-    if !j_int_in(j, line, 0, 4294967295) || !j_int_in(j, ch, 0, 4294967295) { refuse(io, "a request's parameters this port does not read as the reference does") }
+    if !j_int_in(j, line, 0, 4294967295) || !j_int_in(j, ch, 0, 4294967295) { refuse(io, "a request's parameters this port does not read as the reference does"); return 0 }
     offset(text, starts, j_int(j, line), j_int(j, ch))
 }
 
@@ -1476,14 +1499,15 @@ fn code_actions(io: IoCap, s: Server, j: J) -> Str {
     let ctx = j_get(j, p, "context")
     if j_kind(j, uri) != 4 || !plain_uri(j_str(j, uri)) || j_kind(j, rg) != 6 || j_kind(j, ctx) != 6 || j_kind(j, j_get(j, ctx, "diagnostics")) != 5 {
         refuse(io, "a request's parameters this port does not read as the reference does")
+        return "null"
     }
     let only = j_get(j, ctx, "only")
     if only >= 0 && j_kind(j, only) != 0 {
-        if j_kind(j, only) != 5 { refuse(io, "a request's parameters this port does not read as the reference does") }
+        if j_kind(j, only) != 5 { refuse(io, "a request's parameters this port does not read as the reference does"); return "null" }
         let mut wanted = false
         let mut c = ints_get(j.first, only)
         while c >= 0 {
-            if j_kind(j, c) != 4 { refuse(io, "a request's parameters this port does not read as the reference does") }
+            if j_kind(j, c) != 4 { refuse(io, "a request's parameters this port does not read as the reference does"); return "null" }
             if j_str(j, c) == "" || j_str(j, c) == "quickfix" { wanted = true }
             c = ints_get(j.next, c)
         }
@@ -1618,6 +1642,7 @@ fn hier_bound(io: IoCap, s: Server, j: J) -> Int {
     if j_kind(j, item) != 6 || j_kind(j, j_get(j, item, "name")) != 4 || !j_int_in(j, j_get(j, item, "kind"), 0, 4294967295) || j_kind(j, j_get(j, item, "uri")) != 4
             || j_kind(j, j_get(j, item, "range")) != 6 || j_kind(j, j_get(j, item, "selectionRange")) != 6 {
         refuse(io, "a request's parameters this port does not read as the reference does")
+        return 0 - 1
     }
     let d = j_get(j, item, "data")
     if j_kind(j, d) != 6 { return 0 - 1 }
@@ -1754,6 +1779,7 @@ fn request_offset(io: IoCap, s: Server, j: J) -> Int {
     let ch = j_get(j, pos, "character")
     if j_kind(j, uri) != 4 || !plain_uri(j_str(j, uri)) || !j_int_in(j, line, 0, 4294967295) || !j_int_in(j, ch, 0, 4294967295) {
         refuse(io, "a request's parameters this port does not read as the reference does")
+        return 0 - 1
     }
     let path = path_of(j_str(j, uri))
     let k = if path == "" { 0 - 1 } else { doc_named(io, s, path) }
@@ -2491,9 +2517,9 @@ fn completion_hole(io: IoCap, s: Server, f: Facts, text: Str, at: Int) -> Str {
     // The probe: the compilation's sources as the document's analysis loaded them, the root parsed with a hole at the cursor, and checked again; read for this one answer and dropped.
     let path = strs_get(s.paths, cur(s))
     let pf = fx_check_probe(path, strs_get(s.root, 0), s.paths, s.texts, strs_get(s.library, 0), fe_host_os(), fe_host_arch(), at, io)
-    if fx_refusal(pf) != "" { refuse(io, "a source root the reference refuses") }
-    if fe_load_failed(pf) { refuse(io, "a compilation that does not load") }
-    if !fx_carried(pf) { refuse(io, fx_why(pf)) }
+    if fx_refusal(pf) != "" { refuse(io, "a source root the reference refuses"); return "null" }
+    if fe_load_failed(pf) { refuse(io, "a compilation that does not load"); return "null" }
+    if !fx_carried(pf) { refuse(io, fx_why(pf)); return "null" }
     let hk = fx_hole_kind(pf)
     if hk == 0 { return "null" }
     if !structure_complete(pf, at) { return "null" }
@@ -2535,6 +2561,181 @@ fn completion_hole(io: IoCap, s: Server, f: Facts, text: Str, at: Int) -> Str {
 
 // Whether the parameters are not a `TextDocumentPositionParams` (a text document with a string `uri`, a position with `line` and
 // `character` that are `u32`s), or lack the `context` of a `ReferenceParams` where `refs`: the reference answers `InvalidParams`.
+// --- inlay hints, laying out, a name's other places (0.14; the seed's server has none of them) -----------------
+
+// The open document a request names, made the current one, or -1.
+fn asked_document(io: IoCap, s: Server, j: J) -> Int {
+    let uri = j_get(j, j_get(j, j_get(j, 0, "params"), "textDocument"), "uri")
+    if j_kind(j, uri) != 4 || !plain_uri(j_str(j, uri)) { return 0 - 1 }
+    let path = path_of(j_str(j, uri))
+    if path == "" { 0 - 1 } else { doc_named(io, s, path) }
+}
+
+// Whether the document a request names can be asked; a request that names none, or one not open, is its own handler's to answer.
+fn askable(io: IoCap, s: Server, j: J) -> Bool {
+    let k = asked_document(io, s, j)
+    k < 0 || k >= ints_len(s.usable) || ints_get(s.usable, k) == 1
+}
+
+fn hint(text: Str, starts: Ints, at: Int, label: Str, kind: Int) -> Str {
+    let pad = if kind == 2 { ",\"paddingRight\":true" } else { "" }
+    "{\"kind\":" + int_to_str(kind) + ",\"label\":" + json_str(label) + pad + ",\"position\":" + position(text, starts, at) + "}"
+}
+
+// `textDocument/inlayHint`: after a name whose type is not written, its type, but where the value beside it names it; before an argument that
+// is a number, a text or a truth value, the parameter it is for. An argument with a name of its own says enough.
+fn inlay_hints(io: IoCap, s: Server, j: J) -> Str {
+    let k = asked_document(io, s, j)
+    if k < 0 || k >= vec_len(s.facts) { return "null" }
+    let f = vec_get(s.facts, k)
+    let c = fx_checker(f)
+    let text = fx_module_text(f, 0)
+    let starts = line_starts(text)
+    let rg = j_get(j, j_get(j, 0, "params"), "range")
+    let mut from = 0
+    let mut to = str_len(text)
+    if j_kind(j, rg) == 6 {
+        from = range_end_offset(io, j, text, starts, j_get(j, rg, "start"))
+        to = range_end_offset(io, j, text, starts, j_get(j, rg, "end"))
+    }
+    let kinds = ints_new()
+    let sts = ints_new()
+    let ens = ints_new()
+    let texts = strs_new()
+    lex_all(text, kinds, sts, ens, texts, dg_new())
+    let out = strs_new()
+    let n = ints_len(kinds)
+    for i in 0..n {
+        let st = ints_get(sts, i)
+        if st < from || st > to { continue }
+        let kind = ints_get(kinds, i)
+        let loops = kind == k_ident() && str_slice(text, st, ints_get(ens, i)) == "for"
+        if kind == k_let() || loops { declared_hints(f, c, text, starts, kinds, sts, ens, i, loops, out) }
+        if kind == k_ident() { argument_hints(f, c, text, starts, kinds, sts, ens, i, out) }
+    }
+    "[" + str_join(out, ",") + "]"
+}
+
+// The names between the `let` or `for` at token `i` and its `=`, `in` or `:`.
+fn declared_hints(f: Facts, c: Ck, text: Str, starts: Ints, kinds: Ints, sts: Ints, ens: Ints, i: Int, loops: Bool, out: Strs) -> Int {
+    let n = ints_len(kinds)
+    let names = ints_new()
+    let mut q = i + 1
+    while q < n {
+        let k = ints_get(kinds, q)
+        if k == k_eq() || k == k_semi() || k == k_lbrace() || k == k_let() { break }
+        // The type is written. (A record's fields in a pattern are not names a hint is for.)
+        if k == k_colon() { return 0 }
+        if k == k_ident() {
+            if loops && str_slice(text, ints_get(sts, q), ints_get(ens, q)) == "in" { break }
+            ints_push(names, q)
+        }
+        q += 1
+    }
+    if q >= n || (!loops && ints_get(kinds, q) != k_eq()) { return 0 }
+    for x in 0..ints_len(names) {
+        let t = ints_get(names, x)
+        let b = ck_binding_at(c, ints_get(sts, t), ints_get(ens, t))
+        if b < 0 || ck_binding_fn(c, b) < 0 { continue }
+        let shown = fx_show(f, ck_binding_ty(c, b))
+        if shown == "" || shown == "?" { continue }
+        // `let p = Point(x: 1)` has said it.
+        if !loops && q + 1 < n && ints_get(kinds, q + 1) == k_ident() && str_slice(text, ints_get(sts, q + 1), ints_get(ens, q + 1)) == shown { continue }
+        strs_push(out, hint(text, starts, ints_get(ens, t), ": " + shown, 1))
+    }
+    0
+}
+
+fn argument_hints(f: Facts, c: Ck, text: Str, starts: Ints, kinds: Ints, sts: Ints, ens: Ints, i: Int, out: Strs) -> Int {
+    let n = ints_len(kinds)
+    let mut open = i + 1
+    if open < n && ints_get(kinds, open) == k_lbracket() {
+        open = closing(kinds, open) + 1
+        if open == 0 { return 0 }
+    }
+    if open >= n || ints_get(kinds, open) != k_lparen() { return 0 }
+    let site = ck_site_at(c, ints_get(sts, i), ints_get(ens, i))
+    if site < 0 || ck_site_fn(c, site) < 0 { return 0 }
+    let close = closing(kinds, open)
+    if close < 0 { return 0 }
+    // Where each argument begins.
+    let begins = ints_new()
+    let mut q = open + 1
+    while q < close {
+        ints_push(begins, q)
+        while q < close && ints_get(kinds, q) != k_comma() {
+            let k = ints_get(kinds, q)
+            if k == k_lparen() || k == k_lbracket() || k == k_lbrace() {
+                q = closing(kinds, q)
+                if q < 0 { return 0 }
+            }
+            q += 1
+        }
+        q += 1
+    }
+    let t = fx_tree(f)
+    let params = sx_items(t, sx_field(t, ck_fn_node(c, ck_site_fn(c, site)), "params"))
+    // `x.f(1)`: `x` is the first.
+    let before = ints_len(params) - ints_len(begins)
+    if before != 0 && !(before == 1 && i > 0 && ints_get(kinds, i - 1) == k_dot()) { return 0 }
+    for a in 0..ints_len(begins) {
+        let b = ints_get(begins, a)
+        let v = if ints_get(kinds, b) == k_minus() { b + 1 } else { b }
+        let k = ints_get(kinds, v)
+        let plain = k == k_int() || k == k_float() || (v == b && (k == k_str() || k == k_true() || k == k_false()))
+        if !plain || (v + 1 != close && ints_get(kinds, v + 1) != k_comma()) { continue }
+        let name = sx_name(t, ints_get(params, a + before), "name")
+        if name != "" && name != "self" { strs_push(out, hint(text, starts, ints_get(sts, b), name + ":", 2)) }
+    }
+    0
+}
+
+// `textDocument/formatting`: as `nazm fmt` lays the file out, the lines that differ in one edit. A text that does not lex is left alone.
+fn formatting(io: IoCap, s: Server, j: J) -> Str {
+    let k = asked_document(io, s, j)
+    if k < 0 { return "null" }
+    let text = strs_get(s.texts, k)
+    let d = dg_new()
+    let laid = format(text, d)
+    if dg_len(d) > 0 { return "null" }
+    if laid == text { return "[]" }
+    // What both begin with, to a line's start, and what both end with, from one.
+    let mut a = 0
+    let mut line = 0
+    while a < str_len(text) && a < str_len(laid) && str_byte(text, a) == str_byte(laid, a) {
+        a += 1
+        if str_byte(text, a - 1) == 10 { line = a }
+    }
+    let mut x = str_len(text)
+    let mut y = str_len(laid)
+    let mut from_end = 0
+    while x > line && y > line && str_byte(text, x - 1) == str_byte(laid, y - 1) {
+        x -= 1
+        y -= 1
+        if x > line && y > line && str_byte(text, x - 1) == 10 && str_byte(laid, y - 1) == 10 { from_end = str_len(text) - x }
+    }
+    "[{\"newText\":" + json_str(str_slice(laid, line, str_len(laid) - from_end)) + ",\"range\":" + range(text, line_starts(text), line, str_len(text) - from_end) + "}]"
+}
+
+// `textDocument/documentHighlight`: where this file names what the cursor is on.
+fn highlights(io: IoCap, s: Server, j: J) -> Str {
+    let span = locate(io, s, j)
+    if ints_get(span, 0) < 0 { return "null" }
+    let f = vec_get(s.facts, cur(s))
+    let e = entity_at(f, ints_get(span, 0), ints_get(span, 1))
+    if e < 0 { return "null" }
+    let text = fx_module_text(f, 0)
+    let starts = line_starts(text)
+    let out = strs_new()
+    let ds = fx_ref_decl_start(f, e)
+    if ds >= 0 && fx_module_at(f, ds) == 0 { strs_push(out, "{\"kind\":1,\"range\":" + range(text, starts, ds, fx_ref_decl_end(f, e)) + "}") }
+    for k in 0..fx_ref_use_count(f, e) {
+        let a = fx_ref_use_start(f, e, k)
+        if fx_module_at(f, a) == 0 && a != ds { strs_push(out, "{\"kind\":1,\"range\":" + range(text, starts, a, fx_ref_use_end(f, e, k)) + "}") }
+    }
+    "[" + str_join(out, ",") + "]"
+}
+
 fn position_params_bad(j: J, refs: Bool) -> Bool {
     let p = j_get(j, 0, "params")
     if j_kind(j, p) != 6 { return true }
@@ -2552,10 +2753,12 @@ fn position_params_bad(j: J, refs: Bool) -> Bool {
 }
 
 fn request(io: IoCap, s: Server, j: J, method: Str, id: Str) -> Int {
-    let positional = method == "textDocument/hover" || method == "textDocument/definition" || method == "textDocument/prepareRename"
+    let positional = method == "textDocument/hover" || method == "textDocument/definition" || method == "textDocument/prepareRename" || method == "textDocument/documentHighlight"
     if (positional || method == "textDocument/references") && position_params_bad(j, method == "textDocument/references") {
         return respond_error(io, id, 0 - 32602, "invalid params")
     }
+    // A document whose compilation did not load (a `use` half written) is answered nothing until it does; laying it out asks for its text alone.
+    if method != "textDocument/formatting" && !askable(io, s, j) { return respond(io, id, "null") }
     if method == "textDocument/hover" { return respond(io, id, hover(io, s, j)) }
     if method == "textDocument/definition" { return respond(io, id, definition(io, s, j)) }
     if method == "textDocument/references" { return respond(io, id, references(io, s, j)) }
@@ -2570,6 +2773,9 @@ fn request(io: IoCap, s: Server, j: J, method: Str, id: Str) -> Int {
     if method == "textDocument/completion" { return respond(io, id, completion(io, s, j)) }
     if method == "textDocument/codeAction" { return respond(io, id, code_actions(io, s, j)) }
     if method == "textDocument/semanticTokens/full" { return respond(io, id, semantic_tokens(io, s, j)) }
+    if method == "textDocument/inlayHint" { return respond(io, id, inlay_hints(io, s, j)) }
+    if method == "textDocument/formatting" { return respond(io, id, formatting(io, s, j)) }
+    if method == "textDocument/documentHighlight" { return respond(io, id, highlights(io, s, j)) }
     if implemented(method) { refuse(io, "`" + method + "`") }
     respond_error(io, id, 0 - 32601, "`" + method + "` is not implemented by nazm lsp")
 }
@@ -2589,14 +2795,14 @@ pub fn lsp_command(io: IoCap, c: Cli) -> Int {
     }
     let j0 = message(io, first)
     let id0 = j_get(j0, 0, "id")
-    if id0 < 0 || j_str(j0, j_get(j0, 0, "method")) != "initialize" { refuse(io, "a first message that is not `initialize`") }
-    if j_kind(j0, j_get(j0, 0, "params")) != 6 { refuse(io, "`initialize` without its parameters") }
+    if id0 < 0 || j_str(j0, j_get(j0, 0, "method")) != "initialize" { broken(io, "a first message that is not `initialize`") }
+    if j_kind(j0, j_get(j0, 0, "params")) != 6 { broken(io, "`initialize` without its parameters") }
     respond(io, id_json(j0, id0), capabilities())
     // `initialize_finish`: then `initialized`.
     let second = read_message(io, h)
-    if second == "" { refuse(io, "input that ends before `initialized`") }
+    if second == "" { broken(io, "input that ends before `initialized`") }
     let j1 = message(io, second)
-    if j_get(j1, 0, "id") >= 0 || j_str(j1, j_get(j1, 0, "method")) != "initialized" { refuse(io, "a second message that is not `initialized`") }
+    if j_get(j1, 0, "id") >= 0 || j_str(j1, j_get(j1, 0, "method")) != "initialized" { broken(io, "a second message that is not `initialized`") }
     let libs = strs_new()
     strs_push(libs, library)
     let roots = strs_new()
@@ -2607,7 +2813,7 @@ pub fn lsp_command(io: IoCap, c: Cli) -> Int {
     ints_push(flags, if j_kind(j0, j_get(j0, j_get(j0, j_get(j0, caps, "textDocument"), "documentSymbol"), "hierarchicalDocumentSymbolSupport")) == 1 { 1 } else { 0 })
     ints_push(flags, 0)
     ints_push(flags, 0)
-    let s = Server(paths: strs_new(), versions: ints_new(), texts: strs_new(), facts: vec_new[Facts](), library: libs, root: roots, flags: flags)
+    let s = Server(paths: strs_new(), versions: ints_new(), texts: strs_new(), facts: vec_new[Facts](), library: libs, root: roots, usable: ints_new(), flags: flags)
     while true {
         let body = read_message(io, h)
         if body == "" { return 0 }
@@ -2620,9 +2826,9 @@ pub fn lsp_command(io: IoCap, c: Cli) -> Int {
                 respond(io, idj, "null")
                 // `handle_shutdown`: then `exit`.
                 let next = read_message(io, h)
-                if next == "" { refuse(io, "input that ends after `shutdown`") }
+                if next == "" { broken(io, "input that ends after `shutdown`") }
                 let jn = message(io, next)
-                if j_get(jn, 0, "id") >= 0 || j_str(jn, j_get(jn, 0, "method")) != "exit" { refuse(io, "a message between `shutdown` and `exit`") }
+                if j_get(jn, 0, "id") >= 0 || j_str(jn, j_get(jn, 0, "method")) != "exit" { broken(io, "a message between `shutdown` and `exit`") }
                 return 0
             }
             request(io, s, j, method, idj)

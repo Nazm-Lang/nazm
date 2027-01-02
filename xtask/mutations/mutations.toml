@@ -23621,3 +23621,48 @@ find = '''%ret = and i64 %signed, 281474976710655'''
 replace = '''%ret = and i64 %signed, -1'''
 no_killer = "observed by `toolchain/commands/tests/crash.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; seen on aarch64 Linux alone; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
 judged_by = "toolchain/commands/tests/crash.sh NAZM OUT faults"
+
+[[mutation]]
+name = "hint-type-written"
+why = "a type that is written is shown a second time"
+file = "toolchain/commands/lsp.nz"
+find = '''        if k == k_colon() { return 0 }'''
+replace = '''        if false { return 0 }'''
+no_killer = "observed by `toolchain/commands/tests/lsp-editing.py`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/lsp-editing.py NAZM OUT shown"
+
+[[mutation]]
+name = "hint-receiver-counted"
+why = "a method's argument is named for the parameter before its own"
+file = "toolchain/commands/lsp.nz"
+find = '''ints_get(params, a + before), "name")'''
+replace = '''ints_get(params, a), "name")'''
+no_killer = "observed by `toolchain/commands/tests/lsp-editing.py`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/lsp-editing.py NAZM OUT shown"
+
+[[mutation]]
+name = "hint-named-argument"
+why = "an argument that has a name of its own is hinted too"
+file = "toolchain/commands/lsp.nz"
+find = '''(v + 1 != close && ints_get(kinds, v + 1) != k_comma())'''
+replace = '''false'''
+no_killer = "observed by `toolchain/commands/tests/lsp-editing.py`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/lsp-editing.py NAZM OUT shown"
+
+[[mutation]]
+name = "lsp-refusal-ends"
+why = "a question the server does not know ends it, and with it everything an editor shows"
+file = "toolchain/commands/lsp.nz"
+find = '''if os_env_get("NAZM_LSP_STRICT") == "1" { exit_with(6) }'''
+replace = '''exit_with(6)'''
+no_killer = "observed by `toolchain/commands/tests/lsp-editing.py`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/lsp-editing.py NAZM OUT shown"
+
+[[mutation]]
+name = "lsp-laid-out-tail"
+why = "laying out a file leaves its last changed lines as they were"
+file = "toolchain/commands/lsp.nz"
+find = '''range(text, line_starts(text), line, str_len(text) - from_end)'''
+replace = '''range(text, line_starts(text), line, str_len(text))'''
+no_killer = "observed by `toolchain/commands/tests/lsp-editing.py`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/lsp-editing.py NAZM OUT shown"
