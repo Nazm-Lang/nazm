@@ -129,8 +129,9 @@ use "@std/process"
 extern "C" fn c_zero(x: Int) -> Int = "c_zero";
 fn main(io: IoCap, sp: SpawnCap, f: ForeignCap, p: ProcessCap) -> Int {
     let args = strs_new();
-    strs_push(args, "said");
-    match process_run(p, sp, "/bin/echo", args, bytes_from_str("")) {
+    // One that answered at once could be read without waiting, and no thread asked for.
+    strs_push(args, "-c"); strs_push(args, "sleep 0.5; echo said");
+    match process_run(p, sp, "/bin/sh", args, bytes_from_str("")) {
         Ok(r) => print(r.stdout),
         Err(e) => print("no answer\n"),
     }
