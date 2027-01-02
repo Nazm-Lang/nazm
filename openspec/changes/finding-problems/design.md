@@ -35,6 +35,10 @@ It showed at once that a sleeper behind a computing task did not wake when due; 
 - `--debug` describes every type of variable a program can have: numbers, text, records, enums with their variant, handles and arrays.
 - Tried live, by a script that stops at a line and prints variables: `gdb` on Linux, `lldb` on macOS, `gdb` on Windows, each in CI.
 
+**As built, D.** The lowering describes each type once per unit (`dtype`, from the layouts the code itself uses), and `lldebug.nz` makes DWARF of it that both debuggers
+read without a plug-in: a handle is a pointer, so `xs->data[1]` and `b->value.x` are what one types; an enum is its tag and a union with a member for each variant
+that has fields (`s.Circle.r`), and one without a tag has its one full variant, whose null pointer is the empty one. The texts compared with the seed's are as they were.
+
 ## E. Crash reports
 - `NAZM_CRASH_REPORT=DIR`, read at the start: a failure or a fault writes one file there, `nazm.crash/1`: the code and place, the calls, the task, the system, the
   program's name and the digest of its build. No values, arguments, paths of the user's or environment: a report can be given to somebody else.

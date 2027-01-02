@@ -302,10 +302,11 @@ found only by reading all of it.
 - Both backends still need clang for the runtime's LLVM text and the C compiler driver for the
   link; `nazm inspect` names both (areas 11, 12). The LLVM emitter promotes only scalar temporaries
   within one block; other locals keep a slot at `-O0` (N59).
-- Debug information: functions, lines, lexical scopes and `Int`, `Bool` and `Str` variables under
-  LLVM; functions and lines under Cranelift, which describes no variables; a live session verified
-  with gdb in the Linux container, not under lldb on macOS, whose developer mode a non-interactive
-  run cannot enable; no debug adapter (DAP). `nazm profile --sample` and `--heap` (0.14) take samples on
+- Debug information: functions, lines, lexical scopes and variables of every type under LLVM (0.14: structs, enums, tuples,
+  `Vec`, `Box`, number types; before it `Int`, `Bool` and `Str` alone); functions and lines under Cranelift, which describes
+  no variables. Live sessions run with lldb on macOS and gdb on Linux. A text shows more than it holds, since it does not end in a zero:
+  `len` says how much is its own. A `Chan`, a map, a closure and a `Vec` of records kept field by field are a name and an address.
+  No debug adapter (DAP). `nazm profile --sample` and `--heap` (0.14) take samples on
   macOS and Linux and not on Windows, and not what C allocates for itself; there is no timeline and no event trace (area 27).
   `nazm build --tasks-on-signal` (0.14) lists a running program's tasks and
   `--crash-reports` writes what is left of a crash on macOS and Linux, not on Windows.

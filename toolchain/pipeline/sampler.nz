@@ -30,7 +30,7 @@ pub fn sampler_entry(entry: Str) -> Str ! {} {
 }
 
 // What `encode` (`toolchain/pipeline/types.nz`) wrote, read back.
-fn smp_decoded(s: Str) -> Str ! {} {
+pub fn smp_decoded(s: Str) -> Str ! {} {
     let out = strs_new()
     let mut i = 0
     while i < str_len(s) {

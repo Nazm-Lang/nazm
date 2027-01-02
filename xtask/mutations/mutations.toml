@@ -23181,8 +23181,8 @@ judged_by = "toolchain/commands/tests/profile.sh NAZM OUT shares"
 name = "profile-frames-dropped"
 why = "the functions keep no frame pointer, so chains are cut"
 file = "toolchain/pipeline/main.nz"
-find = '''if fl.sample { x = lp_framed(x) }'''
-replace = '''if fl.sample { x = x }'''
+find = '''if fl.sample || fl.crash { x = lp_framed(x) }'''
+replace = '''if fl.crash { x = lp_framed(x) }'''
 no_killer = "observed by `toolchain/commands/tests/profile.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
 judged_by = "toolchain/commands/tests/profile.sh NAZM OUT shares"
 
@@ -23331,3 +23331,34 @@ find = '''    if !has_identity(bytes, build) {'''
 replace = '''    if false && !has_identity(bytes, build) {'''
 no_killer = "observed by `toolchain/commands/tests/crash.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
 judged_by = "toolchain/commands/tests/crash.sh NAZM OUT release"
+
+[[mutation]]
+name = "debug-field-order"
+why = "a field is shown where the declaration, not the layout, has it"
+file = "toolchain/pipeline/ops.nz"
+find = '''        let pos = position_of(order, d)
+        let name = sval(lx.c, at(lx.c, kid(lx.c, n, "fields"), d), "name")'''
+replace = '''        let pos = d
+        let name = sval(lx.c, at(lx.c, kid(lx.c, n, "fields"), d), "name")'''
+no_killer = "observed by `toolchain/commands/tests/debugger.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/debugger.sh NAZM OUT values"
+
+[[mutation]]
+name = "debug-niche-tagged"
+why = "an enum without a tag is shown as if it had one"
+file = "toolchain/pipeline/ops.nz"
+find = '''let tagged = niche(lx, t).full < 0'''
+replace = '''let tagged = true'''
+no_killer = "observed by `toolchain/commands/tests/debugger.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/debugger.sh NAZM OUT values"
+
+[[mutation]]
+name = "debug-box-value"
+why = "what a box holds is shown from the box's count"
+file = "toolchain/pipeline/lldebug.nz"
+find = '''ld_size(m, strs_get(w, 3)), rb_value_offset()))
+            ld_struct'''
+replace = '''ld_size(m, strs_get(w, 3)), 0))
+            ld_struct'''
+no_killer = "observed by `toolchain/commands/tests/debugger.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/debugger.sh NAZM OUT values"

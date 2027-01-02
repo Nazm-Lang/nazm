@@ -459,3 +459,4 @@ the change they belong to.
 | 2027-01-02 | Crash reports: in every program, or by an option of the build? | `--crash-reports` | The plan had the variable alone. Every program would carry the code and keep frame pointers, and a program that may not write files would write one because of its environment |
 | 2027-01-02 | Crash reports: may the message be in it? | No: the code and the place only | A message says the index, the text or the number that was wrong, and the file is for somebody else |
 | 2027-01-02 | Crash reports: who finds the functions' names? | `nazm crash`, from the same build, known by the linker's identity | A shipped program has no names, and names from another build would be wrong without a sign of it |
+| 2027-01-02 | How a debugger sees an enum | Its tag and a union of its variants, not DWARF's own variant parts | gdb reads those for Rust and Ada alone and lldb hardly at all; a union works in both, and was read in both |

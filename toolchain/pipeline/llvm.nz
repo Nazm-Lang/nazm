@@ -984,7 +984,7 @@ fn ll_function(m: LlMod, out: Strs, lines: Strs, from: Int, to: Int) {
             } else if t[0] == "sname" {
                 let k = ll_int(t[1])
                 strs_set(slot_names, k, str_slice(body, 6 + str_len(t[1]) + 1, str_len(body)))
-            } else if t[0] == "debug" {
+            } else if t[0] == "debug" || t[0] == "dtype" {
                 strs_push(debug_lines, body)
             }
             continue
@@ -1082,6 +1082,10 @@ fn ll_function(m: LlMod, out: Strs, lines: Strs, from: Int, to: Int) {
 
 // `debug STORAGE ARG LINE KIND (a, b, c, d) NAME` as its comment: `; nz.var STORAGE ARG LINE KIND a b c d NAME`.
 fn ll_debug_var(out: Strs, body: Str) {
+    if text_starts_with(body, "dtype ") {
+        ll_w(out, "  ; nz.ty " + str_slice(body, 6, str_len(body)))
+        return
+    }
     let t = ll_tok(body)
     // debug, storage, arg, line, kind, "(a", b, c, "d)", name...
     let mut name_at = 0

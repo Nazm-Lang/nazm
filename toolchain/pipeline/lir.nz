@@ -117,7 +117,7 @@ fn type_id(lx: Lx, t: Str, rec: Bool) -> Int {
 // --- names --------------------------------------------------------------------------------------
 
 /// A type as the checker shows it (`Types::show`).
-fn show(lx: Lx, t: Str) -> Str {
+pub fn show(lx: Lx, t: Str) -> Str ! {} {
     match hashmap_get(lx.display, t) {
         Some(d) => { return d },
         None => {},

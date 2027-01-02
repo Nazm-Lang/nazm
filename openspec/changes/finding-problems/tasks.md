@@ -15,7 +15,7 @@
 - [ ] 3.2 Checks on three systems; mutants, documents
 
 ## D. Debuggers
-- [ ] 4.1 Every type of variable
+- [x] 4.1 Every type of variable
 - [ ] 4.2 Live sessions in CI on three systems
 
 ## E. Crash reports

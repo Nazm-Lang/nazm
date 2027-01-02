@@ -67,6 +67,8 @@ struct Lo {
     /// `--debug`: positions and the variables a debugger shows (N48, N58, N91); each module's
     /// file index, and each index's name as the loader gave it.
     debug: Bool,
+    /// The number of each type the unit has described to a debugger (`dtype`).
+    dtypes: HashMap[Str, Int],
     files: HashMap[Str, Int],
     paths: HashMap[Int, Str],
     /// Each module's source text and line starts (each line's first byte), by module name.
@@ -966,12 +968,77 @@ fn locate(fx: Fx) {
     if p != "" { emit(fx.fb, "loc " + p) }
 }
 
+/// The number of the type `t` in this unit's descriptions for a debugger, each written once, before the first variable that needs it:
+/// `dtype N FORM SIZE NAME PART…`, a name as `encode` has it. FORM is `base` (its encoding), `text` and `opaque`, `seq` and `box` (the
+/// number of what they hold), `array` (that and how many), `record` (`NAME:OFFSET:TYPE` for each field), `enum` (where its payload starts, then for
+/// each variant `/NAME:TAG` and its fields; an offset of -1 where there is no tag), and `region`.
+fn debug_type(fx: Fx, t: Str) -> Int ! {} {
+    match hashmap_get(fx.lo.dtypes, t) { Some(n) => { return n }, None => {} }
+    // Known before its parts are described: a record may hold a `Vec` of itself.
+    let id = hashmap_len(fx.lo.dtypes)
+    hashmap_set(fx.lo.dtypes, t, id)
+    let lx = fx.lo.lx
+    let k = class(t)
+    let s = spell(t)
+    let parts = strs_new()
+    let mut form = "opaque"
+    if k == "int" || k == "bool" || k == "num" {
+        form = "base"
+        strs_push(parts, if k == "bool" { "boolean" } else if text_starts_with(t, "Float") { "float" } else if text_starts_with(t, "UInt") { "unsigned" } else { "signed" })
+    } else if k == "str" {
+        form = "text"
+    } else if k == "region" {
+        form = "region"
+    } else if k == "array" {
+        form = "array"
+        strs_push(parts, int_to_str(debug_type(fx, strs_get(s.args, 0))))
+        strs_push(parts, strs_get(s.args, 1))
+    } else if k == "record" {
+        form = "record"
+        debug_fields(fx, parts, def_node(lx, t), record_fields(lx, t), 0);
+    } else if k == "enum" {
+        form = "enum"
+        let tagged = niche(lx, t).full < 0
+        for v in ints_iter_of(enum_variants(lx, t)) {
+            let vn_ = at(lx.c, kid(lx.c, def_node(lx, t), "variants"), v)
+            strs_push(parts, "/" + encode(sval(lx.c, vn_, "name")) + ":" + int_to_str(if tagged { tag(fx, t, v) } else { 0 - 1 }))
+            debug_fields(fx, parts, vn_, variant_fields(lx, t, v), payload_at(lx, t));
+        }
+    } else {
+        let elem = if t == "Ints" { "Int" } else if t == "Strs" { "Str" } else if s.kind == "vec" && s.head != "Chan" { strs_get(s.args, 0) } else { "" }
+        // A sequence kept field by field has no element in one place.
+        if elem != "" && strs_len(soa_elem_fields(fx.lo, elem)) == 0 {
+            form = if one_box(fx.lo, t) { "box" } else { "seq" }
+            strs_push(parts, int_to_str(debug_type(fx, elem)))
+        }
+    }
+    strs_push(fx.fb.debug_lines, "  dtype " + int_to_str(id) + " " + form + " " + int_to_str(lay(lx, t).size) + " " + encode(show(lx, t)) + (if strs_len(parts) == 0 { "" } else { " " + str_join(parts, " ") }))
+    id
+}
+
+/// The fields of the record or variant `n`, `types` in its canonical order, the first at `from`.
+fn debug_fields(fx: Fx, parts: Strs, n: Int, types: Strs, from: Int) ! {} {
+    let lx = fx.lo.lx
+    let st = structure(lx, types)
+    let order = canonical_order(lx, n)
+    // As declared, which is how a person reads them.
+    for d in 0..ints_len(order) {
+        let pos = position_of(order, d)
+        let name = sval(lx.c, at(lx.c, kid(lx.c, n, "fields"), d), "name")
+        strs_push(parts, encode(if name == "" { int_to_str(d) } else { name }) + ":" + int_to_str(from + ints_get(st, pos)) + ":" + int_to_str(debug_type(fx, strs_get(types, pos))))
+    }
+}
+
 /// A variable a debugger can read (N58, `Fx::debug_var`): a parameter or a source binding of
 /// an integer word, `Bool` or a string with a plain name, where it is kept, its line and scope.
 fn debug_var(fx: Fx, i: Int, l: LocalDecl, borrowed_at: HashMap[Int, Int]) {
     // Its kind as LIR has it (`Ty::of`): a capability or handle is an `Int`, a `Bytes` a `Str`.
-    let kind = class(l.ty)
-    if kind != "int" && kind != "bool" && kind != "str" { return }
+    let mut kind = class(l.ty)
+    // The texts compared with the frozen seed's have its three kinds of variable alone.
+    let all = !fx.lo.p.index_seed
+    if kind != "int" && kind != "bool" && kind != "str" && !all { return }
+    // The environment a function used as a value is handed: nothing the source names.
+    if all && show(fx.lo.lx, l.ty) == "?" { return }
     let arg = if l.origin == "param" { i + 1 } else if l.origin == "temp" { 0 - 1 } else { 0 }
     if arg < 0 { return }
     let lat = if l.at == "@name" { name_at(fx) } else { l.at }
@@ -1001,6 +1068,7 @@ fn debug_var(fx: Fx, i: Int, l: LocalDecl, borrowed_at: HashMap[Int, Int]) {
             lexical = "(" + int_to_str(ints_get(first, 0)) + ", " + int_to_str(ints_get(first, 1)) + ", " + int_to_str(ints_get(last, 0)) + ", " + int_to_str(ints_get(last, 1)) + ")"
         }
     }
+    if all { kind = "t" + int_to_str(debug_type(fx, l.ty)) }
     strs_push(fx.fb.debug_lines, "  debug " + storage + " " + int_to_str(arg) + " " + int_to_str(ints_get(lc, 0)) + " " + kind + " " + lexical + " " + l.name)
 }
 
@@ -6076,7 +6144,7 @@ fn lower_unit(c: Cir, lx: Lx, p: MirProgram, u: UnitPlan, runtime: HashMap[Str, 
     let lo = Lo(lx: lx, c: c, p: p, unit: u, sym_name: strs_new(), sym_link: strs_new(), sym_kind: strs_new(), sym_sig: strs_new(),
         sym_ret: strs_new(), sym_fails: ints_new(), by_name: hashmap_new(), datas: strs_new(), functions: strs_new(), anon: anon,
         messages: hashmap_new(), blobs: hashmap_new(), strvals: hashmap_new(), funcs: hashmap_new(), plain: hashmap_new(),
-        runtime: runtime, parts: parts, needs: needs, debug: debug, files: files, paths: paths, sources: sources, starts: starts, errors: strs_new(), helpers: hashmap_new(), pending: strs_new(),
+        runtime: runtime, parts: parts, needs: needs, debug: debug, dtypes: hashmap_new(), files: files, paths: paths, sources: sources, starts: starts, errors: strs_new(), helpers: hashmap_new(), pending: strs_new(),
         tramps: ints_new(), tramp_tys: vec_new(), tramp_offs: vec_new(), tramp_copier: ints_new(), cellvals: hashmap_new())
     note_supervision(lo)
     declare_functions(lo)
