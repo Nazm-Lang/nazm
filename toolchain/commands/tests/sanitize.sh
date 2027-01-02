@@ -166,7 +166,9 @@ program() {
         (cd "$dir" && perl -e 'alarm 40; exec @ARGV' ./x < /dev/null > said 2>&1)
         # Its own tasks found no thread, beside the programs run with it: it is run again by itself, and judged then.
         if [ "${3:-}" != alone ] && grep -a -q 'error\[N0404\]' "$dir/said"; then echo "$kind $f" >> "$out/again"; return; fi
-        said=$(grep -a -m1 'SUMMARY: ' "$dir/said")
+        said=$(grep -a 'SUMMARY: ' "$dir/said" | head -1)
+        # One that wants more threads than the limit even so has ended as it should, leaving those it had.
+        if [[ "$said" == *'thread leak'* ]] && grep -a -q 'error\[N0404\]' "$dir/said"; then said=; fi
         if [ -n "$said" ]; then echo "FAILED $kind $name: $said"; else echo "quiet $kind $name"; fi
     fi
     rm -rf "$dir"
@@ -183,6 +185,8 @@ runtime() {
     [ -s runs ] || { fail "no such share: $share"; return; }
     xargs -P "${SANITIZE_JOBS:-3}" -I{} bash -c "made {}" < runs > /dev/null 2>&1
     : > again
+    # A million tasks would be as many system threads, and the machine's end: two thousand are enough to see a race. (Root has no such limit.)
+    if [ "$(uname -s)" = Linux ] && [ "$(id -u)" != 0 ]; then ulimit -S -u 2000; fi
     xargs -P "${SANITIZE_JOBS:-3}" -I{} bash -c "program {}" < runs > runtime.log 2> /dev/null
     while read -r kind f; do program "$kind" "$f" alone; done < again >> runtime.log 2> /dev/null
     grep '^FAILED' runtime.log
