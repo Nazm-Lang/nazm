@@ -23228,12 +23228,12 @@ no_killer = "observed by `toolchain/commands/tests/profile.sh`, which `xtask/tes
 judged_by = "toolchain/commands/tests/profile.sh NAZM OUT shares"
 
 [[mutation]]
-name = "profile-waiting-threads-too"
-why = "threads that wait are sampled as if they ran"
+name = "profile-thread-never-due"
+why = "a thread is sampled until it has used the time it is due by, and never after"
 file = "toolchain/pipeline/sampler.nz"
-find = '''  %running = and i1 %a, %b
+find = '''  %isdue = icmp uge i64 %used, %due
 '''
-replace = '''  %running = or i1 %a, %b
+replace = '''  %isdue = icmp ule i64 %used, %due
 '''
 no_killer = "observed by `toolchain/commands/tests/profile.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
 judged_by = "toolchain/commands/tests/profile.sh NAZM OUT shares"

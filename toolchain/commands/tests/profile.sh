@@ -128,12 +128,13 @@ N
     clang -c abort.c -o abort.o
     while read -r how status; do
         "$nazm" profile ends.nz --sample --opt-level 0 --link abort.o -- "$how" > "ends.$how" 2> ends.err || fail "$how: $(head -3 ends.err)"
-        holds "ends.$how" "d['exit'] == $status and s['kept'] > 20 and f('ends.nz::spin')[0] > 0.9" "a program that ends by $how"
+        holds "ends.$how" "d['exit'] in ($status,) and s['kept'] > 20 and f('ends.nz::spin')[0] > 0.9" "a program that ends by $how"
+    # Windows' older C library ends it with 3.
     done <<L
 return 0
 exit 9
 fail 2
-abort $([ -z "$x" ] && echo 262 || echo 3221226505)
+abort $([ -z "$x" ] && echo 262 || echo 3,3221226505)
 L
 }
 

@@ -1110,7 +1110,7 @@ entry:
   %high = call i64 asm "movq %gs:8, $0", "=r"()
   br label %walk
 walk:
-  %k = phi i64 [ 1, %entry ], [ %k1, %store ]
+  %k = phi i64 [ 1, %entry ], [ %k1, %store ], [ 1, %instead ]
   %pc = load i64, ptr %pcp
   %here = load i64, ptr %spp
   %here8 = add i64 %here, 8
@@ -1148,7 +1148,12 @@ not:
 pop:
   store i64 %back, ptr %pcp
   store i64 %sat8, ptr %spp
-  br label %deeper
+  ; What touches the pages is no place of the program's: who called it is.
+  %kept = icmp ugt i64 %j, 0
+  br i1 %kept, label %instead, label %deeper
+instead:
+  store i64 %back, ptr %to
+  br label %walk
 known:
   %img = load i64, ptr %base
   %infop = getelementptr i8, ptr %fe, i64 8

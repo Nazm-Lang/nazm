@@ -702,6 +702,7 @@ declare i32 @pthread_create(ptr, ptr, ptr, ptr)
 declare i32 @pthread_detach(ptr)
 declare i32 @usleep(i32)
 declare ptr @_dyld_get_image_header(i32)
+@nz.smp_due = private global [4096 x { i32, i64 }] zeroinitializer, align 8
 
 define private i1 @nz.smp_read(i64 %from, ptr %to) {
 entry:
@@ -729,7 +730,52 @@ entry:
   %a = icmp eq i32 %r0, 0
   %b = icmp eq i32 %state, 1
   %running = and i1 %a, %b
-  br i1 %running, label %stop, label %out
+  br i1 %running, label %time, label %out
+time:
+  ; One that runs by that word may be waiting for a processor, as the runtime's own are when they wake on a busy machine. So a thread is
+  ; due by the time it has used, its own and the system's for it: again some ten milliseconds of it after it was. What is known of each
+  ; is kept by its number, in one of 4,096 places.
+  %us = load i32, ptr %info
+  %uup = getelementptr i8, ptr %info, i64 4
+  %uu = load i32, ptr %uup
+  %ssp = getelementptr i8, ptr %info, i64 8
+  %ss = load i32, ptr %ssp
+  %sup = getelementptr i8, ptr %info, i64 12
+  %su = load i32, ptr %sup
+  %s32 = add i32 %us, %ss
+  %u32 = add i32 %uu, %su
+  %s64 = zext i32 %s32 to i64
+  %u64 = zext i32 %u32 to i64
+  %sm = mul i64 %s64, 1000000
+  %used = add i64 %sm, %u64
+  %place32 = lshr i32 %t, 8
+  %place12 = and i32 %place32, 4095
+  %place = zext i32 %place12 to i64
+  %whop = getelementptr [4096 x { i32, i64 }], ptr @nz.smp_due, i64 0, i64 %place
+  %duep = getelementptr i8, ptr %whop, i64 8
+  %who = load i32, ptr %whop
+  %due0 = load i64, ptr %duep
+  %gap32 = call i32 @nz.smp_wait()
+  %gap = zext i32 %gap32 to i64
+  ; A number may be given again, to a thread that has used less.
+  %latest = add i64 %used, 30000
+  %same = icmp eq i32 %who, %t
+  %sane = icmp ule i64 %due0, %latest
+  %known0 = and i1 %same, %sane
+  %first = sub i64 %gap, 5050
+  %due = select i1 %known0, i64 %due0, i64 %first
+  store i32 %t, ptr %whop
+  store i64 %due, ptr %duep
+  %isdue = icmp uge i64 %used, %due
+  br i1 %isdue, label %again, label %out
+again:
+  ; Not further behind than two: what was missed while nothing looked is not made up for by one place.
+  %next = add i64 %due, %gap
+  %behind = add i64 %next, 20000
+  %far = icmp ult i64 %behind, %used
+  %caught = select i1 %far, i64 %used, i64 %next
+  store i64 %caught, ptr %duep
+  br label %stop
 stop:
   %r1 = call i32 @thread_suspend(i32 %t)
   %stopped = icmp eq i32 %r1, 0
