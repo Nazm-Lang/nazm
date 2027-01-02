@@ -70,7 +70,7 @@ fn three(n: Int) -> Int { spin(3 * n) + 1 }
 fn one(n: Int) -> Int { spin(n) + 2 }
 fn work(n: Int) -> Int {
     let mut r = 0;
-    for _ in 0..50 { r = r + three(n) + one(n); }
+    for _ in 0..150 { r = r + three(n) + one(n); }
     r
 }
 fn main(out: OutCap, sp: SpawnCap) -> Int {
@@ -117,7 +117,7 @@ fn spin(n: Int) -> Int {
 }
 extern "C" fn abort_now(n: Int) -> Int = "abort_now";
 fn main(io: IoCap, c: ForeignCap) -> Int {
-    let n = spin(100000000);
+    let n = spin(300000000);
     if arg(0) == "exit" { exit_with(9); }
     if arg(0) == "fail" { let v = vec_new[Int](); return vec_get(v, n); }
     if arg(0) == "abort" { return abort_now(n); }
