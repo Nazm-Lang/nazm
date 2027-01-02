@@ -23408,6 +23408,7 @@ replace = '''ld_size(m, strs_get(w, 3)), 0))
 no_killer = "observed by `toolchain/commands/tests/debugger.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
 judged_by = "toolchain/commands/tests/debugger.sh NAZM OUT values"
 
+[[mutation]]
 name = "schedule-atomics-not-shared"
 why = "a seeded run never changes tasks at an atomic, so a lost update is not found"
 file = "toolchain/interp/orders.nz"
@@ -23611,3 +23612,12 @@ replace = '''  %it = icmp eq i32 %e, 0
 '''
 no_killer = "observed by `toolchain/commands/tests/sanitize.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
 judged_by = "toolchain/commands/tests/sanitize.sh NAZM OUT runtime"
+
+[[mutation]]
+name = "crash-signed-address-kept"
+why = "the caller of a function of a C library that signs its return addresses is not known"
+file = "toolchain/pipeline/crash.nz"
+find = '''%ret = and i64 %signed, 281474976710655'''
+replace = '''%ret = and i64 %signed, -1'''
+no_killer = "observed by `toolchain/commands/tests/crash.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; seen on aarch64 Linux alone; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/crash.sh NAZM OUT faults"

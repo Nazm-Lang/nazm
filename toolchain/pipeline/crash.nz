@@ -293,7 +293,9 @@ read:
 frame:
   %next = load i64, ptr %two
   %retp = getelementptr i64, ptr %two, i64 1
-  %ret = load i64, ptr %retp
+  ; A system whose C library signs the addresses it saves (pointer authentication, ARM) has the signature above the 48 bits of one.
+  %signed = load i64, ptr %retp
+  %ret = and i64 %signed, 281474976710655
   %k1 = add i64 %k, 1
   %slot = getelementptr i64, ptr %to, i64 %k
   store i64 %ret, ptr %slot
@@ -702,7 +704,8 @@ walk:
   store i64 %pc1, ptr %calls
   ; A function without a frame has who called it in a register; one with a frame has that in the frame too.
   %lrslot = getelementptr i64, ptr %calls, i64 1
-  store i64 %lr, ptr %lrslot
+  %lrplain = and i64 %lr, 281474976710655
+  store i64 %lrplain, ptr %lrslot
   %some = icmp ne i64 %lr, 0
   %from = select i1 %some, i64 2, i64 1
   %n = call i64 @nz.cr_walk(i64 %fp, ptr %calls, i64 %from)
