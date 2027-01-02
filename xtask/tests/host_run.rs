@@ -210,7 +210,7 @@ fn output_is_passed_as_bytes_and_a_truncation_is_a_failure_of_its_own() {
     refused_as(
         &host_run(
             d.path(),
-            &["--max-output-mib", "257", "--", big.to_str().unwrap()],
+            &["--max-output-mib", "513", "--", big.to_str().unwrap()],
         ),
         "usage",
     );
