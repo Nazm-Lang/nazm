@@ -18804,6 +18804,22 @@ replace = '''        0 => RDX,
 killers = [{ package = "nazm-cli", test = "cli_m_r", name = "nazm_backend::the_windows_objects_keep_the_win64_convention_and_describe_every_frame" }]
 
 [[mutation]]
+name = "codegen-float-before-its-failure-bit"
+why = "on Windows a call's float result goes through rax before the failure bit there is read, so a float whose lowest bit is one is taken for a failure and the program ends with 0, saying nothing"
+file = "toolchain/codegen/sel_x64.nz"
+find = '''    if has_bit && float { st_bit(g, ret, x.dst2) }
+    if float {
+        movq_from_x(b, ret == C_F64, A, 0)
+        st(g, A, x.dst)
+    } else'''
+replace = '''    if float {
+        movq_from_x(b, ret == C_F64, A, 0)
+        st(g, A, x.dst)
+        if has_bit { st_bit(g, ret, x.dst2) }
+    } else'''
+killers = [{ package = "xtask", test = "nazm_tools", name = "a_float_result_is_not_taken_for_a_failure" }]
+
+[[mutation]]
 name = "r9-8-2-no-shadow-space"
 why = "calls reserve no 32 bytes of shadow space, so a fifth argument lands where the callee may spill its first and is read from the wrong place"
 file = "toolchain/codegen/sel_x64.nz"
@@ -22793,6 +22809,66 @@ no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.
 judged_by = "tests/language/run.sh NAZM assoc-modules"
 
 [[mutation]]
+name = "assoc-requires-impl"
+why = "an impl applies whatever its parameters' associated types have"
+file = "compiler/sema.nz"
+find = '''        if req != 0 - 1 {
+            let args = impl_args(c, im, ty);'''
+replace = '''        if false {
+            let args = impl_args(c, im, ty);'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM assoc-requires-refused"
+
+[[mutation]]
+name = "assoc-requires-whose"
+why = "what the associated type of one parameter must have is asked of another's"
+file = "compiler/sema.nz"
+find = '''if ints_get(hp, h) == i && strs_get(c.trin, ints_get(c.trif, tr) + ints_get(hk, h)) == name'''
+replace = '''if strs_get(c.trin, ints_get(c.trif, tr) + ints_get(hk, h)) == name'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM assoc-requires"
+
+[[mutation]]
+name = "assoc-requires-twice"
+why = "the second of two requirements of one associated type replaces the first without a word"
+file = "compiler/sema.nz"
+find = '''if index_of(asked, found) >= 0 {'''
+replace = '''if false {'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM assoc-requires-refused"
+
+[[mutation]]
+name = "assoc-requires-nested"
+why = "an associated type may be required to have a trait whose own associated types nothing settles"
+file = "compiler/sema.nz"
+find = '''if b >= 0 && ints_get(c.trnt, tr_def(c, b)) > 0 {'''
+replace = '''if false {'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM assoc-requires-refused"
+
+[[mutation]]
+name = "assoc-requires-private"
+why = "a public function may require a private type of an associated type"
+file = "compiler/sema.nz"
+find = '''                while k < ints_get(c.fntpc, id) {
+                    let b = ints_get(c.tpbound'''
+replace = '''                while k < ints_len(tps) {
+                    let b = ints_get(c.tpbound'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM assoc-requires-refused"
+
+[[mutation]]
+name = "assoc-requires-interface"
+why = "what an associated type must have is not in the interface"
+file = "compiler/sema.nz"
+find = '''    while k < ints_get(c.fntpc, f) {
+        let b = ints_get(c.tpbound'''
+replace = '''    while k < n {
+        let b = ints_get(c.tpbound'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM assoc-interface"
+
+[[mutation]]
 name = "assoc-of-an-argument"
 why = "a build gives a generic type's impl no associated types of its arguments"
 file = "toolchain/pipeline/traits.nz"
@@ -23212,12 +23288,12 @@ no_killer = "observed by `toolchain/commands/tests/profile.sh`, which `xtask/tes
 judged_by = "toolchain/commands/tests/profile.sh NAZM OUT shares"
 
 [[mutation]]
-name = "profile-waiting-threads-too"
-why = "threads that wait are sampled as if they ran"
+name = "profile-thread-never-due"
+why = "a thread is sampled until it has used the time it is due by, and never after"
 file = "toolchain/pipeline/sampler.nz"
-find = '''  %running = and i1 %a, %b
+find = '''  %isdue = icmp uge i64 %used, %due
 '''
-replace = '''  %running = or i1 %a, %b
+replace = '''  %isdue = icmp ule i64 %used, %due
 '''
 no_killer = "observed by `toolchain/commands/tests/profile.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
 judged_by = "toolchain/commands/tests/profile.sh NAZM OUT shares"
@@ -23621,3 +23697,95 @@ find = '''%ret = and i64 %signed, 281474976710655'''
 replace = '''%ret = and i64 %signed, -1'''
 no_killer = "observed by `toolchain/commands/tests/crash.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; seen on aarch64 Linux alone; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
 judged_by = "toolchain/commands/tests/crash.sh NAZM OUT faults"
+
+[[mutation]]
+name = "hint-type-written"
+why = "a type that is written is shown a second time"
+file = "toolchain/commands/lsp.nz"
+find = '''        if k == k_colon() { return 0 }'''
+replace = '''        if false { return 0 }'''
+no_killer = "observed by `toolchain/commands/tests/lsp-editing.py`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/lsp-editing.py NAZM OUT shown"
+
+[[mutation]]
+name = "hint-receiver-counted"
+why = "a method's argument is named for the parameter before its own"
+file = "toolchain/commands/lsp.nz"
+find = '''ints_get(params, a + before), "name")'''
+replace = '''ints_get(params, a), "name")'''
+no_killer = "observed by `toolchain/commands/tests/lsp-editing.py`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/lsp-editing.py NAZM OUT shown"
+
+[[mutation]]
+name = "hint-named-argument"
+why = "an argument that has a name of its own is hinted too"
+file = "toolchain/commands/lsp.nz"
+find = '''(v + 1 != close && ints_get(kinds, v + 1) != k_comma())'''
+replace = '''false'''
+no_killer = "observed by `toolchain/commands/tests/lsp-editing.py`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/lsp-editing.py NAZM OUT shown"
+
+[[mutation]]
+name = "lsp-refusal-ends"
+why = "a question the server does not know ends it, and with it everything an editor shows"
+file = "toolchain/commands/lsp.nz"
+find = '''if os_env_get("NAZM_LSP_STRICT") == "1" { exit_with(6) }'''
+replace = '''exit_with(6)'''
+no_killer = "observed by `toolchain/commands/tests/lsp-editing.py`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/lsp-editing.py NAZM OUT shown"
+
+[[mutation]]
+name = "lsp-laid-out-tail"
+why = "laying out a file leaves its last changed lines as they were"
+file = "toolchain/commands/lsp.nz"
+find = '''range(text, line_starts(text), line, str_len(text) - from_end)'''
+replace = '''range(text, line_starts(text), line, str_len(text))'''
+no_killer = "observed by `toolchain/commands/tests/lsp-editing.py`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/lsp-editing.py NAZM OUT shown"
+
+[[mutation]]
+name = "upgrade-second-name-uses"
+why = "uses before the second name's statement ends are renamed with it, so the program reads a name not bound yet"
+file = "toolchain/commands/upgrade.nz"
+find = '''if a > from { add('''
+replace = '''if a > base { add('''
+no_killer = "observed by `toolchain/commands/tests/upgrade.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/upgrade.sh NAZM OUT"
+
+[[mutation]]
+name = "upgrade-uses-unknown"
+why = "a name the checker did not read is left to the first binding without a word, and the program means something else"
+file = "toolchain/commands/upgrade.nz"
+find = '''rn_entity_at(f, base + s, base + e) < 0 { return false }'''
+replace = '''false { return false }'''
+no_killer = "observed by `toolchain/commands/tests/upgrade.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/upgrade.sh NAZM OUT"
+
+[[mutation]]
+name = "upgrade-own-list"
+why = "the program's own type `List` is renamed as the library's"
+file = "toolchain/commands/upgrade.nz"
+find = '''vec_get(all, m), "List") { return 0 }'''
+replace = '''vec_get(all, m), "List") { break }'''
+no_killer = "observed by `toolchain/commands/tests/upgrade.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/upgrade.sh NAZM OUT"
+
+[[mutation]]
+name = "upgrade-array-elements"
+why = "an array of arrays is given the type of one of lists"
+file = "toolchain/commands/upgrade.nz"
+find = '''(if inner == "" { one } else { inner })'''
+replace = '''one'''
+no_killer = "observed by `toolchain/commands/tests/upgrade.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/upgrade.sh NAZM OUT"
+
+[[mutation]]
+name = "upgrade-taken-one-file"
+why = "a type taken by the library is renamed only where it is declared"
+file = "toolchain/commands/upgrade.nz"
+find = '''if declares(fx_module_text(f, m), vec_get(all, m), name) { declared = true } }
+'''
+replace = '''if declares(fx_module_text(f, m), vec_get(all, m), name) { declared = m == 0 } }
+'''
+no_killer = "observed by `toolchain/commands/tests/upgrade.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (docs/internal/decisions-log.md)"
+judged_by = "toolchain/commands/tests/upgrade.sh NAZM OUT"

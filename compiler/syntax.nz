@@ -2007,6 +2007,73 @@ fn only_type_params(p: Px) -> Int {
     list
 }
 
+fn type_param_into(t: Tree, out: Ints, name: Str, span: Int, requires: Int) -> Int {
+    let f = fs();
+    fa(f, "name", sx_str(t, name));
+    fa(f, "span", span);
+    fa(f, "effect", sx_bool(t, false));
+    fa(f, "requires", requires);
+    ints_push(out, mk_struct(t, "TypeParam", f));
+    0
+}
+
+// What a type parameter requires, after its `:`; -1 having said what is wrong.
+fn requirement(p: Px) -> Int {
+    let t = p.t;
+    let rspan = peek_span(p);
+    let ri = advance(p);
+    if kat(p, ri) != k_ident() {
+        report(p, "N0100", rspan, found_msg(p, "expected a capability after `:`", ri), "",
+                "a type parameter may require equality: `fn same[T: Equality](a: T, b: T) -> Bool`");
+        return 0 - 1;
+    }
+    let r = fs();
+    fa(r, "name", sx_str(t, tat(p, ri)));
+    fa(r, "span", rspan);
+    // `[P: Into[Str]]`: written only for a generic trait.
+    if at(p, k_lbracket()) {
+        let a = type_args(p);
+        if a < 0 { return 0 - 1; }
+        fa(r, "args", a);
+    }
+    mk_struct(t, "Requirement", r)
+}
+
+// `.Item: Show` after a type parameter's name: which associated type, and what it must have.
+fn item_requirement(p: Px) -> Int {
+    let t = p.t;
+    bump(p);
+    let span = peek_span(p);
+    let i = advance(p);
+    if kat(p, i) != k_ident() {
+        report(p, "N0100", span, found_msg(p, "expected an associated type after `.`", i), "", "it is one the parameter's trait declares: `S.Item: Show`");
+        return 0 - 1;
+    }
+    if expect(p, k_colon(), "before what the associated type must have") < 0 { return 0 - 1; }
+    let req = requirement(p);
+    if req < 0 { return 0 - 1; }
+    let f = fs();
+    fa(f, "name", sx_str(t, tat(p, i)));
+    fa(f, "span", span);
+    fa(f, "requires", req);
+    mk_struct(t, "ItemRequirement", f)
+}
+
+// The type parameter `tp` with one more requirement of its associated types, `items`, which only one that has any holds.
+fn with_item(t: Tree, tp: Int, item: Int) -> Int {
+    let had = sx_field(t, tp, "items");
+    let mut all = ints_new();
+    if had >= 0 { all = sx_items(t, had); }
+    ints_push(all, item);
+    let f = fs();
+    fa(f, "name", sx_field(t, tp, "name"));
+    fa(f, "span", sx_field(t, tp, "span"));
+    fa(f, "effect", sx_field(t, tp, "effect"));
+    fa(f, "requires", sx_field(t, tp, "requires"));
+    fa(f, "items", mk_list(t, all));
+    mk_struct(t, "TypeParam", f)
+}
+
 fn type_params(p: Px) -> Int {
     let t = p.t;
     let out = ints_new();
@@ -2027,32 +2094,28 @@ fn type_params(p: Px) -> Int {
             ints_push(out, mk_struct(t, "TypeParam", f));
         } else {
             if k == k_ident() {
-                let mut requires = sx_none(t);
-                if eat(p, k_colon()) {
-                    let rspan = peek_span(p);
-                    let ri = advance(p);
-                    if kat(p, ri) != k_ident() {
-                        report(p, "N0100", rspan, found_msg(p, "expected a capability after `:`", ri), "",
-                                "a type parameter may require equality: `fn same[T: Equality](a: T, b: T) -> Bool`");
+                // `S.Item: Show`: what an associated type of a parameter before it must have.
+                if at(p, k_dot()) {
+                    let item = item_requirement(p);
+                    if item < 0 { return 0 - 1; }
+                    let mut whose = ints_len(out) - 1;
+                    while whose >= 0 && sx_name(t, ints_get(out, whose), "name") != tat(p, i) { whose = whose - 1; }
+                    if whose < 0 || sx_text(t, sx_field(t, ints_get(out, whose), "effect")) == "true" {
+                        report(p, "N0100", span, str_concat(str_concat("no type parameter `", tat(p, i)), "` is written before this"), "",
+                                "what an associated type must have comes after its parameter: `fn show_all[S: Source, S.Item: Show](s: S)`");
                         return 0 - 1;
                     }
-                    let r = fs();
-                    fa(r, "name", sx_str(t, tat(p, ri)));
-                    fa(r, "span", rspan);
-                    // `[P: Into[Str]]`: written only for a generic trait.
-                    if at(p, k_lbracket()) {
-                        let a = type_args(p);
-                        if a < 0 { return 0 - 1; }
-                        fa(r, "args", a);
-                    }
-                    requires = mk_some(t, mk_struct(t, "Requirement", r));
+                    ints_set(out, whose, with_item(t, ints_get(out, whose), item));
+                    if eat(p, k_comma()) == false { break; }
+                    continue;
                 }
-                let f = fs();
-                fa(f, "name", sx_str(t, tat(p, i)));
-                fa(f, "span", span);
-                fa(f, "effect", sx_bool(t, false));
-                fa(f, "requires", requires);
-                ints_push(out, mk_struct(t, "TypeParam", f));
+                let mut requires = sx_none(t);
+                if eat(p, k_colon()) {
+                    let req = requirement(p);
+                    if req < 0 { return 0 - 1; }
+                    requires = mk_some(t, req);
+                }
+                type_param_into(t, out, tat(p, i), span, requires);
             } else {
                 report(p, "N0100", span, found_msg(p, "expected a type parameter", i), "", "type parameters are names: `fn identity[T](value: T) -> T`");
                 return 0 - 1;

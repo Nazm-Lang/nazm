@@ -1,0 +1,32 @@
+// Calls that give a float: where a failure is a bit beside the result (Windows x64, freestanding)
+// that bit is in the integer return register, and a float's own lowest bit is not it.
+fn third(n: Int) -> Float64 { Float64(n) / 3.0 }
+
+fn third32(n: Int) -> Float32 { Float32(1.0) / Float32(n) }
+
+fn checked(n: Int) -> Float64 {
+    Float64(630 / (90 - n)) / 7.0
+}
+
+fn sum(f: fn(Int) -> Float64, n: Int) -> Float64 {
+    let mut t = 0.0
+    for i in 0..n { t = t + f(i) }
+    t
+}
+
+fn main(out: OutCap) -> Int {
+    // Kept across calls and loops, by text that is released after, through a function value.
+    let names = ["held", "allocated", "a"]
+    let kept = vec_new[Float64]()
+    for i in 0..3 {
+        let share = Float64(str_len(names[i])) / 7.0 + third(i + 1)
+        if share > 0.5 { vec_push(kept, share) }
+    }
+    println(f"{vec_len(kept)} {vec_get(kept, 0)} {vec_get(kept, 1)}")
+    println(f"{third(1)} {third(2)} {third32(3)} {third32(7)}")
+    println(sum(third, 50))
+    println(sum(checked, 50))
+    // A failure is still seen.
+    println(sum(checked, 91))
+    0
+}

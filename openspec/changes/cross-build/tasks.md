@@ -17,7 +17,8 @@
 ## 3. Hosts
 - [x] 3.1 From macOS
 - [x] 3.2 From aarch64 Linux
-- [ ] 3.2b From x86_64 Linux
+- [x] 3.2b From x86_64 Linux: CI's `cross-build (ubuntu-latest, x86_64-unknown-linux-gnu, …)` builds for every other target there and `cross-run` runs them
+  on each, green 2027-01-02
 - [x] 3.2c Between the two Linux architectures: a kit where there is one. CI's first run found that the host's `clang` was
       asked, which links only where the distribution's cross tools are. Those are still used where there is no kit, and for
       `--debug`, `--release` and TLS, which a kit does not do. Run from aarch64 to x86_64 in a container: 69 programs, all

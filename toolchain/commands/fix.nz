@@ -17,6 +17,7 @@ use "../../compiler/sema.nz"
 use "../../compiler/facts.nz"
 use "cli.nz"
 use "front.nz"
+use "upgrade.nz"
 
 fn nl() -> Str { str_from_byte(10) }
 
@@ -29,6 +30,7 @@ pub fn fix_cli() -> Cli {
     cli_positional(c, "FILE", true, false, true, "", "")
     cli_flag(c, "", "apply", "Write the edits. Without this the command reports and changes nothing", "")
     cli_flag(c, "", "json", "One JSON object per edit, on stdout. See `docs/user/diagnostics.md`", "")
+    cli_option(c, "", "from", "VERSION", false, "", false, "The Nazm the program was written for, such as 0.10: its sources are brought to this one", "")
     c
 }
 
@@ -130,6 +132,33 @@ fn collect(io: IoCap, f: Facts, names: Strs) -> Edits {
         }
     }
     e
+}
+
+// What brings a program of an earlier Nazm here, added to `e`; its notes are returned.
+fn upgrades(f: Facts, from: Int, names: Strs, e: Edits) -> Strs {
+    let u = up_collect(f, from)
+    for i in 0..up_count(u) {
+        let m = up_module(u, i)
+        let kind = up_kind(u, i)
+        strs_push(e.code, up_code(u, i))
+        strs_push(e.file, strs_get(names, m))
+        ints_push(e.start, up_start(u, i))
+        ints_push(e.end, up_end(u, i))
+        strs_push(e.replacement, up_replacement(u, i))
+        strs_push(e.description, up_description(u, i))
+        strs_push(e.applicability, kind)
+        strs_push(e.precondition, up_precondition(u, i))
+        strs_push(e.expected, str_slice(fx_module_text(f, m), up_start(u, i), up_end(u, i)))
+        ints_push(e.applied, 0)
+        strs_push(e.skipped, if kind == "needs_review" { "it needs review" } else { "" })
+    }
+    up_notes(u)
+}
+
+fn count_applied(e: Edits) -> Int {
+    let mut n = 0
+    for i in 0..ints_len(e.applied) { n += ints_get(e.applied, i) }
+    n
 }
 
 fn is_boundary(s: Str, at: Int) -> Bool {
@@ -320,11 +349,13 @@ fn write_back(io: IoCap, e: Edits) -> Int {
     0
 }
 
-fn report(io: IoCap, e: Edits, json: Bool) -> Int {
+// `done`: only what was applied, where more is to come.
+fn report(io: IoCap, e: Edits, json: Bool, done: Bool) -> Int {
     let out = strs_new()
     for i in 0..strs_len(e.code) {
         let applied = ints_get(e.applied, i) == 1
         let skipped = strs_get(e.skipped, i)
+        if done && !applied { continue }
         if json {
             strs_push(out, "{\"schema\":\"nazm.fix/1\",\"code\":" + json_str(strs_get(e.code, i)))
             strs_push(out, ",\"file\":" + json_str(strs_get(e.file, i)))
@@ -370,16 +401,31 @@ pub fn fix_command(io: IoCap, c: Cli) -> Int {
         if ints_get(ok, 0) == 0 { refuse(io, "a root module that is not a readable UTF-8 file") }
     }
     let prefix = fe_prefix(io, file)
-    let first = checked(io, file, prefix, library, json)
-    let e = collect(io, first, fe_names(first, prefix))
-    if apply { write_back(io, e) }
-    report(io, e, json)
-    let mut remaining = errors(first)
-    if apply { remaining = errors(checked(io, file, prefix, library, json)) }
+    let from = if cli_present(c, 3) { up_version(cli_value(c, 3)) } else { 0 - 1 }
+    if cli_present(c, 3) && from < 0 { cli_fail(io, "invalid value '" + cli_value(c, 3) + "' for '--from <VERSION>': a version of Nazm is written `0.10` or `0.10.0`") }
+    let mut f = checked(io, file, prefix, library, json)
     let mut applied = 0
-    for i in 0..ints_len(e.applied) { applied += ints_get(e.applied, i) }
+    let mut rounds = 0
+    loop {
+        let names = fe_names(f, prefix)
+        let e = collect(io, f, names)
+        if from >= 0 {
+            let notes = upgrades(f, from, names, e)
+            if rounds == 0 { for i in 0..strs_len(notes) { eprint("note: " + strs_get(notes, i) + nl()) } }
+        }
+        if apply { write_back(io, e) }
+        rounds += 1
+        let wrote = count_applied(e)
+        applied += wrote
+        // An upgrade's edits let the checker read further, and it may find more: again, until a round writes nothing.
+        let again = from >= 0 && wrote > 0 && rounds < 100
+        report(io, e, json, again)
+        if apply { f = checked(io, file, prefix, library, json) }
+        if !again { break }
+    }
+    let remaining = errors(f)
     if !json {
-        if !apply { print("nazm: nothing written; pass --apply to make these edits" + nl()) }
+        if !apply { print("nazm: nothing written; pass --apply to make these edits" + (if from >= 0 { ", and what they let it find" } else { "" }) + nl()) }
         print("nazm: " + int_to_str(applied) + " edit" + plural(applied) + " applied, " + int_to_str(remaining) + " diagnostic"
                 + plural(remaining) + " remaining" + nl())
     }

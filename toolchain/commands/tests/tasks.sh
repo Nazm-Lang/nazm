@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# `nazm build --tasks-on-signal` (`openspec/changes/finding-problems`, C): what a running program's tasks do, asked by `SIGQUIT`, against
-# programs whose tasks are known. macOS and Linux.
+# `nazm build --tasks-on-signal` (`openspec/changes/finding-problems`, C): what a running program's tasks do, asked by `SIGQUIT` or Windows'
+# `Ctrl-Break`, against programs whose tasks are known.
 #
 #   tasks.sh NAZM OUT [PART]...      NAZM_PIPELINE, NAZM_NZCG and NAZM_LIBRARY as for any checkout build
 set -u
@@ -10,6 +10,17 @@ nazm=$1; mkdir -p "$2"; out=$(cd "$2" && pwd -P); shift 2
 [ $# -gt 0 ] || set -- list many storm alone ignored late refused
 cd "$out" || exit 1
 ran=0; bad=0
+# Windows names a program `NAME.exe`.
+x=; [ "${OS:-}" = Windows_NT ] && x=.exe
+# How a program is started so that it may be asked, and the asking.
+cat > asking.py <<'P'
+import os, signal, subprocess
+windows = os.name == "nt"
+ask = signal.CTRL_BREAK_EVENT if windows else signal.SIGQUIT
+def started(prog, **more):
+    if windows: more["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+    return subprocess.Popen([os.path.abspath(prog) + (".exe" if windows else "")], text=True, **more)
+P
 fail() { bad=$((bad + 1)); echo "FAILED: $*"; }
 built() { "$nazm" build "$1.nz" --backend llvm --tasks-on-signal -o "$1" > "$1.log" 2>&1 || { fail "$1 is not built: $(head -3 "$1.log")"; return 1; }; }
 # `asked PROGRAM EXPRESSION WHAT [NAME=VALUE]...`: the program started, asked until the expression holds of its last list `t`, ten
@@ -18,16 +29,18 @@ built() { "$nazm" build "$1.nz" --backend llvm --tasks-on-signal -o "$1" > "$1.l
 asked() {
     ran=$((ran + 1))
     python3 -I - "$@" <<'P' || fail "$3"
-import os, signal, subprocess, sys, time, re
+import os, subprocess, sys, time, re
+sys.path.insert(0, os.getcwd())
+from asking import ask, started
 prog, expr, what = sys.argv[1:4]
 err = open(prog + ".err", "w+")
-p = subprocess.Popen(["./" + prog], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, text=True, env={**os.environ, **dict(a.split("=", 1) for a in sys.argv[4:])})
+p = started(prog, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, env={**os.environ, **dict(a.split("=", 1) for a in sys.argv[4:])})
 p.stdout.readline()
 end = time.time() + 10
 ok = False; t = []
 while time.time() < end and p.poll() is None and not ok:
     time.sleep(0.1)
-    p.send_signal(signal.SIGQUIT)
+    p.send_signal(ask)
     time.sleep(0.1)
     lists = open(prog + ".err").read().split("nazm: ")[1:]
     if not lists: continue
@@ -128,11 +141,13 @@ N
     for how in pool threads; do
         ran=$((ran + 1))
         NAZM_SCHEDULER=$how python3 -I - <<'P' || fail "asked while tasks come and go ($how)"
-import re, signal, subprocess, sys, time
+import os, re, subprocess, sys, time
+sys.path.insert(0, os.getcwd())
+from asking import ask, started
 err = open("storm.err", "w+")
-p = subprocess.Popen(["./storm"], stdout=subprocess.PIPE, stderr=err, text=True)
+p = started("storm", stdout=subprocess.PIPE, stderr=err)
 p.stdout.readline()
-while p.poll() is None: p.send_signal(signal.SIGQUIT); time.sleep(0.002)
+while p.poll() is None: p.send_signal(ask); time.sleep(0.002)
 said = open("storm.err").read().splitlines()
 known = re.compile(r"nazm: \d+ tasks have started and not ended|  (\d+ of )?(main|storm\.nz::one): [a-z][^:]*( at storm\.nz:\d+:\d+)?(, (the longest )?for \d+\.\d s)?|  \d+ not yet started")
 wrong = [x for x in said if not known.fullmatch(x)]
@@ -147,15 +162,18 @@ alone() {
     built alone && asked alone 'n == 0 and t[1].startswith("  main: ")' "a program without tasks does not answer"
     ran=$((ran + 1)); "$nazm" build alone.nz --backend llvm -o plain > /dev/null 2>&1
     python3 -I - <<'P' || fail "without the option the signal does not end the program"
-import signal, subprocess, sys
-p = subprocess.Popen(["./plain"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, preexec_fn=lambda: signal.signal(signal.SIGQUIT, signal.SIG_DFL))
-p.stdout.readline(); p.send_signal(signal.SIGQUIT); sys.exit(p.wait(10) != -signal.SIGQUIT)
+import os, signal, subprocess, sys
+sys.path.insert(0, os.getcwd())
+from asking import ask, started, windows
+p = started("plain", stdin=subprocess.PIPE, stdout=subprocess.PIPE, **({} if windows else {"preexec_fn": lambda: signal.signal(ask, signal.SIG_DFL)}))
+p.stdout.readline(); p.send_signal(ask); sys.exit(p.wait(10) != (0xC000013A if windows else -ask))
 P
-    ran=$((ran + 1)); if strings plain | grep -q 'started and not ended'; then fail "a plain build has the list"; fi
+    ran=$((ran + 1)); if grep -aq 'started and not ended' plain$x; then fail "a plain build has the list"; fi
 }
 
 # Started by a shell that has it ignore the signal, as one does for what it runs in the background.
 ignored() {
+    [ -z "$x" ] || return 0
     printf 'use "@std/io";\nfn main(io: IoCap) -> Int { print("begun\\n"); io_stdin_read_all(io); print("done\\n"); 0 }\n' > ignored.nz
     built ignored && (trap '' QUIT; asked ignored 'n == 0' "the signal is not taken where it was ignored"; [ "$bad" = 0 ]) || bad=$((bad + 1)); ran=$((ran + 1))
 }
@@ -192,7 +210,7 @@ refused() {
     done <<'L'
 5 llvm --backend cranelift
 5 cannot --lib
-5 macOS --backend llvm --target x86_64-pc-windows-gnu
+5 macOS --backend llvm --target aarch64-unknown-none
 L
 }
 

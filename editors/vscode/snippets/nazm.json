@@ -1,0 +1,10 @@
+{
+  "Main": {"prefix": "main", "body": ["fn main(io: IoCap) -> Int ! { io } {", "    $0", "    0", "}"], "description": "A program's start"},
+  "Function": {"prefix": "fn", "body": ["fn ${1:name}(${2:n: Int}) -> ${3:Int} {", "    $0", "}"], "description": "A function"},
+  "Record": {"prefix": "struct", "body": ["struct ${1:Name} {", "    ${2:field}: ${3:Int},", "}"], "description": "A record"},
+  "Choice": {"prefix": "enum", "body": ["enum ${1:Name} {", "    ${2:First},", "    ${3:Second}(${4:value}: ${5:Int}),", "}"], "description": "One of several"},
+  "Match a Result": {"prefix": "matchr", "body": ["match ${1:result} {", "    Ok(${2:value}) => ${3:value},", "    Err(${4:e}) => $0,", "}"], "description": "Both ends of a Result"},
+  "Loop over a range": {"prefix": "for", "body": ["for ${1:i} in 0..${2:n} {", "    $0", "}"], "description": "A counted loop"},
+  "Tasks": {"prefix": "scope", "body": ["scope {", "    spawn ${1:work}($2)", "    $0", "}"], "description": "Tasks that end before what follows"},
+  "Test": {"prefix": "test", "body": ["@test", "fn ${1:adds}() -> Result[Int, Str] {", "    assert_eq_int(\"${2:sum}\", ${3:1 + 1}, ${4:2})", "}"], "description": "A test for `nazm test` (`use \"@std/test\"`)"}
+}

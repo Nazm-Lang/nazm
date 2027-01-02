@@ -544,7 +544,7 @@ fn finish(f: Fm) -> Str {
 }
 
 // Lay out `src` canonically; `d` receives the lexer's diagnostics, and then nothing is laid out.
-fn format(src: Str, d: Diags) -> Str {
+pub fn format(src: Str, d: Diags) -> Str {
     let kinds = ints_new()
     let starts = ints_new()
     let ends = ints_new()

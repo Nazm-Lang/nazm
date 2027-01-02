@@ -893,6 +893,66 @@ fn a_sanitized_program_reports_the_faults_of_its_c_and_no_others() {
     );
 }
 
+/// A call that gives a float where its failure is a bit beside the result (Windows x64): the generator's code
+/// reads the bit, in `rax`, before the float goes through there; on Windows both backends' programs are run.
+#[test]
+fn a_float_result_is_not_taken_for_a_failure() {
+    let work = tempfile::tempdir().unwrap();
+    let dir = work.path();
+    let built = std::thread::scope(|s| {
+        ["nazm", "pl", "cg"]
+            .map(|name| s.spawn(move || shipped(dir, name)))
+            .map(|t| t.join().unwrap())
+    });
+    let program = root().join("toolchain/codegen/tests/programs/float_results.nz");
+    let build = |args: &[&str], to: &Path| {
+        let o = Command::new(&built[0])
+            .args(["build", "--no-cache"])
+            .args(args)
+            .arg(to)
+            .arg(&program)
+            .env("NAZM_LIBRARY", root().join("library"))
+            .env("NAZM_PIPELINE", &built[1])
+            .env("NAZM_NZCG", &built[2])
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    };
+    let objects = dir.join("objects");
+    build(
+        &[
+            "--backend",
+            "nazm",
+            "--target",
+            "x86_64-pc-windows-gnu",
+            "--objects",
+        ],
+        &objects,
+    );
+    // `and eax, 1`, the bit read, and `movq rax, xmm0`, the float moved.
+    let (bit, float): (&[u8], &[u8]) = (&[0x83, 0xe0, 0x01], &[0x66, 0x48, 0x0f, 0x7e, 0xc0]);
+    let (mut first, mut late) = (0, 0);
+    for object in std::fs::read_dir(&objects).unwrap() {
+        let code = std::fs::read(object.unwrap().path()).unwrap();
+        // Twelve bytes: the one within three instructions of the other.
+        for window in code.windows(12) {
+            let near = |what: &[u8]| window.windows(what.len()).any(|w| w == what);
+            first += usize::from(window.starts_with(bit) && near(float));
+            late += usize::from(window.starts_with(float) && near(bit));
+        }
+    }
+    assert!(first > 5 && late == 0, "{first} in order, {late} not");
+    if cfg!(windows) {
+        let ran = ["llvm", "nazm"].map(|backend| {
+            let exe = dir.join(format!("floats-{backend}.exe"));
+            build(&["--backend", backend, "-o"], &exe);
+            let o = Command::new(exe).output().unwrap();
+            (o.status.code(), o.stdout, o.stderr)
+        });
+        assert!(!ran[0].1.is_empty() && ran[0] == ran[1], "{ran:?}");
+    }
+}
+
 /// `nazm profile`: the counts of a run, and samples of programs whose time is known by how they are made
 /// (`toolchain/commands/tests/profile.sh`).
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -1007,6 +1067,63 @@ fn a_debugger_shows_every_kind_of_variable() {
         String::from_utf8_lossy(&ran.stdout),
         String::from_utf8_lossy(&ran.stderr)
     );
+}
+
+/// `nazm fix --from`: programs of earlier releases brought to this one, which runs them as those did
+/// (`toolchain/commands/tests/upgrade.sh`).
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn a_program_of_an_earlier_nazm_is_brought_here() {
+    let work = tempfile::tempdir().unwrap();
+    let nazm = shipped(work.path(), "nazm");
+    let ran = Command::new("bash")
+        .arg(root().join("toolchain/commands/tests/upgrade.sh"))
+        .arg(&nazm)
+        .arg(work.path().join("out"))
+        .env("NAZM_LIBRARY", root().join("library"))
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
+}
+
+/// An editor at work with `nazm lsp`: inlay hints, laying out, and no edit or question that ends the
+/// server (`toolchain/commands/tests/lsp-editing.py`).
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn an_editor_keeps_its_language_server() {
+    let work = tempfile::tempdir().unwrap();
+    let nazm = shipped(work.path(), "nazm");
+    let tour = root().join("examples/tour");
+    let mut files: Vec<_> = std::fs::read_dir(tour)
+        .unwrap()
+        .map(|f| f.unwrap().path())
+        .filter(|f| f.extension().is_some_and(|e| e == "nz"))
+        .collect();
+    files.sort();
+    files.truncate(12);
+    for (what, files) in [("shown", &[][..]), ("edited", &files[..])] {
+        let ran = Command::new("python3")
+            .arg("-I")
+            .arg(root().join("toolchain/commands/tests/lsp-editing.py"))
+            .arg(&nazm)
+            .arg(work.path().join(what))
+            .arg(what)
+            .args(files)
+            .env("NAZM_LIBRARY", root().join("library"))
+            .output()
+            .unwrap();
+        assert!(
+            ran.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&ran.stdout),
+            String::from_utf8_lossy(&ran.stderr)
+        );
+    }
 }
 
 /// `--sandbox`: each attack gets through without it and is stopped with it, from Nazm, from C and from a

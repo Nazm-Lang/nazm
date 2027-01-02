@@ -109,8 +109,15 @@ type with `Source` is the use that justifies it, and comes with it.
   `next` is recorded at the loop's name, and lowered as the `match` in a `while true` the specification shows: no new form in Core IR.
 - **Where the trait is:** `library/preview/iter.nz`. The frozen seed's tests parse every file of `library/std` and hold its list to the
   1.0 manifest; `load.nz` (`std_folder`) finds the module as any standard one.
-- **Not built:** anything required of an associated type (`[S: Source]` where `S.Item: Show`), defaults, `S.Item` in a record's field,
-  and adapters. None is prevented.
+- **What one must have (2027-01-02):** `[S: Source, S.Item: Show]`. The parser hangs it on `S` (`items`, `ItemRequirement`), so a
+  written parameter stays a name the program chose, and the checker files it as the bound of the parameter `S.Item` already is:
+  method calls, `==`, the check at a call, provenance and both backends needed nothing (`compiler/sema.nz`, `item_bounds`). An
+  impl's are kept beside its parameters' (`imhr`). In an interface their indices follow the parameters', as their types do.
+  Not `where`: a word and a place for one need, where the list already says what each name must have. Not in the trait,
+  `type Item: Show;`: it would bind every impl for the sake of some callers.
+- **Adapters:** `source_collect`, `source_take` and `source_zip` in `@std/iter`.
+- **Not built:** defaults, `S.Item` in a record's field (and so `map` and `filter`), a trait with associated types as what one must
+  have, whose own would be `S.Item.Item`. None is prevented.
 
 ## D5. Trait objects (built)
 `dyn Show` is a type; `dyn Show(p)` makes one from a value whose type has the impl. Explicit, since Nazm converts nothing

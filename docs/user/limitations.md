@@ -97,9 +97,10 @@ found only by reading all of it.
   many methods costs as many allocations; one table a type is a later improvement.
 - Generic traits (0.14; `spec.md`, *Generic traits*): a trait's parameter requires nothing; an impl is in the module of the
   trait or of the type, never of an argument; and no impl settles a type parameter, so where the arguments and the wanted type do not, it is written, `made[Str, Point](p)`.
-- Associated types (0.14; `spec.md`, *Associated types*): one requires nothing, so a generic function can only move an `S.Item`,
-  hand it to a function it was given, or return it; a record's fields cannot name one; no default. `for` over a source calls
-  `next`, which performs no effect, so a source cannot read a file as it goes; no adapters (`map`, `zip`) are provided yet.
+- Associated types (0.14; `spec.md`, *Associated types*): a function or an impl may require one trait of one, and not a trait that
+  has associated types of its own; a record's fields cannot name one; no default. `for` over a source calls
+  `next`, which performs no effect, so a source cannot read a file as it goes; `@std/iter` has `source_collect`, `source_take` and
+  `source_zip`, and no `map` or `filter`: each would hold a function of an `S.Item` in a field.
 - Traits and methods (N78) are nominal: no
   associated constants, generic methods or supertraits; one bound per type parameter; an impl is usable where its
   module is the caller's or one it imports directly. A check against a persisted interface alone,
@@ -306,10 +307,9 @@ found only by reading all of it.
   `Vec`, `Box`, number types; before it `Int`, `Bool` and `Str` alone); functions and lines under Cranelift, which describes
   no variables. Live sessions run with lldb on macOS and gdb on Linux. A text shows more than it holds, since it does not end in a zero:
   `len` says how much is its own. A `Chan`, a map, a closure and a `Vec` of records kept field by field are a name and an address.
-  No debug adapter (DAP). `nazm profile --sample` and `--heap` (0.14) take samples on
-  macOS and Linux and not on Windows, and not what C allocates for itself; there is no timeline and no event trace (area 27).
-  `nazm build --tasks-on-signal` (0.14) lists a running program's tasks and
-  `--crash-reports` writes what is left of a crash on macOS and Linux, not on Windows.
+  No debug adapter (DAP). `nazm profile --heap` (0.14) does not see
+  what C allocates for itself; there is no timeline and no event trace (area 27). Under `--crash-reports` (0.14) C that uses up
+  the stack of a pooled task ends a Windows program without a report.
   *Narrowed in N58 and N91.*
 - A failure on a hosted target under LLVM unwinds (performance leadership 4.2, §7.115), and the
   unwind lands once in every frame that owns something, each landing starting a new forced unwind:
@@ -457,8 +457,8 @@ can, since R1.5 D11, from the system's libraries); one Nazm library per C progra
 - Project tooling (N74): six templates, a library check, `nazm doc` from semantic definitions, a
   publish dry run; no hosted documentation, no template beyond the six (area 26).
   `nazm bindgen` translates the subset §7.86 lists and reads declarations, not the C preprocessor
-  (area 17). The editor client (`editors/vscode`) is not exercised inside an editor here or
-  published. An exported rename (N89) needs a declared workspace and is never of a library package's
+  (area 17). The VS Code extension (`editors/vscode`) is in no marketplace; its session in
+  an editor is run by hand, and Helix has a setup that was not run. An exported rename (N89) needs a declared workspace and is never of a library package's
   API, whose importers are other packages; the language server offers its edit only when every file
   it touches is open, and MCP neither plans it nor applies a plan (area 25). *Narrowed in N89:* until
   then, every exported rename was refused.

@@ -268,10 +268,10 @@ pub fn build_cli() -> Cli {
     cli_hidden(c, sample)
     for one in [release, lib, shared, objects, runtime, board, sanitize] { cli_conflicts(c, sample, one) }
     let listed = cli_flag(c, "", "tasks-on-signal", "The program says what each of its tasks does, and goes on, when it is sent `SIGQUIT`: `Ctrl-\\` in a terminal. "
-            + "macOS and Linux", "")
+            + "macOS, Linux and Windows, where it is `Ctrl-Break`", "")
     for one in [lib, shared, objects, runtime, board] { cli_conflicts(c, listed, one) }
     let crash = cli_flag(c, "", "crash-reports", "The program writes a small file when it fails or faults, in the folder the variable `NAZM_CRASH_REPORT` names, and nothing without it: "
-            + "what went wrong and where, no value of the program's. `nazm crash` reads it. macOS and Linux", "")
+            + "what went wrong and where, no value of the program's. `nazm crash` reads it. macOS, Linux and Windows", "")
     for one in [lib, shared, objects, runtime, board, sanitize] { cli_conflicts(c, crash, one) }
     for one in [objects, provenance, sbom, runtime, board] { cli_conflicts(c, member, one) }
     cli_vkind(c, opt_level, 3)

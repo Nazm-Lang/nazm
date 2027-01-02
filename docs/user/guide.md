@@ -51,6 +51,12 @@ defines it to the linker. Only `Int` (`int64_t`) and `Bool` (`bool`) cross; ever
 system's libraries (since R1.5, D11); `nazm run --interpret` refuses such a program rather than
 pretend to run C. See `docs/user/spec.md`, *Foreign functions*.
 
+### In an editor
+
+`nazm lsp` is a language server: errors and quick fixes as you type, definition, references, hover, completion, rename and the rest. Since 0.14
+it also shows the types and parameter names you did not write, lays a file out as `nazm fmt` does and marks a name's other places. The
+repository's `editors/` has an extension for VS Code (built there, in no marketplace yet), setups for Neovim and Helix, and a dev container.
+
 ### Writing a program the way v1 prefers
 
 Declare what each function does and hand it the authority it needs, rather than relying on a
@@ -64,7 +70,7 @@ rather than failing; in your own program `@std/text`, `@std/hashmap`, `@std/hash
 beside `src/`, dependencies as `use "NAME:path.nz";`, and `nazm lock` before a `--locked` build.
 `nazm build --debug` makes a program a debugger can stop in, `nazm build --release` a hardened macOS
 executable (stack-protected, PIE, stripped, signed with the hardened runtime), `nazm build --timings` says where a
-build's time went, `nazm profile --flame FILE` where a program's went, `nazm build --tasks-on-signal` makes a program that says what its tasks wait for when you press `Ctrl-\`, `nazm build --crash-reports` one that leaves a report `nazm crash` reads, and `nazm inspect` prints everything the compiler knows about a program.
+build's time went, `nazm profile --flame FILE` where a program's went, `nazm build --tasks-on-signal` makes a program that says what its tasks wait for when you press `Ctrl-\` (`Ctrl-Break` on Windows), `nazm build --crash-reports` one that leaves a report `nazm crash` reads, and `nazm inspect` prints everything the compiler knows about a program.
 `docs/user/limitations.md` lists what v1 does not do.
 
 ## The shape of the language, in six sentences
@@ -330,7 +336,20 @@ for i in Count(cell_new(0), 3) { println(i) }
 ```
 
 `next` is given the value itself, so where it has got to is kept in a `Cell`. A function takes any source with `[S: Source]`, and
-calls what it gives `S.Item`. Your own traits may have such types too: `docs/user/spec.md`, *Associated types*.
+calls what it gives `S.Item`. To do more with one than pass it on, say what it must have, after `S`:
+
+```nazm
+use "@std/iter"
+
+fn count_of[S: Source, S.Item: Equality](s: S, want: S.Item) -> Int {
+    let mut n = 0
+    for x in s { if x == want { n += 1 } }
+    n
+}
+```
+
+`@std/iter` also has `source_collect(s)`, every value as a list; `source_take(s, n)`, the first `n`; and `source_zip(a, b)`, two sources in pairs. Your
+own traits may have such types too: `docs/user/spec.md`, *Associated types*.
 
 ### Values of different types together
 
@@ -786,7 +805,8 @@ accepts.
 | `effect_set` | `"!" , "{" , [ effect_name , { "," , effect_name } ] , "}"` |
 | `effect_name` | `IDENT \| "spawn"` |
 | `type_parameters` | `"[" , type_parameter , { "," , type_parameter } , "]"` |
-| `type_parameter` | `IDENT , [ ":" , IDENT , [ type_arguments ] ] \| "effects" , IDENT` |
+| `type_parameter` | `IDENT , [ ":" , requirement ] \| IDENT , "." , IDENT , ":" , requirement \| "effects" , IDENT` |
+| `requirement` | `IDENT , [ type_arguments ]` |
 | `visibility` | `"pub"` |
 | `record` | `[ visibility ] , "struct" , IDENT , [ type_parameters ] , "{" , [ fields ] , "}"` |
 | `foreign_struct` | `[ visibility ] , IDENT , STRING , "struct" , IDENT , ( ";" \| "{" , [ fields ] , "}" )` |
@@ -1238,7 +1258,7 @@ enum Maybe[T] { None, Some(value: T), } fn main() -> Int { 0 }
 ### `type_parameter`
 
 ```ebnf
-type_parameter = IDENT , [ ":" , IDENT , [ type_arguments ] ] | "effects" , IDENT ;
+type_parameter = IDENT , [ ":" , requirement ] | IDENT , "." , IDENT , ":" , requirement | "effects" , IDENT ;
 ```
 
 `effects E` declares the function's effect parameter (N51): `effects` is a word only
@@ -1249,7 +1269,8 @@ A parameter may require a capability of every type it stands for: one name after
 `:`, and no list: `Equality`, which gives the parameter `==`, or a trait (N78), which
 gives it the trait's methods. Only a function's parameter may require one. `Equality` is
 not a type and nothing declares it. See `docs/user/spec.md`, *A type parameter may require
-equality* and *Traits and methods*.
+equality* and *Traits and methods*. Since 0.14 an associated type of a parameter written before it may require one
+too: `[S: Source, S.Item: Show]` (*Associated types*); the seed's parser, which reads these examples, has none.
 
 ```nazm
 fn same[T: Equality](a: T, b: T) -> Bool { a == b } fn main() -> Int { if same(1, 1) { 1 } else { 0 } }
@@ -1257,6 +1278,18 @@ fn same[T: Equality](a: T, b: T) -> Bool { a == b } fn main() -> Int { if same(1
 
 ```nazm
 fn apply[effects E](f: fn() -> Int ! { E }) -> Int ! { E } { f() } fn main() -> Int { apply(fn() -> Int { 1 }) }
+```
+
+### `requirement`
+
+```ebnf
+requirement = IDENT , [ type_arguments ] ;
+```
+
+What one must have: a trait, with its arguments where it is generic, or `Equality`.
+
+```nazm
+fn same[T: Equality](a: T, b: T) -> Bool { a == b } fn main() -> Int { 0 }
 ```
 
 ### `visibility`

@@ -354,6 +354,25 @@ jobs:
           SANITIZE_JOBS=4 SANITIZE_SHARE=${{ matrix.share }}/4 bash toolchain/commands/tests/sanitize.sh "$PWD/made-nazm" "$PWD/sanitized" ${{ matrix.share == 1 && 'faults quiet seen refused starved' || '' }} runtime
 
   # A `--debug` program stopped in a real debugger, each kind of variable read: lldb on macOS, gdb on Linux and Windows.
+  editors:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    name: editors (VS Code's extension)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: editors/vscode
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: python3 -I gen-grammar.py --check
+      - run: npm ci --ignore-scripts --no-audit --no-fund && node node_modules/esbuild/install.js
+      - run: node test/grammar.js
+      - run: npm run package
+
   debuggers:
     needs: changes
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.platforms == 'true'
@@ -403,6 +422,15 @@ jobs:
           x=; [ -e made-nazm.exe ] && x=.exe
           export NAZM_LIBRARY="$PWD/library" NAZM_PIPELINE="$PWD/made-pl$x" NAZM_NZCG="$PWD/made-cg$x"
           bash toolchain/commands/tests/debugger.sh "$PWD/made-nazm$x" "$PWD/debugged" || { tail -60 debugged/*.log; exit 1; }
+      # Elsewhere the `nazm_tools` tests run these.
+      - name: where the time went, what the tasks do, what is left of a crash (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          export NAZM_LIBRARY="$PWD/library" NAZM_PIPELINE="$PWD/made-pl.exe" NAZM_NZCG="$PWD/made-cg.exe"
+          bad=0
+          for s in profile tasks crash; do bash toolchain/commands/tests/$s.sh "$PWD/made-nazm.exe" "$PWD/out-$s" || bad=1; done
+          exit $bad
 
   # One command builds for every system (`openspec/changes/cross-build`): the kits, made once; every test program
   # built on each system for the others; and each of those run on its own system, x86_64 Linux on a real x86_64

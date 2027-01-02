@@ -1,0 +1,16 @@
+{
+  "name": "Nazm",
+  "build": { "dockerfile": "Dockerfile" },
+  "remoteUser": "nazm",
+  "customizations": {
+    "vscode": {
+      // Nazm's own extension is in no marketplace yet: build it (editors/vscode) and install nazm.vsix.
+      "extensions": ["vadimcn.vscode-lldb"],
+      "settings": {
+        "[nazm]": { "editor.formatOnSave": true },
+        // As ~/.lldbinit says for lldb itself.
+        "lldb.launch.initCommands": ["settings set target.disable-aslr false"]
+      }
+    }
+  }
+}

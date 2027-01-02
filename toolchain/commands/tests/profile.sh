@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # `nazm profile` (`openspec/changes/finding-problems`, A): the counts of a run, and where its time went, against programs whose
-# time is known by how they are made. macOS and Linux for the samples.
+# time is known by how they are made. macOS, Linux and Windows.
 #
 #   profile.sh NAZM OUT [PART]...      NAZM_PIPELINE, NAZM_NZCG and NAZM_LIBRARY as for any checkout build
 #
@@ -12,12 +12,14 @@ nazm=$1; mkdir -p "$2"; out=$(cd "$2" && pwd -P); shift 2
 [ $# -gt 0 ] || set -- counts shares recursion ends heap busy refused
 cd "$out" || exit 1
 ran=0; bad=0
+# Windows names a program `NAME.exe`.
+x=; [ "${OS:-}" = Windows_NT ] && x=.exe
 fail() { bad=$((bad + 1)); echo "FAILED: $*"; }
 # `holds FILE EXPRESSION WHAT`: of the document `d` and its samples `s`, in Python; `f` is a function's [self, total] of all.
 holds() {
     ran=$((ran + 1))
     [ -s "$1" ] || { fail "$3: nothing was printed"; return; }
-    python3 -I - "$1" "$2" <<'P' || fail "$3: $(head -c 300 "$1")"
+    python3 -I - "$1" "$2" <<'P' || fail "$3: $(head -c 2000 "$1")"
 import json, sys
 d = json.loads(open(sys.argv[1]).read())
 s = d["samples"] or {"kept": 0, "functions": [], "stacks": []}
@@ -81,7 +83,8 @@ N
     holds shares.json 's["kept"] >= 100 and s["lost"] == 0' "enough samples"
     holds shares.json '0.65 < f("shares.nz::three")[1] < 0.85 and 0.15 < f("shares.nz::one")[1] < 0.35' "one part to three"
     holds shares.json 'f("shares.nz::spin")[0] > 0.9 and f("shares.nz::work")[0] < 0.05 and f("shares.nz::work")[1] > 0.9' "time in a function itself, and with what it calls"
-    holds shares.json '0.45 < f("[task]")[1] < 0.85 and 0.15 < f("shares.nz::main")[1] < 0.55' "the tasks' time and main's"
+    # Two thirds and one, on a machine with room: a thread that waits for a processor on a full one counts as one that runs.
+    holds shares.json '0.3 < f("[task]")[1] < 0.95 and 0.05 < f("shares.nz::main")[1] < 0.7 and f("[task]")[1] + f("shares.nz::main")[1] > 0.9' "the tasks' time and main's"
     holds shares.json 'any(x["frames"][-4:] == ["shares.nz::main", "shares.nz::work", "shares.nz::three", "shares.nz::spin"] for x in s["stacks"])' "who called whom, outwards to main"
     holds shares.json 'sum(x["count"] for x in s["stacks"]) == s["kept"] == sum(int(l.rsplit(" ", 1)[1]) for l in open("shares.txt"))' "every sample in one chain, in both forms"
     ran=$((ran + 1)); python3 -I -c '
@@ -125,12 +128,13 @@ N
     clang -c abort.c -o abort.o
     while read -r how status; do
         "$nazm" profile ends.nz --sample --opt-level 0 --link abort.o -- "$how" > "ends.$how" 2> ends.err || fail "$how: $(head -3 ends.err)"
-        holds "ends.$how" "d['exit'] == $status and s['kept'] > 20 and f('ends.nz::spin')[0] > 0.9" "a program that ends by $how"
-    done <<'L'
+        holds "ends.$how" "d['exit'] in ($status,) and s['kept'] > 20 and f('ends.nz::spin')[0] > 0.9" "a program that ends by $how"
+    # Windows' older C library ends it with 3.
+    done <<L
 return 0
 exit 9
 fail 2
-abort 262
+abort $([ -z "$x" ] && echo 262 || echo 3,3221226505)
 L
 }
 
@@ -201,7 +205,7 @@ refused() {
 3 write right.nz --flame no/such/folder.svg
 L
     # Nothing is left behind, and a plain build has nothing of this in it.
-    ran=$((ran + 1)); "$nazm" build right.nz --backend llvm -o right > /dev/null 2>&1; if strings right | grep -q NAZM_PROFILE; then fail "a plain build has the sampler"; fi
+    ran=$((ran + 1)); "$nazm" build right.nz --backend llvm -o right > /dev/null 2>&1; if grep -aq NAZM_PROFILE right$x; then fail "a plain build has the sampler"; fi
 }
 
 for p in "$@"; do "$p"; done

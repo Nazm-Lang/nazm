@@ -918,7 +918,7 @@ session() {
     body=$(printf '%s' "$line" | sed "s|@ROOT@|$canon|g")
     printf 'Content-Length: %s\r\n\r\n%s' "$(printf '%s' "$body" | wc -c | tr -d ' ')" "$body"
   done < "$1" > "$2.in"
-  (cd "$2" && { rc=0; "$3" lsp < "$2.in" > "$2.out" 2> "$2.err" || rc=$?; echo "exit $rc" > "$2.record"; })
+  (cd "$2" && { rc=0; NAZM_LSP_STRICT=1 "$3" lsp < "$2.in" > "$2.out" 2> "$2.err" || rc=$?; echo "exit $rc" > "$2.record"; })
   { echo "[stdout]"; sed "s|$canon|DIR|g" "$2.out"; echo; echo "[stderr]"; cat "$2.err"; echo "[tree]"; tree_record "$2"; } >> "$2.record"
 }
 
@@ -974,7 +974,7 @@ part_lsp() {
       if ! python3 -I "$R5_ROOT/toolchain/commands/tests/lsp-session.py" "$R5_ROOT/$f" $m > "$d/$mode.in"; then verdict=skipped; break; fi
       (cd "$R5_ROOT" && { rc=0; "$R5_REF" lsp < "$d/$mode.in" > "$d/ref.$mode" 2>&1 || rc=$?; echo "exit $rc" >> "$d/ref.$mode"; })
       perl -0pi "$R5_ROOT/toolchain/commands/tests/lsp-own-words.pl" "$d/ref.$mode"
-      (cd "$R5_ROOT" && { rc=0; timeout "$R5_DEADLINE" "$R5_PORT" lsp < "$d/$mode.in" > "$d/got.$mode" 2>&1 || rc=$?; echo "exit $rc" >> "$d/got.$mode"; })
+      (cd "$R5_ROOT" && { rc=0; NAZM_LSP_STRICT=1 timeout "$R5_DEADLINE" "$R5_PORT" lsp < "$d/$mode.in" > "$d/got.$mode" 2>&1 || rc=$?; echo "exit $rc" >> "$d/got.$mode"; })
       if grep -q "^exit 6$" "$d/got.$mode"; then verdict=refused; why=$(grep -o "lsp: not carried.*" "$d/got.$mode"); break; fi
       if grep -q "^exit 124$" "$d/got.$mode"; then verdict=timeout; break; fi
       if ! cmp -s "$d/ref.$mode" "$d/got.$mode"; then

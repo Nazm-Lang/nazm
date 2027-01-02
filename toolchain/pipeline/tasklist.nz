@@ -1,5 +1,5 @@
 // The runtime's `tasks` unit (`openspec/changes/finding-problems`, C): a program built with `--tasks-on-signal` says what each of its tasks
-// does when it is sent `SIGQUIT`, which `Ctrl-\` in a terminal sends, and goes on. Without the option there is no unit, and nothing here is
+// does when it is sent `SIGQUIT`, which `Ctrl-\` in a terminal sends, or on Windows `Ctrl-Break`, and goes on. Without the option there is no unit, and nothing here is
 // in the program.
 //
 // Each task that has started, and `main`, has an entry of 56 bytes on one list: the next, the one before, its name, whether it waits, for
@@ -7,7 +7,7 @@
 // list's lock is held to add one, to take one off, and to read them all, so a task that ends while the list is read waits until it is.
 //
 // The signal is taken by a thread that waits for it, and blocked in all others: a handler could do none of this, and would cut short a
-// call to the system in whichever thread it met.
+// call to the system in whichever thread it met. Windows itself starts a thread for who presses `Ctrl-Break`.
 
 use "sampler.nz"
 use "@std/text"
@@ -100,7 +100,13 @@ pub fn tasklist_runtime(text: Str) -> Str ! {} {
 /// The unit; `pool` where the program has tasks at all.
 pub fn tasklist_unit(triple: Str, pool: Bool) -> Str ! {} {
     let apple = text_ends_with(triple, "-apple-darwin")
-    let mut text = tl_text()
+    let windows = text_contains(triple, "-windows-")
+    let mut text = tl_text() + if windows { tl_windows() } else { tl_posix() }
+    if windows {
+        text = text_replace(text, "call i32 (i32, ptr, ...) @dprintf(i32 2, ", "call i32 (ptr, ...) @nz.tl_print(")
+        text = text_replace(text, "  %l = call i32 @pthread_mutex_lock(", "  call void @AcquireSRWLockExclusive(")
+        text = text_replace(text, "  %u = call i32 @pthread_mutex_unlock(", "  call void @ReleaseSRWLockExclusive(")
+    }
     // The mutex of a system, all zeros as it starts; the set of signals; which is which; and the clock that only goes forward.
     let places = if apple { [("{SET}", "4"), ("{BLOCK}", "1"), ("{CLOCK}", "6")] } else { [("{SET}", "128"), ("{BLOCK}", "0"), ("{CLOCK}", "1")] }
     for (k, v) in places { text = text_replace(text, k, v) }
@@ -134,29 +140,7 @@ fn tl_text() -> Str {
 declare ptr @malloc(i64)
 declare void @free(ptr)
 declare void @qsort(ptr, i64, i64, ptr)
-declare i32 @dprintf(i32, ptr, ...)
-declare i32 @clock_gettime(i32, ptr)
-declare i32 @pthread_mutex_lock(ptr)
-declare i32 @pthread_mutex_unlock(ptr)
-declare i32 @pthread_create(ptr, ptr, ptr, ptr)
-declare i32 @pthread_detach(ptr)
-declare i32 @pthread_sigmask(i32, ptr, ptr)
-declare i32 @sigemptyset(ptr)
-declare i32 @sigaddset(ptr, i32)
-declare i32 @sigwait(ptr, ptr)
-declare ptr @signal(i32, ptr)
-
-define private i64 @nz.tl_now() {
-entry:
-  %ts = alloca [2 x i64], align 8
-  %r = call i32 @clock_gettime(i32 {CLOCK}, ptr %ts)
-  %s = load i64, ptr %ts
-  %np = getelementptr i64, ptr %ts, i64 1
-  %n = load i64, ptr %np
-  %a = mul i64 %s, 1000000000
-  %b = add i64 %a, %n
-  ret i64 %b
-}
+declare i32 @strcmp(ptr, ptr)
 
 ; An entry of this name, on the list: { next, before, name, waits, what, since, record }.
 define private ptr @nz.tl_add(ptr %name, ptr %t) {
@@ -362,7 +346,9 @@ test:
   %gn = load ptr, ptr %gp
   %gap = getelementptr i8, ptr %gp, i64 8
   %ga = load ptr, ptr %gap
-  %same_n = icmp eq ptr %gn, %name
+  ; One function started from two places may have its name twice.
+  %differ = call i32 @strcmp(ptr %gn, ptr %name)
+  %same_n = icmp eq i32 %differ, 0
   %same_a = icmp eq ptr %ga, %what
   %same = and i1 %same_n, %same_a
   br i1 %same, label %more, label %other
@@ -469,6 +455,34 @@ done:
 out:
   ret void
 }
+"#
+}
+
+fn tl_posix() -> Str {
+    r#"
+declare i32 @dprintf(i32, ptr, ...)
+declare i32 @clock_gettime(i32, ptr)
+declare i32 @pthread_mutex_lock(ptr)
+declare i32 @pthread_mutex_unlock(ptr)
+declare i32 @pthread_create(ptr, ptr, ptr, ptr)
+declare i32 @pthread_detach(ptr)
+declare i32 @pthread_sigmask(i32, ptr, ptr)
+declare i32 @sigemptyset(ptr)
+declare i32 @sigaddset(ptr, i32)
+declare i32 @sigwait(ptr, ptr)
+declare ptr @signal(i32, ptr)
+
+define private i64 @nz.tl_now() {
+entry:
+  %ts = alloca [2 x i64], align 8
+  %r = call i32 @clock_gettime(i32 {CLOCK}, ptr %ts)
+  %s = load i64, ptr %ts
+  %np = getelementptr i64, ptr %ts, i64 1
+  %n = load i64, ptr %np
+  %a = mul i64 %s, 1000000000
+  %b = add i64 %a, %n
+  ret i64 %b
+}
 
 define private ptr @nz.tl_loop(ptr %x) {
 entry:
@@ -506,6 +520,74 @@ detach:
   %d = call i32 @pthread_detach(ptr %t)
   br label %out
 out:
+  ret void
+}
+"#
+}
+
+fn tl_windows() -> Str {
+    r#"
+declare void @AcquireSRWLockExclusive(ptr)
+declare void @ReleaseSRWLockExclusive(ptr)
+declare i32 @QueryPerformanceCounter(ptr)
+declare i32 @QueryPerformanceFrequency(ptr)
+declare i32 @SetConsoleCtrlHandler(ptr, i32)
+declare i32 @vsnprintf(ptr, i64, ptr, ptr)
+declare i64 @write(i32, ptr, i64)
+declare void @llvm.va_start.p0(ptr)
+declare void @llvm.va_end.p0(ptr)
+
+define private i64 @nz.tl_now() {
+entry:
+  %cp = alloca i64, align 8
+  %fp = alloca i64, align 8
+  %a = call i32 @QueryPerformanceCounter(ptr %cp)
+  %b = call i32 @QueryPerformanceFrequency(ptr %fp)
+  %c = load i64, ptr %cp
+  %f = load i64, ptr %fp
+  ; Seconds and what is over apart: the count times a thousand million would not fit.
+  %s = udiv i64 %c, %f
+  %o = urem i64 %c, %f
+  %sn = mul i64 %s, 1000000000
+  %on = mul i64 %o, 1000000000
+  %n = udiv i64 %on, %f
+  %t = add i64 %sn, %n
+  ret i64 %t
+}
+
+; A line to standard error, in one piece; what is over 2,047 bytes, a very long name's, is cut.
+define private i32 @nz.tl_print(ptr %form, ...) {
+entry:
+  %buf = alloca [2048 x i8], align 1
+  %args = alloca ptr, align 8
+  call void @llvm.va_start.p0(ptr %args)
+  %l = load ptr, ptr %args
+  %n = call i32 @vsnprintf(ptr %buf, i64 2048, ptr %form, ptr %l)
+  call void @llvm.va_end.p0(ptr %args)
+  %n64 = sext i32 %n to i64
+  %long = icmp ugt i64 %n64, 2047
+  %size = select i1 %long, i64 2047, i64 %n64
+  %w = call i64 @write(i32 2, ptr %buf, i64 %size)
+  ret i32 %n
+}
+
+; 1 for an answered `Ctrl-Break`; `Ctrl-C` and a closed window are not its own.
+define private i32 @nz.tl_asked(i32 %what) {
+entry:
+  %is = icmp eq i32 %what, 1
+  br i1 %is, label %say, label %no
+say:
+  call void @nz.tl_say()
+  ret i32 1
+no:
+  ret i32 0
+}
+
+define hidden void @nz.tl_start() {
+entry:
+  %e = call ptr @nz.tl_add(ptr @.tl.main, ptr null)
+  store ptr %e, ptr @nz.tl_mine
+  %r = call i32 @SetConsoleCtrlHandler(ptr @nz.tl_asked, i32 1)
   ret void
 }
 "#

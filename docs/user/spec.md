@@ -67,7 +67,7 @@ historical wording: where a section's own sentence was superseded, the class nam
 | `v0-2` | STABLE 1.0 | heading of the sections below |
 | `traits` | STABLE 1.0 | nominal and static; generic traits are `generic-traits`, associated types `associated-types`, trait objects `trait-objects`; R1b's default bodies and impls of generic types (L11) are stable since R1 closed (0.10.0) |
 | `generic-traits` | EXPERIMENTAL | 0.14: `trait Into[T]`, `impl Into[Str] for Point`, `[P: Into[Str]]` |
-| `associated-types` | EXPERIMENTAL | 0.14: `type Item;` in a trait, `S.Item`, and `for` over a type with `@std/iter`'s `Source` |
+| `associated-types` | EXPERIMENTAL | 0.14: `type Item;` in a trait, `S.Item`, `[S: Source, S.Item: Show]`, and `for` over a type with `@std/iter`'s `Source` |
 | `trait-objects` | EXPERIMENTAL | 0.14: `dyn Trait` and `dyn Trait(value)` |
 | `mutation` | STABLE 1.0 | |
 | `while` | STABLE 1.0 | |
@@ -1361,7 +1361,7 @@ that exists but cannot be read is `N0407`.
 | `@std/binary` | (Gate 2) `Writer` and `Reader` over `Bytes`, the same bytes for the same values everywhere: `binary_writer()`, `binary_put_u8`, `binary_put_u16_le`, `binary_put_u16_be`, `binary_put_u32_le`, `binary_put_u32_be`, `binary_put_u64_le`, `binary_put_u64_be`, `binary_put_i64_le`, `binary_put_i64_be`, `binary_put_f64_le`, `binary_put_f64_be`, `binary_put_varint` (LEB128), `binary_put_zigzag`, `binary_put_raw`, `binary_put_bytes` and `binary_put_str` (a varint length first), `binary_len`, `binary_finish`; `binary_reader(data)`, `binary_get_u8`, `binary_get_u16_le`, `binary_get_u16_be`, `binary_get_u32_le`, `binary_get_u32_be`, `binary_get_u64_le`, `binary_get_u64_be`, `binary_get_i64_le`, `binary_get_i64_be`, `binary_get_f64_le`, `binary_get_f64_be`, `binary_get_varint`, `binary_get_zigzag`, `binary_get_raw(r, n)`, `binary_get_bytes`, `binary_get_str` — each a `Result[_, Str]` naming what was short or wrong and the byte where — `binary_position`, `binary_remaining` |
 | `@std/env` | (Gate 2) `env_get(io, name) -> Option[Str]`, `env_vars(io) -> Strs` (`NAME=value`, the environment's order) — each `! { io }` |
 | `@std/error` | (Gate 2) `Error { message, context: Vec[Str] }`: `error_new(message)`, `error_context(e, doing)`, `error_from_io(e)`, `error_io_result[T](r: Result[T, IoError]) -> Result[T, Error]`, `error_show(e)` (what the program was doing, outermost first, then what went wrong) — each pure |
-| `@std/iter` | (0.14, a preview outside the 1.0 surface) `Source`, the trait `for` iterates a type of the program's own by: `type Item;` and `fn next(self: Self) -> Option[Self.Item]` (*Associated types*) |
+| `@std/iter` | (0.14, a preview outside the 1.0 surface) `Source`, the trait `for` iterates a type of the program's own by: `type Item;` and `fn next(self: Self) -> Option[Self.Item]` (*Associated types*). `source_collect(s)` is every value it has left, `source_take(s, n)` a source of the first `n`, and `source_zip(a, b)` one of pairs until either ends |
 | `@std/snapshot` | (0.14, a preview outside the 1.0 surface) `snapshot(out, name, text) -> Int`, a text a test makes, held to the one accepted before (*Tests and benchmarks*) |
 | `@std/supervise` | (0.12.0) supervisors over *Supervision*'s built-ins: `ChildSpec` (`sup_child`, `sup_transient`, `sup_temporary`: an id, a `TaskStart`, a restart policy), `Strategy` (`OneForOne`, `OneForAll`, `RestForOne`), `Intensity` (at most `max_restarts` in `period_ms`; `sup_default_intensity()` 3 in 5,000), `sup_run(tasks, time, s, strategy, limits, children)` (runs in the caller's task until `sup_stop`; past the intensity it stops its children in reverse order and fails with `N0418`, which its own supervisor sees), `sup_new`, `sup_start_child`, `sup_stop`, `sup_reporting` and `SupEvent`, and `TaskExit` with `sup_exit`, `sup_await` and `sup_exit_show` (its words). A preview: outside `library/std/API-1.0`, its API may still change before 1.0 |
 
@@ -1582,10 +1582,11 @@ fn all[S: Source](s: S) -> Vec[S.Item] {
 
 | | |
 | --- | --- |
-| **Declaring** | `type Item;` in the trait, beside its methods, each name once (`N0203`). It has no default and requires nothing (`N0101`). `type` is a word only there and in an impl, before a name |
+| **Declaring** | `type Item;` in the trait, beside its methods, each name once (`N0203`). It has no default, and the trait requires nothing of it (`N0101`): a function or an impl may. `type` is a word only there and in an impl, before a name |
 | **Giving** | `type Item = Int;` in the impl: each of the trait's once, and no others (`N0602`, `N0203`, `N0603`). The impl of a generic type may use its parameters, `type Item = T;`, and the associated types of what they require: `impl[S: Source] Source for Every[S] { type Item = S.Item; … }`. A public impl gives no private type (`N0337`) |
 | **Naming one** | `S.Item` where `S` is a type parameter of the function or impl that requires a trait with it, and `Self.Item` in the trait and its impls. Of any other type it is `N0305`: for a `Count`, write `Int`. What a parameter requires may name those of a parameter written before it, `[S: Source, C: Conv[S.Item]]`. A record's or enum's parameter requires nothing, so its fields name none |
-| **In a generic function** | `S.Item` is a type of its own: equal to itself, to no other, and not to another parameter's. Nothing is known of it, as of a `T` with no bound: no `==`, no method, no text. Take a function that does what is needed: `f: fn(S.Item) -> Str` |
+| **In a generic function** | `S.Item` is a type of its own: equal to itself, to no other, and not to another parameter's. Nothing else is known of it, as of a `T` with no bound: no `==`, no method, no text |
+| **Requiring something of it** | `[S: Source, S.Item: Show]`, after `S`, in a function or an impl: one trait, or `Equality`, as for a parameter. Then a value of it has the trait's methods, or `==`, and a call whose `S` gives another type is refused (`N0364`). An associated type the trait has not is `N0305`, two requirements of one `N0350`, and a trait that has associated types of its own `N0101`. What is required may name the parameter's associated types and those before it: `S.Item: Into[S.Item]` |
 | **At a call** | it is what the impl for `S` gives. An argument never settles it: once `S` is known the argument must agree (`N0355`, `N0300`), whichever comes first. Written type arguments are those the function declares, without it (`N0353`) |
 | **Coherence** | as before, by the trait, its arguments and the type: two impls that give different types are two impls (`N0600`). `Conv[S.Item]` and `Conv[Int]` for one generic type are refused, since some source gives `Int` |
 | **Trait objects** | a trait with an associated type cannot be one (`N0642`): what it is would differ from object to object |
@@ -3888,12 +3889,12 @@ at the moment most was, and all that was allocated; the word says which of them 
 - **Each block is C's own.** A plain build hands out small blocks from Nazm's pool, so it may hold a little more than is shown.
 - **A long run** is noted to its end: as the room fills, samples come to be further apart.
 
-Samples are taken on macOS and Linux, from the LLVM backend's builds. They are estimates: a function with 100 samples of 1,000 had
+Samples are taken on macOS, Linux and Windows, from the LLVM backend's builds. They are estimates: a function with 100 samples of 1,000 had
 ten per cent of the time, give or take two. A program built by `nazm build` has none of this in it.
 
 ### What is left of a crash
 
-A program built with `nazm build --crash-reports` (0.14, unstable; macOS and Linux, `--release` too) writes one small file when it ends by an
+A program built with `nazm build --crash-reports` (0.14, unstable; macOS, Linux and Windows, `--release` too) writes one small file when it ends by an
 error or a fault, if the variable `NAZM_CRASH_REPORT` names a folder when it starts: `FOLDER/PROGRAM-PID.json`, one `nazm.crash/1`. It then ends as it would have,
 with the same message and status. Without the variable it writes nothing, and a program built without the option has none of this in it.
 
@@ -3913,14 +3914,17 @@ program shop, aarch64-apple-darwin
 
 - **PROGRAM is the same build.** Another is refused, since its names would be wrong. A `--release` build has no names in it: keep `OUTPUT.symbols`, which is made beside it.
 - **Faults are C's**, or come of `unsafe` code: memory that is not the program's, a stack C has used up, `abort`. C's own calls are followed as far as it keeps frame pointers.
+- **On Windows** a fault has the name its signal has elsewhere (`SIGSEGV` for an access violation or a stack C has used up). One that C code has a handler for is left to it. C that
+  uses up the stack of a pooled task ends the program without a report, as the system has no room to ask for one; under `NAZM_SCHEDULER=threads` there is one. The folder's name
+  is read in the system's code page.
 - **A failure in a task** has the task's calls. Where every task waits (`N0417`) there are none.
 - What `--opt-level` inlined counts as its caller's. A program that runs out of memory, or is killed, leaves no report.
 - It is the person who runs the program that asks, so no authority of `main`'s is needed. Under `--sandbox` the folder must be one the program may write.
 
 ### What a running program's tasks do
 
-A program built with `nazm build --tasks-on-signal` (0.14, unstable; macOS and Linux) lists its tasks on standard error when it is sent
-`SIGQUIT` — `Ctrl-\` in a terminal, `kill -QUIT PID` from elsewhere — and goes on:
+A program built with `nazm build --tasks-on-signal` (0.14, unstable; macOS, Linux and Windows) lists its tasks on standard error when it is sent
+`SIGQUIT` — `Ctrl-\` in a terminal, `kill -QUIT PID` from elsewhere — or, on Windows, `Ctrl-Break`, and goes on:
 
 ```text
 nazm: 8 tasks have started and not ended
@@ -3931,7 +3935,7 @@ nazm: 8 tasks have started and not ended
 ```
 
 Tasks of one function that wait at one place are one line, those that wait longest first, 128 lines at most. `a closure` is a task started from a closure. Under
-`NAZM_SCHEDULER=threads` a task that sleeps is shown as one in a call to the system. Without the option `SIGQUIT` ends the program, and nothing of this is in it.
+`NAZM_SCHEDULER=threads` a task that sleeps is shown as one in a call to the system. Without the option `SIGQUIT` or `Ctrl-Break` ends the program, and nothing of this is in it.
 
 ### Checks while a program runs
 

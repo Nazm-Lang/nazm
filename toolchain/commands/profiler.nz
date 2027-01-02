@@ -29,12 +29,12 @@ pub fn profile_cli() -> Cli {
     cli_possible(c, backend, "llvm,nazm")
     let level = cli_option(c, "", "opt-level", "LEVEL", false, "2", true, "As `nazm build --opt-level`. What is inlined counts as its caller's; `0` inlines nothing", "")
     cli_vkind(c, level, 3)
-    let time = cli_flag(c, "", "sample", "Note about 99 times a second of a thread's time where it is, and who called it. macOS and Linux", "")
+    let time = cli_flag(c, "", "sample", "Note about 99 times a second of a thread's time where it is, and who called it. macOS, Linux and Windows", "")
     cli_option(c, "", "flame", "FILE", false, "", false, "A flame graph of the time, or with `--heap` of the memory: one SVG file", "")
     cli_option(c, "", "folded", "FILE", false, "", false, "One line for each chain of calls and its samples, or with `--heap` its bytes, as `flamegraph.pl` and speedscope read", "")
     cli_list(c, "", "link", "OBJECT", "", "As `nazm build --link`: an object or library that defines the C functions the program calls", "")
     let heap = cli_option(c, "", "heap", "WHAT", false, "", false, "Note who allocates memory, one allocation in about 512 KiB. Both are in the report; WHAT is what the "
-            + "pictures show: `held` at the moment most was, or all that was `allocated`. macOS and Linux", "")
+            + "pictures show: `held` at the moment most was, or all that was `allocated`. macOS, Linux and Windows", "")
     cli_possible(c, heap, "held,allocated")
     cli_conflicts(c, heap, time)
     c
@@ -149,7 +149,44 @@ fn elf_symbols(b: Bytes) -> Symbols {
     in_order(at, names, end - base)
 }
 
-pub fn symbols_of(b: Bytes) -> Symbols { if word(b, 0, 4) == 4277009103 { macho_symbols(b) } else if word(b, 0, 4) == 1179403647 { elf_symbols(b) } else { Symbols(starts: ints_new(), names: strs_new(), end: 0) } }
+// A Windows executable's: the functions of its COFF symbol table, whose places are within their sections.
+fn coff_symbols(b: Bytes) -> Symbols {
+    let at = ints_new()
+    let names = strs_new()
+    let pe = word(b, 60, 4)
+    let sections = pe + 24 + word(b, pe + 20, 2)
+    let many = word(b, pe + 6, 2)
+    let mut end = 0
+    let runs = ints_new()
+    for i in 0..many {
+        let s = sections + i * 40
+        let code = (word(b, s + 36, 4) / 536870912) % 2 == 1
+        ints_push(runs, if code { word(b, s + 12, 4) } else { 0 - 1 })
+        if code { end = larger(end, word(b, s + 12, 4) + word(b, s + 8, 4)) }
+    }
+    let table = word(b, pe + 12, 4)
+    let count = if table == 0 { 0 } else { word(b, pe + 16, 4) }
+    let strings = table + count * 18
+    let mut i = 0
+    while i < count {
+        let y = table + i * 18
+        let sect = word(b, y + 12, 2)
+        if word(b, y + 14, 2) == 32 && sect >= 1 && sect <= many && ints_get(runs, sect - 1) >= 0 {
+            ints_push(at, ints_get(runs, sect - 1) + word(b, y + 8, 4))
+            // A name of eight letters or fewer is in the entry itself.
+            strs_push(names, if word(b, y, 4) == 0 { name_at(b, strings + word(b, y + 4, 4)) } else { short_name(b, y) })
+        }
+        i += 1 + b8(b, y + 17)
+    }
+    in_order(at, names, end)
+}
+fn short_name(b: Bytes, at: Int) -> Str {
+    let mut n = 0
+    while n < 8 && b8(b, at + n) != 0 { n += 1 }
+    bytes_to_str(bytes_slice(b, at, at + n))
+}
+
+pub fn symbols_of(b: Bytes) -> Symbols { if word(b, 0, 4) == 4277009103 { macho_symbols(b) } else if word(b, 0, 4) == 1179403647 { elf_symbols(b) } else if word(b, 0, 2) == 23117 { coff_symbols(b) } else { Symbols(starts: ints_new(), names: strs_new(), end: 0) } }
 
 // The function that holds the place `off`, or -1 outside them all.
 pub fn holding(s: Symbols, off: Int) -> Int {
@@ -585,12 +622,12 @@ pub fn profile_command(io: IoCap, proc: ProcessCap, sp: SpawnCap, v: VouchCap, t
     let heap = cli_present(c, 8)
     let sample = heap || cli_present(c, 4) || cli_present(c, 5) || cli_present(c, 6)
     if sample && backend != "llvm" { return stop(io, "", "samples need `--backend llvm`: Nazm's own code generator keeps no frame pointers", 5) }
-    if sample && !sampler_target(bd_host()) { return stop(io, "", "samples are taken on macOS and Linux so far; without them the counts are printed", 5) }
+    if sample && !sampler_target(bd_host()) { return stop(io, "", "samples are taken on macOS, Linux and Windows (x86_64); without them the counts are printed", 5) }
     let driver = str_vouch(tc_own_path(io, proc, sp))
     if driver == "" { return stop(io, "", "cannot find this executable: no such file or directory (os error 2)", 4) }
     let dir = os_mkdtemp(ut_temp_dir(io))
     if str_len(dir) == 0 { return stop(io, "", "a scratch directory could not be made", 4) }
-    let exe = dir + "/profiled"
+    let exe = dir + "/profiled" + if text_contains(bd_host(), "-windows-") { ".exe" } else { "" }
     let build = ["build", "--backend", backend, "--opt-level", cli_value(c, 3), file, "-o", exe]
     if sample {
         strs_push(build, "--sample")
