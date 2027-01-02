@@ -13,3 +13,42 @@ pub trait Source {
     /// The next value, or `None` when there are no more.
     fn next(self: Self) -> Option[Self.Item];
 }
+
+/// Every value `s` has left, in order.
+pub fn source_collect[S: Source](s: S) -> Vec[S.Item] {
+    let out: Vec[S.Item] = []
+    for x in s { vec_push(out, x) }
+    out
+}
+
+/// What `source_take` makes: at most so many values of another source.
+pub struct SourceTake[S] { of: S, left: Cell[Int] }
+
+impl [S: Source] Source for SourceTake[S] {
+    type Item = S.Item;
+    fn next(self: Self) -> Option[S.Item] {
+        let n = cell_get(self.left)
+        if n <= 0 { return None }
+        cell_set(self.left, n - 1)
+        self.of.next()
+    }
+}
+
+/// The first `n` values of `s`, or all it has where they are fewer. `s` is asked for no more than that.
+pub fn source_take[S: Source](s: S, n: Int) -> SourceTake[S] { SourceTake[S](of: s, left: cell_new(n)) }
+
+/// What `source_zip` makes: the values of two sources, in pairs.
+pub struct SourceZip[A, B] { first: A, second: B }
+
+impl [A: Source, B: Source] Source for SourceZip[A, B] {
+    type Item = (A.Item, B.Item);
+    fn next(self: Self) -> Option[(A.Item, B.Item)] {
+        match self.first.next() {
+            Some(x) => match self.second.next() { Some(y) => Some((x, y)), None => None },
+            None => None,
+        }
+    }
+}
+
+/// The first of `a` with the first of `b`, and so on until either has no more. Where `b` ends first, one more of `a` was taken.
+pub fn source_zip[A: Source, B: Source](a: A, b: B) -> SourceZip[A, B] { SourceZip[A, B](first: a, second: b) }

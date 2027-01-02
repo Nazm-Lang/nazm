@@ -6037,6 +6037,45 @@ fn sd_m_iter() -> Str {
     strs_push(l, "    /// The next value, or `None` when there are no more.");
     strs_push(l, "    fn next(self: Self) -> Option[Self.Item];");
     strs_push(l, "}");
+    strs_push(l, "");
+    strs_push(l, "/// Every value `s` has left, in order.");
+    strs_push(l, "pub fn source_collect[S: Source](s: S) -> Vec[S.Item] {");
+    strs_push(l, "    let out: Vec[S.Item] = []");
+    strs_push(l, "    for x in s { vec_push(out, x) }");
+    strs_push(l, "    out");
+    strs_push(l, "}");
+    strs_push(l, "");
+    strs_push(l, "/// What `source_take` makes: at most so many values of another source.");
+    strs_push(l, "pub struct SourceTake[S] { of: S, left: Cell[Int] }");
+    strs_push(l, "");
+    strs_push(l, "impl [S: Source] Source for SourceTake[S] {");
+    strs_push(l, "    type Item = S.Item;");
+    strs_push(l, "    fn next(self: Self) -> Option[S.Item] {");
+    strs_push(l, "        let n = cell_get(self.left)");
+    strs_push(l, "        if n <= 0 { return None }");
+    strs_push(l, "        cell_set(self.left, n - 1)");
+    strs_push(l, "        self.of.next()");
+    strs_push(l, "    }");
+    strs_push(l, "}");
+    strs_push(l, "");
+    strs_push(l, "/// The first `n` values of `s`, or all it has where they are fewer. `s` is asked for no more than that.");
+    strs_push(l, "pub fn source_take[S: Source](s: S, n: Int) -> SourceTake[S] { SourceTake[S](of: s, left: cell_new(n)) }");
+    strs_push(l, "");
+    strs_push(l, "/// What `source_zip` makes: the values of two sources, in pairs.");
+    strs_push(l, "pub struct SourceZip[A, B] { first: A, second: B }");
+    strs_push(l, "");
+    strs_push(l, "impl [A: Source, B: Source] Source for SourceZip[A, B] {");
+    strs_push(l, "    type Item = (A.Item, B.Item);");
+    strs_push(l, "    fn next(self: Self) -> Option[(A.Item, B.Item)] {");
+    strs_push(l, "        match self.first.next() {");
+    strs_push(l, "            Some(x) => match self.second.next() { Some(y) => Some((x, y)), None => None },");
+    strs_push(l, "            None => None,");
+    strs_push(l, "        }");
+    strs_push(l, "    }");
+    strs_push(l, "}");
+    strs_push(l, "");
+    strs_push(l, "/// The first of `a` with the first of `b`, and so on until either has no more. Where `b` ends first, one more of `a` was taken.");
+    strs_push(l, "pub fn source_zip[A: Source, B: Source](a: A, b: B) -> SourceZip[A, B] { SourceZip[A, B](first: a, second: b) }");
     str_concat(str_join(l, str_from_byte(10)), str_from_byte(10))
 }
 

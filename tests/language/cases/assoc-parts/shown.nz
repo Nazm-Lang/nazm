@@ -1,0 +1,21 @@
+// What `assoc-requires.nz` takes from another module: a requirement on an associated type in a function and in an impl.
+use "@std/iter"
+
+pub trait Shown { fn shown(self: Self) -> Str; }
+
+impl Shown for Int { fn shown(self: Int) -> Str { f"<{self}>" } }
+
+pub fn shown[S: Source, S.Item: Shown](s: S) -> Str {
+    let mut out = ""
+    for x in s { out = out + x.shown() }
+    out
+}
+
+pub struct Wrapped[S] { of: S }
+
+pub fn wrapped[S](of: S) -> Wrapped[S] { Wrapped[S](of: of) }
+
+impl [S: Source] Source for Wrapped[S] {
+    type Item = S.Item;
+    fn next(self: Self) -> Option[S.Item] { self.of.next() }
+}

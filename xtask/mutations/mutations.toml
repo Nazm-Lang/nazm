@@ -22809,6 +22809,66 @@ no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.
 judged_by = "tests/language/run.sh NAZM assoc-modules"
 
 [[mutation]]
+name = "assoc-requires-impl"
+why = "an impl applies whatever its parameters' associated types have"
+file = "compiler/sema.nz"
+find = '''        if req != 0 - 1 {
+            let args = impl_args(c, im, ty);'''
+replace = '''        if false {
+            let args = impl_args(c, im, ty);'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM assoc-requires-refused"
+
+[[mutation]]
+name = "assoc-requires-whose"
+why = "what the associated type of one parameter must have is asked of another's"
+file = "compiler/sema.nz"
+find = '''if ints_get(hp, h) == i && strs_get(c.trin, ints_get(c.trif, tr) + ints_get(hk, h)) == name'''
+replace = '''if strs_get(c.trin, ints_get(c.trif, tr) + ints_get(hk, h)) == name'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM assoc-requires"
+
+[[mutation]]
+name = "assoc-requires-twice"
+why = "the second of two requirements of one associated type replaces the first without a word"
+file = "compiler/sema.nz"
+find = '''if index_of(asked, found) >= 0 {'''
+replace = '''if false {'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM assoc-requires-refused"
+
+[[mutation]]
+name = "assoc-requires-nested"
+why = "an associated type may be required to have a trait whose own associated types nothing settles"
+file = "compiler/sema.nz"
+find = '''if b >= 0 && ints_get(c.trnt, tr_def(c, b)) > 0 {'''
+replace = '''if false {'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM assoc-requires-refused"
+
+[[mutation]]
+name = "assoc-requires-private"
+why = "a public function may require a private type of an associated type"
+file = "compiler/sema.nz"
+find = '''                while k < ints_get(c.fntpc, id) {
+                    let b = ints_get(c.tpbound'''
+replace = '''                while k < ints_len(tps) {
+                    let b = ints_get(c.tpbound'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM assoc-requires-refused"
+
+[[mutation]]
+name = "assoc-requires-interface"
+why = "what an associated type must have is not in the interface"
+file = "compiler/sema.nz"
+find = '''    while k < ints_get(c.fntpc, f) {
+        let b = ints_get(c.tpbound'''
+replace = '''    while k < n {
+        let b = ints_get(c.tpbound'''
+no_killer = "observed by `tests/language/run.sh`, which `xtask/tests/nazm_tools.rs` runs with the tools it builds; verified by applying the mutant by hand, 2027-01-02 (openspec/changes/language-step-9/tasks.md)"
+judged_by = "tests/language/run.sh NAZM assoc-interface"
+
+[[mutation]]
 name = "assoc-of-an-argument"
 why = "a build gives a generic type's impl no associated types of its arguments"
 file = "toolchain/pipeline/traits.nz"

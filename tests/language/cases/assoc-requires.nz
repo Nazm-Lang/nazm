@@ -1,0 +1,82 @@
+// What an associated type must have: `[S: Source, S.Item: Show]`, in functions and in impls.
+use "@std/iter"
+use "@std/hash"
+use "assoc-parts/shown.nz"
+
+trait Show { fn show(self: Self) -> Str; fn twice(self: Self) -> Str { self.show() + self.show() } }
+trait Into[T] { fn into(self: Self) -> T; }
+trait Sized { fn size(self: Self) -> Int; }
+
+impl Show for Int { fn show(self: Int) -> Str { int_to_str(self) } }
+impl Show for Str { fn show(self: Str) -> Str { "'" + self + "'" } }
+impl Into[Str] for Int { fn into(self: Int) -> Str { "#" + int_to_str(self) } }
+
+struct Point { x: Int, y: Int }
+impl Show for Point { fn show(self: Point) -> Str { f"({self.x}, {self.y})" } }
+
+struct List2[T] { items: Vec[T], at: Cell[Int] }
+fn list[T](items: Vec[T]) -> List2[T] { List2[T](items: items, at: cell_new(0)) }
+
+impl [T] Source for List2[T] {
+    type Item = T;
+    fn next(self: Self) -> Option[T] {
+        let i = cell_get(self.at)
+        if i >= vec_len(self.items) { return None }
+        cell_set(self.at, i + 1)
+        Some(vec_get(self.items, i))
+    }
+}
+
+fn show_all[S: Source, S.Item: Show](s: S) -> Str {
+    let mut out = ""
+    for x in s { out = out + x.show() + " " + x.twice() + ";" }
+    out
+}
+
+fn has[S: Source, S.Item: Equality](s: S, want: S.Item) -> Bool {
+    for x in s { if x == want { return true } }
+    false
+}
+
+// Equality of what two give, and a requirement that names an associated type.
+fn strs_of[S: Source, S.Item: Into[R], R](s: S, like: R) -> Vec[R] {
+    let out: Vec[R] = []
+    for x in s { vec_push(out, x.into()) }
+    out
+}
+
+fn hashed[S: Source, S.Item: Hash](s: S) -> Int {
+    let mut n = 0
+    for x in s { if x.hash() == x.hash() { n += 1 } }
+    n
+}
+
+// Two parameters, each with what its own must have; one passes what it has on.
+fn both[A: Source, A.Item: Show, B: Source, B.Item: Show](a: A, b: B) -> Str { show_all(a) + "|" + show_all(b) }
+fn later[A: Source, B: Source, A.Item: Show, B.Item: Equality](a: A, b: B, x: B.Item) -> Str { f"{show_all(a)}{has(b, x)}" }
+
+// An impl for what gives things that can be shown.
+struct Boxed[S] { of: S }
+fn boxed[S](of: S) -> Boxed[S] { Boxed[S](of: of) }
+impl [S: Source, S.Item: Show] Show for Boxed[S] { fn show(self: Boxed[S]) -> Str { "[" + show_all(self.of) + "]" } }
+
+fn main() -> Int {
+    println(show_all(list([1, 2, 3])))
+    println(show_all(list([Point(x: 1, y: 2)])))
+    println(has(list(["a", "b"]), "b"))
+    println(has(list([Point(x: 1, y: 2)]), Point(x: 1, y: 3)))
+    println(strs_of(list([7, 8]), "").len())
+    println(hashed(list([Point(x: 1, y: 2), Point(x: 3, y: 4)])))
+    println(both(list([1]), list(["x"])))
+    println(later(list([5]), list([6]), 6))
+    println(boxed(list([1, 2])).show())
+    // Across modules, and what `@std/iter` has.
+    println(shown(list([1, 2, 3])))
+    println(shown(source_take(list([1, 2, 3]), 2)))
+    println(shown(wrapped(source_take(list([1, 2, 3]), 1))))
+    for (n, s) in source_zip(list([1, 2, 3]), list(["a", "b"])) { println(f"{n}{s}") }
+    println(source_collect(source_take(list([1]), 5)).len())
+    println(has(source_zip(list([1]), list(["a"])), (1, "a")))
+    println(show_all(list([boxed(list(["in"]))])))
+    0
+}

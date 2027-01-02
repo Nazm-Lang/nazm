@@ -309,6 +309,8 @@ pub struct Ck {
     imfn: Ints,
     // What each parameter of an impl of a generic type requires (R1b, L11b), a run of `imreq`:
     // -1 nothing, -2 `Equality`, else a trait. Empty for an impl of a type that is not generic.
+    // `imhr` is the same for its associated types, beside `imhp`.
+    imhr: Ints,
     imrf: Ints,
     imrc: Ints,
     imreq: Ints,
@@ -2048,7 +2050,7 @@ fn new_ck(t: Tree) -> Ck {
             trname: strs_new(), trmod: ints_new(), trns: ints_new(), trne: ints_new(), trpub: ints_new(), trmf: ints_new(), trmc: ints_new(),
             trpf: ints_new(), trnp: ints_new(), trif: ints_new(), trnt: ints_new(), trin: strs_new(), trpn: strs_new(), rfdef: ints_new(), rfaf: ints_new(), rfac: ints_new(), rfargs: ints_new(),
             tmname: strs_new(), tmns: ints_new(), tmne: ints_new(), tmpf: ints_new(), tmpc: ints_new(), tmret: ints_new(), tmeff: ints_new(), tmdef: ints_new(),
-            imtrait: ints_new(), imref: ints_new(), imnm: strs_new(), imif: ints_new(), imit: ints_new(), imhf: ints_new(), imhc: ints_new(), imhp: ints_new(), imhk: ints_new(), imty: ints_new(), immod: ints_new(), imis: ints_new(), imie: ints_new(), imff: ints_new(), imfn: ints_new(), imrf: ints_new(), imrc: ints_new(), imreq: ints_new(),
+            imtrait: ints_new(), imref: ints_new(), imnm: strs_new(), imif: ints_new(), imit: ints_new(), imhf: ints_new(), imhc: ints_new(), imhp: ints_new(), imhk: ints_new(), imhr: ints_new(), imty: ints_new(), immod: ints_new(), imis: ints_new(), imie: ints_new(), imff: ints_new(), imfn: ints_new(), imrf: ints_new(), imrc: ints_new(), imreq: ints_new(),
             hds: ints_new(), hde: ints_new(), htr: ints_new(), hty: ints_new(), hnm: strs_new(), hitf: ints_new(), hit: ints_new(), fisf: ints_new(), fisn: strs_new(), fist: ints_new(), fnmeth: ints_new(), tpbound: ints_new(), tphp: ints_new(), tphk: ints_new(),
             tsname: strs_new(), tsid: ints_new(), bfn: ints_new(), bty: ints_new(), bnm: strs_new(), bshr: ints_new(), sbid: ints_new(),
             fnpb: ints_new(), capcl: ints_new(), capbd: ints_new(), capat: ints_new(), fbf: ints_new(), fbc: ints_new(), fbl: ints_new(), fcf: ints_new(), fcc: ints_new(), fcl: ints_new(), clid: ints_new(), clty: ints_new(), mvar: sm_new(), mclo: sm_new(), crfn: ints_new(), crb: ints_new(), mzero: sm_new(), mtyn: sm_new(), mwty: sm_new(), marr: sm_new(), mfor: sm_new(), llabel: strs_new(), mout: sm_new(), labat: ints_new(), mlab: sm_new(), labnow: ints_new(), mgive: sm_new(), ngive: [0], mcons: sm_new(), msite: sm_new(),
@@ -2923,7 +2925,7 @@ fn declare_types(c: Ck, m: Int) -> Int {
         let ns = fld(c, r, "name_span");
         if refuse_type_name(c, m, name, ns) == false {
             declared_type_params(c, r);
-            requirements(c, r, false, 0, strs_new(), ints_new(), ints_new());
+            requirements(c, r, false, 0, strs_new(), ints_new(), ints_new(), ints_new());
             ints_push(c.rlog, 0 - 1 - strs_len(c.rname));
             strs_push(c.rname, name);
             ints_push(c.rmod, m);
@@ -2945,7 +2947,7 @@ fn declare_types(c: Ck, m: Int) -> Int {
         let ns = fld(c, e, "name_span");
         if refuse_type_name(c, m, name, ns) == false {
             declared_type_params(c, e);
-            requirements(c, e, false, 0, strs_new(), ints_new(), ints_new());
+            requirements(c, e, false, 0, strs_new(), ints_new(), ints_new(), ints_new());
             ints_push(c.elog, 0 - 1 - strs_len(c.ename));
             strs_push(c.ename, name);
             ints_push(c.emod, m);
@@ -3063,6 +3065,7 @@ fn trait_params(c: Ck, t: Int, tps: Ints) -> Int {
             err(c, "N0101", fld(c, unwrap(c, p, "requires"), "span"), "a requirement on a trait's type parameter is not supported yet",
                     "require the capability where it is used: a function can say `fn f[T: Show, P: Into[T]](p: P) -> Str`");
         }
+        refuse_items(c, p, "a trait's");
         k = k + 1;
     }
     0
@@ -3110,7 +3113,7 @@ fn declared_type_params(c: Ck, decl: Int) -> Int {
 // What a declaration's type parameters require (`declared_requirements`): only a function's may
 // (N0101 otherwise), and only `Equality` while no trait is in scope (N0365). A function's are
 // recorded against its parameters' run; `pn` and `pt` are its type parameters, which a trait's arguments may name.
-fn requirements(c: Ck, decl: Int, function: Bool, id: Int, pn: Strs, pt: Ints, hp: Ints) -> Int {
+fn requirements(c: Ck, decl: Int, function: Bool, id: Int, pn: Strs, pt: Ints, hp: Ints, hk: Ints) -> Int {
     let params = kids(c, decl, "type_params");
     let mut i = 0;
     while i < ints_len(params) {
@@ -3131,9 +3134,84 @@ fn requirements(c: Ck, decl: Int, function: Bool, id: Int, pn: Strs, pt: Ints, h
                 if bound == 0 - 2 { ints_set(c.tpeq, ints_get(c.fntpf, id) + i, 1); }
             }
         }
+        if function == false { refuse_items(c, p, "a record's or an enum's"); }
         i = i + 1;
     }
+    if function {
+        let first = ints_get(c.fntpf, id) + ints_len(params);
+        let asked = item_bounds(c, params, pn, pt, hp, hk, c.d, true);
+        i = 0;
+        while i < ints_len(asked) {
+            if ints_get(asked, i) >= 0 { ints_set(c.tpbound, first + i, ints_get(asked, i)); }
+            if ints_get(asked, i) == 0 - 2 { ints_set(c.tpeq, first + i, 1); }
+            i = i + 1;
+        }
+    }
     0
+}
+
+// The requirements written of a type parameter's associated types; only one that has any holds the field.
+fn items_asked(c: Ck, p: Int) -> Ints {
+    let f = fld(c, p, "items");
+    if f < 0 { return ints_new(); }
+    sx_items(c.t, f)
+}
+
+fn refuse_items(c: Ck, p: Int, whose: Str) -> Int {
+    let items = items_asked(c, p);
+    if ints_len(items) == 0 { return 0; }
+    err(c, "N0101", fld(c, ints_get(items, 0), "span"), cat3("a requirement on ", whose, " type parameter is not supported yet"),
+            "require it where it is used: `fn show_all[S: Source, S.Item: Show](s: S)`");
+    0
+}
+
+// What each associated type of the type parameters `tps` must have, as `item_params` lists them on `hp` and `hk`: a trait as it is
+// applied, -2 for `Equality`, or -1 (`[S: Source, S.Item: Show]`). Each once, and of an associated type the parameter has.
+fn item_bounds(c: Ck, tps: Ints, pn: Strs, pt: Ints, hp: Ints, hk: Ints, d: Diags, note: Bool) -> Ints {
+    let out = ints_new();
+    while ints_len(out) < ints_len(hp) { ints_push(out, 0 - 1); }
+    let mut i = 0;
+    while i < ints_len(tps) {
+        let p = ints_get(tps, i);
+        let items = items_asked(c, p);
+        let tr = trait_required(c, p);
+        let asked = ints_new();
+        let mut k = 0;
+        while k < ints_len(items) {
+            let it = ints_get(items, k);
+            let span = fld(c, it, "span");
+            let name = fname_of(c, it, "name");
+            let mut h = 0;
+            let mut found = 0 - 1;
+            while h < ints_len(hp) {
+                if ints_get(hp, h) == i && strs_get(c.trin, ints_get(c.trif, tr) + ints_get(hk, h)) == name { found = h; }
+                h = h + 1;
+            }
+            if found < 0 {
+                item_unknown(c, cat3(fname_of(c, p, "name"), ".", name), pn, span, d);
+            } else {
+                let req = fld(c, it, "requires");
+                let rs = fld(c, req, "span");
+                if index_of(asked, found) >= 0 {
+                    dg_error(d, "N0350", sps(c, span), spe(c, span), cat3("what `", cat3(fname_of(c, p, "name"), ".", name), "` must have is written twice"), "",
+                            "a type parameter and its associated types require one thing each");
+                } else {
+                    ints_push(asked, found);
+                    let b = required(c, req, names_before(pn, hp, ints_len(tps), i + 1), pt, d);
+                    if b >= 0 && ints_get(c.trnt, tr_def(c, b)) > 0 {
+                        dg_error(d, "N0101", sps(c, rs), spe(c, rs), cat3("an associated type cannot be required to have `", fname_of(c, req, "name"), "` yet, which has associated types of its own"), "",
+                                "make it a type parameter: `fn f[T: Source, S: Gives[T]](s: S)`");
+                    } else {
+                        if b >= 0 && note { sm_put(c.mtrm, sps(c, rs), spe(c, rs), tr_def(c, b)); }
+                        ints_set(out, found, b);
+                    }
+                }
+            }
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    out
 }
 
 // What the requirement `req` of a type parameter asks for: a trait as it is applied, -2 for `Equality`, or -1 having said in
@@ -3472,7 +3550,7 @@ fn item_unknown(c: Ck, name: Str, pnames: Strs, ns: Int, d: Diags) -> Int {
 
 // What to do where more is asked of an associated type than that it is a type.
 fn item_opaque(shown: Str) -> Str {
-    cat3("an associated type requires nothing, so nothing else is known of it here: take a function that does what is needed, `f: fn(", shown, ") -> Str`")
+    cat5("nothing else is known of an associated type: say what it must have after its parameter, `", shown, ": Show` or `", shown, str_concat(": Equality`, or take a function that does what is needed, `f: fn(", str_concat(shown, ") -> Str`")))
 }
 
 fn str_index_of_dot(s: Str) -> Int {
@@ -5470,6 +5548,12 @@ fn register_impl(c: Ck, m: Int, im: Int, hdr: Int, functions: Ints) -> Int {
         ints_push(c.imreq, req);
         k = k + 1;
     }
+    let asked = item_bounds(c, tps, pn, pt, hp, hk, said, false);
+    k = 0;
+    while k < ints_len(hp) {
+        ints_push(c.imhr, ints_get(asked, k));
+        k = k + 1;
+    }
     if first >= 0 {
         let mut message = cat5("`", shown, "` already implements `", tname, "`");
         if ints_get(c.imref, first) != applied {
@@ -5678,6 +5762,24 @@ fn satisfies_within(c: Ck, tr: Int, ty: Int, depth: Int) -> Bool {
             if satisfies_within(c, need, a, depth + 1) == false { return false; }
         }
         i = i + 1;
+    }
+    // And of their associated types, which are known once those have what gives them.
+    let mut h = 0;
+    while h < ints_get(c.imhc, im) {
+        let req = ints_get(c.imhr, ints_get(c.imhf, im) + h);
+        if req != 0 - 1 {
+            let args = impl_args(c, im, ty);
+            if ints_len(args) == 0 { return false; }
+            let a = ints_get(args, targc(c, ty) + h);
+            if req == 0 - 2 {
+                if derived(c, a, true) != "" { return false; }
+            } else {
+                let need = ref_at(c, im, req, ty);
+                if need < 0 { return false; }
+                if satisfies_within(c, need, a, depth + 1) == false { return false; }
+            }
+        }
+        h = h + 1;
     }
     true
 }
@@ -5956,7 +6058,7 @@ fn declare_function(c: Ck, m: Int, f: Int, hdr: Int) -> Int {
                 ints_push(c.tphk, ints_get(hk, k));
                 k = k + 1;
             }
-            requirements(c, f, true, id, pn, pt, hp);
+            requirements(c, f, true, id, pn, pt, hp, hk);
             if public {
                 // A public signature naming a private type (`report_private_type`).
                 k = 0;
@@ -5968,11 +6070,13 @@ fn declare_function(c: Ck, m: Int, f: Int, hdr: Int) -> Int {
                 report_private_type(c, ret, sps(c, rts), spe(c, rts), sps(c, ns), spe(c, ns), "function", name);
                 // Nor may what its type parameters require, in a trait's arguments.
                 k = 0;
-                while k < ints_len(tps) {
+                while k < ints_get(c.fntpc, id) {
                     let b = ints_get(c.tpbound, ints_get(c.fntpf, id) + k);
                     if b >= 0 {
                         let args = ref_args(c, b);
-                        let at = fld(c, ints_get(tps, k), "span");
+                        let mut whose = k;
+                        if k >= ints_len(tps) { whose = ints_get(hp, k - ints_len(tps)); }
+                        let at = fld(c, ints_get(tps, whose), "span");
                         let mut a = 0;
                         while a < ints_len(args) {
                             report_private_type(c, ints_get(args, a), sps(c, at), spe(c, at), sps(c, ns), spe(c, ns), "function", name);
@@ -18993,7 +19097,8 @@ fn pi_export(c: Ck, f: Int, name: Str, re: Bool, keys: Strs) -> Str {
     let eq = strs_new();
     let tr = strs_new();
     let mut k = 0;
-    while k < n {
+    // The associated types of its parameters stand after them.
+    while k < ints_get(c.fntpc, f) {
         let b = ints_get(c.tpbound, ints_get(c.fntpf, f) + k);
         if ints_get(c.tpeq, ints_get(c.fntpf, f) + k) == 1 { strs_push(eq, int_to_str(k)); }
         if b >= 0 {

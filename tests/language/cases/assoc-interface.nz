@@ -22,3 +22,16 @@ pub trait Conv[T] {
 }
 
 pub fn first[S: Source, C: Conv[S.Item]](s: S, c: C) -> Option[(C.Out, C.More)] { None }
+
+pub fn all_are[S: Source, S.Item: Equality](s: S, x: S.Item) -> Bool {
+    for y in s { if y != x { return false } }
+    true
+}
+
+pub trait Name { fn name(self: Self) -> Str; }
+
+pub fn names[S: Source, A, S.Item: Name](s: S, a: A) -> Int {
+    let mut n = 0
+    for y in s { n = n + y.name().len() }
+    n
+}

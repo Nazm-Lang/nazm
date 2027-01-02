@@ -97,9 +97,10 @@ found only by reading all of it.
   many methods costs as many allocations; one table a type is a later improvement.
 - Generic traits (0.14; `spec.md`, *Generic traits*): a trait's parameter requires nothing; an impl is in the module of the
   trait or of the type, never of an argument; and no impl settles a type parameter, so where the arguments and the wanted type do not, it is written, `made[Str, Point](p)`.
-- Associated types (0.14; `spec.md`, *Associated types*): one requires nothing, so a generic function can only move an `S.Item`,
-  hand it to a function it was given, or return it; a record's fields cannot name one; no default. `for` over a source calls
-  `next`, which performs no effect, so a source cannot read a file as it goes; no adapters (`map`, `zip`) are provided yet.
+- Associated types (0.14; `spec.md`, *Associated types*): a function or an impl may require one trait of one, and not a trait that
+  has associated types of its own; a record's fields cannot name one; no default. `for` over a source calls
+  `next`, which performs no effect, so a source cannot read a file as it goes; `@std/iter` has `source_collect`, `source_take` and
+  `source_zip`, and no `map` or `filter`: each would hold a function of an `S.Item` in a field.
 - Traits and methods (N78) are nominal: no
   associated constants, generic methods or supertraits; one bound per type parameter; an impl is usable where its
   module is the caller's or one it imports directly. A check against a persisted interface alone,

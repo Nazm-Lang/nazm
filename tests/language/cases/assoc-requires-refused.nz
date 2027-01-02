@@ -1,0 +1,51 @@
+// Where what an associated type must have is refused, and what a call then asks.
+use "@std/iter"
+
+trait Show { fn show(self: Self) -> Str; }
+trait Into[T] { fn into(self: Self) -> T; }
+impl Show for Int { fn show(self: Int) -> Str { int_to_str(self) } }
+
+struct One { v: Str }
+impl Source for One { type Item = Str; fn next(self: One) -> Option[Str] { None } }
+struct Two { v: Int }
+impl Source for Two { type Item = fn(Int) -> Int; fn next(self: Two) -> Option[fn(Int) -> Int] { None } }
+
+fn shows[S: Source, S.Item: Show](s: S) -> Int { 1 }
+
+fn equals[S: Source, S.Item: Equality](s: S) -> Int { 1 }
+
+fn missing[S: Source, S.Other: Show](s: S) -> Int { 1 }
+
+fn nothing[T, T.Item: Show](s: T) -> Int { 1 }
+
+fn twice[S: Source, S.Item: Show, S.Item: Equality](s: S) -> Int { 1 }
+
+fn nested[S: Source, S.Item: Source](s: S) -> Int { 1 }
+
+fn unknown[S: Source, S.Item: Nope](s: S) -> Int { 1 }
+
+fn arity[S: Source, S.Item: Into](s: S) -> Int { 1 }
+
+struct Rec[S: Source, S.Item: Show] { s: S }
+
+trait Tr[S: Source, S.Item: Show] { fn a(self: Self) -> Int; }
+
+struct Box2[S] { of: S }
+impl [S: Source, S.Item: Show] Show for Box2[S] { fn show(self: Box2[S]) -> Str { "" } }
+
+fn more[S: Source, S.Item: Show](s: S, x: S.Item) -> Bool { x == x }
+
+fn less[S: Source](s: S) -> Int { shows(s) }
+
+fn any[T: Show](x: T) -> Int { 1 }
+
+struct Secret { x: Int }
+
+pub fn hides[S: Source, S.Item: Into[Secret]](s: S) -> Int { 1 }
+
+fn main() -> Int {
+    shows(One(v: ""))
+    equals(Two(v: 1))
+    any(Box2[One](of: One(v: "")))
+    0
+}

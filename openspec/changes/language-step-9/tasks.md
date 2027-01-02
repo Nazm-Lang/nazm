@@ -15,7 +15,8 @@
 - [x] 2.3 The check when running (`N0421`), in the interpreter and both backends; the MIR validator and its mutant
 - [x] 2.4 `tests/language` (`give`, `give-shared`, `give-tasks`, `give-refused`), nothing left allocated, and a thread sanitizer's run on macOS, 2027-01-01
 - [x] 2.5 Nineteen mutation entries, each applied by hand and caught, 2027-01-01
-- [ ] 2.6 The same under Linux and Windows
+- [x] 2.6 The same under Linux and Windows: CI on Linux (`the_language_the_seed_does_not_have`), and on a
+  Windows PC all 33 cases with each backend, 2027-01-02
 
 ## 3. Trait objects
 - [x] 3.1 `dyn Trait` and `dyn Trait(v)`, in the interpreter and both backends, across modules, in generic functions
@@ -23,7 +24,8 @@
 - [x] 3.3 Cost counted: a closure a method to make one, nothing to call one (`design.md`, D5)
 - [x] 3.4 `tests/language` (`dyn`, `dyn-ends`, `dyn-flow`, `dyn-generic`, `dyn-modules`, `dyn-names`, `dyn-refused`, `dyn-unseen`), nothing left allocated, 2027-01-01
 - [x] 3.5 Eighteen mutation entries, each applied by hand and caught, 2027-01-01
-- [ ] 3.6 Time of a call and of making one, measured; the same under Linux and Windows; the tree-sitter grammar
+- [x] 3.6a The same under Linux and Windows, as 2.6. No tree-sitter grammar exists (1.5)
+- [ ] 3.6b Time of a call and of making one, measured
 
 ## 4. Generic traits
 - [x] 4.1 Declarations, impls, lookup, in the interpreter and both backends
@@ -32,7 +34,7 @@
 - [x] 4.4 `tests/language` (`trait-generic`, `trait-modules`, `trait-names`, `trait-flow`, `trait-refused`, `trait-interface`),
   nothing left allocated, 2027-01-01
 - [x] 4.5 Seventeen mutation entries, each applied by hand and caught, 2027-01-01
-- [ ] 4.6 The same under Linux and Windows; the tree-sitter grammar
+- [x] 4.6 The same under Linux and Windows, as 2.6
 
 ## 5. Associated types
 - [x] 5.1 Declarations and impls, those of generic types included; `N0642` for `dyn`
@@ -41,4 +43,6 @@
 - [x] 5.4 `tests/language` (`assoc`, `assoc-modules`, `assoc-flow`, `assoc-memory`, `assoc-refused`, `assoc-interface`), nothing left allocated,
   2027-01-01
 - [x] 5.5 Fifteen mutation entries, each applied by hand and caught, 2027-01-02
-- [ ] 5.6 The same under Linux and Windows; the tree-sitter grammar; adapters and what an associated type may require
+- [x] 5.6 The same under Linux and Windows, as 2.6
+- [x] 5.7 What an associated type must have, `[S: Source, S.Item: Show]`, in functions and impls; `source_collect`, `source_take` and `source_zip` in `@std/iter`;
+  `tests/language` (`assoc-requires`, `assoc-requires-refused`, `assoc-interface`); six mutation entries, each applied by hand and caught, 2027-01-02
