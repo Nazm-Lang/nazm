@@ -1,0 +1,42 @@
+// `@std/dist`: an answer that comes after its own request had timed out is not the next request's.
+use "@std/dist"
+
+fn node(requests: Chan[Msg], answers: Chan[Msg]) -> Int ! {} {
+    let got = vec_new[Msg]()
+    while chan_recv_of(requests, got) {
+        let m = vec_pop(got)
+        // Nothing is said to a request of kind 3.
+        if m.kind != 3 {
+            chan_send_of(answers, Msg(from: "node", key: m.key, kind: 2, body: m.body + m.body))
+        }
+    }
+    chan_close_of(answers)
+    0
+}
+
+fn said(r: Result[Msg, Str]) -> Str {
+    match r {
+        Result.Ok(value: a) => f"{a.key}: {a.body}"
+        Result.Err(error: e) => e
+    }
+}
+
+fn main(net: NetCap, time: TimeCap, sp: SpawnCap, out: OutCap) -> Int ! { io, spawn } {
+    let requests = chan_new_of[Msg](4)
+    let answers = chan_new_of[Msg](8)
+    let to = Local(requests: requests, answers: answers)
+    // Two late answers to request 1, both before request 2's own.
+    chan_send_of(answers, Msg(from: "node", key: 1, kind: 2, body: "late"))
+    chan_send_of(answers, Msg(from: "node", key: 1, kind: 2, body: "later"))
+    scope {
+        spawn node(requests, answers)
+        println(said(to.ask(net, time, Msg(from: "main", key: 2, kind: 1, body: "b"), 5000)))
+        // Only late answers, then none: the request's own time limit holds.
+        chan_send_of(answers, Msg(from: "node", key: 1, kind: 2, body: "latest"))
+        println(said(to.ask(net, time, Msg(from: "main", key: 3, kind: 3, body: "c"), 30)))
+        println(said(to.ask(net, time, Msg(from: "main", key: 4, kind: 1, body: "d"), 5000)))
+        chan_close_of(requests);
+    }
+    println(said(to.ask(net, time, Msg(from: "main", key: 5, kind: 1, body: "e"), 30)))
+    0
+}

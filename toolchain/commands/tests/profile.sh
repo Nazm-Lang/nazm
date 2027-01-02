@@ -102,7 +102,7 @@ int64_t burn(int64_t n) { volatile int64_t x = 1; for (int64_t i = 0; i < n; i++
 
 # A function that calls itself is in a chain many times, and in its total once.
 recursion() {
-    printf 'fn down(n: Int, k: Int) -> Int { if n == 0 { let mut x = 1; for i in 0..k { x = (x * 31 + i) %% 1000003; } x } else { down(n - 1, k) + 1 } }\nfn main(out: OutCap) -> Int { print(int_to_str(down(20, 100000000))); 0 }\n' > down.nz
+    printf 'fn down(n: Int, k: Int) -> Int { if n == 0 { let mut x = 1; for i in 0..k { x = (x * 31 + i) %% 1000003; } x } else { down(n - 1, k) + 1 } }\nfn main(out: OutCap) -> Int { print(int_to_str(down(20, 300000000))); 0 }\n' > down.nz
     "$nazm" profile down.nz --sample --opt-level 0 > down.json 2> down.err || fail "recursion: $(head -3 down.err)"
     holds down.json 's["kept"] > 20 and 0.9 < f("down.nz::down")[1] <= 1 and max(x["frames"].count("down.nz::down") for x in s["stacks"]) == 21' "a function that calls itself"
 }
