@@ -3877,7 +3877,7 @@ script or link, and `--folded FILE` writes it as the lines `flamegraph.pl` and s
 - **Names.** `FILE::NAME` is the program's own function, a bare name one of another module or of C, `[runtime]` Nazm's runtime, `[task]` the start of a
   task, `[system]` whatever is outside the program's file.
 - **What is inlined counts as its caller's.** The build is at `--opt-level 2` unless told; at `0` every function shows, in a slower program.
-- **Who called a C function** is known as far as that C keeps frame pointers (`-fno-omit-frame-pointer`); from there outwards the chain ends.
+- **Who called a C function** is known as far as that C keeps frame pointers (`-fno-omit-frame-pointer`). From a function without one the chain ends, or goes on with its caller left out (x86_64).
 - There is room for 65,536 samples, eleven minutes of one thread; those after are counted in `lost`. What was noted is there however the program ends.
 
 `--heap held` or `--heap allocated` notes who allocates memory instead: one allocation in about 512 KiB, until it is freed. The report has what was held

@@ -40299,7 +40299,7 @@ fn dd_doc13() -> Str {
     strs_push(l, "- **Names.** `FILE::NAME` is the program's own function, a bare name one of another module or of C, `[runtime]` Nazm's runtime, `[task]` the start of a")
     strs_push(l, "  task, `[system]` whatever is outside the program's file.")
     strs_push(l, "- **What is inlined counts as its caller's.** The build is at `--opt-level 2` unless told; at `0` every function shows, in a slower program.")
-    strs_push(l, "- **Who called a C function** is known as far as that C keeps frame pointers (`-fno-omit-frame-pointer`); from there outwards the chain ends.")
+    strs_push(l, "- **Who called a C function** is known as far as that C keeps frame pointers (`-fno-omit-frame-pointer`). From a function without one the chain ends, or goes on with its caller left out (x86_64).")
     strs_push(l, "- There is room for 65,536 samples, eleven minutes of one thread; those after are counted in `lost`. What was noted is there however the program ends.")
     strs_push(l, "")
     strs_push(l, "`--heap held` or `--heap allocated` notes who allocates memory instead: one allocation in about 512 KiB, until it is freed. The report has what was held")
