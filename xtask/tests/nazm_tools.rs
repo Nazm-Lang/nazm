@@ -835,6 +835,180 @@ fn packages_are_held_to_what_was_recorded_and_signed() {
     );
 }
 
+/// `@fuzz` functions: a value of every type, the smallest input that fails, inputs kept and run again
+/// (`toolchain/commands/tests/fuzzing.sh`).
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn a_fuzz_function_gets_typed_inputs_and_its_failure_is_made_small() {
+    let work = tempfile::tempdir().unwrap();
+    let dir = work.path();
+    let built = std::thread::scope(|s| {
+        ["nazm", "pl", "cg"]
+            .map(|name| s.spawn(move || shipped(dir, name)))
+            .map(|t| t.join().unwrap())
+    });
+    let ran = Command::new("bash")
+        .arg(root().join("toolchain/commands/tests/fuzzing.sh"))
+        .arg(&built[0])
+        .arg(dir.join("out"))
+        .env("NAZM_LIBRARY", root().join("library"))
+        .env("NAZM_PIPELINE", &built[1])
+        .env("NAZM_NZCG", &built[2])
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
+}
+
+/// `--sanitize`: the faults of a program's C are reported, a correct program is quiet, and a race planted in the
+/// runtime is seen (`toolchain/commands/tests/sanitize.sh`).
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn a_sanitized_program_reports_the_faults_of_its_c_and_no_others() {
+    let work = tempfile::tempdir().unwrap();
+    let dir = work.path();
+    let built = std::thread::scope(|s| {
+        ["nazm", "pl", "cg"]
+            .map(|name| s.spawn(move || shipped(dir, name)))
+            .map(|t| t.join().unwrap())
+    });
+    let ran = Command::new("bash")
+        .arg(root().join("toolchain/commands/tests/sanitize.sh"))
+        .arg(&built[0])
+        .arg(dir.join("out"))
+        .env("NAZM_LIBRARY", root().join("library"))
+        .env("NAZM_PIPELINE", &built[1])
+        .env("NAZM_NZCG", &built[2])
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
+}
+
+/// `nazm profile`: the counts of a run, and samples of programs whose time is known by how they are made
+/// (`toolchain/commands/tests/profile.sh`).
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn a_profile_says_where_a_known_programs_time_went() {
+    let work = tempfile::tempdir().unwrap();
+    let dir = work.path();
+    let built = std::thread::scope(|s| {
+        ["nazm", "pl", "cg"]
+            .map(|name| s.spawn(move || shipped(dir, name)))
+            .map(|t| t.join().unwrap())
+    });
+    let ran = Command::new("bash")
+        .arg(root().join("toolchain/commands/tests/profile.sh"))
+        .arg(&built[0])
+        .arg(dir.join("out"))
+        .env("NAZM_LIBRARY", root().join("library"))
+        .env("NAZM_PIPELINE", &built[1])
+        .env("NAZM_NZCG", &built[2])
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
+}
+
+/// `nazm build --tasks-on-signal`: what the tasks of programs made for it do, asked while they run
+/// (`toolchain/commands/tests/tasks.sh`).
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn a_running_program_says_what_its_tasks_do() {
+    let work = tempfile::tempdir().unwrap();
+    let dir = work.path();
+    let built = std::thread::scope(|s| {
+        ["nazm", "pl", "cg"]
+            .map(|name| s.spawn(move || shipped(dir, name)))
+            .map(|t| t.join().unwrap())
+    });
+    let ran = Command::new("bash")
+        .arg(root().join("toolchain/commands/tests/tasks.sh"))
+        .arg(&built[0])
+        .arg(dir.join("out"))
+        .env("NAZM_LIBRARY", root().join("library"))
+        .env("NAZM_PIPELINE", &built[1])
+        .env("NAZM_NZCG", &built[2])
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
+}
+
+/// `nazm build --crash-reports` and `nazm crash`: each way a program ends badly, read back, and nothing of the
+/// program's in the file (`toolchain/commands/tests/crash.sh`).
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn a_crash_leaves_a_report_without_values() {
+    let work = tempfile::tempdir().unwrap();
+    let dir = work.path();
+    let built = std::thread::scope(|s| {
+        ["nazm", "pl", "cg"]
+            .map(|name| s.spawn(move || shipped(dir, name)))
+            .map(|t| t.join().unwrap())
+    });
+    let ran = Command::new("bash")
+        .arg(root().join("toolchain/commands/tests/crash.sh"))
+        .arg(&built[0])
+        .arg(dir.join("out"))
+        .env("NAZM_LIBRARY", root().join("library"))
+        .env("NAZM_PIPELINE", &built[1])
+        .env("NAZM_NZCG", &built[2])
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
+}
+
+/// A `--debug` program in lldb or gdb: each kind of variable is what the program made it
+/// (`toolchain/commands/tests/debugger.sh`); skipped where there is neither.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn a_debugger_shows_every_kind_of_variable() {
+    let work = tempfile::tempdir().unwrap();
+    let dir = work.path();
+    let built = std::thread::scope(|s| {
+        ["nazm", "pl", "cg"]
+            .map(|name| s.spawn(move || shipped(dir, name)))
+            .map(|t| t.join().unwrap())
+    });
+    let ran = Command::new("bash")
+        .arg(root().join("toolchain/commands/tests/debugger.sh"))
+        .arg(&built[0])
+        .arg(dir.join("out"))
+        .env("NAZM_LIBRARY", root().join("library"))
+        .env("NAZM_PIPELINE", &built[1])
+        .env("NAZM_NZCG", &built[2])
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
+}
+
 /// `--sandbox`: each attack gets through without it and is stopped with it, from Nazm, from C and from a
 /// child program (`toolchain/commands/tests/sandbox.sh`).
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -900,6 +1074,46 @@ fn a_sandboxed_program_keeps_to_what_main_takes_on_windows() {
         .output()
         .unwrap();
     assert!(ran.status.success(), "{}", text(&ran));
+}
+
+/// `nazm test`'s other orders of tasks (`toolchain/commands/tests/schedules.sh`): programs that are wrong in one order only.
+#[cfg(unix)]
+#[test]
+fn a_test_is_tried_in_other_orders() {
+    let work = tempfile::tempdir().unwrap();
+    let nazm = shipped(work.path(), "nazm");
+    let ran = Command::new("bash")
+        .arg(root().join("toolchain/commands/tests/schedules.sh"))
+        .arg(&nazm)
+        .env("NAZM_LIBRARY", root().join("library"))
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
+}
+
+/// `nazm test --coverage` (`toolchain/commands/tests/coverage.sh`): programs whose counts were made by hand.
+#[cfg(unix)]
+#[test]
+fn coverage_is_what_was_counted_by_hand() {
+    let work = tempfile::tempdir().unwrap();
+    let nazm = shipped(work.path(), "nazm");
+    let ran = Command::new("bash")
+        .arg(root().join("toolchain/commands/tests/coverage.sh"))
+        .arg(&nazm)
+        .env("NAZM_LIBRARY", root().join("library"))
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
 }
 
 /// What the language gained after the seed was frozen: every case interpreted, built by each backend and compared with

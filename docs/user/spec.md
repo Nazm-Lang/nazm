@@ -1052,7 +1052,7 @@ and only the active variant's payload owns anything.
 
 Visibility is unchanged, and the closure rule recurses through applications: a public
 signature or shape may not mention a private type **anywhere in a type argument** either
-(`N0337`).
+(`N0337`). So may the methods of a public trait not (0.14): an importer may implement the trait and call them.
 
 #### `Vec[T]` — a mutable handle, by the sequence law
 
@@ -1362,6 +1362,7 @@ that exists but cannot be read is `N0407`.
 | `@std/env` | (Gate 2) `env_get(io, name) -> Option[Str]`, `env_vars(io) -> Strs` (`NAME=value`, the environment's order) — each `! { io }` |
 | `@std/error` | (Gate 2) `Error { message, context: Vec[Str] }`: `error_new(message)`, `error_context(e, doing)`, `error_from_io(e)`, `error_io_result[T](r: Result[T, IoError]) -> Result[T, Error]`, `error_show(e)` (what the program was doing, outermost first, then what went wrong) — each pure |
 | `@std/iter` | (0.14, a preview outside the 1.0 surface) `Source`, the trait `for` iterates a type of the program's own by: `type Item;` and `fn next(self: Self) -> Option[Self.Item]` (*Associated types*) |
+| `@std/snapshot` | (0.14, a preview outside the 1.0 surface) `snapshot(out, name, text) -> Int`, a text a test makes, held to the one accepted before (*Tests and benchmarks*) |
 | `@std/supervise` | (0.12.0) supervisors over *Supervision*'s built-ins: `ChildSpec` (`sup_child`, `sup_transient`, `sup_temporary`: an id, a `TaskStart`, a restart policy), `Strategy` (`OneForOne`, `OneForAll`, `RestForOne`), `Intensity` (at most `max_restarts` in `period_ms`; `sup_default_intensity()` 3 in 5,000), `sup_run(tasks, time, s, strategy, limits, children)` (runs in the caller's task until `sup_stop`; past the intensity it stops its children in reverse order and fails with `N0418`, which its own supervisor sees), `sup_new`, `sup_start_child`, `sup_stop`, `sup_reporting` and `SupEvent`, and `TaskExit` with `sup_exit`, `sup_await` and `sup_exit_show` (its words). A preview: outside `library/std/API-1.0`, its API may still change before 1.0 |
 
 **Stability: 1.0 (N84).** `library/std/API-1.0` lists every public item of every standard module
@@ -3447,7 +3448,9 @@ Every one of the following is *not* claimed, because none of it is implemented:
   behind it on its worker is asked to yield by an interrupt, as the runtime's monitor sees it every
   10 ms (macOS and Windows; Linux and Android preempt nothing yet, and nor does a program of one
   worker, which is why `NAZM_WORKERS=1` always runs in the same order). Where nothing preempts, a task
-  that computes without waiting holds its worker. `NAZM_SCHEDULER` is `pool` or `threads`; any other
+  that computes without waiting holds its worker. A task whose sleep is over counts as waiting behind it (until 0.14 it did not, and
+  slept for as long as the other computed). The interrupt is taken in the program's own code: a task that spends its time in calls to
+  the runtime, a loop that only reads the clock, is seldom asked. `NAZM_SCHEDULER` is `pool` or `threads`; any other
   value starts no task (`N0404`). A program that calls C runs a thread per task unless the pool is
   asked for, because a task blocked in C would hold its worker and every task on it. The scheduler
   changes how tasks are carried, never what a program means: the same output, ending and memory report.
@@ -3854,6 +3857,100 @@ Not in v1, and not implied by anything above: attenuation (there is no narrower 
 derive one into), resource-specific authority, revocation, linear or affine capabilities,
 capability polymorphism, user-defined capabilities, restriction profiles, and authority for a
 foreign function or unsafe code (*Open*, *Capabilities*).
+
+### What a run cost: `nazm profile`
+
+`nazm profile FILE [-- ARGS]` (0.14, unstable) builds a program, runs it once and prints one line of JSON, `nazm.profile/3`:
+
+| Field | What it is |
+| --- | --- |
+| `backend`, `exit`, `wall_ms`, `stdout_bytes` | how it was built, its exit status, its time by the clock, and how much it wrote. Its output is not shown; its errors are |
+| `memory` | of `sequences`, `strings`, `channels` and `closures`: `allocated`, `reclaimed` and `live`, in numbers of them |
+| `scheduler` | tasks `spawned` and `joined`, `selects`, `timeouts`, and the pool's `workers` where it has one |
+| `samples` | `null` without `--sample`; else `interval_us`, `kept`, `lost`, `functions` (each with its samples in `self`, and in `total` with what it calls) and `stacks` (each chain of calls, outermost first, with its `count`) |
+| `heap` | `null` without `--heap`; else in bytes: `allocated_bytes` in all, `most_held_bytes` at the moment most was held, `held` and `allocated` by function (`self` and `total`, as above) and `stacks` with both; and `every_bytes`, `kept`, `lost` of the samples |
+
+`--sample` notes, about 99 times a second, where each running thread is and who called it. `--flame FILE` draws the same as a flame graph, one SVG with no
+script or link, and `--folded FILE` writes it as the lines `flamegraph.pl` and speedscope read; each asks for samples by itself.
+
+- **Time here is a processor's.** A task that waits has none, however long it waits.
+- **Names.** `FILE::NAME` is the program's own function, a bare name one of another module or of C, `[runtime]` Nazm's runtime, `[task]` the start of a
+  task, `[system]` whatever is outside the program's file.
+- **What is inlined counts as its caller's.** The build is at `--opt-level 2` unless told; at `0` every function shows, in a slower program.
+- **Who called a C function** is known as far as that C keeps frame pointers (`-fno-omit-frame-pointer`). From a function without one the chain ends, or goes on with its caller left out (x86_64).
+- There is room for 65,536 samples, eleven minutes of one thread; those after are counted in `lost`. What was noted is there however the program ends.
+
+`--heap held` or `--heap allocated` notes who allocates memory instead: one allocation in about 512 KiB, until it is freed. The report has what was held
+at the moment most was, and all that was allocated; the word says which of them `--flame` and `--folded` show, in bytes.
+
+- **The numbers are estimates**, which lean neither way: of 100 samples, give or take a tenth. An allocation of 1 MiB or more is always noted, and exact.
+- **What is counted** is what the program and Nazm's runtime ask for. What C allocates for itself is not, nor are the stacks of tasks.
+- **Each block is C's own.** A plain build hands out small blocks from Nazm's pool, so it may hold a little more than is shown.
+- **A long run** is noted to its end: as the room fills, samples come to be further apart.
+
+Samples are taken on macOS and Linux, from the LLVM backend's builds. They are estimates: a function with 100 samples of 1,000 had
+ten per cent of the time, give or take two. A program built by `nazm build` has none of this in it.
+
+### What is left of a crash
+
+A program built with `nazm build --crash-reports` (0.14, unstable; macOS and Linux, `--release` too) writes one small file when it ends by an
+error or a fault, if the variable `NAZM_CRASH_REPORT` names a folder when it starts: `FOLDER/PROGRAM-PID.json`, one `nazm.crash/1`. It then ends as it would have,
+with the same message and status. Without the variable it writes nothing, and a program built without the option has none of this in it.
+
+The file is made to be given to somebody else. It says the error's code and its place in the source, or the signal; the calls that led there, as distances from the
+program's start; the linker's identity of the build; the program's name and its system. It has **not** the message, which may have a number or a text of the program's in it, and no
+argument, variable, folder or address.
+
+`nazm crash REPORT PROGRAM` reads it, with the functions' names taken from PROGRAM:
+
+```text
+error[N0405] at shop.nz:5:33
+program shop, aarch64-apple-darwin
+  shop.nz::price
+  shop.nz::total
+  shop.nz::main
+```
+
+- **PROGRAM is the same build.** Another is refused, since its names would be wrong. A `--release` build has no names in it: keep `OUTPUT.symbols`, which is made beside it.
+- **Faults are C's**, or come of `unsafe` code: memory that is not the program's, a stack C has used up, `abort`. C's own calls are followed as far as it keeps frame pointers.
+- **A failure in a task** has the task's calls. Where every task waits (`N0417`) there are none.
+- What `--opt-level` inlined counts as its caller's. A program that runs out of memory, or is killed, leaves no report.
+- It is the person who runs the program that asks, so no authority of `main`'s is needed. Under `--sandbox` the folder must be one the program may write.
+
+### What a running program's tasks do
+
+A program built with `nazm build --tasks-on-signal` (0.14, unstable; macOS and Linux) lists its tasks on standard error when it is sent
+`SIGQUIT` — `Ctrl-\` in a terminal, `kill -QUIT PID` from elsewhere — and goes on:
+
+```text
+nazm: 8 tasks have started and not ended
+  main: waits for its scope's tasks at shop.nz:12:5, for 4.1 s
+  6 of shop.nz::take: receives from a channel at shop.nz:3:49, the longest for 4.1 s
+  shop.nz::refresh: waits until a set time, for 0.2 s
+  shop.nz::total: runs, is about to, or is in a call to the system
+```
+
+Tasks of one function that wait at one place are one line, those that wait longest first, 128 lines at most. `a closure` is a task started from a closure. Under
+`NAZM_SCHEDULER=threads` a task that sleeps is shown as one in a call to the system. Without the option `SIGQUIT` ends the program, and nothing of this is in it.
+
+### Checks while a program runs
+
+`nazm build --sanitize KIND` (0.14, unstable) builds a program that LLVM's sanitizer of that kind checks while it runs: the
+program, Nazm's runtime, and the C it links when that C was compiled with the same `-fsanitize=KIND`.
+
+| Kind | What it reports |
+| --- | --- |
+| `address` | Memory used after it is freed, or outside its bounds. |
+| `thread` | Two threads that use one place at once, one of them writing, with no order between them. |
+| `undefined` | C's undefined behaviour. Only in C: Nazm's own code has nothing for it to check. |
+
+It is for testing C code called from Nazm, which the language's own rules do not reach. What is found is printed by the
+sanitizer, in its own words and with its own exit status; it is no `N` code. The program is slower and uses more memory, every
+task is a system thread, and `NAZM_SCHEDULER` does not change that. C that was compiled without the option is not
+checked, and a run finds only what that run does.
+
+It builds for the machine it runs on, macOS or Linux, with a `clang` that has the sanitizers, through the LLVM backend; with
+`--release`, `--lib`, `--objects`, `--runtime`, `--board`, another target or Nazm's own code generator it is refused.
 
 ### Foreign functions: calling C
 <!-- id: foreign -->
@@ -5235,9 +5332,14 @@ blanks, its lines kept, so every diagnostic about the rest of the file lands whe
 | | |
 | --- | --- |
 | **`@test`** | `fn NAME(capabilities…) -> Result[Int, Str]`. It passes when it answers `Ok`; an `Err` fails, its message printed, and so does a trap. Both end the process `2`. `@test(fails)` passes only when the process ends `2` — never when the program does not check |
-| **`@fuzz`** | `fn NAME(input: Bytes, capabilities…) -> Result[Int, Str]`, called with `nazm test --fuzz N` inputs (100 by default) of 0 to 64 bytes from a fixed xorshift sequence: the same inputs in every implementation and run. The first `Err` fails, naming its case |
+| **`@fuzz`** | `fn NAME(inputs…, capabilities…) -> Result[Int, Str]`, called with `nazm test --fuzz N` inputs (100 by default), the same in every implementation and run. One parameter of type `Bytes` gets 0 to 64 bytes from a fixed xorshift sequence. Otherwise each parameter's value is read from 0 to 256 such bytes. Types: the integers of up to 64 bits, `Bool`, the floats, `Str`, `Bytes`, `Ints`, `Strs`; `Vec`, `Option`, `Result`, `Box` and tuples of these; and the records and enums the same file declares without type parameters. Any other is `N0619`. The first `Err` or trap fails, naming its case |
+| **A failing input** | `nazm test` runs the function again on smaller inputs, keeps the smallest that fails in the same way (the same trap code, or an `Err`), and prints its values and its bytes. `--input HEX`, with `--filter`, runs one function on those bytes alone. `--save` keeps them in `fuzz/STEM/FUNCTION/`, beside the file; what is there runs first, every time. Nothing is written without `--save` |
+| **Longer fuzzing** | `nazm test --fuzz-time SECONDS` then gives each `@fuzz` function that passed new inputs for that long. Each is made from an earlier one that reached a place in the program for the first time, or far more often than before, and numbers the program compares with are tried. A failure is made small as above, and a run that could not be made fails the case. The inputs differ from run to run. The function is called many times in one process, built at `--opt-level 1` as a program that calls C (*Foreign functions*). macOS and Linux, with `clang` |
+| **A snapshot** | `snapshot(out, "menu", text)` of `@std/snapshot`, in a `@test` function that holds an `OutCap`, prints `text`; `nazm test` holds it to `snapshots/STEM/FUNCTION/menu.txt`, beside the file, byte for byte. A different or missing one fails the test, naming the first line that differs. `nazm test --accept` writes it, and nothing else does. The build and the interpreter must print the same. A name is of letters, digits, `_`, `-` and `.`, with no `.` first, and is used once a test |
 | **`@bench`** | `fn NAME(capabilities…) -> Int`, built natively at `-O2` and called `--iterations` times between two readings of the monotonic clock; `nazm bench` reports nanoseconds per iteration (`nazm.bench/1`, EXPERIMENTAL) |
 | **Running** | `nazm test` runs every `@test` and `@fuzz` function of each file named, as `STEM::NAME`, under the interpreter and as an executable, each in its own process, beside the recorded-output cases; `--filter TEXT` keeps the cases whose name contains it. A function whose `@cfg` does not hold on this host is not run |
+| **Other orders** | `nazm test --schedules N` runs each case that starts tasks N more times in the interpreter, its tasks in the orders of the seeds 1 to N: the same orders in every run. Tasks change only where another task can see it: before an operation on a channel, an atomic, a task or the outside, and at a `spawn`, the end of a `scope` and the end of a task. A failure names its seed, and `--schedule SEED` runs that order again. In such a run the clock goes on only when every task waits, so a sleep takes no time; a wait on a socket is real |
+| **Coverage** | `nazm test --coverage` says, for each file, how many functions, lines and ways of each branch the cases reached, all together, and which they did not. `--coverage-out FILE` writes the same as LCOV. The interpreter counts, one run of each case. A branch is an `if`, a `while`, a `for`, a `match`, an `&&` or an `\|\|`; `?` is none. Copies of a generic function count as one. Left out: the standard library, the packages it depends on, the test functions and what the compiler writes. A function that only a native build can run is listed as not measured |
 | **Refused** | A marked function of another shape, a generic one, a foreign one, or `main` marked, is `N0619` |
 | **Library** | `@std/test`'s `assert_…` functions answer `Result[Int, Str]`, written with `?`; `property(seed, cases, check)` checks `cases` cases drawn from one `@std/random` generator |
 

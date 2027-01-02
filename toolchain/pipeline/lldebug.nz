@@ -4,6 +4,8 @@
 // each function; this turns them into a compile unit, one subprogram per function and a location on
 // every instruction. Nothing else changes.
 
+use "sampler.nz"
+use "rtbox.nz"
 use "@std/text"
 use "@std/hashmap"
 
@@ -37,6 +39,8 @@ struct LdMeta {
     files: HashMap[Int, Int],
     locations: HashMap[Str, Int],
     names: HashMap[Int, Str],
+    // The unit's descriptions of types (`; nz.ty`), by number: the words after it.
+    described: HashMap[Str, Str],
 }
 
 fn ld_node(m: LdMeta, body: Str) -> Int {
@@ -61,8 +65,126 @@ fn ld_file(m: LdMeta, idx: Int) -> Int {
     id
 }
 
-// The DWARF type of a variable of `kind`: `int`, `bool` or `str`; -1 for any other.
+// A node whose text is known later (`ld_fill`): a type may hold itself.
+fn ld_reserve(m: LdMeta) -> Int { ld_node(m, "") }
+fn ld_fill(m: LdMeta, id: Int, body: Str) { strs_set(m.nodes, id - 5, "!" + int_to_str(id) + " = " + body) }
+
+fn ld_member(m: LdMeta, name: Str, ty: Int, size: Int, offset: Int) -> Str {
+    let called = if name == "" { "" } else { "name: \"" + ld_escape(name) + "\", " }
+    "!" + int_to_str(ld_node(m, "!DIDerivedType(tag: DW_TAG_member, " + called + "baseType: !" + int_to_str(ty) + ", size: " + int_to_str(size * 8) + ", offset: " + int_to_str(offset * 8) + ")"))
+}
+fn ld_struct(m: LdMeta, id: Int, what: Str, name: Str, size: Int, members: Strs) {
+    let list = ld_node(m, "!{" + str_join(members, ", ") + "}")
+    let called = if name == "" { "" } else { "name: \"" + ld_escape(name) + "\", " }
+    ld_fill(m, id, "distinct !DICompositeType(tag: DW_TAG_" + what + ", " + called + "size: " + int_to_str(size * 8) + ", elements: !" + int_to_str(list) + ")");
+}
+fn ld_num(s: Str) -> Int { match text_parse_int(s) { Ok(v) => v, Err(_) => 0 } }
+fn ld_size(m: LdMeta, n: Str) -> Int {
+    let w = ld_words(hashmap_at_or(m.described, n, ""))
+    if strs_len(w) < 3 { 0 } else { ld_num(strs_get(w, 1)) }
+}
+
+// The fields `NAME:OFFSET:TYPE` among `w` from `i` to a word that is no field, less `from`; and where that word is.
+fn ld_fields(m: LdMeta, w: Strs, i0: Int, from: Int, into: Strs) -> Int ! {} {
+    let mut i = i0
+    while i < strs_len(w) && !text_starts_with(strs_get(w, i), "/") {
+        let f = text_split(strs_get(w, i), ":")
+        strs_push(into, ld_member(m, smp_decoded(strs_get(f, 0)), ld_described(m, strs_get(f, 2)), ld_size(m, strs_get(f, 2)), ld_num(strs_get(f, 1)) - from))
+        i += 1
+    }
+    i
+}
+
+// The type `; nz.ty N` describes. A handle is a pointer to what it names, so `*xs` and `xs->data[0]` are what a person types; an enum is its
+// tag and a union with a member for each variant that has fields, which every debugger shows, where DWARF's own variants are few's.
+fn ld_described(m: LdMeta, n: Str) -> Int ! {} {
+    let key = "t" + n
+    match hashmap_get(m.types, key) { Some(id) => { return id }, None => {} }
+    let id = ld_reserve(m)
+    hashmap_set(m.types, key, id)
+    let w = ld_words(hashmap_at_or(m.described, n, "opaque 8 _3F"))
+    let form = strs_get(w, 0)
+    let size = ld_num(strs_get(w, 1))
+    let name = smp_decoded(strs_get(w, 2))
+    let members = strs_new()
+    if form == "base" {
+        ld_fill(m, id, "!DIBasicType(name: \"" + ld_escape(name) + "\", size: " + int_to_str(size * 8) + ", encoding: DW_ATE_" + strs_get(w, 3) + ")");
+    } else if form == "text" {
+        let byte = ld_node(m, "!DIBasicType(name: \"u8\", size: 8, encoding: DW_ATE_unsigned_char)")
+        let bytes = ld_node(m, "!DIDerivedType(tag: DW_TAG_pointer_type, baseType: !" + int_to_str(byte) + ", size: 64)")
+        let opaque = ld_node(m, "!DIDerivedType(tag: DW_TAG_pointer_type, baseType: null, size: 64)")
+        strs_push(members, ld_member(m, "data", bytes, 8, 0))
+        strs_push(members, ld_member(m, "len", ld_ty(m, "int"), 8, 8))
+        strs_push(members, ld_member(m, "owner", opaque, 8, 16))
+        ld_struct(m, id, "structure_type", name, size, members);
+    } else if form == "array" {
+        let list = ld_node(m, "!{!" + int_to_str(ld_node(m, "!DISubrange(count: " + strs_get(w, 4) + ")")) + "}")
+        ld_fill(m, id, "!DICompositeType(tag: DW_TAG_array_type, baseType: !" + int_to_str(ld_described(m, strs_get(w, 3))) + ", size: " + int_to_str(size * 8) + ", elements: !" + int_to_str(list) + ")");
+    } else if form == "seq" || form == "box" {
+        let held = ld_described(m, strs_get(w, 3))
+        let body = ld_reserve(m)
+        if form == "box" {
+            strs_push(members, ld_member(m, "value", held, ld_size(m, strs_get(w, 3)), rb_value_offset()))
+            ld_struct(m, body, "structure_type", name, rb_value_offset() + ld_size(m, strs_get(w, 3)), members);
+        } else {
+            let data = ld_node(m, "!DIDerivedType(tag: DW_TAG_pointer_type, baseType: !" + int_to_str(held) + ", size: 64)")
+            strs_push(members, ld_member(m, "len", ld_ty(m, "int"), 8, 0))
+            strs_push(members, ld_member(m, "capacity", ld_ty(m, "int"), 8, 8))
+            strs_push(members, ld_member(m, "data", data, 8, 16))
+            ld_struct(m, body, "structure_type", name, 32, members);
+        }
+        ld_fill(m, id, "!DIDerivedType(tag: DW_TAG_pointer_type, baseType: !" + int_to_str(body) + ", size: 64)");
+    } else if form == "record" {
+        ld_fields(m, w, 3, 0, members)
+        ld_struct(m, id, "structure_type", name, size, members);
+    } else if form == "enum" {
+        ld_enum(m, id, w, size, name);
+    } else {
+        // A handle with nothing to show, by its name.
+        let body = ld_node(m, "!DICompositeType(tag: DW_TAG_structure_type, name: \"" + ld_escape(name) + "\", flags: DIFlagFwdDecl)")
+        ld_fill(m, id, "!DIDerivedType(tag: DW_TAG_pointer_type, baseType: !" + int_to_str(body) + ", size: 64)");
+    }
+    id
+}
+
+fn ld_enum(m: LdMeta, id: Int, w: Strs, size: Int, name: Str) ! {} {
+    let tags = strs_new()
+    let variants = strs_new()
+    let mut tagged = false
+    let mut i = 3
+    while i < strs_len(w) {
+        let v = text_split(str_slice(strs_get(w, i), 1, str_len(strs_get(w, i))), ":")
+        let called = smp_decoded(strs_get(v, 0))
+        let tag = strs_get(v, 1)
+        if tag != "-1" {
+            tagged = true
+            strs_push(tags, "!" + int_to_str(ld_node(m, "!DIEnumerator(name: \"" + ld_escape(called) + "\", value: " + tag + ")")))
+        }
+        let from = if tagged { 8 } else { 0 }
+        let fields = strs_new()
+        i = ld_fields(m, w, i + 1, from, fields)
+        if strs_len(fields) > 0 {
+            let body = ld_reserve(m)
+            ld_struct(m, body, "structure_type", name + "." + called, size - from, fields);
+            strs_push(variants, ld_member(m, called, body, size - from, 0))
+        }
+    }
+    let list = ld_node(m, "!{" + str_join(tags, ", ") + "}")
+    let choice = "!DICompositeType(tag: DW_TAG_enumeration_type, name: \"" + ld_escape(name) + "\", baseType: !" + int_to_str(ld_ty(m, "int")) + ", size: 64, elements: !" + int_to_str(list) + ")"
+    if strs_len(variants) == 0 && tagged && size == 8 { ld_fill(m, id, choice); return }
+    let members = strs_new()
+    if tagged { strs_push(members, ld_member(m, "tag", ld_node(m, choice), 8, 0)) }
+    if strs_len(variants) > 0 {
+        let union = ld_reserve(m)
+        ld_struct(m, union, "union_type", "", size - (if tagged { 8 } else { 0 }), variants);
+        strs_push(members, ld_member(m, "", union, size - (if tagged { 8 } else { 0 }), if tagged { 8 } else { 0 }))
+    }
+    ld_struct(m, id, "structure_type", name, size, members);
+}
+
+// The DWARF type of a variable of `kind`: `int`, `bool` or `str`, or `tN`, one the unit describes; -1 for any other.
 fn ld_ty(m: LdMeta, kind: Str) -> Int {
+    if text_starts_with(kind, "t") && hashmap_has(m.described, str_slice(kind, 1, str_len(kind))) { return ld_described(m, str_slice(kind, 1, str_len(kind))) }
     if kind != "int" && kind != "bool" && kind != "str" { return 0 - 1 }
     match hashmap_get(m.types, kind) {
         Some(id) => { return id },
@@ -197,9 +319,15 @@ pub fn ld_attach(text: Str, names: HashMap[Int, Str]) -> Str ! {} {
     ints_push(st, 0)
     ints_push(st, 0 - 1)
     ints_push(st, 5)
-    let m = LdMeta(nodes: strs_new(), st: st, types: hashmap_new(), files: hashmap_new(), locations: hashmap_new(), names: names)
+    let m = LdMeta(nodes: strs_new(), st: st, types: hashmap_new(), files: hashmap_new(), locations: hashmap_new(), names: names, described: hashmap_new())
     let mut lines = text_split(text, ld_nl())
     if strs_len(lines) > 0 && str_len(strs_get(lines, strs_len(lines) - 1)) == 0 { strs_pop(lines) }
+    for l in lines {
+        if text_starts_with(l, "  ; nz.ty ") {
+            let rest = str_slice(l, 10, str_len(l))
+            match text_find(rest, " ") { Some(at) => { hashmap_set(m.described, str_slice(rest, 0, at), str_slice(rest, at + 1, str_len(rest))) }, None => {} }
+        }
+    }
     let mut i = 0
     let mut any = false
     while i < strs_len(lines) {
@@ -336,7 +464,7 @@ pub fn ld_attach(text: Str, names: HashMap[Int, Str]) -> Str ! {} {
                 strs_push(out, l + ld_nl())
                 continue
             }
-            if text_starts_with(t, "; nz.fn ") { continue }
+            if text_starts_with(t, "; nz.fn ") || text_starts_with(t, "; nz.ty ") { continue }
             // A variable: `; nz.var SLOT ARG LINE KIND A B C D NAME` becomes its declaration on the
             // slot, positioned at the binding's line.
             if text_starts_with(t, "; nz.var ") {

@@ -1,0 +1,440 @@
+// The entry of a `@fuzz` function (`openspec/changes/testing/design.md`, A and B), written into the file's text by `harness.nz`.
+//
+// Every value is read from a string of bytes, so generating, making smaller, saving and replaying are done on bytes alone. A
+// reader past the end reads zeros, and zeros read as the smallest value of each type.
+//
+// What the entry does is in its environment:
+//   NAZM_FUZZ_INPUT=x HEX   the one case of these bytes, its values printed first, a line each, after `nazm-fuzz: `;
+//   NAZM_FUZZ_TELL=1        the cases as always, each one's bytes printed before it runs: the last is the one that failed;
+//   neither                 the cases, `COUNT` of them, from one fixed sequence.
+
+use "../../compiler/fuzzing.nz"
+use "../../compiler/syntax.nz"
+use "util.nz"
+
+/// The types met so far, as their text, and the code written for them.
+struct Gen {
+    t: Tree,
+    program: Int,
+    types: Strs,
+    nodes: Ints,
+    out: Strs,
+}
+
+fn line(g: Gen, text: Str) { strs_push(g.out, text + "\n") }
+
+/// The number of the type `ty`: its reader is `nz_harness_rN`, its printer `nz_harness_sN`.
+fn number(g: Gen, ty: Int) -> Int {
+    let text = fz_text(g.t, ty)
+    for i in 0..strs_len(g.types) { if strs_get(g.types, i) == text { return i } }
+    strs_push(g.types, text)
+    ints_push(g.nodes, ty)
+    strs_len(g.types) - 1
+}
+
+fn read(g: Gen, ty: Int) -> Str { "nz_harness_r" + int_to_str(number(g, ty)) + "(s, d + 1)" }
+
+fn show(g: Gen, ty: Int, x: Str) -> Str { "nz_harness_s" + int_to_str(number(g, ty)) + "(" + x + ")" }
+
+/// What every reader uses, and the readers that need no other.
+fn common() -> Str {
+    r###"
+struct NzHarnessIn { bytes: Bytes, at: Ints }
+
+fn nz_harness_byte(s: NzHarnessIn) -> Int {
+    let i = ints_get(s.at, 0);
+    ints_set(s.at, 0, i + 1);
+    if i < bytes_len(s.bytes) { Int(bytes_get(s.bytes, i)) } else { 0 }
+}
+
+fn nz_harness_word(s: NzHarnessIn, n: Int) -> UInt64 {
+    let mut v = UInt64(0);
+    let mut i = 0;
+    while i < n { v = (v << 8) | UInt64(nz_harness_byte(s)); i = i + 1; }
+    v
+}
+
+fn nz_harness_edges() -> Vec[UInt64] {
+    [0, 1, 127, 128, 255, 256, 32767, 32768, 65535, 65536, 2147483647, 2147483648, 4294967295, 4294967296, 9223372036854775807, 9223372036854775808, 18446744073709551615]
+}
+
+fn nz_harness_bits(s: NzHarnessIn, signed: Bool) -> UInt64 {
+    let b = nz_harness_byte(s);
+    if b < 128 && !signed { return UInt64(b); }
+    if b < 128 { return if b % 2 == 0 { UInt64(b / 2) } else { wrapping_sub(UInt64(0), UInt64(b / 2 + 1)) }; }
+    if b < 176 { return nz_harness_word(s, 2); }
+    if b < 224 {
+        let edges = nz_harness_edges();
+        return vec_get(edges, nz_harness_byte(s) % vec_len(edges));
+    }
+    nz_harness_word(s, 8)
+}
+
+fn nz_harness_real(s: NzHarnessIn) -> Float64 {
+    let b = nz_harness_byte(s);
+    if b < 128 { let n = Float64(b / 2) / 2.0; return if b % 2 == 0 { n } else { 0.0 - n }; }
+    if b < 160 { return Float64(wrap_convert[Int](nz_harness_bits(s, true))); }
+    if b < 200 {
+        let k = nz_harness_byte(s) % 8;
+        if k == 0 { return float64_from_bits(UInt64(9223372036854775808)); }
+        if k == 1 { return float64_from_bits(UInt64(9218868437227405312)); }
+        if k == 2 { return float64_from_bits(UInt64(18442240474082181120)); }
+        if k == 3 { return float64_from_bits(UInt64(9221120237041090560)); }
+        if k == 4 { return float64_from_bits(UInt64(1)); }
+        if k == 5 { return float64_from_bits(UInt64(9218868437227405311)); }
+        if k == 6 { return 0.1; }
+        return 1.0;
+    }
+    float64_from_bits(nz_harness_word(s, 8))
+}
+
+fn nz_harness_more(s: NzHarnessIn, d: Int) -> Bool { nz_harness_byte(s) % 8 != 0 && d < 12 }
+
+fn nz_harness_text(s: NzHarnessIn) -> Str {
+    let parts = strs_new();
+    while nz_harness_more(s, 0) {
+        let b = nz_harness_byte(s);
+        if b < 26 { strs_push(parts, str_from_byte(97 + b)); }
+        else if b < 120 { strs_push(parts, str_from_byte(32 + b - 26)); }
+        else if b < 200 { strs_push(parts, str_from_byte(48 + b % 10)); }
+        else {
+            let k = b % 10;
+            strs_push(parts, if k == 0 { " " } else if k == 1 { "\n" } else if k == 2 { "\t" } else if k == 3 { "\"" } else if k == 4 { "\\" }
+                    else if k == 5 { str_from_byte(0) } else if k == 6 { "\u{e9}" } else if k == 7 { "\u{4e2d}" } else if k == 8 { "\u{1f600}" } else { "/" });
+        }
+    }
+    str_join(parts, "")
+}
+
+fn nz_harness_packed(x: Vec[UInt8]) -> Bytes {
+    let out = bytes_new(vec_len(x));
+    let mut i = 0;
+    while i < vec_len(x) { bytes_set(out, i, vec_get(x, i)); i = i + 1; }
+    out
+}
+
+fn nz_harness_quoted(x: Str) -> Str {
+    let parts = strs_new();
+    strs_push(parts, "\"");
+    let mut i = 0;
+    while i < str_len(x) {
+        let b = str_byte(x, i);
+        if b == 34 || b == 92 { strs_push(parts, "\\"); strs_push(parts, str_from_byte(b)); }
+        else if b == 10 { strs_push(parts, "\\n"); }
+        else if b == 9 { strs_push(parts, "\\t"); }
+        else if b < 32 || b == 127 { strs_push(parts, "\\u{"); strs_push(parts, nz_harness_hex(b)); strs_push(parts, "}"); }
+        else { strs_push(parts, str_slice(x, i, i + 1)); }
+        i = i + 1;
+    }
+    strs_push(parts, "\"");
+    str_join(parts, "")
+}
+"###
+}
+
+/// What both entries use, whatever the types are.
+fn always() -> Str {
+    r###"
+fn nz_harness_next(s: UInt64) -> UInt64 {
+    let a = s ^ (s << 13);
+    let b = a ^ (a >> 7);
+    b ^ (b << 17)
+}
+
+fn nz_harness_hex(b: Int) -> Str { str_concat(str_slice("0123456789abcdef", b / 16, b / 16 + 1), str_slice("0123456789abcdef", b % 16, b % 16 + 1)) }
+
+fn nz_harness_told(x: Bytes) -> Str {
+    let parts = strs_new();
+    let mut i = 0;
+    while i < bytes_len(x) { strs_push(parts, nz_harness_hex(Int(bytes_get(x, i)))); i = i + 1; }
+    str_join(parts, "")
+}
+
+fn nz_harness_digit(b: Int) -> Int { if b >= 97 { b - 87 } else { b - 48 } }
+
+fn nz_harness_given(x: Str) -> Bytes {
+    let n = (str_len(x) - 1) / 2;
+    let out = bytes_new(n);
+    let mut i = 0;
+    while i < n {
+        bytes_set(out, i, UInt8((nz_harness_digit(str_byte(x, 1 + i * 2)) * 16 + nz_harness_digit(str_byte(x, 2 + i * 2))) & 255));
+        i = i + 1;
+    }
+    out
+}
+"###
+}
+
+/// The reader and the printer of type number `i`.
+fn of_type(g: Gen, i: Int) {
+    let t = g.t
+    let ty = ints_get(g.nodes, i)
+    let text = strs_get(g.types, i)
+    let n = sx_name(t, ty, "name")
+    let args = fz_args(t, ty)
+    let r = "fn nz_harness_r" + int_to_str(i) + "(s: NzHarnessIn, d: Int) -> " + text + " "
+    let p = "fn nz_harness_s" + int_to_str(i) + "(x: " + text + ") -> Str "
+    let record = fz_declared(t, g.program, "records", n)
+    let en = fz_declared(t, g.program, "enums", n)
+    if record >= 0 {
+        let (made, parts) = of_fields(g, record, "x.")
+        line(g, r + "{ " + n + "(" + made + ") }")
+        line(g, p + "{ str_join([\"" + n + "(\"" + parts + ", \")\"], \"\") }");
+    } else if en >= 0 {
+        let variants = sx_items(t, sx_field(t, en, "variants"))
+        line(g, r + "{")
+        line(g, "    let k = if d < 12 { nz_harness_byte(s) % " + int_to_str(ints_len(variants)) + " } else { " + int_to_str(fz_leaf(t, g.program, en)) + " };")
+        let arms = strs_new()
+        for k in 0..ints_len(variants) {
+            let v = ints_get(variants, k)
+            let name = n + "." + sx_name(t, v, "name")
+            let (made, parts) = of_fields(g, v, "nz_")
+            let last = k + 1 == ints_len(variants)
+            line(g, "    " + (if last { "" } else { "if k == " + int_to_str(k) + " { return " }) + name + "(" + made + ")" + (if last { "" } else { "; }" }))
+            let names = strs_new()
+            for f in sx_items(t, sx_field(t, v, "fields")) { strs_push(names, sx_name(t, f, "name") + ": nz_" + sx_name(t, f, "name")) }
+            strs_push(arms, name + "(" + str_join(names, ", ") + ") => str_join([\"" + name + "(\"" + parts + ", \")\"], \"\"),")
+        }
+        line(g, "}")
+        line(g, p + "{ match x { " + str_join(arms, " ") + " } }")
+    } else if fz_integer(n) {
+        line(g, r + "{ wrap_convert[" + n + "](nz_harness_bits(s, " + (if ut_starts(n, "U") { "false" } else { "true" }) + ")) }")
+        line(g, p + "{ num_to_str(x) }")
+    } else if n == "Bool" {
+        line(g, r + "{ nz_harness_byte(s) % 2 == 1 }")
+        line(g, p + "{ if x { \"true\" } else { \"false\" } }")
+    } else if n == "Float64" || n == "Float32" {
+        line(g, r + "{ " + (if n == "Float64" { "nz_harness_real(s)" } else { "Float32(nz_harness_real(s))" }) + " }")
+        line(g, p + "{ num_to_str(x) }")
+    } else if n == "Str" {
+        line(g, r + "{ nz_harness_text(s) }")
+        line(g, p + "{ nz_harness_quoted(x) }")
+    } else if n == "Option" {
+        let a = ints_get(args, 0)
+        line(g, r + "{ if nz_harness_more(s, d) { " + text + ".Some(value: " + read(g, a) + ") } else { " + text + ".None() } }")
+        line(g, p + "{ match x { Option.Some(value: v) => str_join([\"Some(\", " + show(g, a, "v") + ", \")\"], \"\"), Option.None() => \"None\" } }")
+    } else if n == "Result" {
+        let (a, b) = (ints_get(args, 0), ints_get(args, 1))
+        line(g, r + "{ if nz_harness_byte(s) % 2 == 0 { " + text + ".Ok(value: " + read(g, a) + ") } else { " + text + ".Err(error: " + read(g, b) + ") } }")
+        line(g, p + "{ match x { Result.Ok(value: v) => str_join([\"Ok(\", " + show(g, a, "v") + ", \")\"], \"\"), Result.Err(error: v) => str_join([\"Err(\", " + show(g, b, "v") + ", \")\"], \"\") } }");
+    } else if n == "Box" {
+        let a = ints_get(args, 0)
+        line(g, r + "{ box_new(" + read(g, a) + ") }")
+        line(g, p + "{ " + show(g, a, "box_get(x)") + " }")
+    } else if n == "()" {
+        let made = strs_new()
+        let parts = strs_new()
+        for k in 0..ints_len(args) {
+            strs_push(made, read(g, ints_get(args, k)))
+            strs_push(parts, show(g, ints_get(args, k), "x." + int_to_str(k)))
+        }
+        line(g, r + "{ (" + str_join(made, ", ") + ") }")
+        line(g, p + "{ str_join([\"(\", " + str_join(parts, ", \", \", ") + ", \")\"], \"\") }")
+    } else {
+        // A list: an element after each byte that says there is one.
+        let (new, push, len, get) = if n == "Ints" { ("ints_new()", "ints_push", "ints_len", "ints_get") }
+                else if n == "Strs" { ("strs_new()", "strs_push", "strs_len", "strs_get") }
+                else if n == "Bytes" { ("vec_new[UInt8]()", "vec_push", "bytes_len", "bytes_get") }
+                else { ("vec_new[" + fz_text(t, ints_get(args, 0)) + "]()", "vec_push", "vec_len", "vec_get") }
+        let one = if n == "Ints" { "wrap_convert[Int](nz_harness_bits(s, true))" } else if n == "Strs" { "nz_harness_text(s)" }
+                else if n == "Bytes" { "UInt8(nz_harness_byte(s))" } else { read(g, ints_get(args, 0)) }
+        line(g, r + "{ let out = " + new + "; while nz_harness_more(s, d) { " + push + "(out, " + one + "); } " + (if n == "Bytes" { "nz_harness_packed(out)" } else { "out" }) + " }")
+        let shown = get + "(x, i)"
+        let each = if n == "Ints" || n == "Bytes" { "num_to_str(" + shown + ")" } else if n == "Strs" { "nz_harness_quoted(" + shown + ")" } else { show(g, ints_get(args, 0), shown) }
+        line(g, p + "{ let out = strs_new(); let mut i = 0; while i < " + len + "(x) { strs_push(out, " + each + "); i = i + 1; } str_join([\"[\", str_join(out, \", \"), \"]\"], \"\") }");
+    }
+}
+
+/// The fields of a record or a variant: the arguments that make one, and the parts that print one whose fields are at `from`.
+fn of_fields(g: Gen, n: Int, from: Str) -> (Str, Str) {
+    let made = strs_new()
+    let parts = strs_new()
+    for f in sx_items(g.t, sx_field(g.t, n, "fields")) {
+        let name = sx_name(g.t, f, "name")
+        let ty = sx_field(g.t, f, "ty")
+        strs_push(parts, ", \"" + (if strs_len(made) == 0 { "" } else { ", " }) + name + ": \", " + show(g, ty, from + name))
+        strs_push(made, name + ": " + read(g, ty))
+    }
+    (str_join(made, ", "), str_join(parts, ""))
+}
+
+/// What runs one input of the function `name`, `nz_harness_case`, and whether its input is its bytes as they are. Its data parameters are
+/// `params`, its capabilities `caps`, as `main` declares them and as the call names them (`held`).
+fn case_of(t: Tree, program: Int, name: Str, params: Ints, caps: Str, held: Str) -> (Strs, Bool) {
+    let g = Gen(t: t, program: program, types: strs_new(), nodes: ints_new(), out: strs_new())
+    let only = ints_len(params) == 1 && fz_text(t, sx_field(t, ints_get(params, 0), "ty")) == "Bytes"
+    strs_push(g.out, always())
+    let given = strs_new()
+    if only {
+        strs_push(given, "input")
+    } else {
+        strs_push(g.out, common())
+        for i in 0..ints_len(params) {
+            strs_push(given, "a" + int_to_str(i))
+            number(g, sx_field(t, ints_get(params, i), "ty"))
+        }
+        let mut next = 0
+        while next < strs_len(g.types) {
+            of_type(g, next)
+            next += 1
+        }
+    }
+    line(g, "fn nz_harness_case(input: Bytes, tell: Bool" + caps + ") -> Result[Int, Str] {")
+    if only {
+        line(g, "    if tell { print(str_join([\"nazm-fuzz: " + sx_name(t, ints_get(params, 0), "name") + " = \", nz_harness_told(input), \" (bytes, in hexadecimal)\\n\"], \"\")); }")
+    } else {
+        line(g, "    let s = NzHarnessIn(bytes: input, at: [0]);")
+        for i in 0..ints_len(params) {
+            let p = ints_get(params, i)
+            let k = int_to_str(number(g, sx_field(t, p, "ty")))
+            let a = strs_get(given, i)
+            line(g, "    let " + a + " = nz_harness_r" + k + "(s, 0);")
+            line(g, "    if tell { print(str_join([\"nazm-fuzz: " + sx_name(t, p, "name") + " = \", nz_harness_s" + k + "(" + a + "), \"\\n\"], \"\")); }")
+        }
+    }
+    // How much of it was read: what orders two inputs (`shrink.nz`).
+    if !only { line(g, "    if tell { print(str_join([\"nazm-fuzz-read: \", int_to_str(ints_get(s.at, 0)), \"\\n\"], \"\")); }") }
+    line(g, "    " + name + "(" + str_join(given, ", ") + held + ")")
+    line(g, "}")
+    (g.out, only)
+}
+
+/// The entry of the function `name` for `count` cases.
+pub fn fuzz_entry(t: Tree, program: Int, name: Str, count: Str, params: Ints, caps: Str, held: Str) -> Str {
+    let (out, only) = case_of(t, program, name, params, caps, held)
+    strs_push(out, r###"
+fn main(nz_harness_io: IoCap, nz_harness_out: OutCap"### + caps + r###") -> Int {
+    let given = os_env_get("NAZM_FUZZ_INPUT");
+    if str_len(given) > 0 {
+        return match nz_harness_case(nz_harness_given(given), true"### + held + r###") {
+            Result.Ok(value: v) => 0,
+            Result.Err(error: e) => { print(str_concat(e, "\n")); exit_with(2) }
+        };
+    }
+    let tell = str_len(os_env_get("NAZM_FUZZ_TELL")) > 0;
+    let mut state = UInt64(88172645463325252);
+    let mut case = 0;
+    while case < "### + count + r###" {
+        state = nz_harness_next(state);
+        let len = Int(state % UInt64("### + (if only { "65" } else { "257" }) + r###"));
+        let input = bytes_new(len);
+        let mut i = 0;
+        while i < len {
+            state = nz_harness_next(state);
+            bytes_set(input, i, UInt8(state & UInt64(255)));
+            i = i + 1;
+        }
+        if tell { print(str_join(["nazm-fuzz-input: ", nz_harness_told(input), "\n"], "")); }
+        match nz_harness_case(input, false"### + held + r###") {
+            Result.Ok(value: v) => 0,
+            Result.Err(error: e) => { print(str_concat(str_concat(str_concat("case ", int_to_str(case)), ": "), str_concat(e, "\n"))); exit_with(2) }
+        };
+        case = case + 1;
+    }
+    0
+}
+"###)
+    str_join(out, "")
+}
+
+/// The entry of the function `name` for as long as `toolchain/pipeline/guide.nz` says there is time: new inputs, the first of them from
+/// `seed`, each made from one that reached something new. Nothing is printed: the input that runs is in that unit's file.
+pub fn guide_entry(t: Tree, program: Int, name: Str, seed: Str, params: Ints, caps: Str, held: Str) -> Str {
+    let (out, _) = case_of(t, program, name, params, caps, held)
+    strs_push(out, r###"
+extern "C" fn nz_harness_open() -> Int = "nz_guide_open";
+extern "C" fn nz_harness_left() -> Int = "nz_guide_left";
+extern "C" fn nz_harness_put(i: Int, b: Int) -> Int = "nz_guide_put";
+extern "C" fn nz_harness_start(n: Int) -> Int = "nz_guide_start";
+extern "C" fn nz_harness_end() -> Int = "nz_guide_end";
+extern "C" fn nz_harness_met(i: Int) -> Int = "nz_guide_word";
+
+struct NzHarnessDice { state: Vec[UInt64] }
+
+fn nz_harness_pick(d: NzHarnessDice, n: Int) -> Int {
+    let s = nz_harness_next(vec_get(d.state, 0));
+    vec_set(d.state, 0, s);
+    Int((s >> 11) % UInt64(n))
+}
+
+fn nz_harness_part(from: Vec[UInt8], a: Int, b: Int, into: Vec[UInt8]) {
+    let mut i = a;
+    while i < b { vec_push(into, vec_get(from, i)); i = i + 1; }
+}
+
+// A number the program compared with, or one beside it, as `nz_harness_bits` reads eight bytes.
+fn nz_harness_number(f: ForeignCap, d: NzHarnessDice, into: Vec[UInt8]) ! { foreign } {
+    let met = wrapping_add(wrap_convert[UInt64](nz_harness_met(nz_harness_pick(d, 1024))), wrap_convert[UInt64](nz_harness_pick(d, 3) - 1));
+    if nz_harness_pick(d, 4) > 0 { vec_push(into, UInt8(224)); }
+    let mut k = 56;
+    while k >= 0 { vec_push(into, UInt8((met >> k) & UInt64(255))); k = k - 8; }
+}
+
+// `x` with one thing changed; `other` is a second input, to take a part of.
+fn nz_harness_changed(f: ForeignCap, d: NzHarnessDice, x: Vec[UInt8], other: Vec[UInt8]) -> Vec[UInt8] ! { foreign } {
+    let n = vec_len(x);
+    let out = vec_new[UInt8]();
+    let at = nz_harness_pick(d, n + 1);
+    let end = at + nz_harness_pick(d, if n - at < 16 { n - at + 1 } else { 17 });
+    let way = nz_harness_pick(d, 8);
+    nz_harness_part(x, 0, at, out);
+    // A byte of any value, put in or in place of one.
+    if way < 2 {
+        vec_push(out, UInt8(nz_harness_pick(d, 256)));
+        nz_harness_part(x, if way == 0 || at == n { at } else { at + 1 }, n, out);
+    }
+    // A byte a little more or less.
+    else if way == 2 {
+        if at < n { vec_push(out, UInt8((Int(vec_get(x, at)) + 256 + nz_harness_pick(d, 9) - 4) % 256)); nz_harness_part(x, at + 1, n, out); }
+    }
+    // A part left out, or there twice.
+    else if way == 3 { nz_harness_part(x, end, n, out); }
+    else if way == 4 { nz_harness_part(x, at, end, out); nz_harness_part(x, at, n, out); }
+    // A number the program looked for, put in or in place of one.
+    else if way == 5 { nz_harness_number(f, d, out); nz_harness_part(x, at, n, out); }
+    else if way == 6 { nz_harness_number(f, d, out); nz_harness_part(x, if n < at + 9 { n } else { at + 9 }, n, out); }
+    // A part of another.
+    else {
+        let m = vec_len(other);
+        let a = nz_harness_pick(d, m + 1);
+        nz_harness_part(other, a, if m - a < 64 { m } else { a + 1 + nz_harness_pick(d, 64) }, out);
+        nz_harness_part(x, end, n, out);
+    }
+    out
+}
+
+fn main(nz_harness_io: IoCap, nz_harness_out: OutCap, nz_harness_c: ForeignCap"### + caps + r###") -> Int {
+    if nz_harness_open() == 0 { exit_with(9) }
+    let d = NzHarnessDice(state: [UInt64("### + seed + r###") * UInt64(2654435769) + UInt64(88172645463325252)]);
+    let kept = vec_new[Vec[UInt8]]();
+    vec_push(kept, vec_new[UInt8]());
+    while nz_harness_left() == 1 {
+        let n = vec_len(kept);
+        // A third of them from the newest eight, which are what was learned last, and the others from the shorter of two: a change to a
+        // short input is more often one that matters.
+        let (one, two) = (nz_harness_pick(d, n), nz_harness_pick(d, n));
+        let from = if nz_harness_pick(d, 3) == 0 && n > 8 { n - 1 - nz_harness_pick(d, 8) }
+                else if vec_len(vec_get(kept, one)) < vec_len(vec_get(kept, two)) { one } else { two };
+        let mut x = nz_harness_changed(nz_harness_c, d, vec_get(kept, from), vec_get(kept, nz_harness_pick(d, n)));
+        let mut more = nz_harness_pick(d, 5);
+        while more > 0 { x = nz_harness_changed(nz_harness_c, d, x, vec_get(kept, nz_harness_pick(d, n))); more = more - 1; }
+        let len = if vec_len(x) > 1024 { 1024 } else { vec_len(x) };
+        let input = bytes_new(len);
+        let mut i = 0;
+        while i < len { bytes_set(input, i, vec_get(x, i)); nz_harness_put(i, Int(vec_get(x, i))); i = i + 1; }
+        nz_harness_start(len);
+        match nz_harness_case(input, false"### + held + r###") {
+            Result.Ok(value: v) => 0,
+            Result.Err(error: e) => { exit_with(2) }
+        };
+        if nz_harness_end() == 1 {
+            let keep = vec_new[UInt8]();
+            nz_harness_part(x, 0, len, keep);
+            vec_push(kept, keep);
+        }
+    }
+    0
+}
+"###)
+    str_join(out, "")
+}

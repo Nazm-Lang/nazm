@@ -858,7 +858,7 @@ pub fn small_heap(text: Str) -> Str ! {} {
 }
 
 /// The renaming both share (`renamed`): C's allocator made `nz.<heap>_malloc` and its pair.
-fn renamed(text: Str, heap: Str) -> Str ! {} {
+pub fn renamed(text: Str, heap: Str) -> Str ! {} {
     let out = strs_new()
     let n = str_len(text)
     let mut start = 0

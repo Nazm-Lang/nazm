@@ -1,0 +1,69 @@
+// `nazm test --fuzz-time` (`openspec/changes/testing/design.md`, G): a `@fuzz` function given new inputs until a time is up, each made from
+// one that reached a place no other had. The program is built for it alone (`toolchain/pipeline/guide.nz`) and chooses the inputs itself
+// (`guide_entry`): a process for each would be thousands of times slower. This side makes the file both share and reads what it says.
+
+use "@std/file"
+use "../pipeline/guide.nz"
+use "util.nz"
+
+/// What a guided run came to: the input it ended on in hexadecimal where it failed, and the counts of the inputs run, those kept, and the
+/// places reached; or why there was no run.
+pub struct Guided {
+    why: Str,
+    failed: Bool,
+    input: Str,
+    runs: Int,
+    kept: Int,
+    reached: Int,
+}
+
+fn none(why: Str) -> Guided { Guided(why: why, failed: false, input: "", runs: 0, kept: 0, reached: 0) }
+
+/// `program` run for `seconds`; `note` is a file's name of the caller's own, which is removed again.
+pub fn gd_run(io: IoCap, proc: ProcessCap, sp: SpawnCap, tm: TimeCap, program: Str, seconds: Int, note: Str) -> Guided ! { io, spawn } {
+    match file_replace_atomic(io, note, bytes_new(gd_bytes())) {
+        Ok(_) => {},
+        Err(_) => { return none("its notes could not be written") },
+    }
+    let env = strs_new()
+    for i in 0..os_env_count() {
+        let e = os_env_at(i)
+        if !ut_starts(e, "NAZM_FUZZ_") && !ut_starts(e, "NAZM_GUIDE_") { strs_push(env, e) }
+    }
+    strs_push(env, "NAZM_GUIDE_FILE=" + note)
+    strs_push(env, "NAZM_GUIDE_MS=" + int_to_str(seconds * 1000))
+    let h = os_spawn_with(program, strs_new(), "", env, 2)
+    if os_status(h) < 0 { return none("it could not be started") }
+    // What it prints is that of every input together. The one that failed is run again by itself.
+    let mut status = 0
+    scope {
+        spawn drop_all(os_child_pipe(h, 1))
+        spawn drop_all(os_child_pipe(h, 2))
+        status = os_wait_until(h, time_now_ms() + seconds * 1000 + 20000)
+        if status < 0 {
+            os_kill(h)
+            os_wait(h)
+        }
+    }
+    os_close(h)
+    let b = match file_read_all(io, note) { Ok(b) => b, Err(_) => bytes_new(0) }
+    os_unlink(note)
+    if bytes_len(b) != gd_bytes() || (status != 0 && word(b, 1) == 0) { return none("it ended before it began, with " + int_to_str(status)) }
+    let parts = strs_new()
+    if status != 0 { for i in 0..word(b, 2) { strs_push(parts, two(Int(bytes_get(b, gd_input() + i)))) } }
+    Guided(why: "", failed: status != 0, input: str_join(parts, ""), runs: word(b, 0), kept: word(b, 3), reached: word(b, 5))
+}
+
+fn drop_all(from: OsHandle) -> Int ! { io } {
+    let buf = bytes_new(65536)
+    while os_read(from, buf) > 0 {}
+    os_close(from)
+    0
+}
+
+fn word(b: Bytes, i: Int) -> Int { bytes_read_le[Int](b, i * 8) }
+
+fn two(b: Int) -> Str {
+    let d = "0123456789abcdef"
+    str_slice(d, b / 16, b / 16 + 1) + str_slice(d, b % 16, b % 16 + 1)
+}

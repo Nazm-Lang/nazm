@@ -83,9 +83,12 @@ found only by reading all of it.
   `--features` reaches the root package alone; the lockfile records the manifests' sets, not a
   command's `--features`.
 - Tests (Gate 2): a test or fuzz target answers `Result[Int, Str]` and takes only capabilities
-  (and a fuzz target's `Bytes`); each test is built separately, so a module of many tests builds
-  many times. Fuzzing is a fixed sequence of inputs up to 64 bytes, with no coverage feedback, no
-  corpus and no minimisation. `nazm bench` takes one measurement of a fixed count, with no
+  (and a fuzz target its inputs); each test is built separately, so a module of many tests builds
+  many times. A fuzz target's inputs are of the types `docs/user/spec.md` lists: no generic record,
+  none another file declares, no function or channel, no 128-bit integer. They are a fixed sequence, with
+  no coverage feedback. The smallest input found is not always the smallest there is: the search
+  stops after 1,000 runs of a build, or 60 of the interpreter. A run that does not end is stopped after
+  20 seconds only while an input is made smaller or run again. `nazm bench` takes one measurement of a fixed count, with no
   warm-up or statistics. Tests run for the host's configuration only.
 
 - Trait objects (0.14; `spec.md`, *Trait objects*): made only where written, never from a type parameter; one trait each; a
@@ -217,6 +220,13 @@ found only by reading all of it.
   preempts another, a missed deadline is detected — a task released again before it ran, `N0414` —
   never prevented, and no task's execution time is known; verified on emulators only.
 
+## Checks of C code
+
+- `nazm build --sanitize` (0.14, new) finds memory faults, races and undefined behaviour of linked C only where that C was compiled
+  for it, only on macOS and Linux, and only in what a run does. Nazm's runtime is run under `address` and `thread` with every program of the
+  compatibility and scheduler suites; the scheduler's pool, which changes stacks itself, is not, since those checks need a
+  system thread for each task (`spec.md`, *Checks while a program runs*).
+
 ## Effects, authority and information flow
 
 - Capabilities are coarse: an `IoCap` authorises every file alike, and the one narrower kind is
@@ -292,11 +302,14 @@ found only by reading all of it.
 - Both backends still need clang for the runtime's LLVM text and the C compiler driver for the
   link; `nazm inspect` names both (areas 11, 12). The LLVM emitter promotes only scalar temporaries
   within one block; other locals keep a slot at `-O0` (N59).
-- Debug information: functions, lines, lexical scopes and `Int`, `Bool` and `Str` variables under
-  LLVM; functions and lines under Cranelift, which describes no variables; a live session verified
-  with gdb in the Linux container, not under lldb on macOS, whose developer mode a non-interactive
-  run cannot enable; no debug adapter (DAP). Sampling (`nazm profile --sample`) uses macOS's
-  `sample` and is refused on a host without it; no Linux sampler, timeline or event trace (area 27).
+- Debug information: functions, lines, lexical scopes and variables of every type under LLVM (0.14: structs, enums, tuples,
+  `Vec`, `Box`, number types; before it `Int`, `Bool` and `Str` alone); functions and lines under Cranelift, which describes
+  no variables. Live sessions run with lldb on macOS and gdb on Linux. A text shows more than it holds, since it does not end in a zero:
+  `len` says how much is its own. A `Chan`, a map, a closure and a `Vec` of records kept field by field are a name and an address.
+  No debug adapter (DAP). `nazm profile --sample` and `--heap` (0.14) take samples on
+  macOS and Linux and not on Windows, and not what C allocates for itself; there is no timeline and no event trace (area 27).
+  `nazm build --tasks-on-signal` (0.14) lists a running program's tasks and
+  `--crash-reports` writes what is left of a crash on macOS and Linux, not on Windows.
   *Narrowed in N58 and N91.*
 - A failure on a hosted target under LLVM unwinds (performance leadership 4.2, §7.115), and the
   unwind lands once in every frame that owns something, each landing starting a new forced unwind:
@@ -325,7 +338,8 @@ can, since R1.5 D11, from the system's libraries); one Nazm library per C progra
 - A native program's tasks run on a bounded pool of workers by default (N83, the default since
   N106), a started task on one worker for life; an idle worker steals tasks that have never run, and
   where a monitor preempts (macOS and Windows, with more than one worker) a task that computes while
-  others wait is interrupted — elsewhere a task that computes without waiting holds its
+  others wait, or are due to wake, is interrupted in its own code, seldom when it spends its time in the runtime's (a loop that only
+  reads the clock) — elsewhere a task that computes without waiting holds its
   worker, and a task's stack is fixed (`NAZM_TASK_STACK`, 256 KiB). A program that calls C runs a
   thread per task unless `NAZM_SCHEDULER=pool`, because nothing hands a blocking foreign call off
   its worker. The interpreter keeps a thread per task. *Narrowed in
@@ -392,6 +406,16 @@ can, since R1.5 D11, from the system's libraries); one Nazm library per C progra
     named: a group whose channel is also held in a struct, a collection or a message, or by a frame that is not
     joining a scope; a wait in a select; a program that supervises or calls C; one worker, a thread per task
     (`NAZM_SCHEDULER=threads`), the interpreter; and a program with more than 4,096 tasks waiting at once.
+  - **Longer fuzzing** (`nazm test --fuzz-time`, 0.14) runs on macOS and Linux only, one process for each function, one after the
+    other. It learns from numbers the program compares, not yet from texts: a text it looks for is found a byte at a time where
+    the program compares it so, and by chance otherwise. An input is at most 1,024 bytes. What it learned is not kept.
+    What reaches no new place teaches it nothing: 256 equal items in a row look like 128 runs of two.
+  - **Other orders of tasks** (`nazm test --schedules`, 0.14) are tried in the interpreter only, and not every order is tried:
+    a pass is no proof. What comes from outside (sockets, files, the date, random bytes) is not decided by the seed, so a
+    program that depends on it can behave differently under the same seed. With thousands of tasks waiting at once such a
+    run is slow.
+  - **Coverage** (`nazm test --coverage`, 0.14) is counted in the interpreter only, so a program that calls C is not measured. A
+    file no case imports is not in the report. A file's own `main` is counted only where a recorded case runs it.
   - **A failure cancels no plain task.** A scope whose body fails still waits for the tasks `spawn`
     started, which may hang forever (`sv.failure_joins_plain_children`); only linked and trapped
     children are killed, by a scope left by a failure, a cancellation or a kill. Holder's answer to

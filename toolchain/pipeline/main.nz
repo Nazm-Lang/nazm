@@ -83,6 +83,10 @@
 // CORE.json is `nazm core-ir --json FILE`. `openspec/changes/r3-pipeline/` is the design.
 
 use "sandbox.nz"
+use "sampler.nz"
+use "tasklist.nz"
+use "crash.nz"
+use "guide.nz"
 use "cir.nz"
 use "types.nz"
 use "program.nz"
@@ -146,7 +150,7 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
     // LLVM backend's flags (`--llvm`, `--debug`, `--release`, `--no-small`), which `build` reads.
     let mut target = "aarch64-apple-darwin"
     let mut from = 0
-    let mut fl = Flags(llvm: false, debug: false, release: false, small_ok: true, soa: false, prebuilt: false, lib: false, seed_boxes: false, seed_runtime: false, moves: false, no_moves: false, borrows: false, no_borrows: false, regions: false, no_regions: false, niche: false, no_niche: false, unroll: true, range: true, sandbox: false, grants: no_grants(), abi: "", gen_id: "", reached: false)
+    let mut fl = Flags(llvm: false, debug: false, release: false, sanitize: "", sample: false, notes: false, listed: false, crash: false, small_ok: true, soa: false, prebuilt: false, lib: false, seed_boxes: false, seed_runtime: false, moves: false, no_moves: false, borrows: false, no_borrows: false, regions: false, no_regions: false, niche: false, no_niche: false, unroll: true, range: true, sandbox: false, grants: no_grants(), abi: "", gen_id: "", reached: false)
     let mut more = true
     while more && from < strs_len(given) {
         let a = strs_get(given, from)
@@ -174,6 +178,20 @@ fn pipeline_main(io: IoCap, v: VouchCap) -> Int ! { io } {
             from += 1
         } else if a == "--release" {
             fl.release = true
+            from += 1
+        } else if a == "--sanitize" && from + 1 < strs_len(given) {
+            fl.sanitize = strs_get(given, from + 1)
+            from += 2
+        } else if a == "--sample" && from + 1 < strs_len(given) {
+            fl.sample = true
+            fl.notes = strs_get(given, from + 1) == "heap"
+            if fl.notes { fl.small_ok = false }
+            from += 2
+        } else if a == "--crash-reports" {
+            fl.crash = true
+            from += 1
+        } else if a == "--tasks-on-signal" {
+            fl.listed = true
             from += 1
         } else if a == "--sandbox" {
             fl.sandbox = true
@@ -484,6 +502,16 @@ struct Flags {
     llvm: Bool,
     debug: Bool,
     release: Bool,
+    /// `--sanitize KIND`: every function of the units and of the runtime checked by LLVM's sanitizer of that name.
+    sanitize: Str,
+    /// `--sample time`: the runtime notes where the running threads are (`sampler.nz`), and every function keeps its frame pointer.
+    sample: Bool,
+    /// `--sample heap`: as `sample`, but what is noted is what the program allocates, and every block is C's.
+    notes: Bool,
+    /// `--tasks-on-signal`: a list of what the tasks do, for who sends `SIGQUIT` (`tasklist.nz`).
+    listed: Bool,
+    /// `--crash-reports`: a small file of a failure or a fault, for who names a folder (`crash.nz`).
+    crash: Bool,
     small_ok: Bool,
     soa: Bool,
     prebuilt: Bool,
@@ -603,8 +631,12 @@ fn llvm_unit(t: Str, target: Str, single: Bool, renaming: Str, fl: Flags, defs: 
             if fl.debug { x = ld_attach(x, llvm_files(t)) }
             if single { x = lp_single_state(x) }
             x = rb_inline_region_box(lp_inline_counting(x, single, defs), single)
-            if renaming == "heap" { x = count_heap(x) } else if renaming == "small" { x = small_heap(x) }
+            if renaming == "heap" { x = count_heap(x) } else if renaming == "held" { x = held_heap(x) } else if renaming == "small" { x = small_heap(x) }
             if fl.release { x = lp_stack_protected(x) }
+            x = lp_sanitized(x, fl.sanitize)
+            if fl.sample || fl.crash { x = lp_framed(x) }
+            if fl.listed { x = tasklist_named(x) }
+            if fl.crash { x = crash_named(x) }
             // A release build on Linux is a PIE (`nazm build` links it so), and its text says so to LLVM.
             if fl.release && text_contains(target, "-linux-") { x = lp_position_independent(x) }
             // Windows (runtime ABI 63): `exit_with` ends the process through the runtime's `nz_os_exit`
@@ -726,7 +758,9 @@ fn build(io: IoCap, v: VouchCap, c: Cir, tt: TypeTable, p: MirProgram, target: S
         }
         if t == "SpawnCap" || t == "NetCap" || t == "ForeignCap" { single = false }
     }
-    let mut calls_c = false
+    // A sanitizer sees C's `malloc` and a system thread for each task, as C itself does; not blocks the runtime hands out again,
+    // nor stacks it changes between. So its runtime is that of a program that calls C.
+    let mut calls_c = fl.sanitize != ""
     for f in p.fns {
         if f.foreign == "" {
             let cs = callees_of(f)
@@ -752,7 +786,7 @@ fn build(io: IoCap, v: VouchCap, c: Cir, tt: TypeTable, p: MirProgram, target: S
     if hashmap_has(names, "regions") { hashmap_set(all, "regions", true) }
     if single { hashmap_set(all, "single", true) }
     let small = fl.small_ok && !fl.lib && !fl.prebuilt && heap < 0 && switch_target(target) != "" && !calls_c
-    let renaming = if heap >= 0 { "heap" } else if small { "small" } else { "" }
+    let renaming = if fl.notes { "held" } else if heap >= 0 { "heap" } else if small { "small" } else { "" }
     // The LLVM backend's runtime is what its units reach, and the program's own `single`.
     if (fl.llvm || fl.reached) && single { hashmap_set(names, "single", true) }
     // What the program reaches of the runtime, by name, as a runtime artifact's manifest lists them.
@@ -769,6 +803,49 @@ fn build(io: IoCap, v: VouchCap, c: Cir, tt: TypeTable, p: MirProgram, target: S
         }
         strs_push(rt_names, "sandbox")
         strs_push(rt_texts, sandbox_unit(target, main_params, tls, fl.grants))
+    }
+    // `--sample WHAT`: its unit, started before all else, the sandbox too.
+    if fl.sample {
+        for i in 0..strs_len(rt_names) {
+            let name = strs_get(rt_names, i)
+            if name == "entry" { strs_set(rt_texts, i, sampler_entry(strs_get(rt_texts, i))) }
+            if fl.notes && name != "stack" && name != "tls" { strs_set(rt_texts, i, held_heap(strs_get(rt_texts, i))) }
+        }
+        strs_push(rt_names, "sampler")
+        strs_push(rt_texts, sampler_unit(target, fl.notes))
+    }
+    if fl.crash {
+        for i in 0..strs_len(rt_names) {
+            let had = strs_get(rt_texts, i)
+            let text = crash_runtime(if strs_get(rt_names, i) == "entry" { crash_entry(had) } else { had })
+            if text == "" {
+                eprint("pipeline: the runtime's `" + strs_get(rt_names, i) + "` is not as `--crash-reports` knows it" + nl())
+                return 1
+            }
+            strs_set(rt_texts, i, text)
+        }
+        strs_push(rt_names, "crash")
+        strs_push(rt_texts, crash_unit(target))
+    }
+    if fl.listed {
+        let mut pool = false
+        for i in 0..strs_len(rt_names) {
+            let had = strs_get(rt_texts, i)
+            if text_contains(had, "@nz.pool_live = hidden") { pool = true }
+            let text = tasklist_runtime(if strs_get(rt_names, i) == "entry" { tasklist_entry(had) } else { had })
+            if text == "" {
+                eprint("pipeline: the runtime's `" + strs_get(rt_names, i) + "` is not as `--tasks-on-signal` knows it" + nl())
+                return 1
+            }
+            strs_set(rt_texts, i, text)
+        }
+        strs_push(rt_names, "tasks")
+        strs_push(rt_texts, tasklist_unit(target, pool))
+    }
+    // `nazm test --fuzz-time`: what the program reached, and the input it runs.
+    if fl.sanitize == "guide" {
+        strs_push(rt_names, "guide")
+        strs_push(rt_texts, guide_unit(target))
     }
     // A library has no process entry: C's `main` is the caller's.
     if fl.lib {
@@ -881,6 +958,9 @@ fn build(io: IoCap, v: VouchCap, c: Cir, tt: TypeTable, p: MirProgram, target: S
         }
         // A release build: every function the runtime defines carries a stack canary too.
         if fl.llvm && fl.release { text = lp_stack_protected(text) }
+        // What is counted is the program's own places, not the runtime's.
+        text = if fl.sanitize == "guide" { lp_with(text, "nosanitize_coverage") } else { lp_sanitized(text, fl.sanitize) }
+        if fl.sample || fl.crash { text = lp_framed(text) }
         if fl.llvm && fl.release && text_contains(target, "-linux-") { text = lp_position_independent(text) }
         if write_file(str_vouch(dir + "/rt/" + name + ".ll"), text) < 0 {
             eprint("pipeline: cannot write " + dir + "/rt/" + name + ".ll" + nl())

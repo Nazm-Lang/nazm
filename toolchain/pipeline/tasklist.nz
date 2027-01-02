@@ -1,0 +1,512 @@
+// The runtime's `tasks` unit (`openspec/changes/finding-problems`, C): a program built with `--tasks-on-signal` says what each of its tasks
+// does when it is sent `SIGQUIT`, which `Ctrl-\` in a terminal sends, and goes on. Without the option there is no unit, and nothing here is
+// in the program.
+//
+// Each task that has started, and `main`, has an entry of 56 bytes on one list: the next, the one before, its name, whether it waits, for
+// what (the text a report of waiting tasks uses), since when, and its record in the pool, or null. A task writes its own entry; the
+// list's lock is held to add one, to take one off, and to read them all, so a task that ends while the list is read waits until it is.
+//
+// The signal is taken by a thread that waits for it, and blocked in all others: a handler could do none of this, and would cut short a
+// call to the system in whichever thread it met.
+
+use "sampler.nz"
+use "@std/text"
+
+/// The systems with a unit.
+pub fn tasklist_target(triple: Str) -> Bool ! {} { sampler_target(triple) }
+
+/// The entry, starting the list before anything else.
+pub fn tasklist_entry(entry: Str) -> Str ! {} {
+    let start = "define i32 @main(i32 %argc, ptr %argv) {\nentry:\n"
+    text_replace(entry, start, "declare void @nz.tl_start()\n\n" + start + "  call void @nz.tl_start()\n")
+}
+
+/// A unit's text, each task's start function telling the list its name and its end.
+pub fn tasklist_named(text: Str) -> Str ! {} {
+    let out = strs_new()
+    let names = strs_new()
+    let lines = text_split(text, "\n")
+    let mut inside = false
+    for i in 0..strs_len(lines) {
+        let line = strs_get(lines, i)
+        if text_starts_with(line, "define ") { inside = text_contains(line, " ptr @nz.l.task.") }
+        if inside && line == "  ret ptr null" { strs_push(out, "  call void @nz.tl_end(ptr %tl)") }
+        strs_push(out, line)
+        if inside && line == "entry:" {
+            let name = tl_called(lines, i)
+            let id = "@.tl.name." + int_to_str(strs_len(names))
+            strs_push(out, "  %tl = call ptr @nz.tl_begin(ptr " + id + ")")
+            strs_push(names, id + " = private unnamed_addr constant [" + int_to_str(str_len(name) + 1) + " x i8] c\"" + tl_escaped(name) + "\\00\"")
+        }
+    }
+    if strs_len(names) == 0 { return text }
+    str_join(out, "\n") + "\ndeclare ptr @nz.tl_begin(ptr)\ndeclare void @nz.tl_end(ptr)\n" + str_join(names, "\n") + "\n"
+}
+
+/// The program's function the start function whose lines follow `from` calls.
+fn tl_called(lines: Strs, from: Int) -> Str ! {} {
+    for i in from..strs_len(lines) {
+        let line = strs_get(lines, i)
+        if line == "}" { break }
+        if text_contains(line, "invoke ") || text_contains(line, "call ") {
+            for start in ["@nz.m.", "@nz.u."] {
+                match text_find(line, start) {
+                    Some(at) => {
+                        let rest = str_slice(line, at + 1, str_len(line))
+                        return smp_shown(str_slice(rest, 0, match text_find(rest, "(") { Some(n) => n, None => str_len(rest) }))
+                    },
+                    None => {},
+                }
+            }
+        }
+    }
+    "a closure"
+}
+
+fn tl_escaped(s: Str) -> Str ! {} {
+    let digits = "0123456789ABCDEF"
+    let out = strs_new()
+    for i in 0..str_len(s) {
+        let b = str_byte(s, i)
+        strs_push(out, if b < 32 || b > 126 || b == 34 || b == 92 { "\\" + str_slice(digits, b / 16, b / 16 + 1) + str_slice(digits, b % 16, b % 16 + 1) } else { str_from_byte(b) })
+    }
+    str_join(out, "")
+}
+
+/// A unit of the runtime, each place a task or a thread waits at telling the list so. "" where a place is not as it was, which is a
+/// mistake in this file.
+pub fn tasklist_runtime(text: Str) -> Str ! {} {
+    let mut out = text
+    let changes = [
+        // The record has room for its entry.
+        ("define hidden i32 @nz.task_start(", "malloc(i64 208)\n  %tnull", "malloc(i64 216)\n  %tnull"),
+        ("define hidden i32 @nz.task_start(", "zero:\n  call void @llvm.memset.p0.i64(ptr %t, i8 0, i64 208,", "zero:\n  call void @llvm.memset.p0.i64(ptr %t, i8 0, i64 216,"),
+        ("define hidden void @nz.pool_park(", "  store ptr %site, ptr %sitep\n  %wl = call", "  store ptr %site, ptr %sitep\n  call void @nz.tl_wait(ptr %t, ptr %site, i64 %deadline)\n  %wl = call"),
+        ("define hidden void @nz.pool_park(", "  call void @nz.pool_unwait(ptr %t)\n  %ml", "  call void @nz.pool_unwait(ptr %t)\n  call void @nz.tl_go(ptr %t)\n  %ml"),
+        ("define hidden void @nz.dl_enter(", "  call void @nz.dl_fill(ptr %rec, ptr %key, i64 %kind, ptr %blk, ptr %at)\n  %b =", "  call void @nz.dl_fill(ptr %rec, ptr %key, i64 %kind, ptr %blk, ptr %at)\n  call void @nz.tl_wait(ptr null, ptr %at, i64 0)\n  %b ="),
+        ("define hidden void @nz.dl_enter(", "define hidden i1 @nz.dl_leave(ptr %rec) noinline {\nentry:\n", "define hidden i1 @nz.dl_leave(ptr %rec) noinline {\nentry:\n  call void @nz.tl_go(ptr null)\n"),
+    ]
+    let mut any = false
+    for (of, from, to) in changes {
+        if text_contains(text, of) {
+            if strs_len(text_split(out, from)) != 2 { return "" }
+            out = text_replace(out, from, to)
+            any = true
+        }
+    }
+    if any { out + "\ndeclare void @nz.tl_wait(ptr, ptr, i64)\ndeclare void @nz.tl_go(ptr)\n" } else { text }
+}
+
+/// The unit; `pool` where the program has tasks at all.
+pub fn tasklist_unit(triple: Str, pool: Bool) -> Str ! {} {
+    let apple = text_ends_with(triple, "-apple-darwin")
+    let mut text = tl_text()
+    // The mutex of a system, all zeros as it starts; the set of signals; which is which; and the clock that only goes forward.
+    let places = if apple { [("{SET}", "4"), ("{BLOCK}", "1"), ("{CLOCK}", "6")] } else { [("{SET}", "128"), ("{BLOCK}", "0"), ("{CLOCK}", "1")] }
+    for (k, v) in places { text = text_replace(text, k, v) }
+    // macOS' mutex starts with a word of its own.
+    text = text_replace(text, "{MUTEX}", if apple { "{ i64, [56 x i8] } { i64 850045863, [56 x i8] zeroinitializer }" } else { "[64 x i8] zeroinitializer" })
+    text + if pool {
+        "\n@nz.cur_task = external hidden thread_local global ptr\n@nz.pool_live = external hidden global i64\n\ndefine private ptr @nz.tl_task() noinline {\nentry:\n  %t = load ptr, ptr @nz.cur_task\n  ret ptr %t\n}\n\ndefine private i64 @nz.tl_all() {\nentry:\n  %n = load atomic i64, ptr @nz.pool_live monotonic, align 8\n  ret i64 %n\n}\n"
+    } else {
+        "\ndefine private ptr @nz.tl_task() {\nentry:\n  ret ptr null\n}\n\ndefine private i64 @nz.tl_all() {\nentry:\n  ret i64 0\n}\n"
+    }
+}
+
+fn tl_text() -> Str {
+    r#"; What the program's tasks do, for who asks by a signal (`toolchain/pipeline/tasklist.nz`).
+@nz.tl_first = internal global ptr null
+@nz.tl_lock = internal global {MUTEX}, align 8
+@nz.tl_mine = internal thread_local global ptr null
+@nz.tl_from = internal global i64 0
+@.tl.main = private unnamed_addr constant [5 x i8] c"main\00"
+@.tl.sleeps = private unnamed_addr constant [23 x i8] c"waits until a set time\00"
+@.tl.system = private unnamed_addr constant [21 x i8] c"waits for the system\00"
+@.tl.runs = private unnamed_addr constant [49 x i8] c"runs, is about to, or is in a call to the system\00"
+@.tl.head = private unnamed_addr constant [45 x i8] c"nazm: %lld tasks have started and not ended\0A\00"
+@.tl.one = private unnamed_addr constant [27 x i8] c"  %s: %s, for %lld.%lld s\0A\00"
+@.tl.many = private unnamed_addr constant [47 x i8] c"  %lld of %s: %s, the longest for %lld.%lld s\0A\00"
+@.tl.busy1 = private unnamed_addr constant [10 x i8] c"  %s: %s\0A\00"
+@.tl.busy = private unnamed_addr constant [18 x i8] c"  %lld of %s: %s\0A\00"
+@.tl.more = private unnamed_addr constant [40 x i8] c"  and %lld more that do something else\0A\00"
+@.tl.new = private unnamed_addr constant [24 x i8] c"  %lld not yet started\0A\00"
+
+declare ptr @malloc(i64)
+declare void @free(ptr)
+declare void @qsort(ptr, i64, i64, ptr)
+declare i32 @dprintf(i32, ptr, ...)
+declare i32 @clock_gettime(i32, ptr)
+declare i32 @pthread_mutex_lock(ptr)
+declare i32 @pthread_mutex_unlock(ptr)
+declare i32 @pthread_create(ptr, ptr, ptr, ptr)
+declare i32 @pthread_detach(ptr)
+declare i32 @pthread_sigmask(i32, ptr, ptr)
+declare i32 @sigemptyset(ptr)
+declare i32 @sigaddset(ptr, i32)
+declare i32 @sigwait(ptr, ptr)
+declare ptr @signal(i32, ptr)
+
+define private i64 @nz.tl_now() {
+entry:
+  %ts = alloca [2 x i64], align 8
+  %r = call i32 @clock_gettime(i32 {CLOCK}, ptr %ts)
+  %s = load i64, ptr %ts
+  %np = getelementptr i64, ptr %ts, i64 1
+  %n = load i64, ptr %np
+  %a = mul i64 %s, 1000000000
+  %b = add i64 %a, %n
+  ret i64 %b
+}
+
+; An entry of this name, on the list: { next, before, name, waits, what, since, record }.
+define private ptr @nz.tl_add(ptr %name, ptr %t) {
+entry:
+  %e = call ptr @malloc(i64 56)
+  %none = icmp eq ptr %e, null
+  br i1 %none, label %out, label %fill
+fill:
+  %bp = getelementptr i8, ptr %e, i64 8
+  store ptr null, ptr %bp
+  %np = getelementptr i8, ptr %e, i64 16
+  store ptr %name, ptr %np
+  %wp = getelementptr i8, ptr %e, i64 24
+  store i64 0, ptr %wp
+  %ap = getelementptr i8, ptr %e, i64 32
+  store ptr @.tl.runs, ptr %ap
+  %sp = getelementptr i8, ptr %e, i64 40
+  store i64 0, ptr %sp
+  %tp = getelementptr i8, ptr %e, i64 48
+  store ptr %t, ptr %tp
+  %l = call i32 @pthread_mutex_lock(ptr @nz.tl_lock)
+  %first = load ptr, ptr @nz.tl_first
+  store ptr %first, ptr %e
+  %alone = icmp eq ptr %first, null
+  br i1 %alone, label %put, label %back
+back:
+  %fbp = getelementptr i8, ptr %first, i64 8
+  store ptr %e, ptr %fbp
+  br label %put
+put:
+  store ptr %e, ptr @nz.tl_first
+  %u = call i32 @pthread_mutex_unlock(ptr @nz.tl_lock)
+  br label %out
+out:
+  ret ptr %e
+}
+
+define hidden ptr @nz.tl_begin(ptr %name) noinline {
+entry:
+  %t = call ptr @nz.tl_task()
+  %e = call ptr @nz.tl_add(ptr %name, ptr %t)
+  %thread = icmp eq ptr %t, null
+  br i1 %thread, label %mine, label %its
+mine:
+  store ptr %e, ptr @nz.tl_mine
+  ret ptr %e
+its:
+  %p = getelementptr i8, ptr %t, i64 208
+  store ptr %e, ptr %p
+  ret ptr %e
+}
+
+define hidden void @nz.tl_end(ptr %e) noinline {
+entry:
+  %none = icmp eq ptr %e, null
+  br i1 %none, label %out, label %off
+off:
+  %tp = getelementptr i8, ptr %e, i64 48
+  %t = load ptr, ptr %tp
+  %thread = icmp eq ptr %t, null
+  br i1 %thread, label %mine, label %its
+mine:
+  store ptr null, ptr @nz.tl_mine
+  br label %lock
+its:
+  %p = getelementptr i8, ptr %t, i64 208
+  store ptr null, ptr %p
+  br label %lock
+lock:
+  %l = call i32 @pthread_mutex_lock(ptr @nz.tl_lock)
+  %next = load ptr, ptr %e
+  %bp = getelementptr i8, ptr %e, i64 8
+  %before = load ptr, ptr %bp
+  %was_first = icmp eq ptr %before, null
+  %link = select i1 %was_first, ptr @nz.tl_first, ptr %before
+  store ptr %next, ptr %link
+  %last = icmp eq ptr %next, null
+  br i1 %last, label %gone, label %joined
+joined:
+  %nbp = getelementptr i8, ptr %next, i64 8
+  store ptr %before, ptr %nbp
+  br label %gone
+gone:
+  %u = call i32 @pthread_mutex_unlock(ptr @nz.tl_lock)
+  call void @free(ptr %e)
+  br label %out
+out:
+  ret void
+}
+
+; The entry of the task whose record is `t`, or of this thread.
+define private ptr @nz.tl_of(ptr %t) {
+entry:
+  %thread = icmp eq ptr %t, null
+  br i1 %thread, label %mine, label %its
+mine:
+  %m = load ptr, ptr @nz.tl_mine
+  ret ptr %m
+its:
+  %p = getelementptr i8, ptr %t, i64 208
+  %e = load ptr, ptr %p
+  ret ptr %e
+}
+
+define hidden void @nz.tl_wait(ptr %t, ptr %site, i64 %until) noinline {
+entry:
+  %e = call ptr @nz.tl_of(ptr %t)
+  %none = icmp eq ptr %e, null
+  br i1 %none, label %out, label %on
+on:
+  %nosite = icmp eq ptr %site, null
+  %timed = icmp ne i64 %until, 0
+  %w0 = select i1 %timed, ptr @.tl.sleeps, ptr @.tl.system
+  %what = select i1 %nosite, ptr %w0, ptr %site
+  %ap = getelementptr i8, ptr %e, i64 32
+  store atomic ptr %what, ptr %ap monotonic, align 8
+  %now = call i64 @nz.tl_now()
+  %sp = getelementptr i8, ptr %e, i64 40
+  store atomic i64 %now, ptr %sp monotonic, align 8
+  %wp = getelementptr i8, ptr %e, i64 24
+  store atomic i64 1, ptr %wp release, align 8
+  br label %out
+out:
+  ret void
+}
+
+define hidden void @nz.tl_go(ptr %t) noinline {
+entry:
+  %e = call ptr @nz.tl_of(ptr %t)
+  %none = icmp eq ptr %e, null
+  br i1 %none, label %out, label %on
+on:
+  %wp = getelementptr i8, ptr %e, i64 24
+  store atomic i64 0, ptr %wp release, align 8
+  br label %out
+out:
+  ret void
+}
+
+; Of two groups { name, what, how many, since }: those that wait longest first, those that run last.
+define private i32 @nz.tl_order(ptr %a, ptr %b) {
+entry:
+  %ap = getelementptr i8, ptr %a, i64 24
+  %as = load i64, ptr %ap
+  %bp = getelementptr i8, ptr %b, i64 24
+  %bs = load i64, ptr %bp
+  ; A start of 0, for what runs, is the last of all as a number without a sign, one taken off.
+  %a1 = sub i64 %as, 1
+  %b1 = sub i64 %bs, 1
+  %less = icmp ult i64 %a1, %b1
+  %more = icmp ugt i64 %a1, %b1
+  %m = zext i1 %more to i32
+  %r = select i1 %less, i32 -1, i32 %m
+  ret i32 %r
+}
+
+; Every entry, counted in groups of one name and one thing waited for; 128 groups at most.
+define private void @nz.tl_say() {
+entry:
+  %groups = call ptr @malloc(i64 4096)
+  %oom = icmp eq ptr %groups, null
+  br i1 %oom, label %out, label %lock
+lock:
+  %all = call i64 @nz.tl_all()
+  %l = call i32 @pthread_mutex_lock(ptr @nz.tl_lock)
+  %first = load ptr, ptr @nz.tl_first
+  br label %each
+each:
+  %e = phi ptr [ %first, %lock ], [ %next, %counted ]
+  %n = phi i64 [ 0, %lock ], [ %n1, %counted ]
+  %count = phi i64 [ 0, %lock ], [ %count1, %counted ]
+  %left = phi i64 [ 0, %lock ], [ %left1, %counted ]
+  %pooled = phi i64 [ 0, %lock ], [ %pooled1, %counted ]
+  %end = icmp eq ptr %e, null
+  br i1 %end, label %read, label %one
+one:
+  %next = load ptr, ptr %e
+  %n1 = add i64 %n, 1
+  %np = getelementptr i8, ptr %e, i64 16
+  %name = load ptr, ptr %np
+  %wp = getelementptr i8, ptr %e, i64 24
+  %w = load atomic i64, ptr %wp acquire, align 8
+  %waits = icmp ne i64 %w, 0
+  %ap = getelementptr i8, ptr %e, i64 32
+  %what0 = load atomic ptr, ptr %ap monotonic, align 8
+  %what = select i1 %waits, ptr %what0, ptr @.tl.runs
+  %sp = getelementptr i8, ptr %e, i64 40
+  %since0 = load atomic i64, ptr %sp monotonic, align 8
+  %since = select i1 %waits, i64 %since0, i64 0
+  %tp = getelementptr i8, ptr %e, i64 48
+  %t = load ptr, ptr %tp
+  %in_pool = icmp ne ptr %t, null
+  %add = zext i1 %in_pool to i64
+  %pooled1 = add i64 %pooled, %add
+  br label %find
+find:
+  %g = phi i64 [ 0, %one ], [ %g1, %other ]
+  %past = icmp uge i64 %g, %count
+  br i1 %past, label %fresh, label %test
+test:
+  %off = shl i64 %g, 5
+  %gp = getelementptr i8, ptr %groups, i64 %off
+  %gn = load ptr, ptr %gp
+  %gap = getelementptr i8, ptr %gp, i64 8
+  %ga = load ptr, ptr %gap
+  %same_n = icmp eq ptr %gn, %name
+  %same_a = icmp eq ptr %ga, %what
+  %same = and i1 %same_n, %same_a
+  br i1 %same, label %more, label %other
+other:
+  %g1 = add i64 %g, 1
+  br label %find
+more:
+  %gcp = getelementptr i8, ptr %gp, i64 16
+  %gc = load i64, ptr %gcp
+  %gc1 = add i64 %gc, 1
+  store i64 %gc1, ptr %gcp
+  %gsp = getelementptr i8, ptr %gp, i64 24
+  %gs = load i64, ptr %gsp
+  %sooner = icmp slt i64 %since, %gs
+  %gs1 = select i1 %sooner, i64 %since, i64 %gs
+  store i64 %gs1, ptr %gsp
+  br label %counted
+fresh:
+  %full = icmp uge i64 %count, 128
+  br i1 %full, label %lost, label %new
+lost:
+  %left2 = add i64 %left, 1
+  br label %counted
+new:
+  %noff = shl i64 %count, 5
+  %ngp = getelementptr i8, ptr %groups, i64 %noff
+  store ptr %name, ptr %ngp
+  %nap = getelementptr i8, ptr %ngp, i64 8
+  store ptr %what, ptr %nap
+  %ncp = getelementptr i8, ptr %ngp, i64 16
+  store i64 1, ptr %ncp
+  %nsp = getelementptr i8, ptr %ngp, i64 24
+  store i64 %since, ptr %nsp
+  %count2 = add i64 %count, 1
+  br label %counted
+counted:
+  %count1 = phi i64 [ %count, %more ], [ %count, %lost ], [ %count2, %new ]
+  %left1 = phi i64 [ %left, %more ], [ %left2, %lost ], [ %left, %new ]
+  br label %each
+read:
+  %u = call i32 @pthread_mutex_unlock(ptr @nz.tl_lock)
+  ; `main` is no task.
+  %tasks = sub i64 %n, 1
+  %h = call i32 (i32, ptr, ...) @dprintf(i32 2, ptr @.tl.head, i64 %tasks)
+  call void @qsort(ptr %groups, i64 %count, i64 32, ptr @nz.tl_order)
+  %now = call i64 @nz.tl_now()
+  br label %line
+line:
+  %k = phi i64 [ 0, %read ], [ %k1, %said ]
+  %has = icmp ult i64 %k, %count
+  br i1 %has, label %say, label %rest
+say:
+  %koff = shl i64 %k, 5
+  %kp = getelementptr i8, ptr %groups, i64 %koff
+  %kn = load ptr, ptr %kp
+  %kap = getelementptr i8, ptr %kp, i64 8
+  %ka = load ptr, ptr %kap
+  %kcp = getelementptr i8, ptr %kp, i64 16
+  %kc = load i64, ptr %kcp
+  %ksp = getelementptr i8, ptr %kp, i64 24
+  %ks = load i64, ptr %ksp
+  %k1 = add i64 %k, 1
+  %ns = sub i64 %now, %ks
+  %tenths = sdiv i64 %ns, 100000000
+  %sec = sdiv i64 %tenths, 10
+  %tenth = srem i64 %tenths, 10
+  %single = icmp eq i64 %kc, 1
+  %runs = icmp eq i64 %ks, 0
+  br i1 %runs, label %busy, label %still
+busy:
+  br i1 %single, label %busy1, label %busyn
+busy1:
+  %p1 = call i32 (i32, ptr, ...) @dprintf(i32 2, ptr @.tl.busy1, ptr %kn, ptr %ka)
+  br label %said
+busyn:
+  %p2 = call i32 (i32, ptr, ...) @dprintf(i32 2, ptr @.tl.busy, i64 %kc, ptr %kn, ptr %ka)
+  br label %said
+still:
+  br i1 %single, label %still1, label %stilln
+still1:
+  %p3 = call i32 (i32, ptr, ...) @dprintf(i32 2, ptr @.tl.one, ptr %kn, ptr %ka, i64 %sec, i64 %tenth)
+  br label %said
+stilln:
+  %p4 = call i32 (i32, ptr, ...) @dprintf(i32 2, ptr @.tl.many, i64 %kc, ptr %kn, ptr %ka, i64 %sec, i64 %tenth)
+  br label %said
+said:
+  br label %line
+rest:
+  %some = icmp sgt i64 %left, 0
+  br i1 %some, label %others, label %queue
+others:
+  %p5 = call i32 (i32, ptr, ...) @dprintf(i32 2, ptr @.tl.more, i64 %left)
+  br label %queue
+queue:
+  %waiting = sub i64 %all, %pooled
+  %q = icmp sgt i64 %waiting, 0
+  br i1 %q, label %queued, label %done
+queued:
+  %p6 = call i32 (i32, ptr, ...) @dprintf(i32 2, ptr @.tl.new, i64 %waiting)
+  br label %done
+done:
+  call void @free(ptr %groups)
+  br label %out
+out:
+  ret void
+}
+
+define private ptr @nz.tl_loop(ptr %x) {
+entry:
+  %set = alloca [{SET} x i8], align 8
+  %got = alloca i32, align 4
+  %a = call i32 @sigemptyset(ptr %set)
+  %b = call i32 @sigaddset(ptr %set, i32 3)
+  br label %wait
+wait:
+  %r = call i32 @sigwait(ptr %set, ptr %got)
+  %ok = icmp eq i32 %r, 0
+  br i1 %ok, label %say, label %wait
+say:
+  call void @nz.tl_say()
+  br label %wait
+}
+
+; Before `main`: no other thread is there yet, so each that comes has the signal blocked too.
+define hidden void @nz.tl_start() {
+entry:
+  %set = alloca [{SET} x i8], align 8
+  %th = alloca ptr, align 8
+  %e = call ptr @nz.tl_add(ptr @.tl.main, ptr null)
+  store ptr %e, ptr @nz.tl_mine
+  %a = call i32 @sigemptyset(ptr %set)
+  %b = call i32 @sigaddset(ptr %set, i32 3)
+  ; One that a shell has the program ignore, as it does for what it starts in the background, is never waited for.
+  %f = call ptr @signal(i32 3, ptr null)
+  %c = call i32 @pthread_sigmask(i32 {BLOCK}, ptr %set, ptr null)
+  %r = call i32 @pthread_create(ptr %th, ptr null, ptr @nz.tl_loop, ptr null)
+  %made = icmp eq i32 %r, 0
+  br i1 %made, label %detach, label %out
+detach:
+  %t = load ptr, ptr %th
+  %d = call i32 @pthread_detach(ptr %t)
+  br label %out
+out:
+  ret void
+}
+"#
+}

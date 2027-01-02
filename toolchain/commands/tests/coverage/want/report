@@ -1,0 +1,23 @@
+coverage:
+app/native.nz:
+      not measured: size_of, line 3: its program needs a native build
+app/shapes.nz: 13 of 15 functions, 34 of 42 lines, 23 of 33 ways of a branch
+      never called: unused, line 48
+      never called: never, line 90
+      never reached: lines 14, 31, 49, 64, 70, 87-91, 101
+      line 10: 2 of 4 ways taken
+      line 22: 1 of 2 ways taken
+      line 26: 1 of 2 ways taken
+      line 53: 1 of 2 ways taken
+      line 63: 1 of 2 ways taken
+      line 68: 2 of 3 ways taken
+      line 86: 1 of 2 ways taken
+app/shapes_test.nz: 1 of 1 functions, 1 of 1 lines, 0 of 0 ways of a branch
+more/more_test.nz: 6 of 7 functions, 14 of 15 lines, 7 of 8 ways of a branch
+      never called: nobody, line 25
+      never reached: line 51
+      line 50: 1 of 2 ways taken
+more/shared.nz: 1 of 1 functions, 1 of 1 lines, 0 of 0 ways of a branch
+more/sub/deep_test.nz: 1 of 1 functions, 1 of 1 lines, 0 of 0 ways of a branch
+more/sub/uses.nz: 1 of 1 functions, 1 of 1 lines, 0 of 0 ways of a branch
+all: 23 of 26 functions, 52 of 61 lines, 30 of 41 ways of a branch

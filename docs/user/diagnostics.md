@@ -112,6 +112,11 @@ value (`unknown`), new values of existing fields.
 (`nazm profile FILE`): `schema`, `backend`, `exit`, `wall_ms`, `stdout_bytes`, `memory` (per class:
 `allocated`, `reclaimed`, `live`) and `scheduler` (`spawned`, `joined`, `selects`, `timeouts`).
 
+**Applied to profiles (2027-01-02).** `nazm.profile/3`, experimental, takes the place of `/1` and `/2`, which the shipped `nazm` never wrote:
+`samples` (`--sample`) and `heap` (`--heap`) are `null` unless asked for.
+
+**Applied to crash reports (2027-01-02).** `nazm.crash/1` is new, experimental: what a program built with `--crash-reports` leaves when it fails or faults.
+
 **Applied to workspaces and signed registries (2027-01-01).** Three codes appeared, compatible: `N0515`, `N0516` and `N0517`. `N0512`
 is also a name that looks like one a signed registry holds, `N0514` also a package over a signed registry's limits. Schemas, all
 experimental: `nazm.workspace/1`, `nazm.trust/1`, `nazm.registry-keys/1`, `nazm.registry/1`, `nazm.advisory-db/1`, `nazm.audit/1`, and
@@ -514,7 +519,7 @@ given a different meaning. Codes are never reused (*What compatibility means*).
 | `N0334` | `MISSING_FIELD` | A construction that does not give every field a value, or a pattern that does not name every payload field |
 | `N0335` | `INVALID_PROJECTION` | `.field` on something that is not a record — including an enum, whose payload is reached by `match` and not by projection |
 | `N0336` | `RECURSIVE_RECORD` | A user-defined type that contains itself by value, directly or through others |
-| `N0337` | `PRIVATE_TYPE_EXPOSED` | A public function, record or enum whose signature, fields or payloads name a private type, which an importer could not resolve |
+| `N0337` | `PRIVATE_TYPE_EXPOSED` | A public function, record, enum or trait whose signature, fields, payloads or methods name a private type, which an importer could not resolve |
 | `N0338` | `TYPE_NESTING_TOO_DEEP` | User-defined types nested inside one another past the stated bound |
 | `N0339` | `EMPTY_ENUM` | An enum with no variants |
 | `N0340` | `DUPLICATE_VARIANT` | Two variants of one enum with one name |
@@ -802,6 +807,19 @@ a help line; a compiled program writes one line — `nazm: error[N0401]: … at 
 name the same code and the same place, which is the part that is specified. A corpus
 case that is meant to fail should therefore test one leg, with `--interpret-only`, or
 assert on the code rather than the rendering.
+
+**A `@fuzz` function's input.** In `--json` a case gains `input` where there is more to say: the failing input's `bytes`, as
+`--input` takes them, and `said`, the lines a person reads. What `--fuzz-time` came to is there too, and what differs in a
+snapshot.
+
+**Other orders of tasks.** `--schedules N` runs each case that starts tasks N more times in the interpreter, in the
+orders of the seeds 1 to N. The first that fails is reported with its seed and the command that runs it again. In
+`--json` a case gains `order`, with the `seed` and the `output`; in `--summary-json` a failure gains `order`, the seed.
+`--schedule SEED` runs that one order, in the interpreter only.
+
+**Coverage.** `--coverage` writes its report after the cases, on standard output; with `--json`, on standard error. It
+does not go with `--summary-json`. `--coverage-out FILE` writes LCOV and says nothing; a file that cannot be written is
+status 3. Lowering the status for low coverage is left to the service that reads the file.
 
 ## The exit statuses
 

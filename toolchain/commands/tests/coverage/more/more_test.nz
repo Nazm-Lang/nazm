@@ -1,0 +1,76 @@
+// The kinds of code `app/` has none of, and a file imported from two places.
+
+use "@std/test"
+use "sub/../shared.nz"
+use "sub/uses.nz"
+
+trait Into[T] {
+    fn into(self: Self) -> T;
+}
+
+struct Box1 { n: Int }
+
+impl Into[Int] for Box1 {
+    fn into(self: Box1) -> Int { self.n }
+}
+
+impl Into[Str] for Box1 {
+    fn into(self: Box1) -> Str { "s" }
+}
+
+fn through[T, B: Into[T]](b: B) -> T {
+    b.into()
+}
+
+fn nobody[T, B: Into[T]](b: B) -> T {
+    b.into()
+}
+
+fn turns() -> Int {
+    let mut n = 0
+    loop {
+        n += 1
+        if n == 3 { break }
+    }
+    while let Some(k) = smaller(n) {
+        n = k
+    }
+    n
+}
+
+fn smaller(n: Int) -> Option[Int] {
+    if n > 1 {
+        Some(n - 1)
+    } else {
+        None
+    }
+}
+
+fn leaves(io: IoCap, n: Int) -> Int {
+    if n > 0 { exit_with(0) }
+    n
+}
+
+@test
+fn copies() -> Result[Int, Str] {
+    let n: Int = through(Box1(n: 1))
+    let s: Str = through(Box1(n: 2))
+    assert_eq_int("n", n, 1)?
+    assert_eq_str("s", s, "s")
+}
+
+@test
+fn ends() -> Result[Int, Str] { assert_eq_int("turns", turns(), 1) }
+
+@test
+fn shared() -> Result[Int, Str] { assert_eq_int("sum", plus_one(1) + by_way(1), 4) }
+
+@test
+fn exits(io: IoCap) -> Result[Int, Str] { Ok(leaves(io, 1)) }
+
+// What a test that fails reached is counted too.
+@test(fails)
+fn wrong() -> Result[Int, Str] { assert_eq_int("one", plus_one(1), 1) }
+
+@fuzz
+fn any(b: Bytes) -> Result[Int, Str] { Ok(plus_one(bytes_len(b))) }

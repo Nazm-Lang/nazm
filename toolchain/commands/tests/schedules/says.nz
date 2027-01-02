@@ -1,0 +1,13 @@
+// Its recorded output is that of one order only.
+fn say(s: Str, out: OutCap) -> Int {
+    println(s)
+    0
+}
+
+fn main(sp: SpawnCap, out: OutCap) -> Int {
+    scope {
+        spawn say("one", out)
+        spawn say("two", out)
+    }
+    0
+}

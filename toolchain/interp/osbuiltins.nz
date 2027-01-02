@@ -99,7 +99,7 @@ fn waits(vm: Vm, k: Int, r: Int, time: TimeCap) -> Bool {
     let mac = os_family() == 0
     let timed_out = r == 0 - (if mac { 60 } else { 110 })
     let again = r == 0 - (if mac { 35 } else { 11 })
-    let now = time_now_ms()
+    let now = now_ms(vm.heap, time)
     if timed_out || again {
         if ints_get(vm.st, ST_IOWAIT) == 0 {
             let ms = ints_get(vm.heap.socktime, k)
@@ -133,7 +133,7 @@ fn polling(vm: Vm, k: Int, time: TimeCap) -> Bool {
     let made = ints_get(vm.heap.sched, SC_CONNECTS)
     ints_set(vm.st, ST_SEEN, made)
     if k == 0 || ints_get(vm.st, ST_IOWAIT) == 0 || seen != made { return false }
-    if time_now_ms() >= ints_get(vm.st, ST_DEADLINE) { return false }
+    if now_ms(vm.heap, time) >= ints_get(vm.st, ST_DEADLINE) { return false }
     ints_set(vm.st, ST_BLOCKED, 1)
     true
 }

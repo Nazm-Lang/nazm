@@ -73,5 +73,5 @@ fn main(out: OutCap, io: IoCap, time: TimeCap, net: NetCap, proc: ProcessCap, rn
     if strs_len(positional) != 2 || max_iterations < 0 || max_depth < 0 { return usage(out) }
     let root = strs_get(positional, 1)
     interp_run(read_file(strs_get(positional, 0)), root, std, "", false, max_iterations, max_depth, program_args, json,
-            memory, sched_report, result_report, out, io, time, net, proc, rnd)
+            memory, sched_report, result_report, watch_none(), out, io, time, net, proc, rnd)
 }

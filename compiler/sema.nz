@@ -4963,6 +4963,17 @@ fn trait_methods(c: Ck, t: Int, id: Int) -> Int {
                 ints_push(c.tmret, ret);
                 ints_push(c.tmeff, eff);
                 if some(c, f, "body") { ints_push(c.tmdef, 1); } else { ints_push(c.tmdef, 0); }
+                // An importer may implement the trait and call its methods, so it has to be able to name their types.
+                if ints_get(c.trpub, id) == 1 {
+                    k = 1;
+                    while k < ints_len(params) {
+                        let at = fld(c, fld(c, ints_get(params, k), "ty"), "span");
+                        report_private_type(c, ints_get(resolved, k), sps(c, at), spe(c, at), ints_get(c.trns, id), ints_get(c.trne, id), "trait", tname);
+                        k = k + 1;
+                    }
+                    let at = fld(c, fld(c, f, "return_type"), "span");
+                    report_private_type(c, ret, sps(c, at), spe(c, at), ints_get(c.trns, id), ints_get(c.trne, id), "trait", tname);
+                }
             }
         }
         i = i + 1;

@@ -1,0 +1,9 @@
+// `@std/snapshot`: a text a test makes, held to the one accepted before.
+//
+// The test only prints it: `nazm test` compares it with `snapshots/STEM/FUNCTION/NAME.txt`, beside the test's file, and
+// `nazm test --accept` writes it there. So a test needs no authority over files, and none is written unasked.
+
+/// `text` as the snapshot `name` of the test that calls this: letters, digits, `_`, `-` and `.`, each name once a test.
+pub fn snapshot(out: OutCap, name: Str, text: Str) -> Int ! { io } {
+    print(str_join(["nazm-snapshot: ", name, " ", int_to_str(str_len(text)), "\n", text, "\n"], ""))
+}

@@ -1,0 +1,656 @@
+// The runtime's `sampler` unit (`openspec/changes/finding-problems`, A): a program built for `nazm profile --sample` notes, 99 times a
+// second or so, where each of its running threads is and who called it. Without the option there is no unit and the entry is as it was.
+//
+// The file named by `NAZM_PROFILE_FILE` is made by `nazm profile` and mapped here, so what was noted is there however the program
+// ends. In words of 8 bytes: 0 the mark, 1 where the executable is in memory, 2 the samples taken, which may be more than there is
+// room for, 3 the mean time between two in microseconds; from word 512, `smp_slots` samples of 128 words each: how many addresses follow,
+// then the place, the return address still in a register (0 where a processor has none), and the calls outwards.
+//
+// Nothing is allocated or locked while a thread is stopped. A frame is read by the system on the program's behalf, which answers
+// with an error where there is no memory, so a walk through C built without frame pointers ends early and cannot fault.
+
+use "rtgen.nz"
+use "@std/text"
+
+/// The samples the file has room for, and its size in bytes: `nazm profile` makes it of that size.
+pub fn smp_slots() -> Int ! {} { 65536 }
+pub fn smp_bytes() -> Int ! {} { (512 + smp_slots() * 128) * 8 }
+/// `nzprof1`, as a little-endian word.
+pub fn smp_mark() -> Int ! {} { 13904902706199150 }
+
+/// The systems with a unit.
+pub fn sampler_target(triple: Str) -> Bool ! {} {
+    text_ends_with(triple, "-apple-darwin") || text_ends_with(triple, "-unknown-linux-gnu")
+}
+
+/// The entry, starting the sampler before anything else, the limits of `--sandbox` included: they may close the file.
+pub fn sampler_entry(entry: Str) -> Str ! {} {
+    let start = "define i32 @main(i32 %argc, ptr %argv) {\nentry:\n"
+    text_replace(entry, start, "declare void @nz.sampler_start()\n\n" + start + "  call void @nz.sampler_start()\n")
+}
+
+// What `encode` (`toolchain/pipeline/types.nz`) wrote, read back.
+pub fn smp_decoded(s: Str) -> Str ! {} {
+    let out = strs_new()
+    let mut i = 0
+    while i < str_len(s) {
+        let b = str_byte(s, i)
+        if b == 95 && i + 2 < str_len(s) + 0 {
+            let v = match smp_hex(str_slice(s, i + 1, i + 3)) { Some(n) => n, None => 0 - 1 }
+            if v >= 0 {
+                strs_push(out, str_from_byte(v))
+                i += 3
+                continue
+            }
+        }
+        strs_push(out, str_from_byte(b))
+        i += 1
+    }
+    str_join(out, "")
+}
+
+fn smp_hex(s: Str) -> Option[Int] ! {} {
+    let mut v = 0
+    for i in 0..str_len(s) {
+        match text_find("0123456789ABCDEF", str_slice(s, i, i + 1)) {
+            Some(n) => { v = v * 16 + n }
+            None => { return None }
+        }
+    }
+    Some(v)
+}
+
+// A function as a person knows it. `FILE::NAME` for the program's own, `NAME` for one of a module from elsewhere; `[runtime] NAME`,
+// and a C function by its own name.
+pub fn smp_shown(symbol: Str) -> Str ! {} {
+    if text_starts_with(symbol, "nz.m.") || text_starts_with(symbol, "nz.u.") {
+        let parts = text_split(str_slice(symbol, 5, str_len(symbol)), ".")
+        let name = smp_decoded(strs_get(parts, if strs_len(parts) > 1 { 1 } else { 0 }))
+        if text_starts_with(symbol, "nz.m.") { return smp_decoded(strs_get(parts, 0)) + "::" + name }
+        return name
+    }
+    if text_starts_with(symbol, "nz.l.task.") { return "[task]" }
+    if text_starts_with(symbol, "nz.h.") { return "[runtime] " + strs_get(text_split(symbol, "."), 2) }
+    if text_starts_with(symbol, "nz.") || text_starts_with(symbol, "nz_") { return "[runtime] " + str_slice(symbol, 3, str_len(symbol)) }
+    if symbol == "main" { return "[start]" }
+    symbol
+}
+
+/// The unit that notes where threads are; or, with `heap`, what they allocate.
+pub fn sampler_unit(triple: Str, heap: Bool) -> Str ! {} {
+    let x86 = text_starts_with(triple, "x86_64")
+    let mut text = smp_common() + if text_ends_with(triple, "-apple-darwin") { smp_darwin() } else { smp_linux() } + if heap { smp_heap() } else { "" }
+    text = text_replace(text, "{GO}", if heap { "out" } else { "go" })
+    text = text_replace(text_replace(text, "{BYTES}", int_to_str(smp_bytes())), "{MARK}", int_to_str(smp_mark()))
+    text = text_replace(text, "{SLOTS}", int_to_str(smp_slots()))
+    // Where a thread's registers are: the system's own structures, whose layout is part of its ABI.
+    let places = if text_ends_with(triple, "-apple-darwin") {
+        if x86 { ["4", "42", "48", "128", ""] } else { ["6", "68", "232", "256", "240"] }
+    } else if x86 { ["", "", "120", "168", ""] } else { ["", "", "416", "440", "424"] }
+    for i in 0..5 { text = text_replace(text, "{" + str_slice("FCBPL", i, i + 1) + "}", places[i]) }
+    if places[4] == "" {
+        text_replace(text, "  %lrp = getelementptr i8, ptr %regs, i64 \n  %lr = load i64, ptr %lrp\n", "  %lr = add i64 0, 0\n")
+    } else { text }
+}
+
+// One sample: the place, the register, and a walk outwards by frame pointers. The slot's first word is written last, so a sample cut
+// short by the program's end has none.
+fn smp_common() -> Str {
+    r#"; Where the program's threads are, noted in a file mapped into memory (`toolchain/pipeline/sampler.nz`).
+@nz.smp_map = hidden global ptr null
+@nz.smp_name = private unnamed_addr constant [18 x i8] c"NAZM_PROFILE_FILE\00"
+
+declare ptr @getenv(ptr)
+declare i32 @unsetenv(ptr)
+declare i32 @open(ptr, i32, ...)
+declare i32 @close(i32)
+declare ptr @mmap(ptr, i64, i32, i32, i32, i64)
+
+; The sample, or null where there is no room; its frames up to the word `most`.
+define private ptr @nz.smp_note(i64 %pc, i64 %lr, i64 %fp, i64 %most) {
+entry:
+  %two = alloca [2 x i64], align 8
+  %m = load ptr, ptr @nz.smp_map
+  %countp = getelementptr i64, ptr %m, i64 2
+  %at = atomicrmw add ptr %countp, i64 1 monotonic
+  %room = icmp ult i64 %at, {SLOTS}
+  br i1 %room, label %keep, label %out
+keep:
+  %off0 = mul i64 %at, 128
+  %off = add i64 %off0, 512
+  %r = getelementptr i64, ptr %m, i64 %off
+  %pcp = getelementptr i64, ptr %r, i64 1
+  store i64 %pc, ptr %pcp
+  %lrp = getelementptr i64, ptr %r, i64 2
+  %lrplain = and i64 %lr, 281474976710655
+  store i64 %lrplain, ptr %lrp
+  br label %walk
+walk:
+  %k = phi i64 [ 2, %keep ], [ %k1, %deeper ]
+  %f = phi i64 [ %fp, %keep ], [ %next, %deeper ]
+  %low = and i64 %f, 7
+  %even = icmp eq i64 %low, 0
+  %some = icmp ne i64 %f, 0
+  %fits = icmp ult i64 %k, %most
+  %a = and i1 %even, %some
+  %b = and i1 %a, %fits
+  br i1 %b, label %read, label %end
+read:
+  %ok = call i1 @nz.smp_read(i64 %f, ptr %two)
+  br i1 %ok, label %frame, label %end
+frame:
+  %next = load i64, ptr %two
+  %retp = getelementptr i64, ptr %two, i64 1
+  ; A system whose C library signs the addresses it saves (pointer authentication, ARM) has the signature above the 48 bits of one.
+  %signed = load i64, ptr %retp
+  %ret = and i64 %signed, 281474976710655
+  %k1 = add i64 %k, 1
+  %slot = getelementptr i64, ptr %r, i64 %k1
+  store i64 %ret, ptr %slot
+  %up = icmp ugt i64 %next, %f
+  br i1 %up, label %deeper, label %last
+deeper:
+  br label %walk
+last:
+  br label %end
+end:
+  %n = phi i64 [ %k, %walk ], [ %k, %read ], [ %k1, %last ]
+  store atomic i64 %n, ptr %r release, align 8
+  ret ptr %r
+out:
+  ret ptr null
+}
+
+; The microseconds to the next sample: from 5,050 to 15,150, by chance, since a loop whose turns take as long as a fixed time would
+; be found at the same place each time.
+@nz.smp_seed = private global i64 88172645463325252
+define private i32 @nz.smp_wait() {
+entry:
+  %s = load i64, ptr @nz.smp_seed
+  %m = mul i64 %s, 6364136223846793005
+  %n = add i64 %m, 1442695040888963407
+  store i64 %n, ptr @nz.smp_seed
+  %high = lshr i64 %n, 33
+  %some = urem i64 %high, 10101
+  %wait = add i64 %some, 5050
+  %w = trunc i64 %wait to i32
+  ret i32 %w
+}
+
+; The file, mapped: null where none is named or it cannot be. A program this one starts is not to write in it too.
+define private ptr @nz.smp_open(i32 %shared, i64 %base) {
+entry:
+  %path = call ptr @getenv(ptr @nz.smp_name)
+  %none = icmp eq ptr %path, null
+  br i1 %none, label %no, label %named
+named:
+  %fd = call i32 (ptr, i32, ...) @open(ptr %path, i32 2)
+  %u = call i32 @unsetenv(ptr @nz.smp_name)
+  %bad = icmp slt i32 %fd, 0
+  br i1 %bad, label %no, label %opened
+opened:
+  %m = call ptr @mmap(ptr null, i64 {BYTES}, i32 3, i32 %shared, i32 %fd, i64 0)
+  %c = call i32 @close(i32 %fd)
+  %mi = ptrtoint ptr %m to i64
+  %failed = icmp eq i64 %mi, -1
+  br i1 %failed, label %no, label %mapped
+mapped:
+  %basep = getelementptr i64, ptr %m, i64 1
+  store i64 %base, ptr %basep
+  %everyp = getelementptr i64, ptr %m, i64 3
+  store i64 10100, ptr %everyp
+  store i64 {MARK}, ptr %m
+  store ptr %m, ptr @nz.smp_map
+  ret ptr %m
+no:
+  ret ptr null
+}
+"#
+}
+
+// macOS: a thread that stops each of the others that is running. A signal by timer is not used: it may reach another thread than the
+// one whose time it was.
+fn smp_darwin() -> Str {
+    r#"
+@mach_task_self_ = external global i32
+declare i32 @mach_vm_read_overwrite(i32, i64, i64, i64, ptr)
+declare i32 @task_threads(i32, ptr, ptr)
+declare i32 @thread_info(i32, i32, ptr, ptr)
+declare i32 @thread_suspend(i32)
+declare i32 @thread_resume(i32)
+declare i32 @thread_get_state(i32, i32, ptr, ptr)
+declare i32 @mach_port_deallocate(i32, i32)
+declare i32 @vm_deallocate(i32, i64, i64)
+declare i32 @pthread_mach_thread_np(ptr)
+declare ptr @pthread_self()
+declare i32 @pthread_create(ptr, ptr, ptr, ptr)
+declare i32 @pthread_detach(ptr)
+declare i32 @usleep(i32)
+declare ptr @_dyld_get_image_header(i32)
+
+define private i1 @nz.smp_read(i64 %from, ptr %to) {
+entry:
+  %got = alloca i64, align 8
+  store i64 0, ptr %got
+  %self = load i32, ptr @mach_task_self_
+  %toi = ptrtoint ptr %to to i64
+  %r = call i32 @mach_vm_read_overwrite(i32 %self, i64 %from, i64 16, i64 %toi, ptr %got)
+  %n = load i64, ptr %got
+  %a = icmp eq i32 %r, 0
+  %b = icmp eq i64 %n, 16
+  %ok = and i1 %a, %b
+  ret i1 %ok
+}
+
+define private void @nz.smp_thread(i32 %t) {
+entry:
+  %info = alloca [40 x i8], align 8
+  %regs = alloca [272 x i8], align 8
+  %n = alloca i32, align 4
+  store i32 10, ptr %n
+  %r0 = call i32 @thread_info(i32 %t, i32 3, ptr %info, ptr %n)
+  %statep = getelementptr i8, ptr %info, i64 24
+  %state = load i32, ptr %statep
+  %a = icmp eq i32 %r0, 0
+  %b = icmp eq i32 %state, 1
+  %running = and i1 %a, %b
+  br i1 %running, label %stop, label %out
+stop:
+  %r1 = call i32 @thread_suspend(i32 %t)
+  %stopped = icmp eq i32 %r1, 0
+  br i1 %stopped, label %look, label %out
+look:
+  store i32 {C}, ptr %n
+  %r2 = call i32 @thread_get_state(i32 %t, i32 {F}, ptr %regs, ptr %n)
+  %known = icmp eq i32 %r2, 0
+  br i1 %known, label %note, label %go
+note:
+  %pcp = getelementptr i8, ptr %regs, i64 {P}
+  %pc = load i64, ptr %pcp
+  %lrp = getelementptr i8, ptr %regs, i64 {L}
+  %lr = load i64, ptr %lrp
+  %fpp = getelementptr i8, ptr %regs, i64 {B}
+  %fp = load i64, ptr %fpp
+  %noted = call ptr @nz.smp_note(i64 %pc, i64 %lr, i64 %fp, i64 127)
+  br label %go
+go:
+  %r3 = call i32 @thread_resume(i32 %t)
+  br label %out
+out:
+  ret void
+}
+
+define private ptr @nz.smp_loop(ptr %x) {
+entry:
+  %list = alloca ptr, align 8
+  %n = alloca i32, align 4
+  %me = call ptr @pthread_self()
+  %mine = call i32 @pthread_mach_thread_np(ptr %me)
+  %self = load i32, ptr @mach_task_self_
+  br label %tick
+tick:
+  %wait = call i32 @nz.smp_wait()
+  %s = call i32 @usleep(i32 %wait)
+  %r = call i32 @task_threads(i32 %self, ptr %list, ptr %n)
+  %ok = icmp eq i32 %r, 0
+  br i1 %ok, label %listed, label %tick
+listed:
+  %l = load ptr, ptr %list
+  %c32 = load i32, ptr %n
+  %c = zext i32 %c32 to i64
+  br label %each
+each:
+  %i = phi i64 [ 0, %listed ], [ %i1, %next ]
+  %more = icmp ult i64 %i, %c
+  br i1 %more, label %one, label %done
+one:
+  %tp = getelementptr i32, ptr %l, i64 %i
+  %t = load i32, ptr %tp
+  %is_me = icmp eq i32 %t, %mine
+  br i1 %is_me, label %next, label %other
+other:
+  call void @nz.smp_thread(i32 %t)
+  br label %next
+next:
+  %d = call i32 @mach_port_deallocate(i32 %self, i32 %t)
+  %i1 = add i64 %i, 1
+  br label %each
+done:
+  %li = ptrtoint ptr %l to i64
+  %size = mul i64 %c, 4
+  %v = call i32 @vm_deallocate(i32 %self, i64 %li, i64 %size)
+  br label %tick
+}
+
+define hidden void @nz.sampler_start() {
+entry:
+  %h = call ptr @_dyld_get_image_header(i32 0)
+  %base = ptrtoint ptr %h to i64
+  %m = call ptr @nz.smp_open(i32 1, i64 %base)
+  %none = icmp eq ptr %m, null
+  br i1 %none, label %out, label %{GO}
+go:
+  %t = alloca ptr, align 8
+  %r = call i32 @pthread_create(ptr %t, ptr null, ptr @nz.smp_loop, ptr null)
+  %made = icmp eq i32 %r, 0
+  br i1 %made, label %detach, label %out
+detach:
+  %th = load ptr, ptr %t
+  %d = call i32 @pthread_detach(ptr %th)
+  br label %out
+out:
+  ret void
+}
+"#
+}
+
+// Linux: a timer of the processor time the process uses sends `SIGPROF` to the thread that used it.
+fn smp_linux() -> Str {
+    r#"
+@__executable_start = external hidden global i8
+declare i32 @getpid()
+declare i64 @process_vm_readv(i32, ptr, i64, ptr, i64, i64)
+declare ptr @__errno_location()
+declare i32 @sigaction(i32, ptr, ptr)
+declare i32 @setitimer(i32, ptr, ptr)
+
+define private i1 @nz.smp_read(i64 %from, ptr %to) {
+entry:
+  %here = alloca [2 x i64], align 8
+  %there = alloca [2 x i64], align 8
+  %toi = ptrtoint ptr %to to i64
+  store i64 %toi, ptr %here
+  %hn = getelementptr i64, ptr %here, i64 1
+  store i64 16, ptr %hn
+  store i64 %from, ptr %there
+  %tn = getelementptr i64, ptr %there, i64 1
+  store i64 16, ptr %tn
+  %pid = call i32 @getpid()
+  %n = call i64 @process_vm_readv(i32 %pid, ptr %here, i64 1, ptr %there, i64 1, i64 0)
+  %ok = icmp eq i64 %n, 16
+  ret i1 %ok
+}
+
+; The timer runs once, and is set again by the signal it sends.
+define private void @nz.smp_arm() {
+entry:
+  %once = alloca [4 x i64], align 8
+  store [4 x i64] zeroinitializer, ptr %once
+  %w = call i32 @nz.smp_wait()
+  %wait = zext i32 %w to i64
+  %us = getelementptr i64, ptr %once, i64 3
+  store i64 %wait, ptr %us
+  %s = call i32 @setitimer(i32 2, ptr %once, ptr null)
+  ret void
+}
+
+define private void @nz.smp_signal(i32 %sig, ptr %info, ptr %regs) {
+entry:
+  %ep = call ptr @__errno_location()
+  %e = load i32, ptr %ep
+  %pcp = getelementptr i8, ptr %regs, i64 {P}
+  %pc = load i64, ptr %pcp
+  %lrp = getelementptr i8, ptr %regs, i64 {L}
+  %lr = load i64, ptr %lrp
+  %fpp = getelementptr i8, ptr %regs, i64 {B}
+  %fp = load i64, ptr %fpp
+  %noted = call ptr @nz.smp_note(i64 %pc, i64 %lr, i64 %fp, i64 127)
+  call void @nz.smp_arm()
+  store i32 %e, ptr %ep
+  ret void
+}
+
+define hidden void @nz.sampler_start() {
+entry:
+  %base = ptrtoint ptr @__executable_start to i64
+  %m = call ptr @nz.smp_open(i32 1, i64 %base)
+  %none = icmp eq ptr %m, null
+  br i1 %none, label %out, label %{GO}
+go:
+  %sa = alloca [152 x i8], align 8
+  call void @llvm.memset.p0.i64(ptr %sa, i8 0, i64 152, i1 false)
+  store ptr @nz.smp_signal, ptr %sa
+  %flags = getelementptr i8, ptr %sa, i64 136
+  store i32 402653188, ptr %flags
+  %r = call i32 @sigaction(i32 27, ptr %sa, ptr null)
+  call void @nz.smp_arm()
+  br label %out
+out:
+  ret void
+}
+
+declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
+"#
+}
+
+/// `text` with every call and declaration of C's `malloc`, `realloc` and `free` made the noted heap's.
+pub fn held_heap(text: Str) -> Str ! {} { renamed(text, "held") }
+
+/// The bytes between two samples of the heap, on average, until half of the room is used.
+pub fn smp_every() -> Int ! {} { 524288 }
+
+// What is allocated, by the bytes: the allocation is noted in which the next of a row of points falls, `every` bytes apart on average. The
+// distance of two is evenly spread from 1 to twice that, and a thread's first point is the nearer of two, which is where a row that
+// began long before would have it. So an allocation of `n` bytes is noted with the chance `n/T - n*n/(4*T*T)`, and always from `2T`
+// on, which is what `nazm profile` divides by: its totals are estimates that lean neither way.
+//
+// A sample's last four words: `T`, the allocation's bytes, its number among the events, and that of its end, 0 while it is held. Where it
+// is, is in `hp_table`, eight places in a line of memory for each hash, so that freeing what was not noted costs one line read. With each
+// half of the room that is left used, `T` doubles, so a long run is noted to its end.
+fn smp_heap() -> Str {
+    r#"
+@nz.hp_left = internal thread_local global i64 0
+@nz.hp_seed = internal thread_local global i64 0
+@nz.hp_mine = internal thread_local global i64 524288
+@nz.hp_every = internal global i64 524288
+@nz.hp_seeds = internal global i64 88172645463325252
+@nz.hp_table = internal global [65536 x i64] zeroinitializer, align 64
+@nz.hp_at = internal global [65536 x ptr] zeroinitializer
+
+declare ptr @malloc(i64)
+declare ptr @realloc(ptr, i64)
+declare void @free(ptr)
+declare ptr @llvm.frameaddress.p0(i32)
+declare ptr @llvm.returnaddress(i32)
+declare i64 @llvm.ctlz.i64(i64, i1)
+
+; From 1 to twice `every`, by chance.
+define private i64 @nz.hp_far(i64 %every) {
+entry:
+  %s = load i64, ptr @nz.hp_seed
+  %m = mul i64 %s, 6364136223846793005
+  %n = add i64 %m, 1442695040888963407
+  store i64 %n, ptr @nz.hp_seed
+  %high = lshr i64 %n, 20
+  %two = shl i64 %every, 1
+  %some = urem i64 %high, %two
+  %far = add i64 %some, 1
+  ret i64 %far
+}
+
+define private i64 @nz.hp_first(i64 %every) {
+entry:
+  %a = call i64 @nz.hp_far(i64 %every)
+  %b = call i64 @nz.hp_far(i64 %every)
+  %less = icmp slt i64 %a, %b
+  %r = select i1 %less, i64 %a, i64 %b
+  ret i64 %r
+}
+
+; The first of the eight places of `p`.
+define private i64 @nz.hp_line(i64 %p) {
+entry:
+  %h = mul i64 %p, -7046029254386353131
+  %k = lshr i64 %h, 51
+  %line = shl i64 %k, 3
+  ret i64 %line
+}
+
+define private void @nz.hp_note(ptr %p, i64 %n, ptr %by, ptr %frame) noinline {
+entry:
+  %m = load ptr, ptr @nz.smp_map
+  %mine = load i64, ptr @nz.hp_mine
+  %pc = ptrtoint ptr %by to i64
+  %fp = load i64, ptr %frame
+  %r = call ptr @nz.smp_note(i64 %pc, i64 0, i64 %fp, i64 123)
+  %full = icmp eq ptr %r, null
+  br i1 %full, label %out, label %kept
+kept:
+  %tp = getelementptr i64, ptr %r, i64 124
+  store i64 %mine, ptr %tp
+  %numbers = getelementptr i64, ptr %m, i64 4
+  %at = atomicrmw add ptr %numbers, i64 1 monotonic
+  %now = add i64 %at, 1
+  %ap = getelementptr i64, ptr %r, i64 126
+  store i64 %now, ptr %ap
+  %pi = ptrtoint ptr %p to i64
+  %line = call i64 @nz.hp_line(i64 %pi)
+  br label %place
+place:
+  %j = phi i64 [ 0, %kept ], [ %j1, %taken ]
+  %k = add i64 %line, %j
+  %cell = getelementptr [65536 x i64], ptr @nz.hp_table, i64 0, i64 %k
+  %x = cmpxchg ptr %cell, i64 0, i64 %pi acq_rel monotonic
+  %won = extractvalue { i64, i1 } %x, 1
+  br i1 %won, label %mark, label %taken
+taken:
+  %j1 = add i64 %j, 1
+  %more = icmp ult i64 %j1, 8
+  br i1 %more, label %place, label %out
+mark:
+  %rp = getelementptr [65536 x ptr], ptr @nz.hp_at, i64 0, i64 %k
+  store ptr %r, ptr %rp
+  ; Last: a sample of no bytes is none.
+  %sp = getelementptr i64, ptr %r, i64 125
+  store i64 %n, ptr %sp
+  %usedp = getelementptr i64, ptr %m, i64 2
+  %used = load i64, ptr %usedp
+  %rest = sub i64 {SLOTS}, %used
+  %z = call i64 @llvm.ctlz.i64(i64 %rest, i1 false)
+  %halves = sub i64 %z, 48
+  %some = icmp sgt i64 %halves, 0
+  %h0 = select i1 %some, i64 %halves, i64 0
+  %many = icmp sgt i64 %h0, 12
+  %h = select i1 %many, i64 12, i64 %h0
+  %every = shl i64 524288, %h
+  store i64 %every, ptr @nz.hp_every
+  br label %out
+out:
+  ret void
+}
+
+define private void @nz.hp_count(ptr %p, i64 %n, ptr %by, ptr %frame) alwaysinline {
+entry:
+  %m = load ptr, ptr @nz.smp_map
+  %off = icmp eq ptr %m, null
+  %none = icmp eq ptr %p, null
+  %skip = or i1 %off, %none
+  br i1 %skip, label %out, label %on
+on:
+  %seed = load i64, ptr @nz.hp_seed
+  %new = icmp eq i64 %seed, 0
+  br i1 %new, label %begin, label %begun
+begin:
+  %s0 = atomicrmw add ptr @nz.hp_seeds, i64 -7046029254386353131 monotonic
+  %s1 = or i64 %s0, 1
+  store i64 %s1, ptr @nz.hp_seed
+  %e0 = load i64, ptr @nz.hp_every
+  store i64 %e0, ptr @nz.hp_mine
+  %l0 = call i64 @nz.hp_first(i64 %e0)
+  store i64 %l0, ptr @nz.hp_left
+  br label %begun
+begun:
+  %left = load i64, ptr @nz.hp_left
+  %l1 = sub i64 %left, %n
+  store i64 %l1, ptr @nz.hp_left
+  %hit = icmp sle i64 %l1, 0
+  br i1 %hit, label %note, label %out
+note:
+  call void @nz.hp_note(ptr %p, i64 %n, ptr %by, ptr %frame)
+  %mine = load i64, ptr @nz.hp_mine
+  %every = load i64, ptr @nz.hp_every
+  %same = icmp eq i64 %mine, %every
+  %far = mul i64 %every, -64
+  %near = icmp sgt i64 %l1, %far
+  %along = and i1 %same, %near
+  br i1 %along, label %next, label %again
+next:
+  %l2 = phi i64 [ %l1, %note ], [ %l3, %next ]
+  %d = call i64 @nz.hp_far(i64 %every)
+  %l3 = add i64 %l2, %d
+  %still = icmp sle i64 %l3, 0
+  br i1 %still, label %next, label %set
+again:
+  store i64 %every, ptr @nz.hp_mine
+  %l4 = call i64 @nz.hp_first(i64 %every)
+  br label %set
+set:
+  %l = phi i64 [ %l3, %next ], [ %l4, %again ]
+  store i64 %l, ptr @nz.hp_left
+  br label %out
+out:
+  ret void
+}
+
+define private void @nz.hp_gone(ptr %p) alwaysinline {
+entry:
+  %none = icmp eq ptr %p, null
+  br i1 %none, label %out, label %on
+on:
+  %pi = ptrtoint ptr %p to i64
+  %line = call i64 @nz.hp_line(i64 %pi)
+  br label %look
+look:
+  %j = phi i64 [ 0, %on ], [ %j1, %next ]
+  %k = add i64 %line, %j
+  %cell = getelementptr [65536 x i64], ptr @nz.hp_table, i64 0, i64 %k
+  %x = load atomic i64, ptr %cell monotonic, align 8
+  %it = icmp eq i64 %x, %pi
+  br i1 %it, label %found, label %next
+next:
+  %j1 = add i64 %j, 1
+  %more = icmp ult i64 %j1, 8
+  br i1 %more, label %look, label %out
+found:
+  %rp = getelementptr [65536 x ptr], ptr @nz.hp_at, i64 0, i64 %k
+  %r = load ptr, ptr %rp
+  store atomic i64 0, ptr %cell release, align 8
+  %m = load ptr, ptr @nz.smp_map
+  %numbers = getelementptr i64, ptr %m, i64 4
+  %at = atomicrmw add ptr %numbers, i64 1 monotonic
+  %now = add i64 %at, 1
+  %ep = getelementptr i64, ptr %r, i64 127
+  store i64 %now, ptr %ep
+  br label %out
+out:
+  ret void
+}
+
+define hidden ptr @nz.held_malloc(i64 %n) noinline {
+entry:
+  %p = call ptr @malloc(i64 %n)
+  %by = call ptr @llvm.returnaddress(i32 0)
+  %frame = call ptr @llvm.frameaddress.p0(i32 0)
+  call void @nz.hp_count(ptr %p, i64 %n, ptr %by, ptr %frame)
+  ret ptr %p
+}
+
+; Noted as gone first: another thread may be given the block at once.
+define hidden ptr @nz.held_realloc(ptr %old, i64 %n) noinline {
+entry:
+  call void @nz.hp_gone(ptr %old)
+  %p = call ptr @realloc(ptr %old, i64 %n)
+  %by = call ptr @llvm.returnaddress(i32 0)
+  %frame = call ptr @llvm.frameaddress.p0(i32 0)
+  call void @nz.hp_count(ptr %p, i64 %n, ptr %by, ptr %frame)
+  ret ptr %p
+}
+
+define hidden void @nz.held_free(ptr %p) noinline {
+entry:
+  call void @nz.hp_gone(ptr %p)
+  call void @free(ptr %p)
+  ret void
+}
+"#
+}

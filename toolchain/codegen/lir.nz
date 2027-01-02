@@ -1065,7 +1065,7 @@ pub fn read_program(text: Str) -> Program {
                 g.at_line = int_of(t[2])
                 vec_set(u.funcs, fi, g)
                 f = g
-            } else if t[0] == "debug" {
+            } else if t[0] == "debug" || t[0] == "dtype" {
                 // Debug locals (N58) are for slice 5's DWARF.
             } else {
                 strs_push(errors, f"line {lineno}: not understood: {line}")

@@ -44,6 +44,7 @@ pub fn sd_names() -> Strs {
     strs_push(s, "seq");
     strs_push(s, "sha256");
     strs_push(s, "show");
+    strs_push(s, "snapshot");
     strs_push(s, "sort");
     strs_push(s, "supervise");
     strs_push(s, "test");
@@ -96,6 +97,7 @@ pub fn sd_std(name: Str) -> Str {
     if name == "seq" { return sd_m_seq(); }
     if name == "sha256" { return sd_m_sha256(); }
     if name == "show" { return sd_m_show(); }
+    if name == "snapshot" { return sd_m_snapshot(); }
     if name == "sort" { return sd_m_sort(); }
     if name == "supervise" { return sd_m_supervise(); }
     if name == "test" { return sd_m_test(); }
@@ -10212,6 +10214,20 @@ fn sd_m_show() -> Str {
     strs_push(l, "        i = i + 1;");
     strs_push(l, "    }");
     strs_push(l, "    out");
+    strs_push(l, "}");
+    str_concat(str_join(l, str_from_byte(10)), str_from_byte(10))
+}
+
+fn sd_m_snapshot() -> Str {
+    let l = strs_new();
+    strs_push(l, "// `@std/snapshot`: a text a test makes, held to the one accepted before.");
+    strs_push(l, "//");
+    strs_push(l, "// The test only prints it: `nazm test` compares it with `snapshots/STEM/FUNCTION/NAME.txt`, beside the test's file, and");
+    strs_push(l, "// `nazm test --accept` writes it there. So a test needs no authority over files, and none is written unasked.");
+    strs_push(l, "");
+    strs_push(l, "/// `text` as the snapshot `name` of the test that calls this: letters, digits, `_`, `-` and `.`, each name once a test.");
+    strs_push(l, "pub fn snapshot(out: OutCap, name: Str, text: Str) -> Int ! { io } {");
+    strs_push(l, "    print(str_join([\"nazm-snapshot: \", name, \" \", int_to_str(str_len(text)), \"\\n\", text, \"\\n\"], \"\"))");
     strs_push(l, "}");
     str_concat(str_join(l, str_from_byte(10)), str_from_byte(10))
 }

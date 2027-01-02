@@ -1,0 +1,104 @@
+// The snapshots a test printed (`library/preview/snapshot.nz`), held to those accepted before
+// (`openspec/changes/testing/design.md`, C).
+
+use "@std/hashmap"
+use "@std/text"
+use "util.nz"
+
+/// The snapshots in what a test wrote, by name; the rest of it; and what is wrong with them, "" for nothing.
+pub struct Snapshots {
+    names: Strs,
+    texts: Strs,
+    rest: Str,
+    wrong: Str,
+}
+
+fn mark() -> Str { "nazm-snapshot: " }
+
+/// A name that is one file's: it comes from the program, and becomes a path.
+fn is_name(x: Str) -> Bool {
+    if x == "" || str_len(x) > 100 || str_byte(x, 0) == 46 { return false }
+    for i in 0..str_len(x) {
+        let b = str_byte(x, i)
+        if !((b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || b == 45 || b == 46) { return false }
+    }
+    true
+}
+
+pub fn sn_read(out: Str) -> Snapshots {
+    let names = strs_new()
+    let texts = strs_new()
+    let rest = strs_new()
+    let seen: HashMap[Str, Bool] = hashmap_new()
+    let mut wrong = ""
+    let mut at = 0
+    let n = str_len(out)
+    while at < n {
+        let found = ut_find(out, "\n", at)
+        let end = if found < 0 { n } else { found }
+        let line = str_slice(out, at, end)
+        if !ut_starts(line, mark()) {
+            strs_push(rest, str_slice(out, at, if end < n { end + 1 } else { n }))
+            at = end + 1
+            continue
+        }
+        let words = str_slice(line, str_len(mark()), str_len(line)).split(" ")
+        let size = if strs_len(words) == 2 { match text_parse_int(strs_get(words, 1)) { Ok(v) => v, Err(_) => 0 - 1 } } else { 0 - 1 }
+        let name = strs_get(words, 0)
+        if size < 0 || size > n - end - 1 || !is_name(name) {
+            wrong = "a snapshot's name is of letters, digits, `_`, `-` and `.`, with no `.` first: `" + name + "`"
+            break
+        }
+        if hashmap_has(seen, name) {
+            wrong = "two snapshots of this test are named `" + name + "`"
+            break
+        }
+        hashmap_set(seen, name, true)
+        strs_push(names, name)
+        strs_push(texts, str_slice(out, end + 1, end + 1 + size))
+        at = end + 1 + size + 1
+    }
+    Snapshots(names: names, texts: texts, rest: str_join(rest, ""), wrong: wrong)
+}
+
+/// The first line in which `was` and `now` differ, as two lines to print.
+fn differs(was: Str, now: Str) -> Str {
+    let a = was.split("\n")
+    let b = now.split("\n")
+    let mut i = 0
+    while i < strs_len(a) && i < strs_len(b) && strs_get(a, i) == strs_get(b, i) { i += 1 }
+    let at = fn(x: Strs) -> Str { if i < strs_len(x) { strs_get(x, i) } else { "(no such line)" } }
+    "line " + int_to_str(i + 1) + ut_nl() + "    accepted: " + at(a) + ut_nl() + "    now:      " + at(b)
+}
+
+/// The snapshots of a run held to those in `folder`: whether each is the accepted one. What to say of them goes on `note`. With
+/// `accept` one that differs, or is new, is written, and holds.
+pub fn sn_held(io: IoCap, v: VouchCap, folder: Str, s: Snapshots, accept: Bool, note: Strs) -> Bool {
+    if s.wrong != "" {
+        strs_push(note, s.wrong)
+        return false
+    }
+    let mut all = true
+    for i in 0..strs_len(s.names) {
+        // Of `is_name`'s letters alone, so a file of `folder`.
+        let path = folder + "/" + str_vouch(strs_get(s.names, i)) + ".txt"
+        let now = strs_get(s.texts, i)
+        let ok = [1]
+        let was = ut_read_text(io, path, ok)
+        if ints_get(ok, 0) == 1 && was == now { continue }
+        if accept {
+            let why = strs_new()
+            if ut_make_dirs(io, folder, why) && ut_write_all(io, path, now) {
+                strs_push(note, "accepted: " + path)
+                continue
+            }
+            strs_push(note, path + ": it could not be written")
+        } else if ints_get(ok, 0) == 1 {
+            strs_push(note, "not the snapshot accepted in " + path + ": " + differs(was, now))
+        } else {
+            strs_push(note, "no snapshot is accepted in " + path + ": `nazm test --accept` writes it")
+        }
+        all = false
+    }
+    all
+}

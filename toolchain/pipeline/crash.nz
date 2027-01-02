@@ -1,0 +1,1016 @@
+// The runtime's `crash` unit (`openspec/changes/finding-problems`, E): a program built with `--crash-reports` writes one small file when it
+// fails or faults, in the folder that `NAZM_CRASH_REPORT` names, and ends as it would have. Without the variable it only looks for it;
+// without the option there is no unit, and nothing here is in the program.
+//
+// The file is `nazm.crash/1`: the kind of error and its place in the source, the calls that led there as distances from the program's start,
+// the identity the linker gave the build, the program's name and its system. It has nothing the program computed: not the message, which may
+// have a number or a text in it, and no argument, variable, folder or address. `nazm crash` finds the functions' names.
+//
+// A failure's calls are noted when it is recorded, since by the time it is reported they have been unwound, and perhaps on another
+// thread: the last 64 are kept, each known by its message's address. A fault is written by the signal's handler, on a stack of
+// its own, with calls that are allowed there; the handler then gives the signal back to the system.
+
+use "sampler.nz"
+use "@std/hashmap"
+use "@std/text"
+
+/// The systems with a unit.
+pub fn crash_target(triple: Str) -> Bool ! {} { sampler_target(triple) }
+
+/// The entry, looking for the folder before anything else.
+pub fn crash_entry(entry: Str) -> Str ! {} {
+    let start = "define i32 @main(i32 %argc, ptr %argv) {\nentry:\n"
+    text_replace(entry, start, "declare void @nz.cr_start(ptr)\n\n" + start + "  call void @nz.cr_start(ptr %argv)\n")
+}
+
+/// A unit of the program: a task's failure that its scope raises again in its own task is not noted again, or the report would have the
+/// scope's calls and not the task's. Only there is the message one read from memory; a failure's own is a constant or was just made.
+pub fn crash_named(text: Str) -> Str ! {} {
+    let out = strs_new()
+    let mut read = hashmap_new[Str, Bool]()
+    let mut any = false
+    for line in text_split(text, "\n") {
+        if text_starts_with(line, "define ") { read = hashmap_new[Str, Bool]() }
+        match text_find(line, " = load ptr, ptr ") { Some(at) => { hashmap_set(read, text_trim(str_slice(line, 0, at)), true) }, None => {} }
+        let call = "  call void @nz.fail(ptr "
+        if text_starts_with(line, call) {
+            let rest = str_slice(line, str_len(call), str_len(line))
+            let name = str_slice(rest, 0, match text_find(rest, ",") { Some(n) => n, None => 0 })
+            if hashmap_has(read, name) {
+                strs_push(out, "  call void @nz.cr_again(ptr " + rest)
+                any = true
+                continue
+            }
+        }
+        strs_push(out, line)
+    }
+    if any { str_join(out, "\n") + "\ndeclare void @nz.cr_again(ptr, i64)\n" } else { text }
+}
+
+/// A unit of the runtime: a failure noted where it is recorded, written where it is reported; each thread with a stack for the handler.
+/// "" where a place is not as it was, which is a mistake in this file.
+pub fn crash_runtime(text: Str) -> Str ! {} {
+    let mut out = text
+    let mut any = false
+    for (of, from, to) in [
+        ("define hidden void @nz.fail(", "record:\n  store i1 true, ptr @nz.failed\n", "record:\n  call void @nz.cr_note(ptr %m)\n  store i1 true, ptr @nz.failed\n"),
+        ("define hidden void @nz.report() noreturn {", "  %n = load i64, ptr @nz.errlen\n  %w = call i64 @write(i32 2, ptr %m, i64 %n)\n",
+            "  %n = load i64, ptr @nz.errlen\n  %w = call i64 @write(i32 2, ptr %m, i64 %n)\n  call void @nz.cr_failed(ptr %m, i64 %n)\n"),
+        ("define hidden ptr @nz.worker_main(", "define hidden ptr @nz.worker_main(ptr %w) noinline {\nentry:\n", "define hidden ptr @nz.worker_main(ptr %w) noinline {\nentry:\n  %crs = call ptr @nz.cr_thread()\n"),
+        ("define hidden ptr @nz.dl_thread_main(", "  %r = call ptr %fn(ptr %blk)\n  call void @nz.dl_thread_end(", "  %crs = call ptr @nz.cr_thread()\n  %r = call ptr %fn(ptr %blk)\n  call void @nz.cr_thread_end(ptr %crs)\n  call void @nz.dl_thread_end("),
+    ] {
+        if text_contains(text, of) {
+            if strs_len(text_split(out, from)) != 2 { return "" }
+            out = text_replace(out, from, to)
+            any = true
+        }
+    }
+    // Every task waits: this report ends the program itself.
+    match text_find(out, "define hidden void @nz.dl_report(") {
+        Some(at) => {
+            let rest = str_slice(out, at, str_len(out))
+            match text_find(rest, "  call void @exit(i32 2)\n") {
+                Some(n) => { out = str_slice(out, 0, at + n) + "  call void @nz.cr_stuck()\n" + str_slice(out, at + n, str_len(out)) },
+                None => { return "" },
+            }
+            any = true
+        },
+        None => {},
+    }
+    if any { out + "\ndeclare void @nz.cr_note(ptr)\ndeclare void @nz.cr_failed(ptr, i64)\ndeclare void @nz.cr_stuck()\ndeclare ptr @nz.cr_thread()\ndeclare void @nz.cr_thread_end(ptr)\n" } else { text }
+}
+
+/// The unit.
+pub fn crash_unit(triple: Str) -> Str ! {} {
+    let apple = text_ends_with(triple, "-apple-darwin")
+    let arm = text_starts_with(triple, "aarch64")
+    let mut text = cr_text() + if apple { cr_darwin() } else { cr_linux() }
+    // Where a handler finds the place, the register that may hold who called, and the frame.
+    let (p, l, b) = if apple { if arm { ("272", "256", "248") } else { ("144", "144", "64") } } else if arm { ("440", "424", "416") } else { ("168", "168", "120") }
+    for (k, v) in [("{P}", p), ("{L}", l), ("{B}", b), ("{SYSTEM}", triple), ("{SYSNUM}", int_to_str(str_len(triple) + 22)), ("{BUS}", if apple { "10" } else { "7" }),
+        ("{NEW}", if apple { "2561" } else { "193" }), ("{ADDR}", if apple { "24" } else { "16" }), ("{OFF}", if apple { "4" } else { "2" })] { text = text_replace(text, k, v) }
+    // An x86-64 has no register for the return address.
+    if !arm { text = text_replace(text, "  %lr = load i64, ptr %lrp\n", "  %lr = add i64 0, 0\n") }
+    text
+}
+
+fn cr_text() -> Str {
+    r#"; A report of a failure or a fault (`toolchain/pipeline/crash.nz`).
+@nz.cr_dir = internal global ptr null
+@nz.cr_argv0 = internal global ptr null
+@nz.cr_base = internal global i64 0
+@nz.cr_end = internal global i64 0
+@nz.cr_id = internal global [20 x i8] zeroinitializer
+@nz.cr_idlen = internal global i64 0
+@nz.cr_once = internal global i32 0
+@nz.cr_next = internal global i64 0
+@nz.cr_passed = internal thread_local global i1 false
+; The last failures: the message's address, how many calls, and the calls.
+@nz.cr_notes = internal global [64 x [64 x i64]] zeroinitializer
+@nz.cr_out = internal global [8192 x i8] zeroinitializer
+@nz.cr_at = internal global i64 0
+@nz.cr_path = internal global [4096 x i8] zeroinitializer
+@nz.cr_stack = internal global [65536 x i8] zeroinitializer, align 16
+@.cr.env = private unnamed_addr constant [18 x i8] c"NAZM_CRASH_REPORT\00"
+@.cr.begin = private unnamed_addr constant [33 x i8] c"{\22schema\22:\22nazm.crash/1\22,\22kind\22:\22"
+@.cr.failure = private unnamed_addr constant [7 x i8] c"failure"
+@.cr.fault = private unnamed_addr constant [5 x i8] c"fault"
+@.cr.code = private unnamed_addr constant [9 x i8] c"\22,\22code\22:"
+@.cr.place = private unnamed_addr constant [9 x i8] c",\22place\22:"
+@.cr.signal = private unnamed_addr constant [10 x i8] c",\22signal\22:"
+@.cr.near = private unnamed_addr constant [13 x i8] c",\22near_null\22:"
+@.cr.program = private unnamed_addr constant [11 x i8] c",\22program\22:"
+@.cr.build = private unnamed_addr constant [9 x i8] c",\22build\22:"
+@.cr.system = private unnamed_addr constant [{SYSNUM} x i8] c",\22system\22:\22{SYSTEM}\22,\22calls\22:["
+@.cr.close = private unnamed_addr constant [3 x i8] c"]}\0A"
+@.cr.null = private unnamed_addr constant [4 x i8] c"null"
+@.cr.true = private unnamed_addr constant [4 x i8] c"true"
+@.cr.false = private unnamed_addr constant [5 x i8] c"false"
+@.cr.quote = private unnamed_addr constant [1 x i8] c"\22"
+@.cr.comma = private unnamed_addr constant [1 x i8] c","
+@.cr.dash = private unnamed_addr constant [1 x i8] c"-"
+@.cr.slash = private unnamed_addr constant [1 x i8] c"/"
+@.cr.json = private unnamed_addr constant [6 x i8] c".json\00"
+@.cr.hex = private unnamed_addr constant [16 x i8] c"0123456789abcdef"
+@.cr.error = private unnamed_addr constant [6 x i8] c"error["
+@.cr.stuck = private unnamed_addr constant [5 x i8] c"N0417"
+@.cr.names = private unnamed_addr constant [6 x [7 x i8]] [[7 x i8] c"SIGILL\00", [7 x i8] c"SIGTRAP", [7 x i8] c"SIGABRT", [7 x i8] c"SIGFPE\00", [7 x i8] c"SIGBUS\00", [7 x i8] c"SIGSEGV"]
+@.cr.lens = private unnamed_addr constant [6 x i64] [i64 6, i64 7, i64 7, i64 6, i64 6, i64 7]
+@.cr.sigs = private unnamed_addr constant [6 x i32] [i32 4, i32 5, i32 6, i32 8, i32 {BUS}, i32 11]
+
+declare void @nz.fail(ptr, i64)
+declare ptr @getenv(ptr)
+declare i32 @unsetenv(ptr)
+declare ptr @malloc(i64)
+declare void @free(ptr)
+declare i64 @strlen(ptr)
+declare ptr @memcpy(ptr, ptr, i64)
+declare i32 @memcmp(ptr, ptr, i64)
+declare i32 @open(ptr, i32, ...)
+declare i64 @write(i32, ptr, i64)
+declare i32 @close(i32)
+declare i32 @getpid()
+declare i32 @sigaction(i32, ptr, ptr)
+declare i32 @sigaltstack(ptr, ptr)
+declare ptr @signal(i32, ptr)
+declare i32 @raise(i32)
+declare i32 @sleep(i32)
+declare ptr @llvm.frameaddress.p0(i32)
+declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
+
+; --- text, into the one buffer: only who won `@nz.cr_once` writes
+define private void @nz.cr_put(ptr %s, i64 %n) {
+entry:
+  %at = load i64, ptr @nz.cr_at
+  %to = add i64 %at, %n
+  %fits = icmp ule i64 %to, 8192
+  br i1 %fits, label %copy, label %out
+copy:
+  %p = getelementptr i8, ptr @nz.cr_out, i64 %at
+  %c = call ptr @memcpy(ptr %p, ptr %s, i64 %n)
+  store i64 %to, ptr @nz.cr_at
+  br label %out
+out:
+  ret void
+}
+
+; A name from outside: letters, digits and `._-:/#@+`, all else as `_`, so it needs no escape.
+define private void @nz.cr_plain(ptr %s, i64 %n) {
+entry:
+  %c = alloca i8, align 1
+  br label %each
+each:
+  %i = phi i64 [ 0, %entry ], [ %i1, %put ]
+  %more = icmp ult i64 %i, %n
+  br i1 %more, label %one, label %out
+one:
+  %p = getelementptr i8, ptr %s, i64 %i
+  %b = load i8, ptr %p
+  %i1 = add i64 %i, 1
+  %u = or i8 %b, 32
+  %l0 = sub i8 %u, 97
+  %letter = icmp ult i8 %l0, 26
+  ; From `-` to `:`: `-./`, the digits and `:`.
+  %d0 = sub i8 %b, 45
+  %mark = icmp ult i8 %d0, 14
+  %under = icmp eq i8 %b, 95
+  %hash = icmp eq i8 %b, 35
+  %k1 = or i1 %letter, %mark
+  %k2 = or i1 %under, %hash
+  %k = or i1 %k1, %k2
+  %v = select i1 %k, i8 %b, i8 95
+  store i8 %v, ptr %c
+  br label %put
+put:
+  call void @nz.cr_put(ptr %c, i64 1)
+  br label %each
+out:
+  ret void
+}
+
+; `"NAME"`.
+define private void @nz.cr_name(ptr %s, i64 %n) {
+entry:
+  call void @nz.cr_put(ptr @.cr.quote, i64 1)
+  call void @nz.cr_plain(ptr %s, i64 %n)
+  call void @nz.cr_put(ptr @.cr.quote, i64 1)
+  ret void
+}
+
+define private void @nz.cr_number(i64 %v) {
+entry:
+  %buf = alloca [20 x i8], align 1
+  br label %digit
+digit:
+  %i = phi i64 [ 20, %entry ], [ %i1, %digit ]
+  %x = phi i64 [ %v, %entry ], [ %q, %digit ]
+  %i1 = sub i64 %i, 1
+  %q = udiv i64 %x, 10
+  %r = urem i64 %x, 10
+  %r8 = trunc i64 %r to i8
+  %c = add i8 %r8, 48
+  %p = getelementptr i8, ptr %buf, i64 %i1
+  store i8 %c, ptr %p
+  %more = icmp ne i64 %q, 0
+  br i1 %more, label %digit, label %done
+done:
+  %n = sub i64 20, %i1
+  call void @nz.cr_put(ptr %p, i64 %n)
+  ret void
+}
+
+; The last part of the path the program was started by.
+define private void @nz.cr_program() {
+entry:
+  %s = load ptr, ptr @nz.cr_argv0
+  %none = icmp eq ptr %s, null
+  br i1 %none, label %out, label %measure
+measure:
+  %n = call i64 @strlen(ptr %s)
+  br label %back
+back:
+  %i = phi i64 [ %n, %measure ], [ %i1, %more ]
+  %start = icmp eq i64 %i, 0
+  br i1 %start, label %found, label %look
+look:
+  %i1 = sub i64 %i, 1
+  %p = getelementptr i8, ptr %s, i64 %i1
+  %c = load i8, ptr %p
+  %slash = icmp eq i8 %c, 47
+  br i1 %slash, label %found, label %more
+more:
+  br label %back
+found:
+  %from = getelementptr i8, ptr %s, i64 %i
+  %len0 = sub i64 %n, %i
+  %long = icmp ugt i64 %len0, 64
+  %len = select i1 %long, i64 64, i64 %len0
+  call void @nz.cr_plain(ptr %from, i64 %len)
+  br label %out
+out:
+  ret void
+}
+
+; --- the calls
+; From the frame `fp` outwards into `to`, 60 at most; how many.
+define private i64 @nz.cr_walk(i64 %fp, ptr %to, i64 %from) {
+entry:
+  %two = alloca [2 x i64], align 8
+  br label %walk
+walk:
+  %k = phi i64 [ %from, %entry ], [ %k1, %deeper ]
+  %f = phi i64 [ %fp, %entry ], [ %next, %deeper ]
+  %low = and i64 %f, 7
+  %even = icmp eq i64 %low, 0
+  %some = icmp ne i64 %f, 0
+  %fits = icmp ult i64 %k, 60
+  %a = and i1 %even, %some
+  %b = and i1 %a, %fits
+  br i1 %b, label %read, label %end
+read:
+  %ok = call i1 @nz.smp_read(i64 %f, ptr %two)
+  br i1 %ok, label %frame, label %end
+frame:
+  %next = load i64, ptr %two
+  %retp = getelementptr i64, ptr %two, i64 1
+  ; A system whose C library signs the addresses it saves (pointer authentication, ARM) has the signature above the 48 bits of one.
+  %signed = load i64, ptr %retp
+  %ret = and i64 %signed, 281474976710655
+  %k1 = add i64 %k, 1
+  %slot = getelementptr i64, ptr %to, i64 %k
+  store i64 %ret, ptr %slot
+  %up = icmp ugt i64 %next, %f
+  br i1 %up, label %deeper, label %last
+deeper:
+  br label %walk
+last:
+  br label %end
+end:
+  %n = phi i64 [ %k, %walk ], [ %k, %read ], [ %k1, %last ]
+  ret i64 %n
+}
+
+; A failure is recorded: who called, its first being `nz.fail` itself.
+define hidden void @nz.cr_note(ptr %m) noinline {
+entry:
+  %dir = load ptr, ptr @nz.cr_dir
+  %unasked = icmp eq ptr %dir, null
+  %passed = load i1, ptr @nz.cr_passed
+  %off = or i1 %unasked, %passed
+  br i1 %off, label %out, label %on
+on:
+  %i = atomicrmw add ptr @nz.cr_next, i64 1 monotonic
+  %s = and i64 %i, 63
+  %e = getelementptr [64 x i64], ptr @nz.cr_notes, i64 %s
+  store atomic i64 0, ptr %e monotonic, align 8
+  %fpp = call ptr @llvm.frameaddress.p0(i32 0)
+  %fp = ptrtoint ptr %fpp to i64
+  %calls = getelementptr i64, ptr %e, i64 2
+  %n = call i64 @nz.cr_walk(i64 %fp, ptr %calls, i64 0)
+  %np = getelementptr i64, ptr %e, i64 1
+  store i64 %n, ptr %np
+  %mi = ptrtoint ptr %m to i64
+  store atomic i64 %mi, ptr %e release, align 8
+  br label %out
+out:
+  ret void
+}
+
+; A task's failure, raised again by its scope.
+define hidden void @nz.cr_again(ptr %m, i64 %n) noinline {
+entry:
+  store i1 true, ptr @nz.cr_passed
+  call void @nz.fail(ptr %m, i64 %n)
+  store i1 false, ptr @nz.cr_passed
+  ret void
+}
+
+; `calls`, each as its distance from the program's start, or null outside it.
+define private void @nz.cr_calls(ptr %calls, i64 %n) {
+entry:
+  %base = load i64, ptr @nz.cr_base
+  %end = load i64, ptr @nz.cr_end
+  %size = sub i64 %end, %base
+  br label %each
+each:
+  %i = phi i64 [ 0, %entry ], [ %i1, %next ]
+  %more = icmp ult i64 %i, %n
+  br i1 %more, label %one, label %out
+one:
+  %first = icmp eq i64 %i, 0
+  br i1 %first, label %value, label %comma
+comma:
+  call void @nz.cr_put(ptr @.cr.comma, i64 1)
+  br label %value
+value:
+  %p = getelementptr i64, ptr %calls, i64 %i
+  %a = load i64, ptr %p
+  %d = sub i64 %a, %base
+  %in = icmp ult i64 %d, %size
+  br i1 %in, label %mine, label %other
+mine:
+  call void @nz.cr_number(i64 %d)
+  br label %next
+other:
+  call void @nz.cr_put(ptr @.cr.null, i64 4)
+  br label %next
+next:
+  %i1 = add i64 %i, 1
+  br label %each
+out:
+  ret void
+}
+
+; --- the report
+; True for the first to ask; another waits for the program's end.
+define private i1 @nz.cr_first() {
+entry:
+  %dir = load ptr, ptr @nz.cr_dir
+  %off = icmp eq ptr %dir, null
+  br i1 %off, label %no, label %ask
+ask:
+  %old = atomicrmw xchg ptr @nz.cr_once, i32 1 acq_rel
+  %first = icmp eq i32 %old, 0
+  br i1 %first, label %yes, label %wait
+wait:
+  %s = call i32 @sleep(i32 1000)
+  br label %wait
+yes:
+  ret i1 true
+no:
+  ret i1 false
+}
+
+; `"CODE"`, and the place as `"FILE:LINE:COLUMN"`, of the message: null where it has none. The message is never written itself.
+define private void @nz.cr_about(ptr %m, i64 %n) {
+entry:
+  call void @nz.cr_put(ptr @.cr.code, i64 9)
+  %long = icmp ugt i64 %n, 12
+  br i1 %long, label %head, label %nocode
+head:
+  ; `error[N0405]`, or that after `nazm: `.
+  %e0 = call i32 @memcmp(ptr %m, ptr @.cr.error, i64 6)
+  %z0 = icmp eq i32 %e0, 0
+  br i1 %z0, label %code, label %second
+second:
+  %longer = icmp ugt i64 %n, 18
+  br i1 %longer, label %try, label %nocode
+try:
+  %m6 = getelementptr i8, ptr %m, i64 6
+  %e6 = call i32 @memcmp(ptr %m6, ptr @.cr.error, i64 6)
+  %z6 = icmp eq i32 %e6, 0
+  br i1 %z6, label %code, label %nocode
+code:
+  %o = phi i64 [ 6, %head ], [ 12, %try ]
+  %cp = getelementptr i8, ptr %m, i64 %o
+  call void @nz.cr_name(ptr %cp, i64 5)
+  br label %place
+nocode:
+  call void @nz.cr_put(ptr @.cr.null, i64 4)
+  br label %place
+place:
+  call void @nz.cr_put(ptr @.cr.place, i64 9)
+  ; From the end: a line's end, digits, `:`, digits, `:`, then back to ` at `.
+  br label %strip
+strip:
+  %z = phi i64 [ %n, %place ], [ %z1, %cut ]
+  %empty = icmp eq i64 %z, 0
+  br i1 %empty, label %noplace, label %tail
+tail:
+  %z1 = sub i64 %z, 1
+  %tp = getelementptr i8, ptr %m, i64 %z1
+  %tc = load i8, ptr %tp
+  %isnl = icmp eq i8 %tc, 10
+  br i1 %isnl, label %cut, label %scan
+cut:
+  br label %strip
+scan:
+  %i = phi i64 [ %z, %tail ], [ %i1, %num ], [ %i1, %colon ]
+  %colons = phi i64 [ 0, %tail ], [ %colons, %num ], [ %colons1, %colon ]
+  %run = phi i64 [ 0, %tail ], [ %run1, %num ], [ 0, %colon ]
+  %none = icmp eq i64 %i, 0
+  br i1 %none, label %noplace, label %ch
+ch:
+  %i1 = sub i64 %i, 1
+  %p = getelementptr i8, ptr %m, i64 %i1
+  %c = load i8, ptr %p
+  %d = sub i8 %c, 48
+  %digit = icmp ult i8 %d, 10
+  br i1 %digit, label %num, label %notnum
+num:
+  %run1 = add i64 %run, 1
+  br label %scan
+notnum:
+  %iscolon = icmp eq i8 %c, 58
+  %had = icmp ne i64 %run, 0
+  %good = and i1 %iscolon, %had
+  br i1 %good, label %colon, label %noplace
+colon:
+  %colons1 = add i64 %colons, 1
+  %both = icmp eq i64 %colons1, 2
+  br i1 %both, label %file, label %scan
+file:
+  ; The file's name, back to the last ` at `.
+  %j = phi i64 [ %i1, %colon ], [ %j1, %fnext ]
+  %short = icmp ult i64 %j, 4
+  br i1 %short, label %noplace, label %fch
+fch:
+  %j4 = sub i64 %j, 4
+  %jp = getelementptr i8, ptr %m, i64 %j4
+  %w = load i32, ptr %jp, align 1
+  ; ` at `, its first letter lowest.
+  %at = icmp eq i32 %w, 544497952
+  br i1 %at, label %have, label %fnext
+fnext:
+  %j1 = sub i64 %j, 1
+  br label %file
+have:
+  %fp = getelementptr i8, ptr %m, i64 %j
+  %fl = sub i64 %z, %j
+  %toolong = icmp ugt i64 %fl, 1024
+  br i1 %toolong, label %noplace, label %give
+give:
+  call void @nz.cr_name(ptr %fp, i64 %fl)
+  br label %out
+noplace:
+  call void @nz.cr_put(ptr @.cr.null, i64 4)
+  br label %out
+out:
+  ret void
+}
+
+; What every report ends with, and the file: `DIR/PROGRAM-PID.json`, a new one.
+define private void @nz.cr_finish(ptr %calls, i64 %n) {
+entry:
+  call void @nz.cr_put(ptr @.cr.program, i64 11)
+  call void @nz.cr_put(ptr @.cr.quote, i64 1)
+  call void @nz.cr_program()
+  call void @nz.cr_put(ptr @.cr.quote, i64 1)
+  call void @nz.cr_put(ptr @.cr.build, i64 9)
+  %idn = load i64, ptr @nz.cr_idlen
+  %noid = icmp eq i64 %idn, 0
+  br i1 %noid, label %unknown, label %id
+unknown:
+  call void @nz.cr_put(ptr @.cr.null, i64 4)
+  br label %system
+id:
+  call void @nz.cr_put(ptr @.cr.quote, i64 1)
+  br label %byte
+byte:
+  %i = phi i64 [ 0, %id ], [ %i1, %byte ]
+  %bp = getelementptr i8, ptr @nz.cr_id, i64 %i
+  %b = load i8, ptr %bp
+  %hi = lshr i8 %b, 4
+  %lo = and i8 %b, 15
+  %hi64 = zext i8 %hi to i64
+  %lo64 = zext i8 %lo to i64
+  %hp = getelementptr i8, ptr @.cr.hex, i64 %hi64
+  %lp = getelementptr i8, ptr @.cr.hex, i64 %lo64
+  call void @nz.cr_put(ptr %hp, i64 1)
+  call void @nz.cr_put(ptr %lp, i64 1)
+  %i1 = add i64 %i, 1
+  %more = icmp ult i64 %i1, %idn
+  br i1 %more, label %byte, label %ided
+ided:
+  call void @nz.cr_put(ptr @.cr.quote, i64 1)
+  br label %system
+system:
+  call void @nz.cr_put(ptr @.cr.system, i64 {SYSNUM})
+  call void @nz.cr_calls(ptr %calls, i64 %n)
+  call void @nz.cr_put(ptr @.cr.close, i64 3)
+  %size = load i64, ptr @nz.cr_at
+  ; The name, in the same buffer after the text.
+  %dir = load ptr, ptr @nz.cr_dir
+  %dn = call i64 @strlen(ptr %dir)
+  %fits = icmp ult i64 %dn, 3900
+  br i1 %fits, label %name, label %out
+name:
+  %c0 = call ptr @memcpy(ptr @nz.cr_path, ptr %dir, i64 %dn)
+  call void @nz.cr_put(ptr @.cr.slash, i64 1)
+  call void @nz.cr_program()
+  call void @nz.cr_put(ptr @.cr.dash, i64 1)
+  %pid = call i32 @getpid()
+  %pid64 = zext i32 %pid to i64
+  call void @nz.cr_number(i64 %pid64)
+  call void @nz.cr_put(ptr @.cr.json, i64 6)
+  %all = load i64, ptr @nz.cr_at
+  %nn = sub i64 %all, %size
+  %np = getelementptr i8, ptr @nz.cr_path, i64 %dn
+  %nf = getelementptr i8, ptr @nz.cr_out, i64 %size
+  %c1 = call ptr @memcpy(ptr %np, ptr %nf, i64 %nn)
+  %fd = call i32 (ptr, i32, ...) @open(ptr @nz.cr_path, i32 {NEW}, i32 384)
+  %bad = icmp slt i32 %fd, 0
+  br i1 %bad, label %out, label %write
+write:
+  %w = call i64 @write(i32 %fd, ptr @nz.cr_out, i64 %size)
+  %cl = call i32 @close(i32 %fd)
+  br label %out
+out:
+  ret void
+}
+
+define private void @nz.cr_kind(ptr %kind, i64 %n) {
+entry:
+  call void @nz.cr_put(ptr @.cr.begin, i64 33)
+  call void @nz.cr_put(ptr %kind, i64 %n)
+  ret void
+}
+
+define private void @nz.cr_nosignal() {
+entry:
+  call void @nz.cr_put(ptr @.cr.signal, i64 10)
+  call void @nz.cr_put(ptr @.cr.null, i64 4)
+  call void @nz.cr_put(ptr @.cr.near, i64 13)
+  call void @nz.cr_put(ptr @.cr.null, i64 4)
+  ret void
+}
+
+; The program ends with this failure.
+define hidden void @nz.cr_failed(ptr %m, i64 %n) noinline {
+entry:
+  %first = call i1 @nz.cr_first()
+  br i1 %first, label %go, label %out
+go:
+  call void @nz.cr_kind(ptr @.cr.failure, i64 7)
+  call void @nz.cr_about(ptr %m, i64 %n)
+  call void @nz.cr_nosignal()
+  ; Its calls: the newest note of this message.
+  %mi = ptrtoint ptr %m to i64
+  %top = load atomic i64, ptr @nz.cr_next monotonic, align 8
+  br label %look
+look:
+  %k = phi i64 [ 1, %go ], [ %k1, %older ]
+  %past = icmp ugt i64 %k, 64
+  br i1 %past, label %unknown, label %one
+one:
+  %i = sub i64 %top, %k
+  %s = and i64 %i, 63
+  %e = getelementptr [64 x i64], ptr @nz.cr_notes, i64 %s
+  %em = load atomic i64, ptr %e acquire, align 8
+  %it = icmp eq i64 %em, %mi
+  br i1 %it, label %known, label %older
+older:
+  %k1 = add i64 %k, 1
+  br label %look
+known:
+  %np = getelementptr i64, ptr %e, i64 1
+  %c = load i64, ptr %np
+  %calls = getelementptr i64, ptr %e, i64 2
+  call void @nz.cr_finish(ptr %calls, i64 %c)
+  br label %out
+unknown:
+  call void @nz.cr_finish(ptr null, i64 0)
+  br label %out
+out:
+  ret void
+}
+
+; Every task waits for another.
+define hidden void @nz.cr_stuck() noinline {
+entry:
+  %first = call i1 @nz.cr_first()
+  br i1 %first, label %go, label %out
+go:
+  call void @nz.cr_kind(ptr @.cr.failure, i64 7)
+  call void @nz.cr_put(ptr @.cr.code, i64 9)
+  call void @nz.cr_name(ptr @.cr.stuck, i64 5)
+  call void @nz.cr_put(ptr @.cr.place, i64 9)
+  call void @nz.cr_put(ptr @.cr.null, i64 4)
+  call void @nz.cr_nosignal()
+  call void @nz.cr_finish(ptr null, i64 0)
+  br label %out
+out:
+  ret void
+}
+
+; A fault: the report, then the signal as the system has it.
+define private void @nz.cr_fault(i32 %sig, ptr %info, ptr %uc) {
+entry:
+  %calls = alloca [64 x i64], align 8
+  %first = call i1 @nz.cr_first()
+  br i1 %first, label %go, label %give
+go:
+  call void @nz.cr_kind(ptr @.cr.fault, i64 5)
+  call void @nz.cr_put(ptr @.cr.code, i64 9)
+  call void @nz.cr_put(ptr @.cr.null, i64 4)
+  call void @nz.cr_put(ptr @.cr.place, i64 9)
+  call void @nz.cr_put(ptr @.cr.null, i64 4)
+  call void @nz.cr_put(ptr @.cr.signal, i64 10)
+  br label %find
+find:
+  %i = phi i64 [ 0, %go ], [ %i1, %next ]
+  %sp = getelementptr i32, ptr @.cr.sigs, i64 %i
+  %s = load i32, ptr %sp
+  %it = icmp eq i32 %s, %sig
+  %lastone = icmp eq i64 %i, 5
+  %stop = or i1 %it, %lastone
+  br i1 %stop, label %named, label %next
+next:
+  %i1 = add i64 %i, 1
+  br label %find
+named:
+  %nm = getelementptr [7 x i8], ptr @.cr.names, i64 %i
+  %lnp = getelementptr i64, ptr @.cr.lens, i64 %i
+  %ln = load i64, ptr %lnp
+  call void @nz.cr_name(ptr %nm, i64 %ln)
+  ; Whether the address was near null, for the two that have one. The address itself is a value of the program's.
+  call void @nz.cr_put(ptr @.cr.near, i64 13)
+  %memory = icmp uge i64 %i, 4
+  br i1 %memory, label %address, label %noaddress
+address:
+  %ap = getelementptr i8, ptr %info, i64 {ADDR}
+  %a = load i64, ptr %ap
+  %near = icmp ult i64 %a, 65536
+  br i1 %near, label %isnear, label %notnear
+isnear:
+  call void @nz.cr_put(ptr @.cr.true, i64 4)
+  br label %walk
+notnear:
+  call void @nz.cr_put(ptr @.cr.false, i64 5)
+  br label %walk
+noaddress:
+  call void @nz.cr_put(ptr @.cr.null, i64 4)
+  br label %walk
+walk:
+  %regs = call ptr @nz.cr_regs(ptr %uc)
+  %pcp = getelementptr i8, ptr %regs, i64 {P}
+  %pc = load i64, ptr %pcp
+  %lrp = getelementptr i8, ptr %regs, i64 {L}
+  %lr = load i64, ptr %lrp
+  %fpp = getelementptr i8, ptr %regs, i64 {B}
+  %fp = load i64, ptr %fpp
+  ; The place is where it is, and a call's is after it: one more, so that `nazm crash` takes one from all.
+  %pc1 = add i64 %pc, 1
+  store i64 %pc1, ptr %calls
+  ; A function without a frame has who called it in a register; one with a frame has that in the frame too.
+  %lrslot = getelementptr i64, ptr %calls, i64 1
+  %lrplain = and i64 %lr, 281474976710655
+  store i64 %lrplain, ptr %lrslot
+  %some = icmp ne i64 %lr, 0
+  %from = select i1 %some, i64 2, i64 1
+  %n = call i64 @nz.cr_walk(i64 %fp, ptr %calls, i64 %from)
+  call void @nz.cr_finish(ptr %calls, i64 %n)
+  br label %give
+give:
+  br label %each
+each:
+  %k = phi i64 [ 0, %give ], [ %k1, %each ]
+  %kp = getelementptr i32, ptr @.cr.sigs, i64 %k
+  %ks = load i32, ptr %kp
+  %o = call ptr @signal(i32 %ks, ptr null)
+  %k1 = add i64 %k, 1
+  %more = icmp ult i64 %k1, 6
+  br i1 %more, label %each, label %again
+again:
+  %r = call i32 @raise(i32 %sig)
+  ret void
+}
+
+; --- the threads
+define private void @nz.cr_altstack(ptr %mem, i32 %flags) {
+entry:
+  %ss = alloca [24 x i8], align 8
+  store ptr %mem, ptr %ss
+  call void @nz.cr_ss(ptr %ss, i32 %flags)
+  %r = call i32 @sigaltstack(ptr %ss, ptr null)
+  ret void
+}
+
+define hidden ptr @nz.cr_thread() noinline {
+entry:
+  %dir = load ptr, ptr @nz.cr_dir
+  %off = icmp eq ptr %dir, null
+  br i1 %off, label %no, label %on
+on:
+  %mem = call ptr @malloc(i64 65536)
+  %none = icmp eq ptr %mem, null
+  br i1 %none, label %no, label %set
+set:
+  call void @nz.cr_altstack(ptr %mem, i32 0)
+  ret ptr %mem
+no:
+  ret ptr null
+}
+
+define hidden void @nz.cr_thread_end(ptr %mem) noinline {
+entry:
+  %none = icmp eq ptr %mem, null
+  br i1 %none, label %out, label %off
+off:
+  call void @nz.cr_altstack(ptr %mem, i32 {OFF})
+  call void @free(ptr %mem)
+  br label %out
+out:
+  ret void
+}
+
+define hidden void @nz.cr_start(ptr %argv) {
+entry:
+  %dir = call ptr @getenv(ptr @.cr.env)
+  %none = icmp eq ptr %dir, null
+  br i1 %none, label %out, label %named
+named:
+  %c = load i8, ptr %dir
+  %empty = icmp eq i8 %c, 0
+  br i1 %empty, label %out, label %on
+on:
+  ; Kept as it is now: the program may change its environment.
+  %n = call i64 @strlen(ptr %dir)
+  %n1 = add i64 %n, 1
+  %own = call ptr @malloc(i64 %n1)
+  %oom = icmp eq ptr %own, null
+  br i1 %oom, label %out, label %keep
+keep:
+  %cp = call ptr @memcpy(ptr %own, ptr %dir, i64 %n1)
+  %a0 = load ptr, ptr %argv
+  store ptr %a0, ptr @nz.cr_argv0
+  call void @nz.cr_image()
+  call void @nz.cr_altstack(ptr @nz.cr_stack, i32 0)
+  store ptr %own, ptr @nz.cr_dir
+  %sa = alloca [152 x i8], align 8
+  call void @llvm.memset.p0.i64(ptr %sa, i8 0, i64 152, i1 false)
+  store ptr @nz.cr_fault, ptr %sa
+  call void @nz.cr_flags(ptr %sa)
+  br label %each
+each:
+  %k = phi i64 [ 0, %keep ], [ %k1, %each ]
+  %kp = getelementptr i32, ptr @.cr.sigs, i64 %k
+  %ks = load i32, ptr %kp
+  %r = call i32 @sigaction(i32 %ks, ptr %sa, ptr null)
+  %k1 = add i64 %k, 1
+  %more = icmp ult i64 %k1, 6
+  br i1 %more, label %each, label %out
+out:
+  ret void
+}
+"#
+}
+
+fn cr_darwin() -> Str {
+    r#"
+@mach_task_self_ = external global i32
+declare i32 @mach_vm_read_overwrite(i32, i64, i64, i64, ptr)
+declare ptr @_dyld_get_image_header(i32)
+@"\01segment$end$__TEXT" = external hidden global i8
+
+define private ptr @nz.cr_regs(ptr %uc) {
+entry:
+  %mcp = getelementptr i8, ptr %uc, i64 48
+  %mc = load ptr, ptr %mcp
+  ret ptr %mc
+}
+
+; On an alternate stack, with the fault's details.
+define private void @nz.cr_flags(ptr %sa) {
+entry:
+  %p = getelementptr i8, ptr %sa, i64 12
+  store i32 65, ptr %p
+  ret void
+}
+
+define private void @nz.cr_ss(ptr %ss, i32 %flags) {
+entry:
+  %np = getelementptr i8, ptr %ss, i64 8
+  store i64 65536, ptr %np
+  %fp = getelementptr i8, ptr %ss, i64 16
+  store i32 %flags, ptr %fp
+  ret void
+}
+
+; Where the program is, and its `LC_UUID`.
+define private void @nz.cr_image() {
+entry:
+  %h = call ptr @_dyld_get_image_header(i32 0)
+  %base = ptrtoint ptr %h to i64
+  store i64 %base, ptr @nz.cr_base
+  store i64 ptrtoint (ptr @"\01segment$end$__TEXT" to i64), ptr @nz.cr_end
+  %ncp = getelementptr i8, ptr %h, i64 16
+  %nc = load i32, ptr %ncp
+  br label %each
+each:
+  %i = phi i32 [ 0, %entry ], [ %i1, %next ]
+  %off = phi i64 [ 32, %entry ], [ %off1, %next ]
+  %more = icmp ult i32 %i, %nc
+  br i1 %more, label %one, label %out
+one:
+  %lc = getelementptr i8, ptr %h, i64 %off
+  %cmd = load i32, ptr %lc
+  %is = icmp eq i32 %cmd, 27
+  br i1 %is, label %id, label %next
+id:
+  %u = getelementptr i8, ptr %lc, i64 8
+  %c = call ptr @memcpy(ptr @nz.cr_id, ptr %u, i64 16)
+  store i64 16, ptr @nz.cr_idlen
+  br label %out
+next:
+  %szp = getelementptr i8, ptr %lc, i64 4
+  %sz = load i32, ptr %szp
+  %sz64 = zext i32 %sz to i64
+  %off1 = add i64 %off, %sz64
+  %i1 = add i32 %i, 1
+  br label %each
+out:
+  ret void
+}
+
+define private i1 @nz.smp_read(i64 %from, ptr %to) {
+entry:
+  %got = alloca i64, align 8
+  store i64 0, ptr %got
+  %self = load i32, ptr @mach_task_self_
+  %toi = ptrtoint ptr %to to i64
+  %r = call i32 @mach_vm_read_overwrite(i32 %self, i64 %from, i64 16, i64 %toi, ptr %got)
+  %n = load i64, ptr %got
+  %a = icmp eq i32 %r, 0
+  %b = icmp eq i64 %n, 16
+  %ok = and i1 %a, %b
+  ret i1 %ok
+}
+"#
+}
+
+fn cr_linux() -> Str {
+    r#"
+@__executable_start = external hidden global i8
+@__etext = external hidden global i8
+declare i64 @process_vm_readv(i32, ptr, i64, ptr, i64, i64)
+
+define private ptr @nz.cr_regs(ptr %uc) {
+entry:
+  ret ptr %uc
+}
+
+define private void @nz.cr_flags(ptr %sa) {
+entry:
+  %p = getelementptr i8, ptr %sa, i64 136
+  store i32 134217732, ptr %p
+  ret void
+}
+
+define private void @nz.cr_ss(ptr %ss, i32 %flags) {
+entry:
+  %fp = getelementptr i8, ptr %ss, i64 8
+  store i32 %flags, ptr %fp
+  %np = getelementptr i8, ptr %ss, i64 16
+  store i64 65536, ptr %np
+  ret void
+}
+
+; Where the program is, and its GNU build identity, from its own headers.
+define private void @nz.cr_image() {
+entry:
+  %base = ptrtoint ptr @__executable_start to i64
+  store i64 %base, ptr @nz.cr_base
+  store i64 ptrtoint (ptr @__etext to i64), ptr @nz.cr_end
+  %phoffp = getelementptr i8, ptr @__executable_start, i64 32
+  %phoff = load i64, ptr %phoffp
+  %szp = getelementptr i8, ptr @__executable_start, i64 54
+  %sz16 = load i16, ptr %szp
+  %sz = zext i16 %sz16 to i64
+  %ncp = getelementptr i8, ptr @__executable_start, i64 56
+  %nc16 = load i16, ptr %ncp
+  %nc = zext i16 %nc16 to i64
+  br label %each
+each:
+  %i = phi i64 [ 0, %entry ], [ %i1, %next ]
+  %more = icmp ult i64 %i, %nc
+  br i1 %more, label %one, label %out
+one:
+  %rel = mul i64 %i, %sz
+  %off = add i64 %phoff, %rel
+  %ph = getelementptr i8, ptr @__executable_start, i64 %off
+  %type = load i32, ptr %ph
+  %note = icmp eq i32 %type, 4
+  br i1 %note, label %notes, label %next
+notes:
+  ; A note's place is from the file's offset: the headers and the notes are in the first part loaded.
+  %fop = getelementptr i8, ptr %ph, i64 8
+  %fo = load i64, ptr %fop
+  %mnp = getelementptr i8, ptr %ph, i64 40
+  %mn = load i64, ptr %mnp
+  br label %entryn
+entryn:
+  %at = phi i64 [ 0, %notes ], [ %at1, %skip ]
+  %head = add i64 %at, 12
+  %room = icmp ule i64 %head, %mn
+  br i1 %room, label %read, label %next
+read:
+  %abs = add i64 %fo, %at
+  %np = getelementptr i8, ptr @__executable_start, i64 %abs
+  %name32 = load i32, ptr %np
+  %dp = getelementptr i8, ptr %np, i64 4
+  %desc32 = load i32, ptr %dp
+  %tp = getelementptr i8, ptr %np, i64 8
+  %kind = load i32, ptr %tp
+  %name = zext i32 %name32 to i64
+  %desc = zext i32 %desc32 to i64
+  %name3 = add i64 %name, 3
+  %namea = and i64 %name3, -4
+  %desc3 = add i64 %desc, 3
+  %desca = and i64 %desc3, -4
+  %isid = icmp eq i32 %kind, 3
+  %gnu = icmp eq i32 %name32, 4
+  %small = icmp ule i64 %desc, 20
+  %x = and i1 %isid, %gnu
+  %y = and i1 %x, %small
+  br i1 %y, label %maybe, label %skip
+maybe:
+  %gp = getelementptr i8, ptr %np, i64 12
+  %gw = load i32, ptr %gp
+  ; `GNU` and a zero.
+  %isgnu = icmp eq i32 %gw, 5590599
+  br i1 %isgnu, label %id, label %skip
+id:
+  %ip = getelementptr i8, ptr %np, i64 16
+  %c = call ptr @memcpy(ptr @nz.cr_id, ptr %ip, i64 %desc)
+  store i64 %desc, ptr @nz.cr_idlen
+  br label %out
+skip:
+  %s1 = add i64 %head, %namea
+  %at1 = add i64 %s1, %desca
+  br label %entryn
+next:
+  %i1 = add i64 %i, 1
+  br label %each
+out:
+  ret void
+}
+
+define private i1 @nz.smp_read(i64 %from, ptr %to) {
+entry:
+  %here = alloca [2 x i64], align 8
+  %there = alloca [2 x i64], align 8
+  %toi = ptrtoint ptr %to to i64
+  store i64 %toi, ptr %here
+  %hn = getelementptr i64, ptr %here, i64 1
+  store i64 16, ptr %hn
+  store i64 %from, ptr %there
+  %tn = getelementptr i64, ptr %there, i64 1
+  store i64 16, ptr %tn
+  %pid = call i32 @getpid()
+  %n = call i64 @process_vm_readv(i32 %pid, ptr %here, i64 1, ptr %there, i64 1, i64 0)
+  %ok = icmp eq i64 %n, 16
+  ret i1 %ok
+}
+"#
+}

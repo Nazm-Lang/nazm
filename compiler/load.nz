@@ -49,7 +49,7 @@ pub struct Loaded {
 // Where a standard module is in the library: one written in what the frozen seed cannot read is not in `std/`, whose every file
 // the seed's tests parse.
 fn std_folder(name: Str) -> Str {
-    if name == "iter" { return "/preview/"; }
+    if name == "iter" || name == "snapshot" { return "/preview/"; }
     "/std/"
 }
 
@@ -81,6 +81,7 @@ fn std_names() -> Strs {
     strs_push(s, "io");
     strs_push(s, "ioerror");
     strs_push(s, "iter");
+    strs_push(s, "snapshot");
     strs_push(s, "json");
     strs_push(s, "linalg");
     strs_push(s, "log");
