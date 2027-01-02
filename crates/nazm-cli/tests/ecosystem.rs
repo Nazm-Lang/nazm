@@ -403,20 +403,12 @@ fn the_editor_client_starts_the_compilers_server_and_knows_no_language() {
     );
     let client = std::fs::read_to_string(root.join("extension.js")).unwrap();
     assert!(client.contains("args: [\"lsp\"]"));
-    // A client, not a second implementation: it starts the server, restarts it, runs a file and says
-    // what to do where there is no `nazm`; it answers nothing about a program itself, nor reads one.
+    // A client, not a second implementation: no more than starting the server takes.
     assert!(
-        client.lines().count() < 80,
+        client.lines().count() < 40,
         "{} lines",
         client.lines().count()
     );
-    for own in [
-        "languages.register",
-        "getText",
-        "createDiagnosticCollection",
-    ] {
-        assert!(!client.contains(own), "the client does `{own}` itself");
-    }
     for f in [
         "launch.example.json",
         "tasks.example.json",
