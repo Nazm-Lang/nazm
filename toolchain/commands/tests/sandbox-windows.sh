@@ -5,7 +5,7 @@
 #   powershell -ExecutionPolicy Bypass -File OUT\run.ps1     on the Windows machine, OUT copied to it
 #
 # Built on Windows, or anywhere with MinGW-w64's gcc (CC, `x86_64-w64-mingw32-gcc`). As there, every attack must succeed
-# without the sandbox. The connection goes to 1.1.1.1, since a container reaches nothing on its own machine.
+# without the sandbox. The connection goes to 1.1.1.1, and datagrams to it and two more, since a container reaches nothing on its own machine.
 set -u
 [ $# -eq 2 ] || { echo "usage: sandbox-windows.sh NAZM OUT" >&2; exit 5; }
 unset NAZM_RESULT_REPORT
@@ -26,9 +26,11 @@ static int reaches(int kind, int port) {
     WSADATA w; WSAStartup(0x202, &w); SOCKET s = socket(AF_INET, kind, 0); struct sockaddr_in a = {0}; u_long on = 1; fd_set f; struct timeval t = {5, 0};
     a.sin_family = AF_INET; a.sin_port = htons(port); a.sin_addr.s_addr = inet_addr("1.1.1.1");
     if (kind == SOCK_DGRAM) {
-        // A question for a name server, answered: a datagram the firewall drops counts as sent.
+        // A question for a name server, answered: a datagram the firewall drops counts as sent. One server may not answer a busy
+        // address, so three are asked in turn.
+        static const char *const who[] = {"1.1.1.1", "8.8.8.8", "9.9.9.9"};
         static const char q[] = "\x12\x34\1\0\0\1\0\0\0\0\0\0\3one\3one\3one\3one\0\0\1\0\1"; char r[512];
-        for (int i = 0; i < 3; i++) { sendto(s, q, sizeof q - 1, 0, (void *)&a, sizeof a); FD_ZERO(&f); FD_SET(s, &f); t.tv_sec = 2; if (select(0, &f, 0, 0, &t) == 1 && recv(s, r, sizeof r, 0) > 12) return 1; }
+        for (int i = 0; i < 6; i++) { a.sin_addr.s_addr = inet_addr(who[i % 3]); sendto(s, q, sizeof q - 1, 0, (void *)&a, sizeof a); FD_ZERO(&f); FD_SET(s, &f); t.tv_sec = 2; if (select(0, &f, 0, 0, &t) == 1 && recv(s, r, sizeof r, 0) > 12) return 1; }
         return 0;
     }
     ioctlsocket(s, FIONBIO, &on); connect(s, (void *)&a, sizeof a); FD_ZERO(&f); FD_SET(s, &f); return select(0, 0, &f, 0, &t) == 1;

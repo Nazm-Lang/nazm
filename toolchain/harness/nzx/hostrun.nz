@@ -23,7 +23,7 @@ use "image.nz";
 const DEFAULT_DEADLINE: Int = 900;
 const MAX_DEADLINE: Int = 3600;
 const OUTPUT_CAP: Int = 4194304;
-const MAX_OUTPUT_MIB: Int = 256;
+const MAX_OUTPUT_MIB: Int = 512;
 /// How far past its limit a stage's peak resident memory may be before the rule is withdrawn.
 pub const MARGIN: Int = 268435456;
 

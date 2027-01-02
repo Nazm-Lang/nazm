@@ -104,7 +104,7 @@ else
     command -v clang > /dev/null 2>&1 || stage_fail "clang is required"
 fi
 heap=$STAGE_HEAP
-STAGE_MAX_OUTPUT_MIB=${STAGE_MAX_OUTPUT_MIB:-192}
+STAGE_MAX_OUTPUT_MIB=${STAGE_MAX_OUTPUT_MIB:-384}
 export STAGE_MAX_OUTPUT_MIB
 
 # What the run is built from (R8 slice 18, S18.2): the commit, whether the tree was clean, and the build-input

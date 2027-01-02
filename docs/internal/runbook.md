@@ -66,7 +66,7 @@ limit, peak resident memory, the exit, instructions retired where the platform c
 there only when no `--report FILE` is given, and is appended to FILE when it is. Its exit status is
 the program's; the statuses that are not are 1 (refused or a usage error), 70 (the rule withdrawn),
 124 (the deadline), 125 (killed by a signal) and 126 (output past `--max-output-mib`, default 4,
-at most 256: the output is cut there, never compared as a prefix without saying so).
+at most 512: the output is cut there, never compared as a prefix without saying so).
 
 Every script under `toolchain/` that builds and runs a program written in Nazm sources
 `toolchain/lib/stage.sh`: the program is built by the checkout's `nazm` with `--heap-limit` of at

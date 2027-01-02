@@ -29029,7 +29029,7 @@ fn dd_doc7() -> Str {
     strs_push(l, "there only when no `--report FILE` is given, and is appended to FILE when it is. Its exit status is")
     strs_push(l, "the program's; the statuses that are not are 1 (refused or a usage error), 70 (the rule withdrawn),")
     strs_push(l, "124 (the deadline), 125 (killed by a signal) and 126 (output past `--max-output-mib`, default 4,")
-    strs_push(l, "at most 256: the output is cut there, never compared as a prefix without saying so).")
+    strs_push(l, "at most 512: the output is cut there, never compared as a prefix without saying so).")
     strs_push(l, "")
     strs_push(l, "Every script under `toolchain/` that builds and runs a program written in Nazm sources")
     strs_push(l, "`toolchain/lib/stage.sh`: the program is built by the checkout's `nazm` with `--heap-limit` of at")
