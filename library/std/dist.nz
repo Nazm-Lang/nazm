@@ -123,7 +123,8 @@ impl Transport for Tcp {
     }
 }
 
-/// In process: requests on one channel, answers on another, to a task that serves them.
+/// In process: requests on one channel, answers on another, to a task that serves them, which gives an answer its
+/// request's key. An answer with another key is one that came after its own request had timed out: it is dropped.
 pub struct Local {
     requests: Chan[Msg],
     answers: Chan[Msg],
@@ -137,16 +138,26 @@ impl Transport for Local {
         let cs = vec_new[Chan[Msg]]();
         vec_push(cs, self.answers);
         let got = vec_new[Msg]();
-        let i = chan_select_until(cs, got, timeout_ms);
-        if i == 0 && vec_len(got) > 0 {
-            Result[Msg, Str].Ok(value: vec_pop(got))
-        } else {
+        let start = time_now(time);
+        let mut left = timeout_ms;
+        while true {
+            let i = chan_select_until(cs, got, left);
             if i == -2 {
-                Result[Msg, Str].Err(error: "timed out")
-            } else {
-                Result[Msg, Str].Err(error: "the node has stopped")
+                return Result[Msg, Str].Err(error: "timed out");
+            }
+            if i != 0 || vec_len(got) == 0 {
+                return Result[Msg, Str].Err(error: "the node has stopped");
+            }
+            let a = vec_pop(got);
+            if a.key == m.key {
+                return Result[Msg, Str].Ok(value: a);
+            }
+            left = timeout_ms - time_duration_to_ms(time_elapsed(time, start));
+            if left < 0 {
+                left = 0;
             }
         }
+        Result[Msg, Str].Err(error: "timed out")
     }
 }
 

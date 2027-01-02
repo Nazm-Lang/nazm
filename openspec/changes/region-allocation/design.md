@@ -343,7 +343,8 @@ above, and what the text left out:
   back and can hold them twice. The limit's own count is of live chunks, so `N0406` is not earlier for it. It was not
   seen in the first A/B under a limit because the program without regions is larger there (48 bytes a box,
   not 32). Chunks of at most 16 KiB hold both kinds to what the boxes took (44 MiB), for up to 2.6% more
-  instructions and 10 MiB more than the best case: a trade-off, not made.
+  instructions and 10 MiB more than the best case: a trade-off, not made. Measured (tasks, 2.10d): under a
+  limit regions still take less than boxes did; with four busy threads and no limit, 10 to 18% more.
 - **MIR.** The hidden parameter is the *last*, so an argument's place is the same in `f` and `f@r`.
   `region_open` takes nothing and its destination is the region; it emits no code, since the header is zero
   at a function's start and after each free. There is no `region_free`: a region is freed by `drop _r`, and

@@ -25,7 +25,7 @@
 - [x] 3.4 `tests/language` (`dyn`, `dyn-ends`, `dyn-flow`, `dyn-generic`, `dyn-modules`, `dyn-names`, `dyn-refused`, `dyn-unseen`), nothing left allocated, 2027-01-01
 - [x] 3.5 Eighteen mutation entries, each applied by hand and caught, 2027-01-01
 - [x] 3.6a The same under Linux and Windows, as 2.6. No tree-sitter grammar exists (1.5)
-- [ ] 3.6b Time of a call and of making one, measured
+- [x] 3.6b Time of a call and of making one, measured (2027-01-02, `docs/internal/performance-log.md`)
 
 ## 4. Generic traits
 - [x] 4.1 Declarations, impls, lookup, in the interpreter and both backends

@@ -32,10 +32,10 @@
       1 = 2 = 3, the corpus agrees with the seed's builds, `boxes.sh` agrees
       2027-01-01, `cargo xtask contained --profile p4t4`: both passed, 107 corpus programs agree in each,
       `boxes.sh` 12 of 12 with this pass's programs among them
-- [ ] 1.6b `build.sh`, now with `--no-borrows` on the Nazm side, over its whole set (three programs were
-      run on the host), and the Windows and WASI self-builds: `NAZM=PATH/TO/nazm
-      toolchain/commands/tests/build.sh`, `toolchain/selfbuild/windows-selfbuild.sh`,
-      `cargo xtask contained wasi-run`
+- [x] 1.6b The Windows and WASI self-builds. Windows, 2027-01-02, on a PC, 520e493b: 988 answers, none differs from the
+      Mac's (one connection was lost on the way; no step was). `contained wasi-run`: 121 corpus programs agree, none differs
+- [ ] 1.6c `build.sh` over its whole set, with `--no-borrows`, `--no-regions` and `--no-niche` on the Nazm side by turns: at the
+      release gate (three programs were run on the host)
 - [x] 1.7 A/B, `--no-borrows` against the default, `--opt-level 2`, interleaved in random order, medians, with the
       `--no-borrows` program against a copy of itself as the control; aarch64 macOS, 2027-01-01, load average 4.5 at the
       start, so not a quiet machine (the instruction counts do not depend on it). `bintrees` at depth 18, no heap limit
@@ -84,15 +84,13 @@
       sv.borrowed_reads`: 50 of 50. On the host, 303 programs built with and without `--no-regions` under
       a 256 MiB limit: 136 agree in output, status and memory report and none differs; 114 do not build on
       their own (refused programs, modules, C), 53 have no heap for the host runner to hold
-- [ ] 2.9b `build.sh`, now with `--no-regions` on the Nazm side, over its whole set, and the Windows and
-      WASI self-builds: `NAZM=PATH/TO/nazm toolchain/commands/tests/build.sh`,
-      `toolchain/selfbuild/windows-selfbuild.sh`, `cargo xtask contained wasi-run`
+- [x] 2.9b The Windows and WASI self-builds: as 1.6b; `build.sh` is 1.6c
 - [x] 2.10 A/B, `--no-regions` against the default, `--opt-level 2`, `bintrees` at depth 18, in random order, medians, with
       a copy of the `--no-regions` program as the control; aarch64 macOS, 2027-01-01, load average 7.4 to 8.6, so not a
       quiet machine (the instruction counts do not depend on it). No heap limit (7 rounds): time -44.7% (control +0.1%),
       instructions -47.8%, **peak memory +30%** (44.3 to 57.7 MiB). With a 2 GiB limit (5 rounds): time -67.1% (control
       -0.4%), instructions -75.1%, peak memory +2.4%. Output the same
-- [ ] 2.10b The same in a quiet window, with 6.1's counts
+- [x] 2.10b The same in a quiet window, with 6.1's counts (2027-01-02, `docs/internal/performance-log.md`)
 - [x] 2.10c Why peak memory grew without a limit, and the fix (design.md, "As built": on macOS a program of one
       thread keeps every chunk). aarch64 macOS, 2027-01-01, `--opt-level 2`, peak resident MiB (lowest to
       highest of 3 to 5 runs) and instructions, `--no-regions` / regions before / regions now:
@@ -109,8 +107,20 @@
       Held by `toolchain/commands/tests/region-memory.sh BIN WORK` (macOS, run by hand) and by
       `regions.nz runtime` in `toolchain/pipeline/tests/expected.txt`. A Linux build of `bintrees` is the same
       file as before. The runtime's contract is as it was, so the revision stays 72; its digest moves
-- [ ] 2.10d The same for a program of more than one thread and under a heap limit, on macOS (design.md, "Still
-      so on macOS"), and peak memory on Windows
+- [x] 2.10d The same with more than one thread and under a heap limit, aarch64 macOS, 2027-01-02, `--opt-level 2`, peak resident
+      MiB (median of 7 runs) and instructions. Under a limit regions take less, with and without threads. Without one, four
+      tasks that each make and drop whole structures peak 10 to 18% higher, for 60 to 75% fewer instructions: kept.
+
+      | program | no regions | regions | limit 1G, no regions | limit 1G, regions |
+      | --- | --- | --- | --- | --- |
+      | `bintrees` 18, one thread | 33.6, 12.21 G | 27.0, 5.92 G | 49.8, 30.20 G | 27.1, 6.47 G |
+      | `bintrees` 16 in each of four tasks | 32.5, 16.72 G | 38.4, 6.66 G | 61.4, 27.44 G | 38.8, 7.11 G |
+      | lists of up to 1,000,000 boxes, one thread | 32.0, 2.55 G | 24.7, 1.05 G | 47.4, 8.40 G | 24.8, 1.05 G |
+      | the same lists, ten in each of four tasks | 75.8, 4.20 G | 84.4, 1.02 G | 287.3, 8.58 G | 88.2, 1.02 G |
+
+- [x] 2.10e Peak memory on Windows (a Windows 11 PC, 2027-01-02, the same programs, 5 runs): the working set is the same with regions as
+      without, 27 to 29 MiB for one thread and for the trees in tasks, 60 to 73 for the lists in tasks. Committed memory is at
+      most 2 MiB more for one thread and 15% more for trees in four tasks (41.4 to 47.4)
 - [x] 2.11 `docs/internal/architecture.md` §7.124 (the law: what a region is, the two analyses, the
       sentinel, the configurations, tasks and FFI)
 
@@ -132,10 +142,9 @@
       mutants caught of 5,820. Ten mutation entries, each applied by hand and caught. Under the address
       sanitizer's heap checks (no regions, a heap limit) 10 programs report nothing with and without the tag;
       its stack checks do not survive a task's failure, in either layout
-- [ ] 3.3b The other self-builds with the new layout: `cargo xtask contained selfbuild`,
-      `toolchain/selfbuild/windows-selfbuild.sh`, `cargo xtask contained wasi-run`; and `build.sh`, now with
-      `--no-niche` on the Nazm side, over its whole set
-- [ ] 3.4 A/B in a quiet window (section 6), `--no-niche` and the previous classes against the default
+- [x] 3.3b The other self-builds with the new layout: `contained selfbuild` passed (2027-01-02: stages 1 to 3 the same
+      bytes, 116 programs and 118 interpreted agree); Windows and WASI as 1.6b; `build.sh` is 1.6c
+- [x] 3.4 A/B in a quiet window (section 6), `--no-niche` and the previous classes against the default (2027-01-02, `docs/internal/performance-log.md`)
 
 ## 4. P2: in-place reuse: not built (2027-01-01)
 
@@ -160,7 +169,7 @@ owns (design.md, open question 3), which is a change to how calls own their argu
 
 ## 6. Measurement (a quiet window the copyright holder chooses; never by the building agent)
 
-- [ ] 6.1 For each slice, interleaved A/B with one toolchain and the slice's switch: one warm-up and
+- [x] 6.1 For each slice, interleaved A/B with one toolchain and the slice's switch: one warm-up and
       10 runs a side, depth 18. Time, peak RSS and instructions retired:
       - `bench/compare/nazm/bintrees.nz` under `--heap-limit 2G` through `cargo xtask host-run`;
       - the same with no heap limit by the holder's procedure (as the language study's window 2)

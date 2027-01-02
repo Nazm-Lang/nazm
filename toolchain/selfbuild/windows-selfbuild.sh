@@ -18,11 +18,18 @@
 # run stopped at the first anomaly. Every Nazm-built program run here is one `host-run`
 # (`toolchain/lib/stage-run.sh`), strictly one after another. REMOTE is removed at the end.
 #
+# WSB_PART=make stops before the Windows host is needed: HOST is then any word, and OUT holds `bundle.tgz`, which is
+# unpacked at REMOTE on any Windows host and run there by `win-part.ps1`, and `compare.tgz`, the Mac's answers, for
+# `windows-compare.sh`. So one bundle can be run by GitHub's Windows and by a PC (`.github/workflows/windows-selfbuild.yml`).
+# It writes no record for the release path.
+#
 # TOOLS (default llvm-mingw's bin under C:\Users\nazmci\nazm-tools) is clang and its linker on
 # HOST, for `nazm build` there. Nothing is timed. Exit 0 when every comparison agrees.
 set -u
 
-root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+# WSB_ROOT=DIR is the checkout to build, where it is not this script's: an older commit, asked by today's script.
+root=${WSB_ROOT:-$(CDPATH= cd -- "$here/../.." && pwd)}
 stage_name=windows-selfbuild
 . "$root/toolchain/lib/stage.sh"
 . "$root/toolchain/selfbuild/stack.sh"
@@ -40,6 +47,8 @@ REMOTE=${REMOTE:-'C:\Users\nazmci\nazm-w17'}
 TOOLS=${TOOLS:-'C:\Users\nazmci\nazm-tools\llvm-mingw-20261006-ucrt-x86_64\bin'}
 GCC=${GCC:-x86_64-w64-mingw32-gcc}
 target=x86_64-pc-windows-gnu
+part=${WSB_PART:-all}
+case $part in all | make) ;; *) stage_fail "refused [part]: WSB_PART is make or unset, not '$part'" ;; esac
 
 # --- the refusals: nothing has run when one of these stops the script -------------------------------
 [ "$(uname -s)" = Darwin ] || stage_fail "refused [not-macos]: the Windows programs are built on the macOS host"
@@ -54,11 +63,13 @@ for n in nazm pl cg; do [ -x "$STAGE/$n" ] || stage_fail "refused [no-stage]: $S
 command -v "$GCC" > /dev/null || stage_fail "refused [no-mingw]: $GCC is not on PATH (brew install mingw-w64)"
 [ -n "$out" ] || stage_fail "usage: OUT is empty"
 if [ -e "$out" ] && [ -n "$(ls -A "$out" 2> /dev/null)" ]; then stage_fail "refused [out-exists]: $out is not empty; give a new directory"; fi
+if [ "$part" = all ]; then
 ssh -o BatchMode=yes -o ConnectTimeout=15 "$host" "ver" > /dev/null 2>&1 || stage_fail "refused [no-host]: no Windows host answers as $host"
 case $(ssh "$host" "if exist $REMOTE (echo yes) else (echo no)" | tr -d '\r') in
     no) ;;
     *) stage_fail "refused [remote-exists]: $REMOTE exists on $host; it is this script's scratch, and is removed only by the run that made it" ;;
 esac
+fi
 
 mkdir -p "$out" || stage_fail "cannot create $out"
 out=$(CDPATH= cd -- "$out" && pwd)
@@ -75,7 +86,7 @@ SDKROOT=$(xcrun --show-sdk-path 2> /dev/null) || stage_fail "xcrun --show-sdk-pa
 MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-11.0}
 export SDKROOT MACOSX_DEPLOYMENT_TARGET
 unset NAZM_PIPELINE NAZM_NZCG NAZM_LIBRARY
-STAGE_MAX_OUTPUT_MIB=${STAGE_MAX_OUTPUT_MIB:-192}
+STAGE_MAX_OUTPUT_MIB=${STAGE_MAX_OUTPUT_MIB:-384}
 export STAGE_MAX_OUTPUT_MIB
 
 # `step LABEL DEADLINE EXE ARGS...`: ONE host-run (as host-selfbuild.sh's). A refusal or a
@@ -110,7 +121,7 @@ programs=$(grep -v '^[[:space:]]*#' "$root/toolchain/selfbuild/programs.txt" | g
     echo "gcc: $($GCC --version | head -1)"
     echo "clang: $(clang --version | head -1)"
     echo "seed: $("$seed" --version 2> /dev/null)"
-    echo "host: $(ssh "$host" ver | tr -d '\r' | grep -o 'Version [0-9.]*')"
+    [ "$part" = make ] || echo "host: $(ssh "$host" ver | tr -d '\r' | grep -o 'Version [0-9.]*')"
     echo "tools on host: $TOOLS"
     echo "heap limit: $heap"
 } > "$out/environment.txt" 2>&1
@@ -298,6 +309,54 @@ wstep "$steps/a.txt" mcp 300 "$RT" "$R\\fx\\mcp.in" "$wenv|NAZM_EXE=$RB\\nazm.ex
 # The bound on Windows: the front end built with a 256 MiB heap must stop with N0406.
 wstep "$steps/a.txt" probe-fe 900 "$RT" NUL - "$RB\\probe-fe.exe" "--coredoc-sources $WT/toolchain/commands/nazm.nz $WT/library macos aarch64"
 
+# The runner's probes.
+printf 'probe-spin\t5\t%s\tNUL\t%s\t%s\t-\t%s\t\r\n' "$R" "$RG\\probe-spin.out" "$RG\\probe-spin.err" "$RB\\probe-spin.exe" > "$steps/p1.txt"
+printf 'probe-flood\t120\t%s\tNUL\t%s\t%s\t-\t%s\t\r\n' "$R" "$RG\\probe-flood.out" "$RG\\probe-flood.err" "$RB\\probe-flood.exe" > "$steps/p2.txt"
+printf 'probe-ceiling\t120\t%s\tNUL\t%s\t%s\t-\t%s\t\r\n' "$R" "$RG\\probe-ceiling.out" "$RG\\probe-ceiling.err" "$RB\\probe-fill.exe" > "$steps/p3.txt"
+printf 'probe-big\t60\t%s\tNUL\t%s\t%s\t-\t%s\t\r\n' "$R" "$RG\\probe-big.out" "$RG\\probe-big.err" "$RB\\probe-big.exe" > "$steps/p4.txt"
+
+# Phase 2: each program the two builds wrote is run, where its executable carries the counted heap.
+# With WSB_PART=make the Windows side is not known yet: `win-part.ps1` leaves out what it has no such executable for.
+phase2() {
+: > "$steps/b.txt"
+noheap=0; noheap_names=""
+for rel in "${files[@]}"; do
+    n=$(echo "$rel" | tr '/.' '__')
+    [ -f "$out/cb/$n" ] && { [ "$part" = make ] || [ -f "$out/got/cb/$n.exe" ]; } || continue
+    if [ -z "$(heap_of "$out/cb/$n")" ] || { [ "$part" = all ] && [ -z "$(heap_of "$out/got/cb/$n.exe")" ]; }; then
+        noheap=$((noheap + 1)); noheap_names="$noheap_names $rel"; continue
+    fi
+    wstep "$steps/b.txt" "$n.run" 60 "$RT" NUL - "$R\\cb\\$n.exe" ""
+    mref "$n.run" 60 "$tree" "$out/cb/$n"
+done
+# The end of a process whose pool still runs (runtime ABI 63): two programs that end after starting
+# tasks — one with a status outside 0 to 255 (N0416), one with a task's failure — each run again
+# WSB_REPEAT times (default 100) and held to the Mac's one answer. While Windows ended a process
+# through C's `exit`, winpthreads' `atexit` handler raced the pool's threads, and one in about 14
+# runs of the first ended with `abort`'s status 3.
+for rel in tests/compat/v1/run/tasks.nz toolchain/codegen/tests/programs/fail_task.nz; do
+    n=$(echo "$rel" | tr '/.' '__')
+    [ -f "$out/want/$n.run.out" ] || continue
+    for k in $(seq "${WSB_REPEAT:-100}"); do
+        wstep "$steps/b.txt" "$n.r$k.run" 60 "$RT" NUL - "$R\\cb\\$n.exe" ""
+        for x in out out.status err; do cp "$out/want/$n.run.$x" "$out/want/$n.r$k.run.$x"; done
+    done
+done
+}
+
+if [ "$part" = make ]; then
+    phase2
+    b="$out/bundle"
+    mkdir -p "$b/bin" && cp "$out"/win/*.exe "$b/bin/" && cp -R "$out/ir" "$out/fx" "$out/tree.tar" "$b/" \
+        && cp "$steps"/*.txt "$root/toolchain/selfbuild/win-run.ps1" "$here/win-part.ps1" "$b/" || fail "the bundle was not made"
+    { printf 'made=%q\n' "$out"; printf 'tree=%q\n' "$tree"; printf 'REMOTE=%q\n' "$REMOTE"; } > "$out/part.env"
+    for d in win win2; do for p in $programs; do n=${p%%:*}; echo "sha256 $d $n.exe $(sha256_of "$out/$d/$n.exe")"; done; done > "$out/hashes.txt"
+    (cd "$b" && COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -czf "$out/bundle.tgz" .) || fail "the bundle did not pack"
+    (cd "$out" && COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -czf compare.tgz want part.env hashes.txt environment.txt peaks.txt) || fail "the answers did not pack"
+    say "WSB_PART=make: $out/bundle.tgz ($(grep -c . "$steps/a.txt") and $(grep -c . "$steps/b.txt") steps) and $out/compare.tgz"
+    exit 0
+fi
+
 # --- S17.3: the host's scratch, the runner's probes ---------------------------------------------------
 cleanup() { ssh "$host" "rmdir /s /q $REMOTE" > /dev/null 2>&1; }
 trap 'cleanup; exit 1' TERM
@@ -320,10 +379,6 @@ wrun() {
     tail -1 "$out/$name.runner"
 }
 # The probes: each must be stopped for its own reason, and nothing else.
-printf 'probe-spin\t5\t%s\tNUL\t%s\t%s\t-\t%s\t\r\n' "$R" "$RG\\probe-spin.out" "$RG\\probe-spin.err" "$RB\\probe-spin.exe" > "$steps/p1.txt"
-printf 'probe-flood\t120\t%s\tNUL\t%s\t%s\t-\t%s\t\r\n' "$R" "$RG\\probe-flood.out" "$RG\\probe-flood.err" "$RB\\probe-flood.exe" > "$steps/p2.txt"
-printf 'probe-ceiling\t120\t%s\tNUL\t%s\t%s\t-\t%s\t\r\n' "$R" "$RG\\probe-ceiling.out" "$RG\\probe-ceiling.err" "$RB\\probe-fill.exe" > "$steps/p3.txt"
-printf 'probe-big\t60\t%s\tNUL\t%s\t%s\t-\t%s\t\r\n' "$R" "$RG\\probe-big.out" "$RG\\probe-big.err" "$RB\\probe-big.exe" > "$steps/p4.txt"
 probes_ok=0
 wrun p1 "$steps/p1.txt" > /dev/null; grep -q "ANOMALY at 'probe-spin': deadline" "$out/p1.runner" && probes_ok=$((probes_ok + 1))
 wrun p2 "$steps/p2.txt" -MaxOutMiB 8 > /dev/null; grep -q "ANOMALY at 'probe-flood': output" "$out/p2.runner" && probes_ok=$((probes_ok + 1))
@@ -348,31 +403,7 @@ fetch() {
     (cd "$out/got" && rm -rf got cb && tar -xzf "$out/got.tgz")
 }
 fetch
-# Phase 2: each program the two builds wrote is run, where its executable carries the counted heap.
-: > "$steps/b.txt"
-noheap=0; noheap_names=""
-for rel in "${files[@]}"; do
-    n=$(echo "$rel" | tr '/.' '__')
-    [ -f "$out/cb/$n" ] && [ -f "$out/got/cb/$n.exe" ] || continue
-    if [ -z "$(heap_of "$out/cb/$n")" ] || [ -z "$(heap_of "$out/got/cb/$n.exe")" ]; then
-        noheap=$((noheap + 1)); noheap_names="$noheap_names $rel"; continue
-    fi
-    wstep "$steps/b.txt" "$n.run" 60 "$RT" NUL - "$R\\cb\\$n.exe" ""
-    mref "$n.run" 60 "$tree" "$out/cb/$n"
-done
-# The end of a process whose pool still runs (runtime ABI 63): two programs that end after starting
-# tasks — one with a status outside 0 to 255 (N0416), one with a task's failure — each run again
-# WSB_REPEAT times (default 100) and held to the Mac's one answer. While Windows ended a process
-# through C's `exit`, winpthreads' `atexit` handler raced the pool's threads, and one in about 14
-# runs of the first ended with `abort`'s status 3.
-for rel in tests/compat/v1/run/tasks.nz toolchain/codegen/tests/programs/fail_task.nz; do
-    n=$(echo "$rel" | tr '/.' '__')
-    [ -f "$out/want/$n.run.out" ] || continue
-    for k in $(seq "${WSB_REPEAT:-100}"); do
-        wstep "$steps/b.txt" "$n.r$k.run" 60 "$RT" NUL - "$R\\cb\\$n.exe" ""
-        for x in out out.status err; do cp "$out/want/$n.run.$x" "$out/want/$n.r$k.run.$x"; done
-    done
-done
+phase2
 last=$(wrun b "$steps/b.txt")
 say "S17.4 phase 2: $(grep -c . "$steps/b.txt") built programs run on $host: $last ($noheap with no counted heap not run, on either host)"
 case $last in "win-run: "*" steps run") ;; *) cleanup; fail "phase 2 stopped on $host: $last" ;; esac
@@ -381,50 +412,8 @@ cleanup
 say "S17.4: $REMOTE removed from $host"
 
 # --- S17.6: the comparisons -----------------------------------------------------------------------------
-# A Windows answer is held to the Mac's byte for byte; where it differs only in the line ending, the
-# path of the tree, the path separator or the executable's `.exe`, it is counted apart, never as equal.
-# Only a path under the scratch directory has its separators made `/` (a JSON `\n` is not a path).
-norm() { # FILE SIDE [exe] -> normalised text on stdout
-    if [ "$2" = mac ]; then sed -e "s|$tree|@R/tree|g" -e "s|$out/cb/|@R/cb/|g" "$1"
-    else tr -d '\r' < "$1" | NORM_PARTS=$(printf "%s" "$REMOTE" | tr '\\' '|') perl -pe 'BEGIN { $re = join(q{(?:\\\\\\\\|\\\\|/)}, map { quotemeta } split /\|/, $ENV{NORM_PARTS}) } s{$re((?:(?:\\\\|\\|/)[A-Za-z0-9_.\-]+)*)}{my $p = $1; $p =~ s/\\\\|\\/\//g; "\@R$p"}ge; s/\.exe\b//g if $ENV{NORM_EXE}'; fi
-}
-exact=0; normal=0; diff_n=0; zero=0; tlsref=0
-: > "$out/differences.txt"; : > "$out/agreements.txt"
-for w in "$out"/want/*.out; do
-    label=$(basename "$w" .out)
-    g="$out/got/got/$label.out"
-    if [ ! -f "$g" ]; then diff_n=$((diff_n + 1)); echo "MISSING $label" >> "$out/differences.txt"; continue; fi
-    ws=$(cat "$w.status"); gs=$(tr -d '\r\n ' < "$g.status")
-    case $label in *.build | *.run) export NORM_EXE=1 ;; *) unset NORM_EXE ;; esac
-    # TLS on Windows was refused (N0830) until C1b lifted it (2026-12-02); a stage built before then
-    # still refuses it: counted apart, by name.
-    if [ "$gs" = 1 ] && grep -q '^error\[N0830\]: TLS has no binding for `x86_64-pc-windows-gnu`' "$out/got/got/$label.err"; then
-        tlsref=$((tlsref + 1)); echo "refused-by-decision $label (N0830 on Windows, status $ws on the Mac)" >> "$out/agreements.txt"; continue
-    fi
-    if [ "$ws" = "$gs" ] && cmp -s "$w" "$g" && cmp -s "$out/want/$label.err" "$out/got/got/$label.err"; then
-        exact=$((exact + 1)); [ "$ws" = 0 ] && zero=$((zero + 1)); echo "exact $label status $ws" >> "$out/agreements.txt"; continue
-    fi
-    if [ "$ws" = "$gs" ] && [ "$(norm "$w" mac)" = "$(norm "$g" win)" ] && [ "$(norm "$out/want/$label.err" mac)" = "$(norm "$out/got/got/$label.err" win)" ]; then
-        normal=$((normal + 1)); [ "$ws" = 0 ] && zero=$((zero + 1)); echo "normalised $label status $ws" >> "$out/agreements.txt"; continue
-    fi
-    diff_n=$((diff_n + 1))
-    {
-        echo "DIFFER $label (status $ws vs $gs)"
-        diff <(norm "$w" mac) <(norm "$g" win) | head -8
-        diff <(norm "$out/want/$label.err" mac) <(norm "$out/got/got/$label.err" win) | head -8
-    } >> "$out/differences.txt"
-done
-pst=$(tr -d '\r\n ' < "$out/got/got/probe-fe.out.status" 2> /dev/null)
-if [ "$pst" = 2 ] && grep -q 'error\[N0406\]' "$out/got/got/probe-fe.err"; then
-    say "S17.4 heap probe on $host: the front end built with a 256 MiB heap stopped with $(tr -d '\r' < "$out/got/got/probe-fe.err" | head -1)"
-else
-    say "S17.4 heap probe on $host: FAILED: status $pst, $(head -c 300 "$out/got/got/probe-fe.err" 2> /dev/null)"; diff_n=$((diff_n + 1))
-fi
-for r in $noheap_names; do say "  not run (no counted heap): $r"; done
-say "S17.6: $exact answers identical to the Mac's byte for byte, $normal equal after normalising line endings, paths and .exe, $diff_n differ, $tlsref refused on Windows by decision (TLS, N0830) ($zero of the agreeing answers have status 0; each listed in $out/agreements.txt, differences in $out/differences.txt)"
-grep '^DIFFER\|^MISSING' "$out/differences.txt" | head -40
-say "memory on $host (win-run, peak commit of one process, MiB): largest $(grep -o 'peak commit [0-9]*' "$out/win-peaks.txt" | awk '{ if ($3 > m) m = $3 } END { printf "%.1f", m / 1048576 }')"
-[ "$diff_n" -eq 0 ] || fail "$diff_n answers differ"
+made=$out
+. "$here/windows-compare.sh"
 [ "$(git -C "$root" rev-parse HEAD 2> /dev/null || echo unknown)" = "$src_commit" ] \
     && [ "$(sh "$root/scripts/source-digest.sh" --root "$root" 2> /dev/null || echo unknown)" = "$src_digest" ] \
     || fail "the tree changed during the run (commit or build-input digest); nothing it built is a record of one tree"

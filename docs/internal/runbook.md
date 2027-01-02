@@ -66,7 +66,7 @@ limit, peak resident memory, the exit, instructions retired where the platform c
 there only when no `--report FILE` is given, and is appended to FILE when it is. Its exit status is
 the program's; the statuses that are not are 1 (refused or a usage error), 70 (the rule withdrawn),
 124 (the deadline), 125 (killed by a signal) and 126 (output past `--max-output-mib`, default 4,
-at most 256: the output is cut there, never compared as a prefix without saying so).
+at most 512: the output is cut there, never compared as a prefix without saying so).
 
 Every script under `toolchain/` that builds and runs a program written in Nazm sources
 `toolchain/lib/stage.sh`: the program is built by the checkout's `nazm` with `--heap-limit` of at
@@ -152,6 +152,14 @@ host. It applies this rule's own conditions where Windows allows it, with a real
 object: memory per process and per job, 64 processes, every descendant killed, a deadline per step); its design
 is `openspec/changes/r8-cut-over/design.md`, S17.3, and the slice 17 runs under it (508 answers, no refusal,
 withdrawal or anomaly) are the evidence.
+
+*Without a PC (copyright holder, 2027-01-02):* where no Windows PC answers, the same self-build runs on GitHub's Windows:
+`gh workflow run windows-selfbuild.yml --ref BRANCH -f source=COMMIT` (`.github/workflows/windows-selfbuild.yml`). Its
+`bundle` artifact is the same programs and steps, which a PC runs too: unpack `bundle.tgz` at `C:\Users\nazmci\nazm-w17`,
+run `win-part.ps1` there, give its `got.tgz` and the run's `compare.tgz` to `windows-compare.sh`, and hold the two
+`agreements.txt` to each other with `windows-match.sh`. A release whose Windows checks ran on GitHub alone says so in its
+notes, and is run on a PC when one is back; a difference found then is a defect of the release. GitHub's is Windows Server:
+it does not stand for a terminal, Smart App Control or an installation on Windows 10 or 11.
 
 ### What the runner must enforce
 

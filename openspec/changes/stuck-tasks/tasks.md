@@ -7,7 +7,7 @@
 - [x] A.4 Run on Windows 10 and 11 (12 of 12 on each, 2027-01-01; the old runtime hangs there too), and Linux (CI, x86_64
   and aarch64, 2027-01-01)
 - [x] A.5 Mutation entries: 4, each applied by hand and caught (2027-01-01)
-- [ ] A.7 Quiet timing of reading a large file from a task
+- [x] A.7 Quiet timing of reading a large file from a task: as before (2027-01-02, `docs/internal/performance-log.md`)
 - [x] A.6 Named pipes and devices opened by path; also a file's lock, a child's end and a name's look-up (ABI 73,
   2027-01-01): 108 runs on macOS, 180 on Linux arm64, 45 on emulated x86_64, none wrong
 

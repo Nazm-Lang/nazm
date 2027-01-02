@@ -47,7 +47,7 @@ const MAX_DEADLINE: u64 = 3600;
 /// otherwise (never more than `MAX_OUTPUT_MIB`). Output past it is dropped and the run fails with
 /// `EXIT_TRUNCATED`: a script comparing the output must never compare a prefix.
 const OUTPUT_CAP: usize = 4 * 1024 * 1024;
-const MAX_OUTPUT_MIB: usize = 256;
+const MAX_OUTPUT_MIB: usize = 512;
 /// The largest executable the runner will read to check.
 const MAX_IMAGE: u64 = 512 * 1024 * 1024;
 

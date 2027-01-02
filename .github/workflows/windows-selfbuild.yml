@@ -1,0 +1,122 @@
+# The toolchain built by itself for Windows and run on GitHub's Windows, as `toolchain/selfbuild/windows-selfbuild.sh`
+# does with a PC: for when no PC is there, and to hold one against the other. The Mac's half makes one bundle and its
+# own answers, the Windows half runs the bundle, the last compares. `bundle` can be fetched and run on a PC too, and
+# `windows-match.sh` then says whether the two Windows gave the same answers (`docs/internal/runbook.md`).
+#
+# Started by hand. It is no record for the release path: a release is run on a PC as well, before or after.
+name: windows-selfbuild
+
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: "the commit to build (default: the one the workflow is started on)"
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-selfbuild-${{ github.ref }}-${{ inputs.source }}
+  cancel-in-progress: true
+
+env:
+  SOURCE: ${{ inputs.source || github.sha }}
+
+jobs:
+  make:
+    runs-on: macos-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: today
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE }}
+          path: source
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.98.1"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: source
+          shared-key: windows-selfbuild
+      - run: brew install mingw-w64
+      # The builder: the seed's three tools build the three, and those build them again, until nothing changes.
+      - name: the toolchain by itself
+        run: |
+          cd source
+          cargo build --locked -p nazm-cli
+          export NAZM_LIBRARY="$PWD/library" MACOSX_DEPLOYMENT_TARGET=11.0; . toolchain/selfbuild/stack.sh
+          SDKROOT=$(xcrun --show-sdk-path); export SDKROOT
+          stage() { # BUILDER OUT
+            mkdir -p "$2"
+            while read -r role name file; do
+              [ "$role" != builder ] || "$1" build --release --backend llvm --no-cache --opt-level 1 --heap-limit 2G --stack-size "$TOOL_STACK" "$file" -o "$2/$name"
+            done < <(grep -v '^ *#' toolchain/selfbuild/programs.txt)
+          }
+          s=$RUNNER_TEMP/stage
+          stage target/debug/nazm "$s/1"
+          for n in 2 3; do NAZM_PIPELINE="$s/$((n - 1))/pl" NAZM_NZCG="$s/$((n - 1))/cg" stage "$s/$((n - 1))/nazm" "$s/$n"; done
+          for p in nazm pl cg; do cmp "$s/2/$p" "$s/3/$p"; done
+      - name: the nine programs for Windows, and the Mac's answers
+        run: |
+          WSB_PART=make WSB_ROOT="$PWD/source" STAGE="$RUNNER_TEMP/stage/3" STAGE_MAX_OUTPUT_MIB=256 \
+            today/toolchain/selfbuild/windows-selfbuild.sh github "$RUNNER_TEMP/out"
+          cat "$RUNNER_TEMP/out/environment.txt" "$RUNNER_TEMP/out/hashes.txt"
+      - uses: actions/upload-artifact@v4
+        with: { name: bundle, path: "${{ runner.temp }}/out/bundle.tgz", retention-days: 30 }
+      - uses: actions/upload-artifact@v4
+        with: { name: answers, path: "${{ runner.temp }}/out/compare.tgz", retention-days: 30 }
+
+  run:
+    needs: make
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: bundle, path: "${{ runner.temp }}/bundle" }
+      # The clang of the PCs, where the steps look for it.
+      - name: llvm-mingw
+        shell: bash
+        run: |
+          url=$(sed -n 's/^url //p' scripts/windows-cc/FILES.txt | tr -d '\r')
+          curl -fsSL --proto '=https' --retry 3 -o "$RUNNER_TEMP/cc.zip" "$url"
+          python3 -I scripts/windows-cc/copy.py "$RUNNER_TEMP/cc.zip" "$RUNNER_TEMP/checked"
+          mkdir -p /c/Users/nazmci/nazm-tools /c/Users/nazmci/nazm-w17
+          /c/Windows/System32/tar.exe -xf "$(cygpath -w "$RUNNER_TEMP/cc.zip")" -C 'C:\Users\nazmci\nazm-tools'
+          /c/Windows/System32/tar.exe -xzf "$(cygpath -w "$RUNNER_TEMP/bundle/bundle.tgz")" -C 'C:\Users\nazmci\nazm-w17'
+          ls /c/Users/nazmci/nazm-tools /c/Users/nazmci/nazm-w17
+      - name: every step, one at a time
+        shell: cmd
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\nazmci\nazm-w17\win-part.ps1
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: got, path: 'C:\Users\nazmci\nazm-w17\got.tgz', retention-days: 30 }
+
+  compare:
+    needs: run
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: parts }
+      - name: the two answers held to each other
+        run: |
+          mkdir out && tar -xzf parts/answers/compare.tgz -C out
+          toolchain/selfbuild/windows-compare.sh out parts/got/got.tgz
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: report
+          path: |
+            out/agreements.txt
+            out/differences.txt
+            out/environment.txt
+            out/hashes.txt
+            out/win-peaks.txt
+            out/got/host.txt
+          retention-days: 90
