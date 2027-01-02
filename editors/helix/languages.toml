@@ -1,0 +1,14 @@
+# Nazm in Helix: add to `~/.config/helix/languages.toml`. Colouring waits for a tree-sitter grammar; the rest is `nazm lsp`'s.
+[language-server.nazm]
+command = "nazm"
+args = ["lsp"]
+
+[[language]]
+name = "nazm"
+scope = "source.nazm"
+file-types = ["nz"]
+roots = ["nazm.toml"]
+comment-token = "//"
+block-comment-tokens = { start = "/*", end = "*/" }
+indent = { tab-width = 4, unit = "    " }
+language-servers = ["nazm"]

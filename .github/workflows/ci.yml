@@ -354,6 +354,25 @@ jobs:
           SANITIZE_JOBS=4 SANITIZE_SHARE=${{ matrix.share }}/4 bash toolchain/commands/tests/sanitize.sh "$PWD/made-nazm" "$PWD/sanitized" ${{ matrix.share == 1 && 'faults quiet seen refused starved' || '' }} runtime
 
   # A `--debug` program stopped in a real debugger, each kind of variable read: lldb on macOS, gdb on Linux and Windows.
+  editors:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    name: editors (VS Code's extension)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: editors/vscode
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: python3 -I gen-grammar.py --check
+      - run: npm ci --ignore-scripts --no-audit --no-fund && node node_modules/esbuild/install.js
+      - run: node test/grammar.js
+      - run: npm run package
+
   debuggers:
     needs: changes
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.platforms == 'true'

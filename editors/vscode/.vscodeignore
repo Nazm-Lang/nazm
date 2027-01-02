@@ -1,0 +1,8 @@
+**
+!dist/extension.js
+!syntaxes/**
+!snippets/**
+!language-configuration.json
+!package.json
+!README.md
+!LICENSE

@@ -5,3 +5,5 @@
 #   perl -0pi lsp-own-words.pl REFERENCE-OUTPUT
 s/Content-Length: (\d+)(\r\n\r\n\{[^\r]*?"message":"this client does not accept versioned edits, so a rename could be applied to a) {14}(document that has since changed")/"Content-Length: " . ($1 - 13) . "$2 $3"/ge;
 s/Content-Length: (\d+)(\r\n\r\n\{[^\r]*? must change and is not open; a closed file's content cannot be made a) {18}(condition of the edit, so open it and ask again")/"Content-Length: " . ($1 - 17) . "$2 $3"/ge;
+# What this server does and the reference does not (0.14): three abilities more in the answer to `initialize`.
+s/Content-Length: (\d+)(\r\n\r\n\{[^\r]*?"definitionProvider":true,)("documentSymbolProvider":true,"hoverProvider":true,)("positionEncoding")/"Content-Length: " . ($1 + 92) . "$2" . '"documentFormattingProvider":true,"documentHighlightProvider":true,' . "$3" . '"inlayHintProvider":true,' . $4/ge;

@@ -1,21 +1,31 @@
 {
   "name": "nazm",
   "displayName": "Nazm",
-  "description": "Nazm through the compiler's own language server: `nazm lsp`. No language logic lives here.",
-  "version": "0.1.0",
+  "description": "Nazm through the compiler's own language server: inlay hints, completion, rename, quick fixes, laying out, and colouring. No language logic lives here.",
+  "version": "0.2.0",
   "publisher": "nazm",
   "license": "Apache-2.0 WITH LLVM-exception",
   "private": true,
-  "engines": { "vscode": "^1.85.0" },
-  "categories": ["Programming Languages"],
-  "main": "./extension.js",
-  "activationEvents": ["onLanguage:nazm"],
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Snippets",
+    "Formatters"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [],
   "contributes": {
     "languages": [
       {
         "id": "nazm",
-        "aliases": ["Nazm"],
-        "extensions": [".nz"],
+        "aliases": [
+          "Nazm"
+        ],
+        "extensions": [
+          ".nz"
+        ],
         "configuration": "./language-configuration.json"
       }
     ],
@@ -25,10 +35,84 @@
         "nazm.path": {
           "type": "string",
           "default": "nazm",
-          "description": "The `nazm` executable whose `nazm lsp` serves this editor."
+          "description": "The `nazm` executable whose `nazm lsp` serves this editor. A name is looked for on PATH.",
+          "scope": "machine-overridable"
         }
       }
+    },
+    "grammars": [
+      {
+        "language": "nazm",
+        "scopeName": "source.nazm",
+        "path": "./syntaxes/nazm.tmLanguage.json",
+        "embeddedLanguages": {
+          "meta.embedded.nazm": "nazm"
+        }
+      }
+    ],
+    "snippets": [
+      {
+        "language": "nazm",
+        "path": "./snippets/nazm.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "nazm.restart",
+        "title": "Restart the language server",
+        "category": "Nazm"
+      },
+      {
+        "command": "nazm.run",
+        "title": "Run this file",
+        "category": "Nazm"
+      }
+    ],
+    "configurationDefaults": {
+      "[nazm]": {
+        "editor.tabSize": 4,
+        "editor.insertSpaces": true,
+        "editor.semanticHighlighting.enabled": true
+      }
+    },
+    "breakpoints": [
+      {
+        "language": "nazm"
+      }
+    ]
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Nazm-Lang/nazm.git",
+    "directory": "editors/vscode"
+  },
+  "homepage": "https://nazm.dev",
+  "keywords": [
+    "nazm",
+    "nz"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "restrictedConfigurations": [
+        "nazm.path"
+      ],
+      "description": "A folder that is not trusted cannot say which program serves it."
     }
   },
-  "dependencies": { "vscode-languageclient": "^9.0.1" }
+  "scripts": {
+    "bundle": "esbuild extension.js --bundle --platform=node --target=node18 --external:vscode --minify --outfile=dist/extension.js",
+    "test": "node test/grammar.js && node test/run.js",
+    "package": "npm run bundle && node -e \"require('fs').copyFileSync('../../LICENSE','LICENSE')\" && vsce package --out nazm.vsix"
+  },
+  "devDependencies": {
+    "@vscode/test-electron": "^2.4.1",
+    "@vscode/vsce": "^3.2.0",
+    "esbuild": "^0.25.0",
+    "vscode-oniguruma": "^2.0.1",
+    "vscode-textmate": "^9.2.0"
+  }
 }

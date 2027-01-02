@@ -2577,9 +2577,9 @@ fn askable(io: IoCap, s: Server, j: J) -> Bool {
     k < 0 || k >= ints_len(s.usable) || ints_get(s.usable, k) == 1
 }
 
-fn hint(text: Str, starts: Ints, at: Int, label: Str, kind: Int) -> Str {
+fn hint(text: Str, starts: Ints, at: Int, shown: Str, kind: Int) -> Str {
     let pad = if kind == 2 { ",\"paddingRight\":true" } else { "" }
-    "{\"kind\":" + int_to_str(kind) + ",\"label\":" + json_str(label) + pad + ",\"position\":" + position(text, starts, at) + "}"
+    "{\"kind\":" + int_to_str(kind) + ",\"label\":" + json_str(shown) + pad + ",\"position\":" + position(text, starts, at) + "}"
 }
 
 // `textDocument/inlayHint`: after a name whose type is not written, its type, but where the value beside it names it; before an argument that

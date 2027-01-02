@@ -1,0 +1,322 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "comment": "Written by gen-grammar.py from the compiler's keywords and types.",
+  "name": "Nazm",
+  "scopeName": "source.nazm",
+  "patterns": [
+    {
+      "include": "#code"
+    }
+  ],
+  "repository": {
+    "code": {
+      "patterns": [
+        {
+          "include": "#comments"
+        },
+        {
+          "include": "#strings"
+        },
+        {
+          "include": "#numbers"
+        },
+        {
+          "include": "#words"
+        },
+        {
+          "include": "#calls"
+        },
+        {
+          "include": "#marks"
+        },
+        {
+          "include": "#braces"
+        }
+      ]
+    },
+    "braces": {
+      "patterns": [
+        {
+          "begin": "\\{",
+          "end": "\\}",
+          "patterns": [
+            {
+              "include": "#code"
+            }
+          ]
+        }
+      ]
+    },
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.documentation.nazm",
+          "match": "///.*$"
+        },
+        {
+          "name": "comment.line.double-slash.nazm",
+          "match": "//.*$"
+        },
+        {
+          "include": "#block"
+        }
+      ]
+    },
+    "block": {
+      "name": "comment.block.nazm",
+      "begin": "/\\*",
+      "end": "\\*/",
+      "patterns": [
+        {
+          "include": "#block"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.raw.nazm",
+          "begin": "\\br(#*)\"",
+          "end": "\"\\1",
+          "patterns": [],
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.nazm"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.nazm"
+            }
+          }
+        },
+        {
+          "name": "string.quoted.triple.interpolated.nazm",
+          "begin": "\\bf\"\"\"",
+          "end": "\"\"\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.nazm",
+              "match": "\\\\(u\\{[0-9a-fA-F]+\\}|x[0-9a-fA-F]{2}|.)"
+            },
+            {
+              "name": "constant.character.escape.nazm",
+              "match": "\\{\\{|\\}\\}"
+            },
+            {
+              "name": "meta.embedded.nazm",
+              "begin": "\\{(?!\\{)",
+              "end": "\\}",
+              "beginCaptures": {
+                "0": {
+                  "name": "punctuation.section.embedded.begin.nazm"
+                }
+              },
+              "endCaptures": {
+                "0": {
+                  "name": "punctuation.section.embedded.end.nazm"
+                }
+              },
+              "patterns": [
+                {
+                  "include": "#code"
+                }
+              ]
+            }
+          ],
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.nazm"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.nazm"
+            }
+          }
+        },
+        {
+          "name": "string.quoted.double.interpolated.nazm",
+          "begin": "\\bf\"",
+          "end": "\"|$",
+          "patterns": [
+            {
+              "name": "constant.character.escape.nazm",
+              "match": "\\\\(u\\{[0-9a-fA-F]+\\}|x[0-9a-fA-F]{2}|.)"
+            },
+            {
+              "name": "constant.character.escape.nazm",
+              "match": "\\{\\{|\\}\\}"
+            },
+            {
+              "name": "meta.embedded.nazm",
+              "begin": "\\{(?!\\{)",
+              "end": "\\}",
+              "beginCaptures": {
+                "0": {
+                  "name": "punctuation.section.embedded.begin.nazm"
+                }
+              },
+              "endCaptures": {
+                "0": {
+                  "name": "punctuation.section.embedded.end.nazm"
+                }
+              },
+              "patterns": [
+                {
+                  "include": "#code"
+                }
+              ]
+            }
+          ],
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.nazm"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.nazm"
+            }
+          }
+        },
+        {
+          "name": "string.quoted.triple.nazm",
+          "begin": "\"\"\"",
+          "end": "\"\"\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.nazm",
+              "match": "\\\\(u\\{[0-9a-fA-F]+\\}|x[0-9a-fA-F]{2}|.)"
+            }
+          ],
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.nazm"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.nazm"
+            }
+          }
+        },
+        {
+          "name": "string.quoted.double.nazm",
+          "begin": "\"",
+          "end": "\"|$",
+          "patterns": [
+            {
+              "name": "constant.character.escape.nazm",
+              "match": "\\\\(u\\{[0-9a-fA-F]+\\}|x[0-9a-fA-F]{2}|.)"
+            }
+          ],
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.nazm"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.nazm"
+            }
+          }
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.nazm",
+          "match": "\\b(0x[0-9a-fA-F_]+|0b[01_]+|0o[0-7_]+|[0-9][0-9_]*(\\.[0-9][0-9_]*)?([eE][+-]?[0-9_]+)?)\\b"
+        }
+      ]
+    },
+    "words": {
+      "patterns": [
+        {
+          "match": "\\b(fn)\\s+([A-Za-z_]\\w*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.nazm"
+            },
+            "2": {
+              "name": "entity.name.function.nazm"
+            }
+          }
+        },
+        {
+          "match": "\\b(struct|enum|trait)\\s+([A-Za-z_]\\w*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.nazm"
+            },
+            "2": {
+              "name": "entity.name.type.nazm"
+            }
+          }
+        },
+        {
+          "name": "constant.language.nazm",
+          "match": "\\b(true|false)\\b"
+        },
+        {
+          "name": "storage.type.nazm",
+          "match": "\\b(fn|let|mut|use|pub|struct|enum|trait|impl)\\b"
+        },
+        {
+          "name": "keyword.control.nazm",
+          "match": "\\b(if|else|while|break|continue|return|scope|spawn|match)\\b"
+        },
+        {
+          "name": "keyword.control.nazm",
+          "match": "\\bfor\\b(?=\\s+[\\w(])"
+        },
+        {
+          "match": "(?<=[\\w)])\\s+(in)\\b(?=\\s+[^=])",
+          "captures": {
+            "1": {
+              "name": "keyword.control.nazm"
+            }
+          }
+        },
+        {
+          "name": "storage.modifier.nazm",
+          "match": "\\bextern\\b(?=\\s+\\\")|\\bdyn\\b(?=\\s+[A-Z])|\\bconst\\b(?=\\s+\\w)"
+        },
+        {
+          "name": "support.type.nazm",
+          "match": "\\b(Int|Bool|Str|Ints|Strs|Chan|IoCap|SpawnCap|ForeignCap|VouchCap|TimeCap|MmioCap|OutCap|NetCap|RandomCap|ProcessCap|Int8|Int16|Int32|UInt8|UInt16|UInt32|UInt64|Float32|Float64|Bytes|Text|OsHandle|Atomic|Int128|UInt128|Select|TaskHandle|TaskStart)\\b"
+        },
+        {
+          "name": "entity.name.type.nazm",
+          "match": "\\b[A-Z]\\w*\\b"
+        }
+      ]
+    },
+    "calls": {
+      "patterns": [
+        {
+          "match": "\\b([a-z_]\\w*)(?=\\s*(\\[[^\\]()]*\\])?\\()",
+          "captures": {
+            "1": {
+              "name": "entity.name.function.nazm"
+            }
+          }
+        }
+      ]
+    },
+    "marks": {
+      "patterns": [
+        {
+          "name": "entity.other.attribute-name.nazm",
+          "match": "@[a-z_]\\w*"
+        },
+        {
+          "name": "keyword.operator.nazm",
+          "match": "->|=>|\\.\\.|&&|\\|\\||[-+*/%&|^]=|<<=?|>>=?|[=!<>]=|[-+*/%&|^~!<>=?]"
+        }
+      ]
+    }
+  }
+}
