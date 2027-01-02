@@ -893,6 +893,69 @@ fn a_sanitized_program_reports_the_faults_of_its_c_and_no_others() {
     );
 }
 
+/// A call that gives a float where its failure is a bit beside the result (Windows x64): the generator's code
+/// reads the bit, in `rax`, before the float goes through there; on Windows both backends' programs are run.
+#[test]
+fn a_float_result_is_not_taken_for_a_failure() {
+    let work = tempfile::tempdir().unwrap();
+    let dir = work.path();
+    let built = std::thread::scope(|s| {
+        ["nazm", "pl", "cg"]
+            .map(|name| s.spawn(move || shipped(dir, name)))
+            .map(|t| t.join().unwrap())
+    });
+    let program = root().join("toolchain/codegen/tests/programs/float_results.nz");
+    let build = |args: &[&str], to: &Path| {
+        let o = Command::new(&built[0])
+            .args(["build", "--no-cache"])
+            .args(args)
+            .arg(to)
+            .arg(&program)
+            .env("NAZM_LIBRARY", root().join("library"))
+            .env("NAZM_PIPELINE", &built[1])
+            .env("NAZM_NZCG", &built[2])
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    };
+    let objects = dir.join("objects");
+    build(
+        &[
+            "--backend",
+            "nazm",
+            "--target",
+            "x86_64-pc-windows-gnu",
+            "--objects",
+        ],
+        &objects,
+    );
+    // `and eax, 1`, the bit read, and `movq rax, xmm0`, the float moved.
+    let (bit, float): (&[u8], &[u8]) = (&[0x83, 0xe0, 0x01], &[0x66, 0x48, 0x0f, 0x7e, 0xc0]);
+    let (mut first, mut late) = (0, 0);
+    for object in std::fs::read_dir(&objects).unwrap() {
+        let code = std::fs::read(object.unwrap().path()).unwrap();
+        for at in 0..code.len() {
+            let near = |from: usize, what: &[u8]| {
+                code[from..code.len().min(from + 12)]
+                    .windows(what.len())
+                    .any(|w| w == what)
+            };
+            first += usize::from(code[at..].starts_with(bit) && near(at, float));
+            late += usize::from(code[at..].starts_with(float) && near(at, bit));
+        }
+    }
+    assert!(first > 5 && late == 0, "{first} in order, {late} not");
+    if cfg!(windows) {
+        let ran = ["llvm", "nazm"].map(|backend| {
+            let exe = dir.join(format!("floats-{backend}.exe"));
+            build(&["--backend", backend, "-o"], &exe);
+            let o = Command::new(exe).output().unwrap();
+            (o.status.code(), o.stdout, o.stderr)
+        });
+        assert!(!ran[0].1.is_empty() && ran[0] == ran[1], "{ran:?}");
+    }
+}
+
 /// `nazm profile`: the counts of a run, and samples of programs whose time is known by how they are made
 /// (`toolchain/commands/tests/profile.sh`).
 #[cfg(any(target_os = "macos", target_os = "linux"))]

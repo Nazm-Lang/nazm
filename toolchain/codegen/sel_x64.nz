@@ -1546,22 +1546,27 @@ fn call(g: G, x: Ins) {
             }
         }
     }
-    if ret >= 0 {
-        if is_float(ret) {
-            movq_from_x(b, ret == C_F64, A, 0)
-            st(g, A, x.dst)
-        } else if ret == C_I128 {
-            st128(g, A, D, x.dst)
-        } else {
-            norm(g, A, ret)
-            st(g, A, x.dst)
-        }
+    // A float's failure bit is in rax, which its result goes through: the bit first.
+    let has_bit = conv == CONV_NAZM && x.dst2 >= 0 && !unwinding
+    let float = ret >= 0 && is_float(ret)
+    if has_bit && float { st_bit(g, ret, x.dst2) }
+    if float {
+        movq_from_x(b, ret == C_F64, A, 0)
+        st(g, A, x.dst)
+    } else if ret == C_I128 {
+        st128(g, A, D, x.dst)
+    } else if ret >= 0 {
+        norm(g, A, ret)
+        st(g, A, x.dst)
     }
-    if conv == CONV_NAZM && x.dst2 >= 0 && !unwinding {
-        let r = bit_reg(ret)
-        and1(b, r)
-        st(g, r, x.dst2)
-    }
+    if has_bit && !float { st_bit(g, ret, x.dst2) }
+}
+
+/// A Nazm callee's failure bit, from the register its result class leaves it in.
+fn st_bit(g: G, ret: Int, dst: Int) {
+    let r = bit_reg(ret)
+    and1(buf(g), r)
+    st(g, r, dst)
 }
 
 // ---------------------------------------------------------------------------------------------
